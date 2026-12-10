@@ -8,7 +8,8 @@ thinking, plan, to-do and artifact.
 It builds on the native chat design (`docs/superpowers/specs/2026-12-10-native-chat-design.md`, on `feat/chat-native`)
 and its first plan, which a builder is carrying out. It replaces that design's minimal tool rows (its section 6) and
 narrows its artifacts (section 7) to the document tab. Calls I made myself are marked **[my call]**. Section 9 lists
-the two rulings the coordinator makes (the wire, and the diff's shape). Section 10 lists the owner's questions.
+the three rulings the coordinator makes (the wire, the diff's shape, and the change to the first chat's read and swap
+rules). Section 10 lists the owner's questions.
 
 The owner's words, in order: "we also need different display cards for chat responses"; "tool calls, diffs, thinking
 and plans as separate cards, artifacts"; "use ACP shapes, add Copilot as a fourth program"; "we need to check Codex,
@@ -43,9 +44,18 @@ A `tool_use` keeps only its name and a summary: the first of `command`, `file_pa
 - It is the Vercel AI SDK's UI message stream over SSE: `start`, `start-step`, `text-start`, `text-delta`,
   `text-end`, `finish-step`, `finish`, `error`, then `[DONE]`, with `: keep-alive` every 15 s.
 - Every text has the one id `"t1"`.
-- Text reaches it through the per-agent `DeltaHub` (a broadcast of `TurnDelta { agent_id, message_id, text }`). A
-  receiver that falls behind ends the stream with "The stream fell behind; the full reply will appear when the agent
-  finishes."
+- Text reaches it through the per-agent `DeltaHub` (`crates/server/src/events.rs`, a broadcast of the daemon's own
+  `TurnDelta { agent_id, message_id, text }`). A receiver that falls behind ends the stream with "The stream fell
+  behind; the full reply will appear when the agent finishes."
+- Core's `EventKind::TurnDelta` exists, but the daemon publishes it nowhere (only tests build it), so no delta
+  reaches the events socket.
+
+**Who reads stored messages, and how:**
+- `GET /v1/agents/{id}/messages` (the app, the React page, the TypeScript sibling).
+- Polish's transcript seed (`polish.rs`, `seed_from_transcript`) and the intents' `load_messages`
+  (`intents/lifecycle.rs`) take only `user` and `assistant` rows, as the conversation.
+- The React page's history (`web/src/history.ts`) drops `tool` rows. The first native chat holds `tool` rows and
+  draws none of them (its plan, rule 7).
 
 **Masking** (`secrets/mask.rs`, `masked_events`):
 - Every event is masked before anything reads it.
@@ -92,12 +102,20 @@ one part, with a `kind` and, where the kind has structure, a `part` in ACP's sha
 | Card | `kind` | `role` | ACP shape | `part` holds |
 |---|---|---|---|---|
 | Text | `text` | `assistant` | `agent_message_chunk` with a `text` block | nothing: the text is the message's `text` |
-| Thinking | `thought` | `assistant` | `agent_thought_chunk` with a `text` block | `{ durationMs }`; the thought's text is the message's `text` |
+| Thinking | `thought` | `tool` | `agent_thought_chunk` with a `text` block | `{ text, durationMs }` |
 | Tool call | `tool_call` | `tool` | `tool_call`, kept current by `tool_call_update` | the whole `ToolCall` (below) |
 | Diff | `tool_call` | `tool` | a `tool_call` whose `content` holds `diff` items | the same `ToolCall` |
-| Plan (a proposal) | `plan` | `assistant` | `plan_update` with `plan.type: "markdown"` (`planId`, `content`, `path`) | that `plan` object |
-| To-do (the live checklist) | `todo` | `assistant` | `plan { entries }` | `{ entries: [PlanEntry] }` |
-| Artifact | `artifact` | `assistant` | a `resource_link` content block | the `ResourceLink` |
+| Plan (a proposal) | `plan` | `tool` | `plan_update` with `plan.type: "markdown"` (`planId`, `content`, `path`) | that `plan` object |
+| To-do (the live checklist) | `todo` | `tool` | `plan { entries }` | `{ entries: [PlanEntry] }` |
+| Artifact | `artifact` | `tool` | a `resource_link` content block | the `ResourceLink` |
+
+**The rule for a reader that knows no kinds** [my call]. Only `kind: text` rows are `user` or `assistant`, and their
+`text` is the conversation, as today. Every other kind is stored as `role: tool`, and its `text` holds a plain line
+(section 4), never the thought, the plan or the output. So polish's seed, the intents' `load_messages`, the React
+page and the first native chat see exactly what they see today: the answer's text, and `tool` rows they skip. A
+reader that wants a plan or a thought reads the kinds. The cost: a Create intent or a polish seeded from a Plan-mode
+reply gets the reply's text and not the plan's Markdown, until that reader is taught the `plan` kind (a later
+choice, not this design's).
 
 **The diff is drawn from a tool call, not stored apart.** ACP puts a diff inside the tool call that made it, so a
 `tool_call` whose `content` holds at least one `diff` is drawn as a diff card; any other is drawn as a tool card. The
@@ -110,13 +128,13 @@ owner's "diffs as separate cards" is met in the drawing, and the store keeps ACP
 ```text
 ToolCall {
   toolCallId,                  // the program's id (Claude Code's tool_use id; agy's step index; Codex's item id)
-  title,                       // one line: the command, the path, the pattern (today's summary, uncut)
+  title,                       // one line: the command, the path, the pattern (today's summary, at most 1 KiB)
   kind,                        // read | edit | delete | move | search | execute | think | fetch | switch_mode | other
   status,                      // pending | in_progress | completed | failed
   rawInput?, rawOutput?,       // bounded and masked (section 4)
   content: [ { type: "content", content: ContentBlock }   // text output
            | { type: "diff", ... } ],                      // section 9, ruling 2
-  locations: [ { path, line? } ],
+  locations: [ { path, line? } ],                          // at most 20
   _meta: { tool: "Bash", endedWithTurn?: true, more: bool }
 }
 PlanEntry { content, priority: high | medium | low, status: pending | in_progress | completed,
@@ -135,18 +153,40 @@ The documentation pages, read on 2026-12-10, say:
 - `ToolCall` requires only `toolCallId` and `title`;
 - `_meta` is allowed on every object.
 
+**`terminal` content is never stored** [my call]. ACP's `{ type: "terminal", terminalId }` points at a terminal the
+client made for the agent (`terminal/create`); the daemon makes none and, as an ACP client, advertises no `terminal`
+capability, so an agent sends its output as `content`. Claude Code's Bash output is mapped to a `content` text block.
+If a program sends a `terminal` item anyway, the mapper drops it and sets `_meta.terminalDropped: true`, and the card
+says "Output was shown in a terminal and is not kept".
+
 **Ids.**
 - Each part's id is the `MessageId` it is stored under. The daemon makes the id when the part begins, so a live part
   and its stored row share it [my call].
 - `toolCallId` stays the program's own, used to match its later updates.
 
+**A revision per row** [my call]. A row's `rev` starts at 0 and goes up by one with each change of its part. Every
+carrier of a part carries its `rev`: the stream chunk, `message_appended`, `message_updated`, a list row and the
+whole-row read. One rule for every reader: **a part is replaced only by the same row's part with a higher `rev`**. An
+equal `rev` is the same state, and a lower one is dropped. So a late `message_appended` (rev 0, running) never puts a
+completed card (rev 2) back to running, whatever order the stream, the events and a read arrive in. `updated_at` is
+for the card's duration only, never for order.
+
 **Two forms of a part** [my call]:
 - **The whole form** is the stored part, within the store's bounds (section 4).
 - **The folded form** is what a list row, an event and a stream chunk carry: at most 4 KiB. When the whole fits, the
-  folded form is the whole, with `_meta.more: false`. Otherwise it has the title, kind, status, locations, the counts
-  of a diff and the last five lines of a text output, with `_meta.more: true`.
+  folded form is the whole, with `_meta.more: false`. Otherwise it is cut as below, with `_meta.more: true`:
+
+  | Kind | Its folded form when the whole is over 4 KiB |
+  |---|---|
+  | Tool call | the title cut to 256 characters, the kind, the status, the first 5 locations, each diff's path and counts (no patch), and the last 5 lines of a text output, each cut to 200 characters |
+  | Thought | `durationMs` and no text |
+  | Plan | `planId`, `path`, and the Markdown's first 3 KiB, cut at a line's end |
+  | To-do | the counts (done, in progress, all) and the first entries that fit, each `content` cut to 200 characters |
+  | Artifact | always whole: `uri` and `name` are at most 1 KiB each when stored |
+
 - A card drawn open whose folded form has `more: true` reads the whole row once from a new route,
-  `GET /v1/agents/{id}/messages/{seq}`.
+  `GET /v1/agents/{id}/messages/{seq}`, and keeps it by `seq` and `rev`. A plan or to-do card is open by default, so
+  a long one reads its whole row when it is first drawn.
 
 ## 2. The wire: how parts travel on `/chat`
 
@@ -154,10 +194,10 @@ The documentation pages, read on 2026-12-10, say:
 - Text keeps `text-start`/`text-delta`/`text-end`, with the part's id in place of `"t1"`.
 - Thinking uses the same stream's `reasoning-start`/`reasoning-delta`/`reasoning-end`.
 - Every structured part (a tool call, the to-do list, a plan, an artifact) is one data chunk,
-  `{"type":"data-part","id":"<message id>","data":{"kind":"tool_call","part":{…folded…}}}`.
-- Each change of a tool call or the to-do list sends its folded form again under the same id, and the reader
-  replaces what it holds for that id. The stream never sends ACP's partial `tool_call_update`: the daemon merges each
-  update into the whole and sends the result, so a reader needs no history.
+  `{"type":"data-part","id":"<message id>","data":{"seq":7,"rev":0,"kind":"tool_call","part":{…folded…}}}`.
+- Each change of a part sends its folded form again under the same id with its new `rev`, and the reader replaces
+  what it holds for that id by the rule of section 1. The stream never sends ACP's partial `tool_call_update`: the
+  daemon merges each update into the whole and sends the result, so a reader needs no history.
 - `start`, `finish`, `error`, `[DONE]`, the keep-alive and the lag rule do not change.
 
 ```text
@@ -167,9 +207,12 @@ data: {"type":"reasoning-end","id":"m1"}
 data: {"type":"text-start","id":"m2"}
 data: {"type":"text-delta","id":"m2","delta":"Let me run the tests."}
 data: {"type":"text-end","id":"m2"}
-data: {"type":"data-part","id":"m3","data":{"kind":"tool_call","part":{"toolCallId":"toolu_01","title":"cargo test","kind":"execute","status":"in_progress",…}}}
-data: {"type":"data-part","id":"m3","data":{"kind":"tool_call","part":{…,"status":"completed",…}}}
+data: {"type":"data-part","id":"m3","data":{"seq":7,"rev":1,"kind":"tool_call","part":{"toolCallId":"toolu_01","title":"cargo test","kind":"execute","status":"in_progress",…}}}
+data: {"type":"data-part","id":"m3","data":{"seq":7,"rev":2,"kind":"tool_call","part":{…,"status":"completed",…}}}
 ```
+
+Text and thought deltas carry no `rev`: they are the live form of a row that is stored once, whole, when it ends, and
+the stored row replaces the live text by the swap rule (section 5).
 
 **Why this rather than ACP's own `session/update` notifications on the wire:**
 - **The readers keep working on the day the daemon changes.** The native reader skips types it does not know, so
@@ -195,9 +238,9 @@ readers on the same day, and a `PROTOCOL` raise that the parts themselves need a
 **Events for every other reader** [my call]:
 - A turn the chat did not start (an intent's run, another window) has no stream. Its cards arrive by events.
 - `message_appended` carries the new row in its folded form.
-- A new `message_updated` carries a changed row: a tool call's status or output, the to-do list, or a row closed at
-  the turn's end.
-- Thinking and text deltas stay off the events socket, as today.
+- A new `message_updated` carries a changed row: a tool call's status or output, the to-do list, an artifact's size,
+  or a row closed at the turn's end.
+- Thinking and text deltas stay off the events socket: the daemon publishes no delta there today (section 0).
 
 ## 3. Mapping each program's output
 
@@ -271,11 +314,13 @@ The fixtures made from it are scrubbed of names, paths and ids before they are c
 | the first line of a `tool` step (a new `step_index`) | a tool call, `in_progress`; `toolCallId` is the step index; `title` from today's summary; `rawInput` is `tool_info.parameters` |
 | later lines of that step (`state` `DONE` or `ERROR`) | `completed` with `tool_info.output`, or `failed` with `error.message` |
 | `replace_file_content`, `multi_replace_file_content`, `write_to_file` | a `diff` computed by the daemon from the parameters (`similar`, already in the lock, as a direct dependency) |
+| `write_file` | an edit tool call with its path; a diff only if the recording shows it carries the written text (its recorded parameters hold `Path` alone) |
 
-**Kinds by tool name** [my call]:
+**Kinds by tool name** [my call]. The names are those of agy's tool list as recorded
+(`.superpowers/roadmap/recordings/agy/A4b.out`); only `run_command`'s and `write_file`'s parameters were recorded.
 - `run_command` → execute;
-- the edit tools → edit;
-- `view_file` and file reads → read;
+- the edit tools and `write_file` → edit;
+- `view_file` → read;
 - `grep_search`, `find_by_name`, `list_dir` → search;
 - `read_url_content`, `search_web` → fetch;
 - anything else → other.
@@ -340,18 +385,21 @@ agy gives no thinking text (a token count only), no plan and no to-do, so it has
 ALTER TABLE messages ADD COLUMN kind TEXT;          -- text | thought | tool_call | plan | todo | artifact; NULL before it
 ALTER TABLE messages ADD COLUMN part TEXT;          -- the whole part as JSON, bounded and masked; NULL for text
 ALTER TABLE messages ADD COLUMN open INTEGER NOT NULL DEFAULT 0;  -- 1 while the row may still change
+ALTER TABLE messages ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;   -- the part's revision (section 1)
 ALTER TABLE messages ADD COLUMN updated_at TEXT;    -- when the row last changed
 ```
 
-`ChatMessage` gains `kind`, `part` (the folded form, in lists and events), `open` and `updated_at`. `text` stays,
-and for a structured part it holds a plain line [my call]:
+`ChatMessage` gains `kind`, `part` (the folded form, in lists and events), `open`, `rev` and `updated_at`. `text`
+stays. For every kind but `text` the row is `role: tool` (section 1) and `text` holds a plain line [my call]:
 - a tool call: `"Name: summary"`, as today;
+- a thought: `"Thought for 6 s"`;
 - a to-do: `"To-do: 3 of 7 done"`;
 - a plan: `"Plan"`;
 - an artifact: `"Artifact: report.md"`.
 
-So a reader that knows no parts (the React page, the TypeScript sibling, a search) still has today's line. The
-generated wire files and the web contract fixture are made again.
+So a reader that knows no kinds (the React page, the TypeScript sibling, polish, the intents, a search) sees the
+conversation it sees today, and `tool` rows with a line of today's sort, which it skips as today. The generated wire
+files and the web contract fixture are made again.
 
 **The migration's number.**
 - `0016` is reserved (B2), `0017` is retired, and `0020` is D7's on `feat/prompt-operations` (not merged). So this
@@ -365,17 +413,19 @@ generated wire files and the web contract fixture are made again.
 
 **Rows that change after they are stored.**
 - A tool call is stored when it begins and changed as it runs. The to-do list is changed by each write in its turn.
-- Each change updates the row's `part`, `open` and `updated_at`, and publishes `message_updated`. The `seq` never
-  changes.
-- `open` is 1 for a tool call that is `pending` or `in_progress`, and for the to-do list of a turn that runs. It is 0
-  for every other row.
+  An artifact's size is changed by a later write to its path in the turn.
+- Each change updates the row's `part`, `open`, `rev` (one up) and `updated_at` in one statement, and publishes
+  `message_updated`. The `seq` never changes.
+- `open` is 1 for a tool call that is `pending` or `in_progress`, and for the to-do list and the artifacts of a turn
+  that runs. It is 0 for every other row. Text and thought rows are stored once, whole, and never open.
 
-**Reading a changed row again** [my call]. The first chat's reads ask for the rows after `whole_through`, and events
-older than a snapshot are dropped. So a tool call drawn running before a dropped link would be drawn running for good.
-The cards plan changes the chat's read rule:
+**Reading a changed row again** (section 9, ruling 3: it changes decision 271's read rule). The first chat's reads ask
+for the rows after `whole_through`, and events older than a snapshot are dropped. So a tool call drawn running before
+a dropped link would be drawn running for good. The proposed rule:
 - **What a read asks for:** the rows after `min(whole_through, lowest open seq − 1)`, where "lowest open seq" is the
   lowest `seq` the chat holds with `open`.
-- **What a read's answer does:** a row the chat holds already is replaced when the answer's `updated_at` is later.
+- **What a read's answer does:** a row the chat holds already is replaced when the answer's `rev` is higher (section
+  1's one rule).
 - **Why it stays small:** open rows are few and recent, and every open row is closed in the end (below). The route
   does not change.
 
@@ -387,7 +437,8 @@ published:
 - the daemon shutting down (the cancel arm).
 
 A tool call still `pending` or `in_progress` becomes `failed` with `_meta.endedWithTurn: true`, and its card says
-"Stopped with the turn". The to-do list is kept as its last write left it, closed.
+"Stopped with the turn". The to-do list and the artifacts are kept as their last write left them, closed. Each close
+is a change: `rev` goes up and `message_updated` is published.
 
 At daemon start, the agents a restart left `dead` have their open rows closed the same way: one update per agent where
 `open = 1`. No row stays open across a restart.
@@ -411,10 +462,12 @@ stream event of at most 1 MiB.
 | One diff | 2,000 patch lines per file, 4,000 per tool call | hunks after the bound are dropped, `cut: true`; the added and removed counts stay whole |
 | A plan's Markdown | 64 KiB | cut with the mark |
 | A to-do list | 100 entries of at most 1 KiB | the rest dropped |
+| A tool call's title; its locations | 1 KiB; 20 | cut with an ellipsis; the rest dropped |
+| An artifact's `uri` and `name` | 1 KiB each | no artifact card past it |
+| A thought's stored text | 64 KiB | cut with the mark; the live stream showed it whole |
 | A stored part, whole | 128 KiB | past it, `rawInput` and then `rawOutput` are dropped, the title kept |
 | A list row's or an event's part (folded) | 4 KiB | the folded form (section 1) |
 | A stream chunk | the folded form, 4 KiB | text and thinking deltas are as small as today's |
-| A thought's text | as an assistant message's text today | |
 
 The client's tail read (pages of 100) keeps working for a transcript whose pages are large.
 
@@ -454,7 +507,7 @@ chunks. It is renumbered at the take-main, as every branch's is.
 **One line per folded card.** It holds the status mark, the kind's verb, the title in a code font cut with an
 ellipsis, and at the right a detail (a duration, `+12 −3`, `3 of 7`) and a chevron. A click or Enter on the line opens
 or folds it. Opening a card whose folded form has `more: true` reads its whole row once and keeps it by `seq` and
-`updated_at`.
+`rev`.
 
 **What is folded by default** [my call; question 3]:
 
@@ -565,13 +618,15 @@ Artifact, before document tabs exist:
 - `completed` and `failed` show the time from `created_at` to `updated_at`.
 - A turn started elsewhere moves its cards by `message_updated`.
 
-**Live parts and stored rows** [my call]:
+**Live parts and stored rows** (section 9, ruling 3: it changes the first chat's swap, decision 271):
 - During the chat's own turn, the live parts are drawn in the order they came, each under its id.
-- The stored row with the same id replaces its live part where it stands, once the row's text states have parsed.
-  This is the first chat's swap rule, made per part.
+- The stored row with the same id replaces its live part where it stands, once the row's text states have parsed,
+  and a structured part only by a higher `rev`. This is the first chat's swap rule, made per part.
 - A stored row with no live counterpart (the stream fell behind, a turn elsewhere) is drawn at its `seq`.
-- This replaces the first chat's rule that holds every reply row until the turn settles. The read that settles a
-  turn, the owed reads and the `whole_through` rule (now with open rows) stay.
+- This replaces the first chat's rule that holds every reply row until the turn settles
+  (`stored_replies_of_the_running_turn_are_held_until_it_settles`). Why: a tool card stored and changed during the
+  turn must be drawn while the turn runs, and a turn that the chat did not start has only its rows. The read that
+  settles a turn, the owed reads and the `whole_through` rule (with ruling 3's open rows) stay.
 
 **The plan card's action** [my call; question 4]:
 - In a reply to a Plan message, the newest plan card has one action, "Go ahead". It sets the composer to Agent and
@@ -620,12 +675,14 @@ Artifact, before document tabs exist:
      - `PROTOCOL`.
    - Daemon only. It can be built while the native chat is built, and merges after the first native chat plan: it
      touches that plan's test helpers that make a `ChatMessage`.
-   - The native chat keeps drawing text, since its reader skips the new chunks.
+   - Between this plan and cards plan 2, the first native chat and the React page draw only the answer's text: their
+     reader skips the new chunks, and every new kind is a `tool` row, which both skip (section 1). Polish's seed and
+     the intents read only `user` and `assistant` rows, so they see no thought, plan or output either.
 2. **Cards plan 2: the cards in the native chat.**
    - After cards plan 1 and the first native chat.
    - It builds:
-     - the transcript's per-part replacement;
-     - the read rule with open rows;
+     - the transcript's per-part replacement by `rev`;
+     - the read rule with open rows, and the swap per part (ruling 3);
      - the seven cards and their folded and open states;
      - the whole-row read.
    - The plan card's "Go ahead" needs the modes plan (the native chat's plan 2). ExitPlanMode only comes in Plan mode,
@@ -646,10 +703,14 @@ artifacts plan becomes the document-tabs plan's opening of a file.
   - masking across a split thought delta, inside `rawInput`, `rawOutput`, a patch line and a plan;
   - each bound;
   - the closing of open rows at each turn end and at start;
+  - `rev` up by one with each change and each close;
+  - a thought, plan, to-do and artifact stored as `role: tool` with a plain line, and absent from polish's seed and
+    the intents' `load_messages`;
   - a reload (`messages` read) that equals what the stream sent, part by part.
 - **App:**
   - each card folded and open;
   - the live-to-stored replacement with no empty frame;
+  - a part never replaced by a lower or equal `rev`: a late `message_appended` after a completed chunk;
   - a dropped link with a running tool card, closed on reconnect by the read rule;
   - the plan action;
   - the artifact card's actions by isolation.
@@ -665,7 +726,7 @@ The existing rules hold: no real program, no window, no screen.
 5. A Plan reply's card and "Go ahead".
 6. An artifact's "Reveal in Finder".
 
-## 9. Two rulings for the coordinator
+## 9. Three rulings for the coordinator
 
 1. **The wire** (section 2). Mine: typed data parts inside the UI message stream, with ACP's payloads. The other
    option: ACP `session/update` objects as the stream's own lines.
@@ -680,6 +741,16 @@ The existing rules hold: no real program, no window, no screen.
    - **The ACP-valid alternative:** keep `oldText` and `newText`, filled only when each is under 16 KiB (else empty,
      with `_meta.textsOmitted: true`), and carry the patch and counts in `_meta`. The app reads the same patch either
      way; the cost is the small texts kept beside it.
+3. **The first chat's read and swap rules** (decision 271 and its second pre-flight). Cards plan 2 would change two of
+   them:
+   - **Reads:** ask after `min(whole_through, lowest open seq − 1)`, not after `whole_through`, and replace a held row
+     only by a higher `rev` (section 4).
+   - **The swap:** per part, not "every stored reply row is held until the turn settles" (section 5).
+   - Why: rows now change after they are stored, and a turn the chat did not start has only its rows. Without the
+     first change a tool card drawn running before a dropped link stays running; without the second no tool card is
+     drawn while its turn runs.
+   - The other option: keep both rules, and have cards plan 2 re-read the whole turn when it settles. Tool cards would
+     then appear only at the turn's end, and a dropped link would still leave a card running until its turn ends.
 
 ## 10. Questions only the owner can answer
 
