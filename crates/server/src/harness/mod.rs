@@ -1,5 +1,7 @@
 //! Agent harness abstraction: runs one conversational turn and streams events.
 
+#[allow(dead_code)]
+pub(crate) mod agy_parser;
 pub mod claude;
 pub mod claude_parser;
 #[cfg(feature = "test-util")]
@@ -115,6 +117,11 @@ pub enum HarnessEvent {
     /// What the run's own lines say of the sign-in it ran under: no text,
     /// so nothing to log or mask.
     SignIn(SignInReading),
+    /// The program said the run was stopped from outside (agy's
+    /// `interrupted`): a stop, which the program hold does not count. Just
+    /// before the run's `TurnCompleted`. Internal: it is never stored or
+    /// published.
+    Stopped,
 }
 
 /// One thing a run's lines say of the sign-in it ran under. Fixed words, a

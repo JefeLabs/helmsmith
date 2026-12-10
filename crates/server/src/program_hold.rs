@@ -76,6 +76,9 @@ pub struct RunWatch {
     sandboxed: bool,
     /// The stream ran to its own end.
     ran_out: bool,
+    /// The program said the run was stopped from outside: a stop is no
+    /// fault of its.
+    stopped: bool,
 }
 
 impl RunWatch {
@@ -134,6 +137,7 @@ impl RunWatch {
                 }
             }
             HarnessEvent::SignIn(reading) => self.see_sign_in(*reading),
+            HarnessEvent::Stopped => self.stopped = true,
             HarnessEvent::Failed { message } if self.in_container && is_engine_failure(message) => {
                 self.engine_failed = true;
             }
@@ -183,6 +187,11 @@ impl RunWatch {
     /// badly) answers what [`Self::completed`] answers.
     pub fn failed(&self) -> RunEnd {
         if !self.streaming {
+            return RunEnd::NotCounted;
+        }
+        // A stop is not counted, whatever the run did before it (a tool step
+        // would read as a program that began).
+        if self.stopped {
             return RunEnd::NotCounted;
         }
         if self.answered {
@@ -1006,6 +1015,63 @@ mod tests {
 
     fn text(words: &str) -> HarnessEvent {
         HarnessEvent::AssistantText { text: words.into() }
+    }
+
+    /// A watch that is streaming, after it has seen what agy's parser gives
+    /// for the lines of `fixture`.
+    fn watching_agy(fixture: &str) -> RunWatch {
+        let mut parser = crate::harness::agy_parser::AgyLines::turn();
+        let mut events = Vec::new();
+        for line in fixture.lines().filter(|line| !line.trim().is_empty()) {
+            events.extend(
+                crate::harness::run::RunParser::line(&mut parser, line)
+                    .unwrap_or_else(|e| panic!("a line was not read: {e}")),
+            );
+        }
+        watching(events)
+    }
+
+    #[test]
+    fn an_interrupted_run_is_not_counted_even_after_a_tool() {
+        let interrupted = include_str!("../tests/fixtures/agy_stream_interrupted.jsonl");
+        let watch = watching_agy(interrupted);
+        // A tool began, which alone would read as a run that answered.
+        assert!(watch.began);
+        assert_eq!(watch.failed(), RunEnd::NotCounted);
+        // The same events without the stop are the run of a program that began.
+        let mut events = vec![HarnessEvent::ToolUse {
+            name: "schedule".into(),
+            summary: String::new(),
+        }];
+        assert_eq!(watching(events.clone()).failed(), RunEnd::Answered);
+        events.push(HarnessEvent::Stopped);
+        assert_eq!(watching(events).failed(), RunEnd::NotCounted);
+        // A stop with nothing begun is not counted either.
+        assert_eq!(
+            watching(vec![HarnessEvent::Stopped]).failed(),
+            RunEnd::NotCounted
+        );
+    }
+
+    #[test]
+    fn a_refused_key_is_refused() {
+        let watch = watching_agy(include_str!(
+            "../tests/fixtures/agy_stream_key_refused.jsonl"
+        ));
+        assert_eq!(watch.failed(), RunEnd::Refused);
+    }
+
+    #[test]
+    fn a_run_with_nothing_begun_is_before_began() {
+        let watch = watching(vec![
+            HarnessEvent::SessionStarted {
+                session_id: "abc".into(),
+            },
+            HarnessEvent::Failed {
+                message: "agy exited with exit status: 1".into(),
+            },
+        ]);
+        assert_eq!(watch.failed(), RunEnd::BeforeBegan);
     }
 
     fn engine_failed(code: i32) -> HarnessEvent {

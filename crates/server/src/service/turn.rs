@@ -582,7 +582,7 @@ impl AgentService {
                 HarnessEvent::Usage(usage) => recorder.usage(&usage).await,
                 HarnessEvent::RateLimit(reading) => recorder.plan(&reading).await,
                 // The watch read it above.
-                HarnessEvent::Refusal(_) | HarnessEvent::SignIn(_) => {}
+                HarnessEvent::Refusal(_) | HarnessEvent::SignIn(_) | HarnessEvent::Stopped => {}
             }
         }
     }

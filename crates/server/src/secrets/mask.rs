@@ -32,10 +32,12 @@
 //!
 //! Where the harness cut a text before it came here, the part of a value on
 //! the kept side of the cut is masked too, when it is
-//! [`MIN_CUT_FRAGMENT_BYTES`] or more. The mark of a cut is `…`, in two
+//! [`MIN_CUT_FRAGMENT_BYTES`] or more. The mark of a cut is `…`, in three
 //! places only: at the end of a tool's summary (its input's first 80
 //! characters), where a proper start of a value just before the mark is
-//! masked; and after the harness's words `; stderr: ` in a failure, where the
+//! masked; at the end of a turn's result text, which a harness may cut as it
+//! cuts a summary (unless it holds a failure's stderr tail, read as below);
+//! and after the harness's words `; stderr: ` in a failure, where the
 //! tail of the program's error output begins once its start was dropped, and
 //! an end of a value (the whole value included), or a first line that is an
 //! end of a line of a value, just after the mark is masked. Of what starts at
@@ -401,6 +403,17 @@ impl Masker {
     /// failure's stderr tail, the tail's rules too (the module's doc).
     pub(crate) fn mask(&self, text: &str) -> String {
         self.masked(text, false, Mask::Name)
+    }
+
+    /// A turn's result text: one that holds a failure's stderr tail as
+    /// [`Masker::mask`] reads it; any other that ends with the mark of a cut
+    /// as a tool's summary is read; else as `mask`.
+    pub(crate) fn mask_result(&self, text: &str) -> String {
+        if stderr_tail(text).is_none() && text.ends_with(CUT) {
+            self.masked(text, true, Mask::Name)
+        } else {
+            self.mask(text)
+        }
     }
 
     /// As [`Masker::mask`], but each value, and each part of one, becomes
@@ -988,7 +1001,7 @@ impl TurnMasking {
                 let event = HarnessEvent::TurnCompleted {
                     session_id,
                     is_error,
-                    result_text: result_text.map(|text| self.masker.mask(&text)),
+                    result_text: result_text.map(|text| self.masker.mask_result(&text)),
                 };
                 self.ends_text(event);
             }
@@ -1016,6 +1029,8 @@ impl TurnMasking {
             HarnessEvent::Refusal(refusal) => self.beside(HarnessEvent::Refusal(refusal)),
             // A fixed word, a presence or a time, no text: nothing to mask.
             HarnessEvent::SignIn(reading) => self.beside(HarnessEvent::SignIn(reading)),
+            // A fixed word, no text: nothing to mask.
+            HarnessEvent::Stopped => self.beside(HarnessEvent::Stopped),
         }
     }
 
@@ -1927,6 +1942,57 @@ mod tests {
             "claude exited with exit status: 1{STDERR_TAIL}{}",
             tail_of(lines)
         ))
+    }
+
+    const GH_VALUE: &str = "ghp_madeup1234567890";
+
+    fn gh_masker() -> Masker {
+        Masker::new(&env_of(&[("GH_TOKEN", GH_VALUE)]))
+    }
+
+    #[test]
+    fn a_cut_result_text_masks_the_start_of_a_value_before_the_mark() {
+        let event = completed(Some("… token ghp_madeup12…"));
+        assert_eq!(
+            masked(gh_masker(), vec![event]),
+            [completed(Some("… token [GH_TOKEN]…"))]
+        );
+    }
+
+    #[test]
+    fn a_result_text_without_the_mark_is_masked_as_before() {
+        let masker = gh_masker();
+        let text = format!("the key {GH_VALUE} was refused");
+        assert_eq!(masker.mask_result(&text), masker.mask(&text));
+        assert_eq!(masker.mask_result(&text), "the key [GH_TOKEN] was refused");
+        // A start of a value with no mark after it is no cut.
+        let text = "the key ghp_madeup12 was refused";
+        assert_eq!(masker.mask_result(text), masker.mask(text));
+        assert_eq!(masker.mask_result(text), text);
+    }
+
+    #[test]
+    fn a_result_text_with_a_stderr_tail_keeps_the_tail_rules() {
+        let masker = gh_masker();
+        let text = format!("exit status 1{STDERR_TAIL}…{GH_VALUE} more…");
+        assert_eq!(masker.mask_result(&text), masker.mask(&text));
+        assert!(
+            !masker.mask_result(&text).contains("madeup"),
+            "{}",
+            masker.mask_result(&text)
+        );
+        // Where `mask` leaves a text, the tail's reading is not replaced by
+        // the summary's: the mark after the words is no end-of-summary cut.
+        let text = format!("exit status 1{STDERR_TAIL}…{} more…", &GH_VALUE[..12]);
+        assert_eq!(masker.mask_result(&text), masker.mask(&text));
+    }
+
+    #[test]
+    fn stopped_passes_through() {
+        let events = vec![text("a"), HarnessEvent::Stopped, completed(Some("b"))];
+        assert_eq!(masked(masker(), events.clone()), events);
+        let events = vec![HarnessEvent::Stopped, completed(None)];
+        assert_eq!(masked(gh_masker(), events.clone()), events);
     }
 
     #[test]
