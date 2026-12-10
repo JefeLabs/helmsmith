@@ -407,7 +407,10 @@ impl Masker {
 
     /// A turn's result text: one that holds a failure's stderr tail as
     /// [`Masker::mask`] reads it; any other that ends with the mark of a cut
-    /// as a tool's summary is read; else as `mask`.
+    /// as a tool's summary is read; else as `mask`. A text that ends with `…`
+    /// of its own, which no cut made, is masked as a cut one is: a start of
+    /// a value just before that mark goes too. That is over-masking, kept on
+    /// purpose: no text can tell its own `…` from a cut's.
     pub(crate) fn mask_result(&self, text: &str) -> String {
         if stderr_tail(text).is_none() && text.ends_with(CUT) {
             self.masked(text, true, Mask::Name)

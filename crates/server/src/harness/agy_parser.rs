@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::Value;
 use smithagents_core::limits::TurnUsage;
 
-use super::run::RunParser;
+use super::run::{FirstStep, RunParser};
 use super::{HarnessEvent, Refusal};
 
 /// What an `interrupted` run says in place of agy's own words.
@@ -45,6 +45,11 @@ pub(crate) struct AgyLines {
     usage: TurnUsage,
     /// Where a structured run's answer is left.
     slot: Option<StructuredSlot>,
+    /// The limit on the run's first step, if it has one.
+    first: Option<FirstStep>,
+    /// Whether any `step_update` line has been read: the first step's limit
+    /// is over from then on, whatever the line gives.
+    began: bool,
 }
 
 impl AgyLines {
@@ -55,6 +60,8 @@ impl AgyLines {
             seen: BTreeSet::new(),
             usage: TurnUsage::default(),
             slot: None,
+            first: None,
+            began: false,
         }
     }
 
@@ -63,6 +70,14 @@ impl AgyLines {
         AgyLines {
             slot: Some(slot),
             ..AgyLines::turn()
+        }
+    }
+
+    /// The same parser, with a limit on its run's first step.
+    pub(crate) fn with_first_step(self, step: FirstStep) -> AgyLines {
+        AgyLines {
+            first: Some(step),
+            ..self
         }
     }
 
@@ -77,6 +92,7 @@ impl AgyLines {
 
     /// A `step_update` line.
     fn step(&mut self, line: &Value) -> Vec<HarnessEvent> {
+        self.began = true;
         let Some(step) = line.get("step_update") else {
             return Vec::new();
         };
@@ -192,6 +208,10 @@ impl RunParser for AgyLines {
 
     fn end(&mut self) -> Vec<HarnessEvent> {
         Vec::new()
+    }
+
+    fn first_step(&self) -> Option<&FirstStep> {
+        self.first.as_ref().filter(|_| !self.began)
     }
 }
 
@@ -525,6 +545,59 @@ mod tests {
             .line(&line.to_string())
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(completed_text(&got), "first");
+        // An empty error has no text to show: the turn's own words follow.
+        let line = json!({"event":"result","result":{
+            "conversation_id":"abc","status":"ERROR","error":""}});
+        let got = AgyLines::turn()
+            .line(&line.to_string())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            matches!(
+                got.last(),
+                Some(HarnessEvent::TurnCompleted {
+                    is_error: true,
+                    result_text: None,
+                    ..
+                })
+            ),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn the_first_step_limit_lasts_until_a_step_update() {
+        let limit = FirstStep {
+            within: std::time::Duration::from_secs(1),
+            failure: "made-up failure".into(),
+        };
+        let mut parser = AgyLines::turn().with_first_step(limit);
+        assert!(parser.first_step().is_some(), "before any line");
+        let mut lines = HELLO.lines();
+        let init = lines.next().unwrap_or_default();
+        parser.line(init).unwrap_or_else(|e| panic!("{e}"));
+        let held = parser.first_step().map(|step| step.failure.as_str());
+        assert_eq!(held, Some("made-up failure"), "after init");
+        // A1's `user_input` step is a step update: the limit is over.
+        let user_input = lines.next().unwrap_or_default();
+        parser.line(user_input).unwrap_or_else(|e| panic!("{e}"));
+        assert!(parser.first_step().is_none(), "after the first step");
+        // A parser given no limit has none.
+        assert!(AgyLines::turn().first_step().is_none());
+    }
+
+    #[test]
+    fn any_step_update_line_ends_the_limit_even_one_that_gives_no_event() {
+        let limit = FirstStep {
+            within: std::time::Duration::from_secs(1),
+            failure: "made-up failure".into(),
+        };
+        let nothing = r#"{"event":"step_update"}"#;
+        let subagent = r#"{"event":"step_update","subagent_info":{"id":"x"},"step_update":{"step_type":"agent_response","text_delta":"hi"}}"#;
+        for line in [nothing, subagent] {
+            let mut parser = AgyLines::turn().with_first_step(limit.clone());
+            parser.line(line).unwrap_or_else(|e| panic!("{e}"));
+            assert!(parser.first_step().is_none(), "{line}");
+        }
     }
 
     #[test]

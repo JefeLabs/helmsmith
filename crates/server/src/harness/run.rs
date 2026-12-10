@@ -319,6 +319,22 @@ pub(crate) trait RunParser: Send + 'static {
     /// Asked once, when reading has stopped, however the run ended; a
     /// failure of the run follows it.
     fn end(&mut self) -> Vec<HarnessEvent>;
+
+    /// The limit on the run's first step while none has begun; `None` once one
+    /// has, and always for a program with no such limit.
+    fn first_step(&self) -> Option<&FirstStep> {
+        None
+    }
+}
+
+/// A run's limit on its first step: with none begun `within` the run's start,
+/// the runner stops the run as a stop is made and fails it with `failure`
+/// alone.
+#[allow(dead_code)]
+#[derive(Clone)]
+pub(crate) struct FirstStep {
+    pub(crate) within: Duration,
+    pub(crate) failure: String,
 }
 
 /// A turn's events, from a `child` started by [`spawn`] of a [`command`]:
@@ -399,8 +415,10 @@ pub(crate) fn turn_events_shaped(
         // on.
         let mut exited_at: Option<Instant> = None;
         let mut read_error = None;
+        let started = Instant::now();
         loop {
             let since_exit = |limit: Duration| exited_at.unwrap_or_else(Instant::now) + limit;
+            let first_deadline = first_step_deadline(&parser, started);
             // Biased: a line already in the pipe always wins over the
             // drain deadline, so the final line cannot be lost to a consumer
             // that was slow to take the lines before it.
@@ -427,6 +445,14 @@ pub(crate) fn turn_events_shaped(
                 // still hold stdout open, so stop waiting for the end.
                 () = tokio::time::sleep_until(since_exit(DRAIN_AFTER_EXIT)),
                     if exited_at.is_some() => break,
+                // Last, so a line already in the pipe (the first step's)
+                // wins over the deadline.
+                () = tokio::time::sleep_until(first_deadline.unwrap_or(started)),
+                    if first_deadline.is_some() && status.is_none() => {
+                    let failure = first_step_failure(&parser);
+                    end_at_first_step(&group, grace, &tx, failure, word).await;
+                    return;
+                }
             };
             match line {
                 Ok(BoundedLine::Line) => {
@@ -540,6 +566,37 @@ pub(crate) fn turn_events_shaped(
     });
 
     ReceiverStream::new(rx).boxed()
+}
+
+/// When the run's first step is due, while the parser still holds a limit
+/// on it: `within` from the run's `started`.
+fn first_step_deadline(parser: &impl RunParser, started: Instant) -> Option<Instant> {
+    parser.first_step().map(|step| started + step.within)
+}
+
+/// The failure a run ends with when its first step did not begin in time.
+fn first_step_failure(parser: &impl RunParser) -> String {
+    parser
+        .first_step()
+        .map(|step| step.failure.clone())
+        .unwrap_or_default()
+}
+
+/// Ends a run whose first step did not begin in time: the program's group is
+/// asked to stop as any stop is made (TERM, then KILL after `grace`), and the
+/// stream ends with the limit's failure alone, with no exit status and no
+/// stderr tail. Nothing of the program's output is read after it, so its own
+/// way of ending (agy's `interrupted`) never shows.
+async fn end_at_first_step(
+    group: &GroupKiller,
+    grace: Duration,
+    tx: &mpsc::Sender<HarnessEvent>,
+    message: String,
+    word: &str,
+) {
+    tracing::info!("{word} started no step within its limit; stopping it");
+    give_up(group, grace).await;
+    let _ = tx.send(HarnessEvent::Failed { message }).await;
 }
 
 /// How a turn failed, before its stderr's tail is added.
@@ -716,6 +773,161 @@ mod tests {
                 result_text: None,
             }]
         }
+    }
+
+    /// A parser with a limit on its first step: the line `step` begins one
+    /// and gives text, any other line gives nothing.
+    struct Steps {
+        limit: FirstStep,
+        began: bool,
+    }
+
+    impl Steps {
+        fn within(within: Duration) -> Steps {
+            Steps {
+                limit: FirstStep {
+                    within,
+                    failure: "made-up failure".into(),
+                },
+                began: false,
+            }
+        }
+    }
+
+    impl RunParser for Steps {
+        fn line(&mut self, line: &str) -> Result<Vec<HarnessEvent>, String> {
+            if line != "step" {
+                return Ok(Vec::new());
+            }
+            self.began = true;
+            Ok(vec![HarnessEvent::AssistantText {
+                text: "stepped".into(),
+            }])
+        }
+
+        fn end(&mut self) -> Vec<HarnessEvent> {
+            Vec::new()
+        }
+
+        fn first_step(&self) -> Option<&FirstStep> {
+            (!self.began).then_some(&self.limit)
+        }
+    }
+
+    /// The events of `script` run by `sh` in `cwd`, through
+    /// `turn_events_shaped` with `parser`.
+    async fn events_of_script(
+        script: &str,
+        cwd: &Path,
+        parser: impl RunParser,
+    ) -> Vec<HarnessEvent> {
+        let cmd = command(Path::new("/bin/sh"), vec!["-c".into(), script.into()], cwd);
+        let child = spawn(cmd, cwd, "sh").await.unwrap();
+        let shape = RunShape {
+            explain: |_| None,
+            stop_grace: STOP_GRACE,
+            stderr: None,
+        };
+        turn_events_shaped(child, String::new(), parser, "sh", shape)
+            .collect()
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_run_with_no_step_within_its_limit_is_stopped_with_its_failure_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let term = dir.path().join("term");
+        let script = format!(
+            "trap 'echo stopped > {}; exit 0' TERM; echo init; while :; do sleep 0.05; done",
+            term.display()
+        );
+        let began = std::time::Instant::now();
+        let bound = Duration::from_millis(300) + STOP_GRACE + Duration::from_secs(1);
+        let events = tokio::time::timeout(
+            bound,
+            events_of_script(
+                &script,
+                dir.path(),
+                Steps::within(Duration::from_millis(300)),
+            ),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the stream did not end within {bound:?}"));
+        assert!(began.elapsed() >= Duration::from_millis(300), "{events:?}");
+        assert_eq!(
+            events,
+            [HarnessEvent::Failed {
+                message: "made-up failure".into()
+            }]
+        );
+        assert!(term.exists(), "the program was asked to stop (TERM)");
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_step_began_in_time_is_not_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = events_of_script(
+            "echo step; sleep 0.5",
+            dir.path(),
+            Steps::within(Duration::from_millis(200)),
+        )
+        .await;
+        assert_eq!(
+            events,
+            [HarnessEvent::AssistantText {
+                text: "stepped".into()
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parser_with_no_limit_is_never_stopped_by_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = events_of_script("sleep 0.5", dir.path(), Lines).await;
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, HarnessEvent::Failed { .. })),
+            "{events:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_line_already_in_the_pipe_wins_over_the_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let printed = dir.path().join("printed");
+        let script = format!("echo step; : > {}; sleep 2", printed.display());
+        let cmd = command(Path::new("/bin/sh"), vec!["-c".into(), script], dir.path());
+        let child = spawn(cmd, dir.path(), "sh").await.unwrap();
+        // The line is in the pipe before the runner is called.
+        for _ in 0..500 {
+            if printed.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(printed.exists(), "the script printed its step");
+        let shape = RunShape {
+            explain: |_| None,
+            stop_grace: STOP_GRACE,
+            stderr: None,
+        };
+        let parser = Steps::within(Duration::from_millis(1));
+        let mut stream = turn_events_shaped(child, String::new(), parser, "sh", shape);
+        let first = stream.next().await;
+        assert_eq!(
+            first,
+            Some(HarnessEvent::AssistantText {
+                text: "stepped".into()
+            })
+        );
+        let rest: Vec<_> = stream.collect().await;
+        assert!(
+            !rest
+                .iter()
+                .any(|event| matches!(event, HarnessEvent::Failed { .. })),
+            "{rest:?}"
+        );
     }
 
     #[tokio::test]
