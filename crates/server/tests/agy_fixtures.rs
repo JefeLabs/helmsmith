@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -113,7 +114,10 @@ fn every_fixture_is_clean() {
                 assert!(!keys.iter().any(|k| k == key), "{name} has the key {key}");
             }
             for s in strings.iter().filter(|s| s.starts_with('/')) {
-                assert!(s.starts_with("/work"), "{name}: a path outside /work: {s}");
+                assert!(
+                    s == "/work" || s.starts_with("/work/"),
+                    "{name}: a path outside /work: {s}"
+                );
             }
         }
         for banned in ["/Users/", "/home/", "not-a-key"] {
@@ -332,22 +336,36 @@ fn the_usage_fixtures_are_four_lines_of_four_fields() {
     }
 }
 
-/// A wrapper of `fake-agy` in `dir`, as a test's `--agy-bin` would be.
-fn wrapper(dir: &Path) -> PathBuf {
-    shell_script(
-        &dir.join("agy"),
-        &format!("exec '{}' \"$@\"", fake_agy().display()),
-    )
+/// A wrapper of `fake-agy`, as a test's `--agy-bin` would be: written and
+/// warmed once for this test binary, in cargo's own scratch folder.
+fn wrapper() -> &'static Path {
+    static WRAPPER: OnceLock<PathBuf> = OnceLock::new();
+    WRAPPER.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("agy_fixtures-wrapper");
+        std::fs::create_dir_all(&dir)
+            .unwrap_or_else(|e| panic!("could not make the wrapper's folder: {e}"));
+        shell_script(
+            &dir.join("agy"),
+            &format!("exec '{}' \"$@\"", fake_agy().display()),
+        )
+    })
 }
 
-fn run(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Output {
-    let mut cmd = Command::new(wrapper(dir));
+/// Runs the wrapper in `dir`; the values of `env` are plain text.
+fn run(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(wrapper());
     cmd.args(args).current_dir(dir).stdin(Stdio::null());
     for (k, v) in env {
         cmd.env(k, v);
     }
     cmd.output()
         .unwrap_or_else(|e| panic!("could not run fake-agy: {e}"))
+}
+
+/// A path as the text of an environment value.
+fn text(path: &Path) -> &str {
+    path.to_str()
+        .unwrap_or_else(|| panic!("a path that is not text: {path:?}"))
 }
 
 fn stdout(out: &Output) -> String {
@@ -361,12 +379,12 @@ fn fake_agy_answers_version_alone() {
     let out = run(
         dir.path(),
         &["--version"],
-        &[("FAKE_AGY_ARGS_FILE", &args_file)],
+        &[("FAKE_AGY_ARGS_FILE", text(&args_file))],
     );
     assert!(out.status.success());
     assert_eq!(stdout(&out), "1.5.18\n");
     assert!(!args_file.exists(), "a version check records nothing");
-    let out = Command::new(wrapper(dir.path()))
+    let out = Command::new(wrapper())
         .arg("--version")
         .env("FAKE_AGY_VERSION", "2.0.0")
         .output()
@@ -392,11 +410,11 @@ fn fake_agy_answers_usage_and_logs_its_run() {
             "/usage",
         ],
         &[
-            ("FAKE_AGY_USAGE_LOG", &usage_log),
-            ("FAKE_AGY_ARGS_FILE", &args_file),
-            ("FAKE_AGY_STDIN_FILE", &stdin_file),
-            ("FAKE_AGY_CWD_FILE", &cwd_file),
-            ("FAKE_AGY_ENV_NAMES_FILE", &names_file),
+            ("FAKE_AGY_USAGE_LOG", text(&usage_log)),
+            ("FAKE_AGY_ARGS_FILE", text(&args_file)),
+            ("FAKE_AGY_STDIN_FILE", text(&stdin_file)),
+            ("FAKE_AGY_CWD_FILE", text(&cwd_file)),
+            ("FAKE_AGY_ENV_NAMES_FILE", text(&names_file)),
         ],
     );
     assert!(out.status.success(), "{out:?}");
@@ -426,7 +444,7 @@ fn fake_agy_can_answer_usage_from_another_file_and_exit_as_told() {
     let out = run(
         dir.path(),
         &["-p", "/usage"],
-        &[("FAKE_AGY_USAGE", &disabled)],
+        &[("FAKE_AGY_USAGE", text(&disabled))],
     );
     assert_eq!(stdout(&out), fixture_text("agy_usage_disabled.txt"));
     let control = dir.path().join("control");
@@ -437,12 +455,12 @@ fn fake_agy_can_answer_usage_from_another_file_and_exit_as_told() {
         dir.path(),
         &["-p", "/usage"],
         &[
-            ("FAKE_AGY_USAGE", &plain),
-            ("FAKE_AGY_CONTROL_DIR", &control),
+            ("FAKE_AGY_USAGE", text(&plain)),
+            ("FAKE_AGY_CONTROL_DIR", text(&control)),
         ],
     );
     assert_eq!(stdout(&out), fixture_text("agy_usage_disabled.txt"));
-    let out = Command::new(wrapper(dir.path()))
+    let out = Command::new(wrapper())
         .args(["-p", "/usage"])
         .env("FAKE_AGY_USAGE_EXIT", "7")
         .output()
@@ -453,7 +471,7 @@ fn fake_agy_can_answer_usage_from_another_file_and_exit_as_told() {
 #[test]
 fn fake_agy_refuses_its_folder_when_told() {
     let dir = tempfile::tempdir().unwrap();
-    let refuse = Path::new("1");
+    let refuse = "1";
     let out = run(
         dir.path(),
         &["--gemini_dir", "/tmp/x", "-p", "/usage"],
@@ -479,8 +497,8 @@ fn fake_agy_sleeps_on_usage_when_told() {
         dir.path(),
         &["-p", "/usage"],
         &[
-            ("FAKE_AGY_USAGE_SLEEP", Path::new("1")),
-            ("FAKE_AGY_PID_FILE", &pid_file),
+            ("FAKE_AGY_USAGE_SLEEP", "1"),
+            ("FAKE_AGY_PID_FILE", text(&pid_file)),
         ],
     );
     assert!(
@@ -509,9 +527,9 @@ fn fake_agy_prints_a_structured_answer_and_copies_the_schema() {
         dir.path(),
         &["--json-schema", schema.to_str().unwrap(), "-p", "hi"],
         &[
-            ("FAKE_AGY_FIXTURE", &fixture),
-            ("FAKE_AGY_STRUCTURED_FILE", &answer),
-            ("FAKE_AGY_SCHEMA_COPY", &copy),
+            ("FAKE_AGY_FIXTURE", text(&fixture)),
+            ("FAKE_AGY_STRUCTURED_FILE", text(&answer)),
+            ("FAKE_AGY_SCHEMA_COPY", text(&copy)),
         ],
     );
     assert!(out.status.success(), "{out:?}");
@@ -542,7 +560,7 @@ fn fake_agy_prints_a_structured_answer_and_copies_the_schema() {
     let out = run(
         dir.path(),
         &["--json-schema", schema.to_str().unwrap(), "-p", "hi"],
-        &[("FAKE_AGY_FIXTURE", &fixture)],
+        &[("FAKE_AGY_FIXTURE", text(&fixture))],
     );
     assert_eq!(stdout(&out), fixture_text("agy_stream_structured.jsonl"));
 }
@@ -553,7 +571,7 @@ fn fake_agy_records_a_turn() {
     let (args_file, cwd_file) = (dir.path().join("args"), dir.path().join("cwd"));
     let stdin_file = dir.path().join("stdin");
     let fixture = agy_fixture("agy_stream_hello.jsonl");
-    let mut child = Command::new(wrapper(dir.path()))
+    let mut child = Command::new(wrapper())
         .args(["--gemini_dir", "/tmp/x", "-p", "say hello"])
         .current_dir(dir.path())
         .env("FAKE_AGY_FIXTURE", &fixture)
@@ -607,8 +625,8 @@ fn fake_agy_takes_its_fixture_and_exit_from_the_control_folder() {
         dir.path(),
         &["-p", "hi"],
         &[
-            ("FAKE_AGY_FIXTURE", &other),
-            ("FAKE_AGY_CONTROL_DIR", &control),
+            ("FAKE_AGY_FIXTURE", text(&other)),
+            ("FAKE_AGY_CONTROL_DIR", text(&control)),
         ],
     );
     assert_eq!(out.status.code(), Some(4));
