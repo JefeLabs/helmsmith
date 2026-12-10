@@ -64,6 +64,26 @@ pub fn can_run(program: AgentProgram) -> bool {
     matches!(program, AgentProgram::ClaudeCode)
 }
 
+/// Whether a polish pass may run under `program`: one shown to keep its reads
+/// inside the repository's folder.
+/// Exhaustive: a new program is decided here.
+pub fn polishes(program: AgentProgram) -> bool {
+    match program {
+        AgentProgram::ClaudeCode => true,
+        AgentProgram::Agy | AgentProgram::Codex => false,
+    }
+}
+
+/// `PROGRAM is not yet shown to keep its reads inside the repository's folder,
+/// so polish passes do not run under it. They run under this runtime's default
+/// program: choose Claude Code in Settings, Agent defaults, to polish.`
+pub fn not_shown_to_polish(program: AgentProgram) -> String {
+    format!(
+        "{} is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.",
+        program.name()
+    )
+}
+
 /// `PROGRAM did not say its version; SmithAgents runs it anyway.`: the one
 /// place the sentence is written. The warning logs it; a program's status
 /// gives it as its `message`.
@@ -1587,6 +1607,22 @@ mod tests {
     use crate::plugins::{embedded_plugins, ManagerConfig};
     use crate::store::Store;
     use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+
+    #[test]
+    fn only_claude_code_polishes() {
+        assert!(polishes(AgentProgram::ClaudeCode));
+        assert!(!polishes(AgentProgram::Agy));
+        assert!(!polishes(AgentProgram::Codex));
+    }
+
+    #[test]
+    fn the_sentence_for_a_program_that_does_not_polish_names_the_repositorys_folder() {
+        assert_eq!(
+            not_shown_to_polish(AgentProgram::Agy),
+            "agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish."
+        );
+        assert!(not_shown_to_polish(AgentProgram::Codex).starts_with("Codex is not yet shown"));
+    }
 
     /// A plugin turned off between the check's two reads ends the first read
     /// in an error: `derive_checked` reads it as no answer at all, which a

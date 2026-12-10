@@ -1,0 +1,512 @@
+//! agy's adapter runs a turn: its folders, its logs, its command line, its
+//! environment, and what it does with a run that never begins. Every test runs
+//! `fake-agy` through a wrapper, with a made-up snapshot of the daemon's
+//! environment, so the shell that runs cargo decides nothing.
+
+mod common;
+
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde_json::json;
+use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::limits::TurnUsage;
+use smithagents_core::secrets::{ProgramSignIn, SignInRules};
+use smithagents_plugin_host::Secret;
+use smithagents_server::harness::agy::{AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT};
+use smithagents_server::harness::{HarnessError, HarnessEvent, Refusal, TurnPlace, TurnRequest};
+use smithagents_server::secrets::AgentEnv;
+use smithagents_test_support::{agy_fixture, fake_agy, shell_script};
+
+/// How long a test waits for what it is about to happen.
+const PATIENCE: Duration = Duration::from_secs(60);
+const MODEL: &str = "gemini-3.8-flash-medium";
+const RESUMED_ID: &str = "11111111-2222-4333-8444-555555555555";
+
+struct Env {
+    dir: tempfile::TempDir,
+    home: PathBuf,
+    harness: AgyHarness,
+}
+
+impl Env {
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn args(&self) -> Vec<String> {
+        std::fs::read_to_string(self.file("args"))
+            .unwrap_or_else(|e| panic!("agy recorded no arguments: {e}"))
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The run's own log, from its `--log-file`.
+    fn log_of(&self, args: &[String]) -> PathBuf {
+        let at = args
+            .iter()
+            .position(|arg| arg == "--log-file")
+            .unwrap_or_else(|| panic!("no --log-file in {args:?}"));
+        PathBuf::from(&args[at + 1])
+    }
+}
+
+/// `value` as one single-quoted `sh` word.
+fn sh_quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// agy's sign-in rule, as its embedded manifest has it.
+fn agy_rules() -> Arc<SignInRules> {
+    Arc::new(
+        SignInRules::new(vec![ProgramSignIn {
+            program: AgentProgram::Agy,
+            variables: vec![
+                "AGY_ADC_AUTH".to_owned(),
+                "GEMINI_API_KEY".to_owned(),
+                "GOOGLE_GEMINI_BASE_URL".to_owned(),
+            ],
+            folder: None,
+        }])
+        .unwrap_or_else(|e| panic!("agy's rule: {e}")),
+    )
+}
+
+/// A wrapper that exports the records' files and `vars`, then runs fake-agy,
+/// and a temp home whose folders are the daemon's own layout.
+fn setup(vars: &[(&str, &str)]) -> Env {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap_or_else(|e| panic!("no temp home: {e}"));
+    let mut body = String::new();
+    for (name, file) in [
+        ("FAKE_AGY_ARGS_FILE", "args"),
+        ("FAKE_AGY_STDIN_FILE", "stdin"),
+        ("FAKE_AGY_ENV_VALUES_FILE", "env-values"),
+        ("FAKE_AGY_TERM_FILE", "term"),
+    ] {
+        body.push_str(&format!(
+            "export {name}={}\n",
+            sh_quoted(&dir.path().join(file).to_string_lossy())
+        ));
+    }
+    for (name, value) in vars {
+        body.push_str(&format!("export {name}={}\n", sh_quoted(value)));
+    }
+    body.push_str(&format!(
+        "exec {} \"$@\"",
+        sh_quoted(&fake_agy().to_string_lossy())
+    ));
+    let wrapper = shell_script(&dir.path().join("agy"), &body);
+    let folders = AgyFolders {
+        home: home.join("agy-home"),
+        plan: home.join("agy-plan"),
+        logs: home.join("logs").join("agy"),
+        schemas: home.join("run").join("schemas"),
+    };
+    let mut harness = AgyHarness::new(wrapper, folders);
+    harness.default_model = Some(MODEL.to_owned());
+    Env { dir, home, harness }
+}
+
+/// The fixture `name` as the run's output.
+fn fixture(name: &str) -> (&'static str, String) {
+    ("FAKE_AGY_FIXTURE", agy_fixture(name).display().to_string())
+}
+
+fn req(env: &Env, prompt: &str) -> TurnRequest {
+    TurnRequest {
+        program: AgentProgram::Agy,
+        prompt: prompt.to_owned(),
+        cwd: env.dir.path().to_path_buf(),
+        resume_session_id: None,
+        model: None,
+        effort: None,
+        system_prompt_append: None,
+        env: AgentEnv::default(),
+        place: TurnPlace::Host,
+    }
+}
+
+/// A made-up snapshot of the daemon's environment: `PATH` (the test's own)
+/// and `HOME` (the temp home).
+fn snapshot(env: &Env) -> Vec<(OsString, OsString)> {
+    vec![
+        (
+            OsString::from("PATH"),
+            std::env::var_os("PATH").unwrap_or_default(),
+        ),
+        (OsString::from("HOME"), env.home.clone().into_os_string()),
+    ]
+}
+
+async fn run(env: &Env, r: TurnRequest) -> Vec<HarnessEvent> {
+    run_with(env, r, snapshot(env)).await
+}
+
+async fn run_with(
+    env: &Env,
+    r: TurnRequest,
+    snapshot: Vec<(OsString, OsString)>,
+) -> Vec<HarnessEvent> {
+    match env.harness.run_turn_from(r, snapshot).await {
+        Ok(stream) => tokio::time::timeout(PATIENCE, stream.collect())
+            .await
+            .unwrap_or_else(|_| panic!("the turn did not end")),
+        Err(e) => panic!("the turn was refused: {e}"),
+    }
+}
+
+/// The text of the settings option of `args`, parsed.
+fn settings_of(args: &[String]) -> serde_json::Value {
+    let at = args
+        .iter()
+        .position(|arg| arg == "--settings")
+        .unwrap_or_else(|| panic!("no --settings in {args:?}"));
+    serde_json::from_str(&args[at + 1]).unwrap_or_else(|e| panic!("--settings: {e}"))
+}
+
+/// Whether `name` is a log's name: `20261129T120000Z-` and 8 hex digits,
+/// `.log`.
+fn is_log_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() == 29
+        && bytes[..8].iter().all(u8::is_ascii_digit)
+        && bytes[8] == b'T'
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+        && bytes[15] == b'Z'
+        && bytes[16] == b'-'
+        && bytes[17..25]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        && &bytes[25..] == b".log"
+}
+
+fn mode_of(path: &Path) -> u32 {
+    let meta = std::fs::metadata(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    meta.permissions().mode() & 0o777
+}
+
+async fn wait_for(path: &Path) {
+    let start = std::time::Instant::now();
+    while !path.exists() {
+        assert!(
+            start.elapsed() < PATIENCE,
+            "{} never appeared",
+            path.display()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn every_run_has_its_own_folder_and_a_log_of_its_own() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    run(&env, req(&env, "hello")).await;
+    let args = env.args();
+    let log = env.log_of(&args);
+    let expected_head = [
+        "--gemini_dir".to_owned(),
+        env.home.join("agy-home").display().to_string(),
+        "--log-file".to_owned(),
+        log.display().to_string(),
+        "--input-format".to_owned(),
+        "stream-json".to_owned(),
+        "--output-format".to_owned(),
+        "stream-json".to_owned(),
+        "--dangerously-skip-permissions".to_owned(),
+        "--settings".to_owned(),
+    ];
+    assert_eq!(args[..10], expected_head, "{args:?}");
+    assert_eq!(args[11..], ["--model", MODEL], "{args:?}");
+    assert_eq!(
+        settings_of(&args),
+        json!({"artifactReviewPolicy": "always-proceed"})
+    );
+    // Never `-p` (the prompt is on stdin), never `--effort`.
+    assert!(!args.iter().any(|arg| arg == "-p"), "{args:?}");
+    assert!(!args.iter().any(|arg| arg == "--effort"), "{args:?}");
+
+    assert_eq!(
+        log.parent(),
+        Some(env.home.join("logs").join("agy").as_path())
+    );
+    let name = log.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    assert!(is_log_name(name), "{name}");
+    assert_eq!(mode_of(&env.home.join("agy-home")), 0o700);
+    assert_eq!(mode_of(&env.home.join("logs").join("agy")), 0o700);
+    let inside = std::fs::read_dir(env.home.join("agy-home"))
+        .unwrap()
+        .count();
+    assert_eq!(inside, 0, "the harness wrote nothing in agy's own folder");
+
+    // An effort level is no option of agy's.
+    let mut r = req(&env, "hello");
+    r.effort = Some(Effort::High);
+    run(&env, r).await;
+    assert!(!env.args().iter().any(|arg| arg == "--effort"));
+}
+
+#[tokio::test]
+async fn a_resumed_turn_adds_its_conversation() {
+    let (name, value) = fixture("agy_stream_resumed.jsonl");
+    let env = setup(&[(name, &value)]);
+    let mut r = req(&env, "again");
+    r.resume_session_id = Some(RESUMED_ID.to_owned());
+    run(&env, r).await;
+    let args = env.args();
+    assert_eq!(args[args.len() - 2..], ["--conversation", RESUMED_ID]);
+    // A new turn has none.
+    run(&env, req(&env, "first")).await;
+    assert!(!env.args().iter().any(|arg| arg == "--conversation"));
+}
+
+#[tokio::test]
+async fn the_prompt_is_one_stream_json_line_on_stdin() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    run(&env, req(&env, "say \"hi\"\nplease")).await;
+    let stdin = std::fs::read_to_string(env.file("stdin")).unwrap();
+    assert_eq!(
+        stdin,
+        "{\"event\":\"user\",\"message\":{\"content\":\"say \\\"hi\\\"\\nplease\"}}\n"
+    );
+}
+
+#[tokio::test]
+async fn the_append_opens_only_the_first_message() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    let content = |env: &Env| -> String {
+        let line = std::fs::read_to_string(env.file("stdin")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        value["message"]["content"].as_str().unwrap().to_owned()
+    };
+    let mut r = req(&env, "hello");
+    r.system_prompt_append = Some("Be brief.".to_owned());
+    run(&env, r).await;
+    assert_eq!(content(&env), "Be brief.\n\nhello");
+    let mut r = req(&env, "hello");
+    r.system_prompt_append = Some("Be brief.".to_owned());
+    r.resume_session_id = Some(RESUMED_ID.to_owned());
+    run(&env, r).await;
+    assert_eq!(content(&env), "hello");
+}
+
+#[tokio::test]
+async fn a_gemini_key_in_the_environment_names_the_provider() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let mut env = setup(&[(name, &value), ("FAKE_AGY_ENV_VALUES", "GEMINI_API_KEY")]);
+    env.harness.rules = agy_rules();
+    let mut r = req(&env, "hello");
+    r.env = AgentEnv::new(vec![(
+        "GEMINI_API_KEY".to_owned(),
+        Secret::new("made-up-gemini-key"),
+    )]);
+    run(&env, r).await;
+    assert_eq!(
+        settings_of(&env.args()),
+        json!({"artifactReviewPolicy": "always-proceed", "modelProvider": "gemini"})
+    );
+    let values = std::fs::read_to_string(env.file("env-values")).unwrap();
+    assert_eq!(values.trim_end(), "GEMINI_API_KEY=made-up-gemini-key");
+    assert_eq!(env.harness.key_use.on_key(), Some(true));
+
+    // Without it: no provider named, and the answer follows.
+    run(&env, req(&env, "hello")).await;
+    assert_eq!(
+        settings_of(&env.args()),
+        json!({"artifactReviewPolicy": "always-proceed"})
+    );
+    assert_eq!(env.harness.key_use.on_key(), Some(false));
+}
+
+#[tokio::test]
+async fn an_inherited_gemini_key_counts() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let mut env = setup(&[(name, &value)]);
+    env.harness.rules = agy_rules();
+    let mut inherited = snapshot(&env);
+    inherited.push((
+        OsString::from("GEMINI_API_KEY"),
+        OsString::from("made-up-inherited-key"),
+    ));
+    run_with(&env, req(&env, "hello"), inherited).await;
+    assert_eq!(
+        settings_of(&env.args()),
+        json!({"artifactReviewPolicy": "always-proceed", "modelProvider": "gemini"})
+    );
+    assert_eq!(env.harness.key_use.on_key(), Some(true));
+}
+
+#[tokio::test]
+async fn the_fixed_variables_reach_agy_over_the_agents() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let mut env = setup(&[
+        (name, &value),
+        ("FAKE_AGY_ENV_VALUES", "AGY_CLI_DISABLE_AUTO_UPDATE"),
+    ]);
+    env.harness.fixed_env = vec![("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned())];
+    let mut r = req(&env, "hello");
+    r.env = AgentEnv::new(vec![(
+        "AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(),
+        Secret::new("false"),
+    )]);
+    run(&env, r).await;
+    let values = std::fs::read_to_string(env.file("env-values")).unwrap();
+    assert_eq!(values.trim_end(), "AGY_CLI_DISABLE_AUTO_UPDATE=true");
+}
+
+#[tokio::test]
+async fn a_turn_gives_the_parsers_events() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = run(&env, req(&env, "hello")).await;
+    assert_eq!(
+        got,
+        [
+            HarnessEvent::SessionStarted {
+                session_id: RESUMED_ID.into()
+            },
+            HarnessEvent::TextBlockStarted,
+            HarnessEvent::AssistantText {
+                text: "hello".into()
+            },
+            HarnessEvent::AssistantText { text: "\n".into() },
+            HarnessEvent::Usage(TurnUsage {
+                input_tokens: 9511,
+                output_tokens: 1,
+                cache_creation_tokens: 0,
+                cache_read_tokens: 0,
+                cost_usd: None,
+            }),
+            HarnessEvent::TurnCompleted {
+                session_id: RESUMED_ID.into(),
+                is_error: false,
+                result_text: Some("hello\n".into()),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_turn_fails_with_its_one_line() {
+    let (name, value) = fixture("agy_stream_key_refused.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_EXIT", "3")]);
+    let got = run(&env, req(&env, "hello")).await;
+    let at = |wanted: fn(&HarnessEvent) -> bool| {
+        got.iter()
+            .position(wanted)
+            .unwrap_or_else(|| panic!("an event is missing from {got:?}"))
+    };
+    let refusal = at(|e| matches!(e, HarnessEvent::Refusal(Refusal::AuthenticationFailed)));
+    let completed = at(|e| matches!(e, HarnessEvent::TurnCompleted { is_error: true, .. }));
+    let failed = at(|e| matches!(e, HarnessEvent::Failed { .. }));
+    assert!(refusal < completed && completed < failed, "{got:?}");
+}
+
+/// A run that prints its `init` line and then nothing, with a first-step limit
+/// of 300 ms: the events it gave, and the run's own log.
+async fn stuck_at_init(env: &mut Env) -> (Vec<HarnessEvent>, PathBuf) {
+    env.harness.first_step = Duration::from_millis(300);
+    let got = run(env, req(env, "hello")).await;
+    let log = env.log_of(&env.args());
+    (got, log)
+}
+
+#[tokio::test]
+async fn a_turn_stuck_at_init_ends_at_the_first_step_limit() {
+    let (name, value) = fixture("agy_stream_init_only.jsonl");
+    let mut env = setup(&[(name, &value), ("FAKE_AGY_SLEEP", "30")]);
+    let (got, log) = stuck_at_init(&mut env).await;
+    let Some(HarnessEvent::Failed { message }) = got.last() else {
+        panic!("the run did not end with a failure: {got:?}");
+    };
+    assert_eq!(
+        message,
+        &format!(
+            "agy did not start the turn within 2 minutes. Its log is {} on this runtime.",
+            log.display()
+        )
+    );
+    wait_for(&env.file("term")).await;
+    assert!(
+        !got.iter().any(|event| matches!(
+            event,
+            HarnessEvent::Stopped | HarnessEvent::TurnCompleted { .. }
+        )),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_first_step_sentence_names_the_log_and_the_daemon_log_does_not() {
+    let (name, value) = fixture("agy_stream_init_only.jsonl");
+    let mut env = setup(&[(name, &value), ("FAKE_AGY_SLEEP", "30")]);
+    let logs = common::logs::logs();
+    let (got, _) = stuck_at_init(&mut env).await;
+    assert!(
+        matches!(got.last(), Some(HarnessEvent::Failed { message }) if message.contains("logs/agy")),
+        "the chat's sentence names the log: {got:?}"
+    );
+    let text = logs.text();
+    let home = env.home.display().to_string();
+    for line in text.lines() {
+        assert!(!line.contains("logs/agy"), "{line}");
+        assert!(!line.contains(&home), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn the_fifty_newest_logs_are_kept() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    let logs = env.home.join("logs").join("agy");
+    std::fs::create_dir_all(&logs).unwrap();
+    let made_up = |n: usize| format!("20261101T0000{n:02}Z-{n:08x}.log");
+    for n in 0..55 {
+        std::fs::write(logs.join(made_up(n)), "an old log\n").unwrap();
+    }
+    std::fs::write(logs.join("notes.txt"), "not a log\n").unwrap();
+    run(&env, req(&env, "hello")).await;
+    let mut names: Vec<String> = std::fs::read_dir(&logs)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    let kept: Vec<&String> = names.iter().filter(|n| n.ends_with(".log")).collect();
+    assert_eq!(kept.len(), LOGS_KEPT, "{names:?}");
+    assert!(names.contains(&"notes.txt".to_owned()), "{names:?}");
+    // The six oldest are gone, and the run's own is there.
+    for n in 0..6 {
+        assert!(!names.contains(&made_up(n)), "{names:?}");
+    }
+    assert!(names.contains(&made_up(6)));
+    let own = env.log_of(&env.args());
+    assert!(names.contains(&own.file_name().unwrap().to_string_lossy().into_owned()));
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_made_fails_with_fixed_words() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    // `logs/agy` is a file, not a folder.
+    std::fs::create_dir_all(env.home.join("logs")).unwrap();
+    std::fs::write(env.home.join("logs").join("agy"), "a file\n").unwrap();
+    match env
+        .harness
+        .run_turn_from(req(&env, "hello"), snapshot(&env))
+        .await
+    {
+        Err(HarnessError::Failed(text)) => assert_eq!(text, FOLDER_UNMADE),
+        Err(other) => panic!("not the fixed words: {other}"),
+        Ok(_) => panic!("the turn ran"),
+    }
+    assert!(!env.file("args").exists(), "nothing ran");
+}

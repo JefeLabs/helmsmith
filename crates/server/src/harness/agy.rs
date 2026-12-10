@@ -1,0 +1,559 @@
+//! Harness that drives the `agy` CLI as a child process.
+//!
+//! It holds what is agy's own: its folders in the daemon's home, its command
+//! line, the one line of its input, and where a run that never begins ends.
+//! The process itself (starting it, reading it, ending it) is
+//! [`super::run`]'s, and the lines it prints are [`super::agy_parser`]'s.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures::stream::BoxStream;
+use serde_json::json;
+use smithagents_core::agent::AgentProgram;
+use smithagents_core::sandbox::SandboxKind;
+use smithagents_core::secrets::SignInRules;
+use smithagents_plugin_host::Secret;
+
+use super::agy_parser::AgyLines;
+use super::run::{self, FirstStep};
+use super::{
+    Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
+    TurnRequest,
+};
+use crate::child_env::{agent_process_env, set_agent_env_from};
+use crate::paths::{ensure_private_real_dir, Paths};
+use crate::programs::{names_of, not_shown_to_polish, ProgramRun};
+use crate::secrets::AgentEnv;
+use crate::service::{program_unsupported, sandbox_program_unsupported};
+
+/// What the runner's messages and log lines call agy.
+const WORD: &str = "agy";
+
+/// How long a run may take to begin its first step before it is stopped.
+pub const FIRST_STEP_WITHIN: Duration = Duration::from_secs(120);
+
+/// How many agy logs are kept.
+pub const LOGS_KEPT: usize = 50;
+
+/// A run whose folder or log cannot be made fails with these words (no path).
+pub const FOLDER_UNMADE: &str = "agy's own folder could not be made";
+
+/// The variable that makes agy run on a Gemini API key.
+const KEY_VARIABLE: &str = "GEMINI_API_KEY";
+
+/// agy's folders in the daemon's home: its `--gemini_dir`, its plan run's
+/// working folder, its logs and the schema files. `Debug` prints no path.
+#[derive(Clone)]
+pub struct AgyFolders {
+    pub home: PathBuf,
+    pub plan: PathBuf,
+    pub logs: PathBuf,
+    pub schemas: PathBuf,
+}
+
+impl std::fmt::Debug for AgyFolders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgyFolders").finish_non_exhaustive()
+    }
+}
+
+impl AgyFolders {
+    /// agy's folders as `paths` lays them out.
+    pub fn of(paths: &Paths) -> AgyFolders {
+        AgyFolders {
+            home: paths.agy_home(),
+            plan: paths.agy_plan_dir(),
+            logs: paths.agy_logs_dir(),
+            schemas: paths.schemas_dir(),
+        }
+    }
+}
+
+/// The cell's value before anything was written.
+const KEY_NOT_KNOWN: u8 = 0;
+/// agy runs on the user's login.
+const KEY_LOGIN: u8 = 1;
+/// agy runs on a Gemini API key.
+const KEY_KEY: u8 = 2;
+
+/// Whether agy runs on a Gemini API key: the latest of the names' answer
+/// ([`on_key_by_names`], at the daemon's start, at Check again and when the
+/// secrets change) and an agy run's ([`runs_on_key`], written when the run
+/// builds its environment, never at its end). One cell, the latest writer
+/// wins; shared by the program service, each [`AgyHarness`] it makes and the
+/// limits monitor (a clone is the same cell). Not known until one of them
+/// wrote it.
+#[derive(Clone, Default, Debug)]
+pub struct AgyKeyUse {
+    cell: Arc<AtomicU8>,
+}
+
+impl AgyKeyUse {
+    /// Writes `on_key`; answers whether the cell held another value (or none).
+    pub fn record(&self, on_key: bool) -> bool {
+        let value = if on_key { KEY_KEY } else { KEY_LOGIN };
+        self.cell.swap(value, Ordering::SeqCst) != value
+    }
+
+    /// `None` until one was recorded.
+    pub fn on_key(&self) -> Option<bool> {
+        match self.cell.load(Ordering::SeqCst) {
+            KEY_NOT_KNOWN => None,
+            value => Some(value == KEY_KEY),
+        }
+    }
+}
+
+/// Whether an agy run given `env` (the environment [`agent_process_env`]
+/// builds for it) runs on a Gemini API key: a `GEMINI_API_KEY` with a value.
+/// The one reading the adapter sets `modelProvider` by and records in
+/// [`AgyKeyUse`].
+pub fn runs_on_key(env: &[(OsString, OsString)]) -> bool {
+    env.iter()
+        .any(|(name, value)| name == KEY_VARIABLE && !value.is_empty())
+}
+
+/// The same answer from names alone: [`runs_on_key`] of [`agent_process_env`]
+/// over `inherited`, `names` (each with the placeholder value `set`: a
+/// resolved value is never empty, so a name stands for a value), agy, `rules`
+/// and `fixed`. Nothing is resolved or read here: `inherited` is the caller's
+/// snapshot of the daemon's variables.
+pub fn on_key_by_names(
+    inherited: &[(OsString, OsString)],
+    names: &[String],
+    rules: &SignInRules,
+    fixed: &[(String, String)],
+) -> bool {
+    let given = AgentEnv::new(
+        names
+            .iter()
+            .map(|name| (name.clone(), Secret::new("set")))
+            .collect(),
+    );
+    runs_on_key(&agent_process_env(
+        inherited.iter().cloned(),
+        &given,
+        AgentProgram::Agy,
+        rules,
+        fixed,
+    ))
+}
+
+/// Runs turns by spawning the agy CLI at `bin`, always with agy's own folder
+/// and a log of its own. `Debug` prints the version and the names of the fixed
+/// variables, never a value or a path.
+pub struct AgyHarness {
+    /// The file to run.
+    pub bin: PathBuf,
+    /// The version its check read; none when it was not read.
+    pub version: Option<semver::Version>,
+    /// The sign-in rules of every agent program, for the agent's environment.
+    pub rules: Arc<SignInRules>,
+    /// The variables its binding fixes, set over the agent's own.
+    pub fixed_env: Vec<(String, String)>,
+    /// The model a run gets when its request names none.
+    pub default_model: Option<String>,
+    /// agy's folders in the daemon's home.
+    pub folders: AgyFolders,
+    /// How long a run may take to begin its first step.
+    pub first_step: Duration,
+    /// Where each run records whether it runs on a key.
+    pub key_use: AgyKeyUse,
+}
+
+impl std::fmt::Debug for AgyHarness {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgyHarness")
+            .field("version", &self.version)
+            .field("fixed_env", &names_of(&self.fixed_env))
+            .finish_non_exhaustive()
+    }
+}
+
+impl AgyHarness {
+    /// For tests: no rules, no fixed variables, no default model, the
+    /// 2-minute limit, a key note of its own.
+    pub fn new(bin: PathBuf, folders: AgyFolders) -> AgyHarness {
+        AgyHarness {
+            bin,
+            version: None,
+            rules: Arc::new(SignInRules::default()),
+            fixed_env: Vec::new(),
+            default_model: None,
+            folders,
+            first_step: FIRST_STEP_WITHIN,
+            key_use: AgyKeyUse::default(),
+        }
+    }
+
+    /// The harness of what a check found (`run`), in `folders`, writing
+    /// `key_use` as each run builds its environment.
+    pub fn from_run(run: &ProgramRun, folders: AgyFolders, key_use: AgyKeyUse) -> AgyHarness {
+        AgyHarness {
+            bin: run.file.clone(),
+            version: run.version.clone(),
+            rules: Arc::clone(&run.rules),
+            fixed_env: run.fixed_env.clone(),
+            default_model: run.default_model.clone(),
+            folders,
+            first_step: FIRST_STEP_WITHIN,
+            key_use,
+        }
+    }
+
+    /// `run_turn` with `snapshot` as the daemon's environment (`run_turn`
+    /// reads the process's once and calls this). The run has agy's own folder
+    /// (`--gemini_dir`) and a log of its own (`--log-file`), its prompt as one
+    /// line on stdin, and the limit on its first step.
+    ///
+    /// # Errors
+    /// [`HarnessError::ProgramUnavailable`] for a turn in a place agy does not
+    /// run in; [`HarnessError::Failed`] with [`FOLDER_UNMADE`] when agy's
+    /// folder or log cannot be made; and, as the runner says,
+    /// [`HarnessError::MissingCwd`] and [`HarnessError::Spawn`].
+    pub async fn run_turn_from(
+        &self,
+        req: TurnRequest,
+        snapshot: Vec<(OsString, OsString)>,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        if let Some(refused) = place_refusal(AgentProgram::Agy, &req.place) {
+            return Err(refused);
+        }
+        let log = new_log(&self.folders).map_err(|e| {
+            tracing::debug!("agy's own folder was not made: {:?}", e.kind());
+            HarnessError::Failed(FOLDER_UNMADE.to_owned())
+        })?;
+        // Recorded here, where the environment is built and before the
+        // spawn, never at the run's end: a long turn begun before a key was
+        // added must not overwrite a newer answer.
+        let env = agent_process_env(
+            snapshot.iter().cloned(),
+            &req.env,
+            AgentProgram::Agy,
+            &self.rules,
+            &self.fixed_env,
+        );
+        let on_key = runs_on_key(&env);
+        self.key_use.record(on_key);
+        let args = self.turn_args(&req, &log, on_key);
+        let mut cmd = run::command(&self.bin, args, &req.cwd);
+        set_agent_env_from(
+            &mut cmd,
+            snapshot,
+            &req.env,
+            AgentProgram::Agy,
+            &self.rules,
+            &self.fixed_env,
+        );
+        let line = input_line(&req);
+        let child = run::spawn(cmd, &req.cwd, WORD).await?;
+        let parser = AgyLines::turn().with_first_step(FirstStep {
+            within: self.first_step,
+            failure: first_step_sentence(&log),
+        });
+        Ok(run::turn_events_with(child, line, parser, WORD, |_| None))
+    }
+
+    /// The command line of a turn: agy's folder, this run's log, the stream
+    /// format both ways, the permission bypass, the settings, the model, and
+    /// the conversation to resume. Never `-p` (the prompt is on stdin) and
+    /// never an effort level (agy has none).
+    fn turn_args(&self, req: &TurnRequest, log: &Path, on_key: bool) -> Vec<String> {
+        let settings = if on_key {
+            json!({"artifactReviewPolicy": "always-proceed", "modelProvider": "gemini"})
+        } else {
+            json!({"artifactReviewPolicy": "always-proceed"})
+        };
+        let mut args = vec![
+            "--gemini_dir".to_owned(),
+            self.folders.home.to_string_lossy().into_owned(),
+            "--log-file".to_owned(),
+            log.to_string_lossy().into_owned(),
+            "--input-format".to_owned(),
+            "stream-json".to_owned(),
+            "--output-format".to_owned(),
+            "stream-json".to_owned(),
+            "--dangerously-skip-permissions".to_owned(),
+            "--settings".to_owned(),
+            settings.to_string(),
+        ];
+        if let Some(model) = req.model.clone().or_else(|| self.default_model.clone()) {
+            args.extend(["--model".to_owned(), model]);
+        }
+        if let Some(id) = &req.resume_session_id {
+            args.extend(["--conversation".to_owned(), id.clone()]);
+        }
+        args
+    }
+}
+
+/// The one line of stdin: the user's message as agy's stream-json input reads
+/// it. The system prompt's append opens only a conversation's first message.
+fn input_line(req: &TurnRequest) -> String {
+    let content = match (&req.resume_session_id, &req.system_prompt_append) {
+        (None, Some(append)) if !append.is_empty() => format!("{append}\n\n{}", req.prompt),
+        _ => req.prompt.clone(),
+    };
+    format!(
+        "{}\n",
+        json!({"event": "user", "message": {"content": content}})
+    )
+}
+
+/// What the chat says when a run began no step in time. It names the run's own
+/// log, on the runtime where agy ran; the daemon's log never has the path.
+fn first_step_sentence(log: &Path) -> String {
+    format!(
+        "agy did not start the turn within 2 minutes. Its log is {} on this runtime.",
+        log.display()
+    )
+}
+
+#[async_trait]
+impl Harness for AgyHarness {
+    async fn run_turn(
+        &self,
+        req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        self.run_turn_from(req, std::env::vars_os().collect()).await
+    }
+
+    async fn run_structured(
+        &self,
+        _req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        Err(HarnessError::ProgramUnavailable {
+            program: AgentProgram::Agy,
+            sentence: not_shown_to_polish(AgentProgram::Agy),
+        })
+    }
+}
+
+/// Where a turn would run that agy does not run in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Away {
+    /// A container of the container engine.
+    Container,
+    /// Around a sandbox tool's process.
+    Sandbox(SandboxKind),
+}
+
+/// `program`'s sentence for `away`: the container's, or the sandbox kind's.
+pub(crate) fn away_sentence(program: AgentProgram, away: Away) -> String {
+    match away {
+        Away::Container => program_unsupported(program),
+        Away::Sandbox(kind) => sandbox_program_unsupported(kind, program),
+    }
+}
+
+/// `None` on the host; else the refusal of a place `program` does not run in,
+/// with `away_sentence`.
+pub(crate) fn place_refusal(program: AgentProgram, place: &TurnPlace) -> Option<HarnessError> {
+    let away = match place {
+        TurnPlace::Host => return None,
+        TurnPlace::Container(_) => Away::Container,
+        TurnPlace::Sandboxed(run) => Away::Sandbox(run.agent.kind),
+    };
+    Some(HarnessError::ProgramUnavailable {
+        program,
+        sentence: away_sentence(program, away),
+    })
+}
+
+/// Makes agy's `home` and `logs` folders (0700), removes the oldest logs so
+/// that one fewer than [`LOGS_KEPT`] remain, and names this run's:
+/// `<logs>/<UTC start as 20261129T120000Z>-<8 hex>.log`.
+pub(crate) fn new_log(folders: &AgyFolders) -> io::Result<PathBuf> {
+    ensure_private_real_dir(&folders.home)?;
+    ensure_private_real_dir(&folders.logs)?;
+    remove_old_logs(&folders.logs)?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let name = format!(
+        "{}-{}.log",
+        chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
+        id.chars().take(8).collect::<String>()
+    );
+    Ok(folders.logs.join(name))
+}
+
+/// Removes the oldest of the files of `logs` that have a log's name until
+/// `LOGS_KEPT - 1` remain. Nothing else in the folder is touched. A removal
+/// that fails is logged by its error's kind alone.
+fn remove_old_logs(logs: &Path) -> io::Result<()> {
+    let mut names: Vec<String> = std::fs::read_dir(logs)?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_log_name(name))
+        .collect();
+    names.sort_unstable();
+    let excess = names.len().saturating_sub(LOGS_KEPT - 1);
+    for name in names.into_iter().take(excess) {
+        if let Err(e) = std::fs::remove_file(logs.join(&name)) {
+            tracing::debug!("an old agy log was not removed: {:?}", e.kind());
+        }
+    }
+    Ok(())
+}
+
+/// Whether `name` is a log's name: eight digits, `T`, six digits, `Z`, `-`,
+/// eight lowercase hex digits and `.log`.
+fn is_log_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".log") else {
+        return false;
+    };
+    let Some((time, id)) = stem.split_once('-') else {
+        return false;
+    };
+    let digits = |text: &str, len: usize| {
+        text.len() == len && text.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let time_ok = time.split_once('T').is_some_and(|(date, clock)| {
+        digits(date, 8)
+            && clock
+                .strip_suffix('Z')
+                .is_some_and(|clock| digits(clock, 6))
+    });
+    time_ok
+        && id.len() == 8
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithagents_core::secrets::ProgramSignIn;
+
+    fn os(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+        pairs
+            .iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+            .collect()
+    }
+
+    /// agy's rule, as its embedded manifest has it.
+    fn agy_rules() -> SignInRules {
+        SignInRules::new(vec![ProgramSignIn {
+            program: AgentProgram::Agy,
+            variables: vec![
+                "AGY_ADC_AUTH".to_owned(),
+                "GEMINI_API_KEY".to_owned(),
+                "GOOGLE_GEMINI_BASE_URL".to_owned(),
+            ],
+            folder: None,
+        }])
+        .unwrap()
+    }
+
+    fn fixed() -> Vec<(String, String)> {
+        vec![("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned())]
+    }
+
+    #[test]
+    fn runs_on_key_reads_a_key_with_a_value() {
+        assert!(runs_on_key(&os(&[("GEMINI_API_KEY", "x")])));
+        assert!(!runs_on_key(&os(&[("GEMINI_API_KEY", "")])));
+        assert!(!runs_on_key(&[]));
+        // Another variable of agy's rule is no key.
+        assert!(!runs_on_key(&os(&[("GOOGLE_GEMINI_BASE_URL", "x")])));
+
+        let cell = AgyKeyUse::default();
+        assert_eq!(cell.on_key(), None);
+        let other = cell.clone();
+        assert!(other.record(true), "a first value is a change");
+        assert_eq!(cell.on_key(), Some(true), "a clone is the same cell");
+        assert!(!cell.record(true), "the same value is no change");
+        assert!(cell.record(false), "another value is a change");
+        assert_eq!(other.on_key(), Some(false));
+    }
+
+    #[test]
+    fn on_key_by_names_is_the_adapters_answer() {
+        let rules = agy_rules();
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let path = os(&[("PATH", "/usr/bin")]);
+        let inherited_key = os(&[
+            ("PATH", "/usr/bin"),
+            ("GEMINI_API_KEY", "made-up-inherited-key"),
+        ]);
+        // A name in `[agent_env]` stands for a key.
+        assert!(on_key_by_names(
+            &path,
+            &names(&["GEMINI_API_KEY"]),
+            &rules,
+            &fixed()
+        ));
+        // A key the daemon inherits counts.
+        assert!(on_key_by_names(&inherited_key, &[], &rules, &fixed()));
+        // A variable agy's rule assigns drops the inherited ones of that rule.
+        assert!(!on_key_by_names(
+            &inherited_key,
+            &names(&["GOOGLE_GEMINI_BASE_URL"]),
+            &rules,
+            &fixed()
+        ));
+        // Another program's variable never reaches agy.
+        let codex = SignInRules::new(vec![ProgramSignIn {
+            program: AgentProgram::Codex,
+            variables: vec!["GEMINI_API_KEY".to_owned()],
+            folder: None,
+        }])
+        .unwrap();
+        assert!(!on_key_by_names(
+            &path,
+            &names(&["GEMINI_API_KEY"]),
+            &codex,
+            &fixed()
+        ));
+    }
+
+    #[test]
+    fn each_place_away_has_its_sentence() {
+        assert_eq!(
+            away_sentence(AgentProgram::Agy, Away::Container),
+            "agy does not run in a container yet. Choose Claude Code, or a worktree."
+        );
+        for kind in SandboxKind::ALL {
+            assert_eq!(
+                away_sentence(AgentProgram::Agy, Away::Sandbox(kind)),
+                format!(
+                    "{} does not run agy here yet. Choose Claude Code, or no sandbox.",
+                    kind.label()
+                )
+            );
+        }
+        assert!(place_refusal(AgentProgram::Agy, &TurnPlace::Host).is_none());
+    }
+
+    #[test]
+    fn agy_folders_debug_prints_no_path() {
+        let folders = AgyFolders::of(&Paths {
+            home: PathBuf::from("/path/to/home"),
+        });
+        let text = format!("{folders:?}");
+        assert!(!text.contains("/path/to/home"), "{text}");
+    }
+
+    #[test]
+    fn agy_harness_debug_prints_no_path() {
+        let folders = AgyFolders::of(&Paths {
+            home: PathBuf::from("/path/to/home"),
+        });
+        let mut harness = AgyHarness::new(PathBuf::from("/path/to/agy"), folders);
+        harness.fixed_env = vec![("AGY_FIXED".to_owned(), "fixed-value-3d9a".to_owned())];
+        let text = format!("{harness:?}");
+        assert!(!text.contains("/path/to"), "{text}");
+        assert!(text.contains("AGY_FIXED"), "{text}");
+        assert!(!text.contains("fixed-value-3d9a"), "{text}");
+    }
+}

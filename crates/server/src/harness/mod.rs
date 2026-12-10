@@ -1,5 +1,6 @@
 //! Agent harness abstraction: runs one conversational turn and streams events.
 
+pub mod agy;
 #[allow(dead_code)]
 pub(crate) mod agy_parser;
 pub mod claude;
