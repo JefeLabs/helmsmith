@@ -171,8 +171,8 @@ reader that wants a plan or a thought reads the kinds: the native chat's modes p
 Markdown, until that reader is taught the `plan` kind (a later choice, not this design's).
 
 **The diff is drawn from a tool call, not stored apart.** ACP puts a diff inside the tool call that made it, so a
-`tool_call` whose `content` holds at least one `diff` is drawn as a diff card; any other is drawn as a tool card. The
-owner's "diffs as separate cards" is met in the drawing, and the store keeps ACP's nesting.
+`tool_call` that changed a file with known text (it has `_meta.diffs`) is drawn as a diff card; any other is drawn as
+a tool card. The owner's "diffs as separate cards" is met in the drawing, and the store keeps ACP's nesting.
 
 **The user's messages** stay `kind: text`, `role: user`.
 
@@ -186,39 +186,48 @@ ToolCall {
   status,                      // pending | in_progress | completed | failed
   rawInput?, rawOutput?,       // bounded and masked (section 4)
   content: [ { type: "content", content: ContentBlock }   // text output
-           | Diff ],                                       // one per file the call changed
+           | Diff ],                                       // one per changed file whose texts both fit (below)
   locations: [ { path, line? } ],                          // at most 20
-  _meta: { tool: "Bash", endedWithTurn?: true, more: bool }
+  _meta: { tool: "Bash", endedWithTurn?: true, more: bool,
+           diffs?: [ FilePatch ] }                         // one per changed file with known text; what the card draws
 }
-Diff {                         // ACP's own shape (decision 275, item 2)
+Diff {                         // ACP's own shape, with nothing of ours in it (decisions 275 and 277)
   type: "diff",
   path,                        // absolute, as ACP asks
-  oldText,                     // the text before; null for a new file
-  newText,                     // the text after; always present
-  _meta: { patch,              // a unified diff of this one file, as the kit's Diff parses it
-           added, removed,     // the counts, always whole
-           cut,                // the patch was cut at its bound (section 4)
-           positions,          // false when the hunks' line numbers are not the file's (texts that are only a region)
-           textsOmitted? }     // true when oldText or newText was 16 KiB or more and is not kept whole
+  oldText,                     // the whole text before; null for a new file
+  newText                      // the whole text after; always present and never cut
+}
+FilePatch {                    // ours, in the tool call's _meta
+  path,
+  patch,                       // a unified diff of this one file, as the kit's Diff parses it
+  added, removed,              // the counts, always whole
+  cut,                         // the patch was cut at its bound (section 4)
+  positions,                   // false when the hunks' line numbers are not the file's (texts that are only a region)
+  textsOmitted?                // true when the file's Diff was left out because a text was too large
 }
 PlanEntry { content, priority: high | medium | low, status: pending | in_progress | completed,
             _meta: { activeForm?, taskId? } }
 ResourceLink { type: "resource_link", uri, name, mimeType?, title?, size?, _meta: { relativePath } }
 ```
 
-**The diff's texts** (decision 275, item 2):
-- Each of `oldText` and `newText` is kept whole only when it is under 16 KiB, and `_meta.textsOmitted` is true when
-  either is not. The card draws `_meta.patch` either way.
-- A text that is not kept cannot be left out, null or empty: ACP requires `newText`, a null `oldText` means a new
-  file, and an empty `newText` means the file was emptied. So a text of 16 KiB or more keeps its first 16 KiB, cut at
-  a line's end, and `textsOmitted` tells every reader that it is not the whole text [designer's call].
+**The diff's texts** (decision 275, item 2, and the coordinator's ruling on texts over 16 KiB):
+- **When both texts are under 16 KiB,** the tool call's `content` carries ACP's `diff` item `{path, oldText,
+  newText}`, whole.
+- **When either text is 16 KiB or more,** there is no `diff` item for that file. The tool call keeps the path in its
+  `locations`, carries a `content` text item "The change is too large to show here.", and its `FilePatch` has
+  `textsOmitted: true`.
+- **A text is never cut, emptied or nulled to fit.** An ACP client may apply or accept a diff, and a cut `newText`
+  taken as the file's whole new text would cut the file. An empty `newText` means the file was emptied, and a null
+  `oldText` means a new file.
+- **The card draws from `_meta.diffs` in both cases,** so the folded card looks the same, with its counts.
 - A new file has `oldText: null`.
-- What the texts hold for each program, the whole file or the changed region, is in section 3.
+- What the texts hold for each program is in section 3.
 - A program that reports a changed file with neither text (Codex's `file_change`, agy's `edit_file` and `write_file`)
-  gets no `Diff`: its tool call carries the paths in `locations` (and, for Codex, the change kinds in
-  `_meta.changes`).
-- When a program gives two texts and no patch (an ACP program), the daemon makes `_meta.patch` and the counts from
-  the texts before it decides whether to keep them, with `similar` (already in the lock, as a direct dependency).
+  gets neither a `Diff` nor a `FilePatch`: its tool call carries the paths in `locations` (and, for Codex, the change
+  kinds in `_meta.changes`).
+- When a program gives two texts and no patch (an ACP program), the daemon makes the patch and the counts from the
+  texts, whatever their size, before it decides whether to keep the `Diff`, with `similar` (already in the lock, as a
+  direct dependency).
 - The kept texts are masked as the patch is (section 4).
 
 **Four names to confirm at the plan's pre-flight** against ACP's release `schema.json`:
@@ -346,7 +355,7 @@ readers on the same day.
 | `content_block_start` of a `tool_use` block (main agent only) | a tool call, `pending`, titled with the tool's name, stored at once [designer's call: a long Write streams its input for a minute, and the card shows it]. Not for a `Write` in a Plan turn, which waits for its input (the plan, below) |
 | `assistant` `tool_use { id, name, input }` | that tool call gets its `title`, `kind`, `locations` and `rawInput`, `in_progress` (the turn skips permissions, so it runs at once) |
 | `user` `tool_result { tool_use_id, content, is_error }` with `tool_use_result` | `completed` or `failed`, matched by `tool_use_id` (results come out of order); `content` and `rawOutput` from them. A failed Bash's `tool_use_result` is a string, kept as the output text |
-| `Edit`/`Write` result (`filePath`, `originalFile`, `structuredPatch` with hunks `oldStart`, `oldLines`, `newStart`, `newLines`, `lines`) | one `Diff` for `filePath` (below) |
+| `Edit`/`Write` result (`filePath`, `originalFile`, `structuredPatch` with hunks `oldStart`, `oldLines`, `newStart`, `newLines`, `lines`) | one `FilePatch` for `filePath`, and its `Diff` when both texts are under 16 KiB (below) |
 | `Bash` whose command writes a file (a heredoc, `cat >> file`, `sed -i`) | an execute tool card with the command and its output, and no diff: the daemon does not read commands for edits |
 | `TaskCreate`, `TaskUpdate` (2.1.341 with the to-do switch) | the to-do part, one entry added or changed (below). No tool card |
 | `TaskGet`, `TaskList`, `ToolSearch` | nothing: they read or load tools and change nothing [designer's call]. `TaskList`'s text result is not parsed |
@@ -379,9 +388,10 @@ readers on the same day.
   Claude Code reports the file before, and a whole file is what ACP's "content after modification" reads as.
 - **A MultiEdit,** where an older version offers it, applies its edits in order the same way. 2.1.341 has none; asked
   for two changes in one call, the model made one Edit.
-- Both texts are then kept or cut by the 16 KiB rule (section 1).
-- `_meta.patch` is `structuredPatch` written as a unified diff (3 lines of context), with `---` and `+++` headers for
-  `filePath`. `positions` is true.
+- The `Diff` is kept only when both texts are under 16 KiB (section 1); a larger change carries the "too large"
+  text item instead.
+- The `FilePatch`'s `patch` is `structuredPatch` written as a unified diff (3 lines of context), with `---` and `+++`
+  headers for `filePath`. `positions` is true. It is made whatever the texts' size.
 - **An edit made through Bash has no diff** (decision 277, item 6). Asked for code and a test, the model wrote both
   with heredocs. That call is an execute card showing the command, so some edits in a turn have a diff card and some
   do not.
@@ -495,7 +505,8 @@ design's.
 
 **Copilot CLI** (an E1 plan of its own decides between `--acp` and its undocumented `-p` JSON):
 - Through `--acp`, its `session/update` notifications are the parts already. The daemon merges `tool_call_update`
-  into the whole, bounds and masks it, and makes each `Diff`'s `_meta.patch` from its two texts (section 1).
+  into the whole, bounds and masks it, and makes each `Diff`'s `FilePatch` from its two texts, dropping a `Diff` whose
+  texts are too large (section 1).
 - As an ACP client the daemon would advertise:
   - no `terminal` capability, so the agent sends output as `content`, and a `terminal` item is never stored;
   - no `fs` capability;
@@ -589,8 +600,8 @@ stream event of at most 1 MiB.
 |---|---|---|
 | A text output in a stored part (Bash's stdout, a tool result) | 32 KiB | the first 8 KiB and the last 24 KiB, with a line `[… 1.2 MB cut …]` between; Read's output keeps its first 16 KiB only |
 | A string in `rawInput` | 8 KiB | the first 8 KiB and the mark; a Write's `content` and an Edit's old and new strings are dropped from `rawInput`, since the diff holds them |
-| One diff's `_meta.patch` | 2,000 patch lines per file, 4,000 per tool call | hunks after the bound are dropped, `cut: true`; the added and removed counts stay whole |
-| One diff's `oldText` and `newText` | kept whole under 16 KiB each (decision 275) | past it, the first 16 KiB cut at a line's end, and `textsOmitted: true` (section 1) |
+| One `FilePatch`'s `patch` | 2,000 patch lines per file, 4,000 per tool call | hunks after the bound are dropped, `cut: true`; the added and removed counts stay whole |
+| One `Diff`'s `oldText` and `newText` | both under 16 KiB (decision 275 and the ruling on larger texts) | otherwise no `Diff` for that file, a "The change is too large to show here." text item, and `textsOmitted: true`; a text is never cut (section 1) |
 | A notice's sentence | 1 KiB | cut with an ellipsis |
 | A plan's Markdown | 64 KiB | cut with the mark |
 | A to-do list | 100 entries of at most 1 KiB | the rest dropped |
@@ -713,8 +724,8 @@ Diff, folded, open, and a Codex file change (no `Diff`, section 3):
 ✓  Edit  src/a.rs  updated · src/b.rs  added                           (nothing to open)
 ```
 
-- The open card draws `_meta.patch`, never the two texts. A tool call that touched several files has one section per
-  file.
+- The open card draws `_meta.diffs`' patches, never the two texts, so a change too large for ACP's `Diff` looks the
+  same. A tool call that touched several files has one section per file.
 - A cut patch ends with "Cut: 6,100 lines changed in all."
 
 Plan, in a Plan-mode reply:
@@ -811,7 +822,7 @@ the first chat's swap, decision 271):
   [designer's call]. An app opened while that turn runs shows no pin.
 
 **The artifact card** (decision 276: new documents only):
-- **What becomes an artifact:** a file **created** by a write tool (a `Diff` with `oldText: null`: a Write of `type:
+- **What becomes an artifact:** a file **created** by a write tool (a new file: a Write of `type:
   create`, an ACP program's new file; or a Codex `add`), inside the agent's folder, with a document type: `.md`,
   `.markdown`, `.html`, `.htm`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg` or `.csv` [the list is the
   designer's reading of the owner's "documents"].
@@ -842,10 +853,10 @@ No cards plan is written until the owner approves this design (decision 275, ite
 1. **Cards plan 1: the parts, in the daemon, for Claude Code.**
    - Its recordings are made (section 0); its fixtures come from them, scrubbed.
    - It builds:
-     - the core types (`PartKind`, `Part`, `ToolCall`, `Diff`, `PlanEntry`, `ResourceLink`, the notice);
+     - the core types (`PartKind`, `Part`, `ToolCall`, `Diff`, `FilePatch`, `PlanEntry`, `ResourceLink`, the notice);
      - the migration;
      - the store's insert-with-id, update and close of rows;
-     - masking and bounds, with the diff's 16 KiB texts;
+     - masking and bounds, with the `Diff` kept only when both texts are under 16 KiB;
      - Claude Code's mapping: thinking and its token counter, tool calls and their diffs, the to-do list from
        `TaskCreate`/`TaskUpdate` (and `TodoWrite`), and the plan from a Plan turn's plan file (and ExitPlanMode) as a
        `plan` part (this plan owns that parser change, decisions 275 and 277);
@@ -893,8 +904,9 @@ parser for ExitPlanMode.
   - `rev` up by one with each change and each close;
   - a thought, plan, to-do, artifact and notice stored as `role: tool` with a plain line, and absent from polish's
     seed and the intents' `load_messages`;
-  - a diff's texts: kept whole under 16 KiB; at 16 KiB and over, cut at a line's end with `textsOmitted`, and never
-    an empty `newText` or a null `oldText` for a file that existed; `oldText: null` for a new file;
+  - a `Diff` with both texts whole when both are under 16 KiB; when either is 16 KiB or more, no `Diff`, the path in
+    `locations`, the "too large" text item, and a `FilePatch` with its patch, counts and `textsOmitted: true`; no
+    `newText` ever cut or empty for a file that was not emptied; `oldText: null` for a new file;
   - `TaskCreate` then `TaskUpdate` merged into one entry; a resumed turn's row starting from the same session's entries
     and a new session's row starting empty; `TaskList`'s text ignored; `TodoWrite` replacing the list;
   - `--thinking-display` on the line and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the environment only for 2.1.341 or
@@ -935,7 +947,10 @@ The coordinator ruled (decision 275):
 2. **The diff:** ACP's own `{ path, oldText, newText }`; `oldText` null for a new file; each text kept only under
    16 KiB, else `_meta.textsOmitted: true` and never an empty `newText`; the patch and counts in `_meta`; the kept
    texts masked as the patch is (sections 1 and 4). The designer's first proposal, a patch in place of the texts, was
-   not taken.
+   not taken. **Refined by the coordinator's later ruling:** when either text is 16 KiB or more there is no `diff`
+   item at all, only the path in `locations`, a "The change is too large to show here." text item and the patch in
+   `_meta`; a cut `newText` is never kept, since an ACP client may apply it as the file's whole new text. The
+   designer's cut-text call was not taken.
 3. **The read and swap rules:** cards plan 2 changes them, subject to its own pre-flight (sections 4 and 5). The first
    native chat is built as ruled in decision 271.
 4. **The builder check's four items:** the to-do card maps `TodoWrite` and the Task tools; `--thinking-display` is
@@ -973,8 +988,8 @@ Each is marked **[designer's call]** where it stands, for the owner to check:
    `plan` kind (sections 1 and 4).
 3. A revision number per row, and one rule: a part is replaced only by a higher revision (section 1).
 4. The folded form of each kind, at most 4 KiB, and a route that reads one whole row (section 1).
-5. A diff text of 16 KiB or more keeps its first 16 KiB, cut at a line's end, since ACP allows it neither absent,
-   null nor empty (section 1).
+5. Each changed file's patch and counts live in one place, the tool call's `_meta.diffs` (`FilePatch`), whether or
+   not its ACP `Diff` was kept, and the `Diff` carries nothing of ours (section 1).
 6. Claude Code's diff texts are the whole file before and after: an Edit's `newText` is `originalFile` with the edit
    applied (section 3).
 7. `terminal` content is never stored (section 1).
