@@ -592,6 +592,8 @@ impl ShellModel {
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
+            // The app does not show operations yet.
+            EventKind::PromptOperationsUpdated {} | EventKind::OperationCallUpdated(_) => false,
             kind @ (EventKind::AlertRaised(_)
             | EventKind::AlertRecovered(_)
             | EventKind::MonitorUpdated(_)) => self.monitors.apply_event(&kind),

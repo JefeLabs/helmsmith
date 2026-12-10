@@ -1022,6 +1022,7 @@ impl PluginManager {
             plugins,
             vocabulary: status::vocabulary(),
             monitors: Vec::new(),
+            operations: Vec::new(),
         }
     }
 

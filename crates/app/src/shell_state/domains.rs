@@ -2642,6 +2642,8 @@ impl ShellDispatcher {
                     EventKind::TurnDelta { .. }
                     | EventKind::SecretsUpdated {}
                     | EventKind::SignInsUpdated {}
+                    | EventKind::PromptOperationsUpdated {}
+                    | EventKind::OperationCallUpdated(_)
                     | EventKind::ProgramsUpdated {} => {}
                 }
                 continue;

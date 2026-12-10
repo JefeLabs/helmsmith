@@ -54,7 +54,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/agents/{id}/pull-request); a clone from a host (POST /v1/repos: the
 /// choice clone and clone_from); Deliver's compare_url from the holding plugin's
 /// compare page.
-pub const PROTOCOL: u32 = 17;
+/// 18: prompt-based operations: GET, POST, PUT, DELETE /v1/prompt-operations…,
+/// POST /v1/prompt-operations/{id}/calls, GET /v1/operation-calls, GET and PUT
+/// /v1/settings/operation-caps, a monitor's operation (GET, PUT, DELETE
+/// /v1/monitors/{id}/on-alert, GET /v1/monitor-follow-ups), the catalog's
+/// operations, an intent's origin operation, and the events
+/// prompt_operations_updated and operation_call_updated.
+pub const PROTOCOL: u32 = 18;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -76,6 +82,7 @@ pub mod overrides;
 pub mod palette;
 pub mod plugin;
 pub mod program;
+pub mod prompt_operation;
 pub mod sandbox;
 pub mod secrets;
 pub mod sign_ins;

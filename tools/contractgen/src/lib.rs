@@ -30,7 +30,8 @@ use smithagents_core::ids::{AgentId, MessageId, RepoId};
 use smithagents_core::intent::{
     AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
     IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
-    ListIntentsQuery, Patch, RecordIntentRequest, ReviewAction, SetIntentProgramRequest,
+    ListIntentsQuery, OperationCallOrigin, Patch, RecordIntentRequest, ReviewAction,
+    SetIntentProgramRequest,
 };
 use smithagents_core::limits::{Limits, LimitsStatus};
 use smithagents_core::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
@@ -42,6 +43,12 @@ use smithagents_core::plugin::{
 };
 use smithagents_core::program::{
     ContainerEngineStatus, EngineState, ImageState, ImageStatus, ProgramStatus, ProgramsStatus,
+};
+use smithagents_core::prompt_operation::{
+    CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
+    NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallRequest,
+    OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
+    PromptOperation, PromptOperationOrigin,
 };
 use smithagents_core::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
@@ -244,6 +251,11 @@ macro_rules! wire_types {
             ApproveRun,
             BoxPolicy,
             BoxSettings,
+            CallPreview,
+            CallStarter,
+            CallState,
+            CallTarget,
+            CapSetting,
             Catalog,
             ChatMessage,
             CheckRequest,
@@ -291,15 +303,29 @@ macro_rules! wire_types {
             ListIntentsQuery,
             ListMessagesQuery,
             Monitor,
+            MonitorFollowUp,
             Mute,
             NewMonitor,
+            NewPromptOperation,
+            OnAlert,
             OpenPullRequest,
+            OperationAppliesTo,
+            OperationCall,
+            OperationCallOrigin,
+            OperationCallRequest,
+            OperationCallsQuery,
+            OperationCaps,
+            OperationOutcome,
+            OperationScope,
+            OperationTarget,
             Patch,
             PluginStatus,
             PluginVocabulary,
             PointerInput,
             ProgramStatus,
             ProgramsStatus,
+            PromptOperation,
+            PromptOperationOrigin,
             PullRequestDraft,
             RecordIntentRequest,
             RecordLinks,
