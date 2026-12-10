@@ -1,6 +1,6 @@
 # The chat's response cards: a reply as typed parts in ACP's shapes (design)
 
-**Status, 2026-12-10: ruled and answered.** Written against `main` at `4d45436a`, on `feat/chat-cards`. It carries out
+**Status, 2026-12-10: approved by the owner (at `7bbae9e6`).** Written against `main` at `4d45436a`, on `feat/chat-cards`. It carries out
 decision 274 and its amendment: the daemon keeps each reply as typed parts in the Agent Client Protocol's (ACP's)
 shapes, streams them live and stores them, and the native chat draws one card per part kind. There are seven cards
 the owner named (text, tool call, diff, thinking, plan, to-do and artifact) and an eighth, the daemon's notice
