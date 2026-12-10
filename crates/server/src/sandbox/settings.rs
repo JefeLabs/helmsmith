@@ -174,6 +174,43 @@ mod tests {
     }
 
     #[test]
+    fn a_route_is_refused_only_when_no_tool_can_place_it() {
+        let hosts = ["api.example.com"];
+        let inject = |variable: &str, header| route(variable, RouteKind::Inject, &hosts, header);
+        // Docker Sandboxes places a token header and Strands Box does not: placed.
+        let token = inject("TOKEN_A", Some(RouteHeader::Token));
+        assert_eq!(unplaced_refusal(&[token], &[]), None);
+        // Strands Box sets BOX_X itself and Docker Sandboxes does not: placed.
+        let box_name = inject("BOX_X", Some(RouteHeader::Bearer));
+        assert_eq!(unplaced_refusal(&[box_name], &[]), None);
+        // Neither tool writes a basic_auth header: refused.
+        let basic = inject("BASIC_A", Some(RouteHeader::BasicAuth));
+        assert_eq!(
+            unplaced_refusal(std::slice::from_ref(&basic), &[]),
+            Some(ROUTE_PLACED_RULE)
+        );
+        // Both tools set HOME themselves, with any route: refused.
+        let home = route("HOME", RouteKind::Plain, &[], None);
+        assert_eq!(
+            unplaced_refusal(std::slice::from_ref(&home), &[]),
+            Some(ROUTE_PLACED_RULE)
+        );
+        // A route every tool can place is not refused.
+        let bearer = inject("BEARER_A", Some(RouteHeader::Bearer));
+        assert_eq!(unplaced_refusal(&[bearer.clone()], &[]), None);
+        // A stored route is never refused again, and a changed one is.
+        assert_eq!(
+            unplaced_refusal(std::slice::from_ref(&basic), std::slice::from_ref(&basic)),
+            None
+        );
+        let changed = inject("BEARER_A", Some(RouteHeader::BasicAuth));
+        assert_eq!(
+            unplaced_refusal(&[changed], &[bearer]),
+            Some(ROUTE_PLACED_RULE)
+        );
+    }
+
+    #[test]
     fn each_sandbox_rule_and_its_sentence() {
         assert_eq!(refusal(&SandboxSettings::default(), sign_in), None);
         assert_eq!(

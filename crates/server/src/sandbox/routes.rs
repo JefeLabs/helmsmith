@@ -42,9 +42,10 @@ pub struct RouteTable {
     pub plain: Vec<String>,
     /// Not given, and shown so the person can give each a route. Sorted by name.
     pub held_back: Vec<String>,
-    /// Routed names the tool cannot place, each with its reason: given to
-    /// nothing, and not held back (a route exists, so asking for one would be
-    /// untrue). Sorted by name.
+    /// Names the tool cannot place, with a route or with none, each with its
+    /// reason: given to nothing, and not held back (a route on such a name
+    /// would be unplaced too, so asking for one would be untrue). Sorted by
+    /// name.
     pub unplaced: Vec<UnplacedRoute>,
 }
 
