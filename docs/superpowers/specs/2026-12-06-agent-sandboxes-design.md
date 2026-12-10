@@ -1666,3 +1666,12 @@ check of this design.
     branch move and rm (start added, since sbx rewrites the file then).
     Cost if wrong: a VM's start holds that repository's other writers for
     seconds; none in safety.
+
+## Corrections from sandboxes plan 4 (2026-12-10)
+
+Sandboxes' fourth plan (`docs/superpowers/plans/2026-12-09-sandboxes-in-the-app.md`, the record in the app, Settings and the guides) departs from this design in these places. What follows is what it builds; its Decisions hold.
+
+1. **A route a tool cannot place** ("Secrets and the sign-in of a sandboxed agent": "refused for that tool, at the route's save"). A save of the agent defaults refuses a route it adds or changes only when no sandbox tool can place it (a `basic_auth` header, or a name both tools set themselves), with one rule sentence. A route one tool can place and the other cannot is saved; the other tool does not give it, and Settings' secrets list and that tool's record of each turn say so with its sentence. A route stored before is never refused again. The cost: a person learns that one tool leaves a route out from Settings and the record, not at the save.
+2. **The record of a turn in the app** ("The app": "Each turn of a sandboxed agent ends with one line"). The newest record's line is in the bar above the agent's chat, with what followed the turn, the names held back and the routes not placed; every record of the agent is in a sheet the line opens. A line per turn inside the conversation is left for later.
+3. **New agent's sandbox entries** ("The app": entries "when a sandbox tool is not `unknown` or is the default"). New agent offers a tool, beside the default's own entry, once it was found `ready` since the daemon last started; a tool not checked since then is not offered, since the daemon checks only a tool that is the default or that an open agent runs in. The daemon keeps that answer in memory only, so after a restart a tool that is neither the default nor in an open agent is not offered until it is the default again. A tool's first agent is made by choosing it as the default in Settings.
+4. **An unreadable record's line** ("The app": `The sandbox's record of this turn could not be read: SENTENCE`). The line is the stored sentence alone, `The record LABEL kept of this turn could not be read.`, which already says it.
