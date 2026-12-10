@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Delivery};
+use smithagents_core::agent::{Agent, AgentProgram, AgentState, Delivery, Effort};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::sandbox::SandboxKind;
@@ -67,6 +67,59 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
 pub struct ContainerAgentIds {
     pub open: Vec<AgentId>,
     pub closed: Vec<AgentId>,
+}
+
+/// An agent's own model and thinking level; `None`: its program's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentTurnSettings {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+}
+
+impl Store {
+    /// Writes the agent's own model and thinking level (`None`: its
+    /// program's default). Nothing happens for an agent that is not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure and
+    /// [`StoreError::Corrupt`] if the thinking level cannot be written.
+    pub async fn set_agent_turn_settings(
+        &self,
+        id: AgentId,
+        settings: &AgentTurnSettings,
+    ) -> Result<(), StoreError> {
+        let effort = settings.effort.as_ref().map(enum_to_str).transpose()?;
+        sqlx::query("UPDATE agents SET model = ?, effort = ? WHERE id = ?")
+            .bind(settings.model.as_deref())
+            .bind(effort)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    /// The agent's own model and thinking level; both `None` for an agent
+    /// that has none or is not stored. A thinking level this build does not
+    /// know reads as none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure.
+    pub async fn agent_turn_settings(&self, id: AgentId) -> Result<AgentTurnSettings, StoreError> {
+        let row = sqlx::query("SELECT model, effort FROM agents WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(self.state.reader())
+            .await?;
+        let Some(row) = row else {
+            return Ok(AgentTurnSettings::default());
+        };
+        let effort: Option<String> = row.try_get("effort")?;
+        Ok(AgentTurnSettings {
+            model: row.try_get("model")?,
+            effort: effort.and_then(|word| enum_from_str::<Effort>(&word).ok()),
+        })
+    }
 }
 
 /// Ids a statement binds at most: far under SQLite's limit on parameters.

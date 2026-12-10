@@ -8,6 +8,7 @@ mod intents;
 mod limits;
 mod messages;
 mod monitors;
+mod operations;
 mod plugins;
 mod program_holds;
 mod repos;
@@ -27,10 +28,11 @@ use sqlx::sqlite::{
 use sqlx::{Row, SqlitePool};
 
 pub use action_runs::{PlanToSend, RunRecord};
-pub use agents::ContainerAgentIds;
+pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
+pub use operations::{AutomaticInFlight, StoredOperation};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
@@ -274,6 +276,7 @@ pub struct Store {
     unreadable_origins: intents::UnreadableOrigins,
     unreadable_runs: action_runs::UnreadableRuns,
     unreadable_monitors: monitors::UnreadableRows,
+    unreadable_operations: monitors::UnreadableRows,
     usage_generation: Arc<AtomicU64>,
 }
 
@@ -325,6 +328,7 @@ impl Store {
             unreadable_origins: intents::UnreadableOrigins::default(),
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
+            unreadable_operations: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
         })
     }
@@ -353,6 +357,7 @@ impl Store {
             unreadable_origins: intents::UnreadableOrigins::default(),
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
+            unreadable_operations: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
         })
     }
@@ -898,6 +903,71 @@ pub(super) mod tests {
         assert_eq!(count, 0, "sandbox_records is there and empty");
         for kind in SandboxKind::ALL {
             assert!(!store.has_open_sandboxed_agent(kind).await.unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0020_gains_the_tables_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0020.db");
+        let r = repo("/repos/before-operations");
+        let a = agent(r.id, "Before operations");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            // The filter held: this migration's tables and columns are not there yet.
+            assert!(sqlx::query("SELECT id FROM prompt_operations")
+                .fetch_all(&pool)
+                .await
+                .is_err());
+            assert!(sqlx::query("SELECT model FROM agents")
+                .fetch_all(&pool)
+                .await
+                .is_err());
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings::default()
+        );
+        for (table, count_sql) in [
+            (
+                "prompt_operations",
+                "SELECT COUNT(*) FROM prompt_operations",
+            ),
+            (
+                "monitor_follow_ups",
+                "SELECT COUNT(*) FROM monitor_follow_ups",
+            ),
+            ("operation_calls", "SELECT COUNT(*) FROM operation_calls"),
+            (
+                "operation_call_records",
+                "SELECT COUNT(*) FROM operation_call_records",
+            ),
+        ] {
+            let count: i64 = sqlx::query_scalar(count_sql)
+                .fetch_one(store.state.reader())
+                .await
+                .unwrap();
+            assert_eq!(count, 0, "{table} is there and empty");
         }
     }
 

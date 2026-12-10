@@ -503,7 +503,8 @@ mod tests {
 
     const OPERATION_CALL_JSON: &str = r#"{"id":"4a8c2e60-1b7d-4f93-a5c8-6e0d9b3f7a21","operation_id":"github:triage","label":"Triage","started_by":{"by":"alert","alert_id":"7d2e4b90-3c1a-4f86-b5e7-9a0c2d4e6f18","monitor_id":"github:review-waiting","automatic":true},"state":"not_run","outcome":"chat","agent_id":null,"intent_id":null,"records":[{"plugin_id":"github","resource":"pulls","id":"octo/alpha#7"}],"record_count":1,"left_out":0,"reason":"this daemon has started its 50 automatic runs of the day","created_at":"2026-12-09T08:00:00Z","updated_at":"2026-12-09T08:00:01Z"}"#;
 
-    /// One event of every kind, with the exact JSON the daemon sends for it.
+    /// One event of every kind from before the operations, with the exact JSON the
+    /// daemon sends for it; `operation_kinds()` holds the kinds for operations.
     fn every_kind() -> Vec<(EventKind, String)> {
         let message = ChatMessage {
             id: MESSAGE_ID.parse::<MessageId>().unwrap(),

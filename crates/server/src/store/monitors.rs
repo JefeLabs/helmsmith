@@ -84,7 +84,7 @@ pub(super) struct UnreadableRows(Arc<Mutex<BTreeSet<String>>>);
 impl UnreadableRows {
     /// Whether to warn about `key` now: at its first unreadable read, and at
     /// every one while the set is full and does not hold it.
-    fn first_sight(&self, key: &str) -> bool {
+    pub(super) fn first_sight(&self, key: &str) -> bool {
         let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if seen.contains(key) {
             return false;
