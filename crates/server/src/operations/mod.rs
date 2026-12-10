@@ -1,0 +1,155 @@
+//! Prompt-based operations: a prompt a person runs on records, or a monitor
+//! runs when it alerts. This part keeps this daemon's own list of them (a
+//! person's, and the plugins' that are enabled), checks a person's, and says
+//! why a call on them was refused. No log line and no `Debug` here holds a
+//! prompt, a label or a record's text.
+
+mod rules;
+mod service;
+
+use std::fmt;
+
+use smithagents_core::prompt_operation::MAX_OPERATIONS;
+
+use crate::intents::IntentError;
+use crate::monitors::MonitorError;
+use crate::service::ServiceError;
+use crate::store::StoreError;
+
+pub use service::OperationService;
+
+const NOT_FOUND: &str = "no such prompt-based operation";
+const NOT_EDITABLE: &str = "a prompt-based operation a plugin ships cannot be changed or deleted";
+const IN_USE: &str = "a monitor runs this operation when it alerts: take it off that monitor first";
+const UNREADABLE: &str = "a stored prompt-based operation cannot be read";
+const NO_REPOSITORY: &str = "there is no repository to run this in: the operation names none, the records name no repository added to this daemon, and none was used before";
+const REPOSITORY_GONE: &str =
+    "the repository this operation names is no longer added to this daemon";
+
+/// Why a call on the operations was refused or failed.
+#[derive(Debug)]
+pub enum OperationError {
+    /// The operation breaks a rule: the sentence of the `invalid_operation` row.
+    Invalid(String),
+    /// The call breaks a rule: the sentence of the `invalid_call` row.
+    InvalidCall(String),
+    NotFound,
+    RecordNotFound,
+    AlertNotFound,
+    /// A plugin's operation cannot be changed or deleted.
+    NotEditable,
+    /// A monitor runs the operation, so it cannot be deleted or applied to
+    /// something else.
+    InUse,
+    /// This daemon already has 200 of a person's own.
+    TooMany,
+    /// No repository to run in.
+    NoRepository,
+    /// The repository the operation names is no longer added.
+    RepositoryGone,
+    /// The agent service's own refusal, with its own status, code and sentence.
+    Agent(ServiceError),
+    /// The intent service's own.
+    Intent(IntentError),
+    /// The monitor service's own.
+    Monitor(MonitorError),
+    Store(StoreError),
+}
+
+impl OperationError {
+    /// The error code a route answers with.
+    pub fn code(&self) -> &'static str {
+        match self {
+            OperationError::Invalid(_) => "invalid_operation",
+            OperationError::InvalidCall(_) => "invalid_call",
+            OperationError::NotFound => "operation_not_found",
+            OperationError::RecordNotFound => "record_not_found",
+            OperationError::AlertNotFound => "alert_not_found",
+            OperationError::NotEditable => "operation_not_editable",
+            OperationError::InUse => "operation_in_use",
+            OperationError::TooMany => "operation_limit",
+            OperationError::NoRepository => "no_repository",
+            OperationError::RepositoryGone => "operation_repository_gone",
+            OperationError::Agent(e) => e.status_and_code().1,
+            OperationError::Intent(e) => e.status_and_code().1,
+            OperationError::Monitor(e) => e.code(),
+            OperationError::Store(_) => "internal",
+        }
+    }
+
+    /// A fixed word for a log line: a store failure's class, otherwise the
+    /// error's code. Never the error's text.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            OperationError::Store(e) => e.class(),
+            OperationError::Monitor(e) => e.reason(),
+            other => other.code(),
+        }
+    }
+
+    /// The sentence a person reads: quotes nothing a client sent.
+    pub fn message(&self) -> String {
+        match self {
+            OperationError::Invalid(why) | OperationError::InvalidCall(why) => why.clone(),
+            OperationError::NotFound => NOT_FOUND.to_owned(),
+            OperationError::RecordNotFound => "no such record".to_owned(),
+            OperationError::AlertNotFound => "no such alert".to_owned(),
+            OperationError::NotEditable => NOT_EDITABLE.to_owned(),
+            OperationError::InUse => IN_USE.to_owned(),
+            OperationError::TooMany => {
+                format!("this daemon already has {MAX_OPERATIONS} prompt-based operations")
+            }
+            OperationError::NoRepository => NO_REPOSITORY.to_owned(),
+            OperationError::RepositoryGone => REPOSITORY_GONE.to_owned(),
+            OperationError::Agent(e) => e.to_string(),
+            OperationError::Intent(e) => e.to_string(),
+            OperationError::Monitor(e) => e.message(),
+            OperationError::Store(StoreError::Corrupt(_)) => UNREADABLE.to_owned(),
+            // The store's own text can hold a row's text: it stays on
+            // `source()`.
+            OperationError::Store(_) => "internal error".to_owned(),
+        }
+    }
+}
+
+impl fmt::Display for OperationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
+impl std::error::Error for OperationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            OperationError::Agent(e) => Some(e),
+            OperationError::Intent(e) => Some(e),
+            OperationError::Monitor(e) => Some(e),
+            OperationError::Store(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<StoreError> for OperationError {
+    fn from(e: StoreError) -> Self {
+        OperationError::Store(e)
+    }
+}
+
+impl From<ServiceError> for OperationError {
+    fn from(e: ServiceError) -> Self {
+        OperationError::Agent(e)
+    }
+}
+
+impl From<IntentError> for OperationError {
+    fn from(e: IntentError) -> Self {
+        OperationError::Intent(e)
+    }
+}
+
+impl From<MonitorError> for OperationError {
+    fn from(e: MonitorError) -> Self {
+        OperationError::Monitor(e)
+    }
+}

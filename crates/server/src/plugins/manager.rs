@@ -57,8 +57,8 @@ use smithagents_plugin_host::{
 };
 use smithagents_plugin_protocol::{
     split_schema, stored_schema, CommandDecl, FieldType, Filter, FilterError, HostMode, IconDecl,
-    Manifest, ResourceDecl, Role, Shape, SortDecl, SortDir, ToolDecl, BUILT_IN_FIELDS,
-    FILTER_GRAMMAR,
+    Manifest, PromptOperationDecl, ResourceDecl, Role, Shape, SortDecl, SortDir, ToolDecl,
+    BUILT_IN_FIELDS, FILTER_GRAMMAR,
 };
 use tokio::sync::{watch, Notify, Semaphore};
 use tokio::task::JoinHandle;
@@ -391,6 +391,15 @@ pub struct CommandsChecked {
 
 /// Where the manager reads the time it stores and publishes.
 pub type WallClock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+
+/// A plugin's declared prompt-based operation, with the plugin's name. A
+/// manifest's declaration is file text, never record text.
+#[derive(Debug, Clone)]
+pub struct DeclaredOperation {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub decl: PromptOperationDecl,
+}
 
 /// Owns every plugin. Cheap to clone; clones share one manager.
 #[derive(Clone)]
@@ -1697,6 +1706,28 @@ impl PluginManager {
             }));
         }
         (watched, declared)
+    }
+
+    /// The prompt-based operations of every plugin that is enabled and can
+    /// run, in plugin order and manifest order, and every plugin's name by
+    /// id. Copied out of memory: each plugin's lock is held only to copy.
+    pub fn operation_inputs(&self) -> (Vec<DeclaredOperation>, BTreeMap<String, String>) {
+        let mut operations = Vec::new();
+        let mut names = BTreeMap::new();
+        for plugin in self.inner.plugins.values() {
+            names.insert(plugin.id.clone(), plugin.manifest.name().to_owned());
+            if !(plugin.can_run() && plugin.live().enabled) {
+                continue;
+            }
+            operations.extend(plugin.manifest.prompt_operations().iter().map(|decl| {
+                DeclaredOperation {
+                    plugin_id: plugin.id.clone(),
+                    plugin_name: plugin.manifest.name().to_owned(),
+                    decl: decl.clone(),
+                }
+            }));
+        }
+        (operations, names)
     }
 }
 
