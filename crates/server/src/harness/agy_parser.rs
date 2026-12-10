@@ -220,15 +220,19 @@ fn tool_use(step: &Value) -> Option<HarnessEvent> {
 }
 
 /// A short description of a tool call's parameters: the first known one,
-/// else the first string, cut after 80 characters.
+/// else the first string in the order of the parameters' names, cut after 80
+/// characters. The order is the names' own, whatever order the JSON map keeps
+/// its members in, so a summary is the same in every build.
 fn summarize(parameters: &Value) -> String {
     let text = SUMMARY_KEYS
         .iter()
         .find_map(|key| parameters.get(key).and_then(Value::as_str))
         .or_else(|| {
-            parameters
-                .as_object()
-                .and_then(|map| map.values().find_map(Value::as_str))
+            parameters.as_object().and_then(|map| {
+                let mut members: Vec<(&String, &Value)> = map.iter().collect();
+                members.sort_by_key(|(name, _)| *name);
+                members.into_iter().find_map(|(_, value)| value.as_str())
+            })
         })
         .unwrap_or_default();
     let mut chars = text.chars();
