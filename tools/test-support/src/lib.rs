@@ -200,6 +200,26 @@ pub fn no_agy_or_codex(dir: &Path) -> Vec<OsString> {
     ]
 }
 
+/// `crates/server/tests/bin/fake-agy`, the test double for the agy CLI.
+pub fn fake_agy() -> PathBuf {
+    workspace_root().join("crates/server/tests/bin/fake-agy")
+}
+
+/// `crates/server/tests/fixtures/<name>`: an agy stream or `/usage` text that
+/// fake-agy replays.
+pub fn agy_fixture(name: &str) -> PathBuf {
+    workspace_root()
+        .join("crates/server/tests/fixtures")
+        .join(name)
+}
+
+/// `--codex-bin` at `dir/no-codex`, which nothing makes: a daemon a test
+/// starts with a real `--agy-bin` then finds no Codex and runs none, not even
+/// for its version.
+pub fn no_codex(dir: &Path) -> Vec<OsString> {
+    vec!["--codex-bin".into(), dir.join("no-codex").into()]
+}
+
 /// A claude stream-json transcript that fake-claude replays.
 pub fn claude_fixture() -> PathBuf {
     workspace_root().join("crates/server/tests/fixtures/claude_stream_hello.jsonl")

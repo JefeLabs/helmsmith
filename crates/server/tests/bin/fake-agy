@@ -1,0 +1,186 @@
+#!/bin/sh
+[ -z "$STAND_IN_WARM_UP" ] || exit 0
+# With STAND_IN_WARM_UP set it exits 0 at once (smithagents_test_support::warm).
+# Test double for the `agy` CLI. Behavior is driven by environment:
+#   FAKE_AGY_FIXTURE         file to print on stdout for a run (a recorded stream)
+#   FAKE_AGY_ARGS_FILE       overwritten each run with argv, one entry per line
+#   FAKE_AGY_CWD_FILE        overwritten each run with the folder it runs in
+#   FAKE_AGY_STDIN_FILE      overwritten each run with everything read from stdin
+#                            (stdin is not read at all when unset)
+#   FAKE_AGY_EXIT            exit code (default 0)
+#   FAKE_AGY_SLEEP           seconds to sleep before exiting
+#   FAKE_AGY_PID_FILE        receives this process's pid
+#   FAKE_AGY_TERM_FILE       written when this process is asked to stop (SIGTERM),
+#                            after which it exits on its own
+#   FAKE_AGY_STDERR          text written to stderr
+#   FAKE_AGY_CONTROL_DIR     if it holds `exit` / `sleep` / `fixture` / `structured` /
+#                            `usage` files, their trimmed content overrides the
+#                            values above (re-read per run); `fixture`, `structured`
+#                            and `usage` hold the path of a file that replaces
+#                            FAKE_AGY_FIXTURE, FAKE_AGY_STRUCTURED_FILE and
+#                            FAKE_AGY_USAGE
+#   FAKE_AGY_ENV_NAMES_FILE  overwritten each run with the NAMES of this process's
+#                            environment, sorted, one per line: never a value. They
+#                            are what /bin/sh hands to awk: the shell adds some of
+#                            its own (PWD, SHLVL, _)
+#   FAKE_AGY_ENV_VALUES      names separated by spaces, for FAKE_AGY_ENV_VALUES_FILE
+#   FAKE_AGY_ENV_VALUES_FILE overwritten each run with `NAME=value`, one per line,
+#                            for each of FAKE_AGY_ENV_VALUES that is set, and
+#                            nothing else
+#   FAKE_AGY_VERSION         what `--version` alone prints (default 1.5.18), then
+#                            exit 0. `--version` alone is no run: it is answered
+#                            before anything else and records nothing
+#   FAKE_AGY_STRUCTURED_FILE JSON file; when argv has --json-schema the run prints
+#                            the fixture's lines but its result, then a result whose
+#                            structured_output is this file's JSON on one line
+#   FAKE_AGY_SCHEMA_COPY     when argv has --json-schema, the schema file is copied
+#                            here (the daemon removes its own after the run)
+#   FAKE_AGY_USAGE           file printed by `-p /usage` (default: the usage text
+#                            beside the fixtures, agy_usage.txt)
+#   FAKE_AGY_USAGE_EXIT      the exit code of `-p /usage` (default 0)
+#   FAKE_AGY_USAGE_SLEEP     seconds `-p /usage` sleeps after printing, in a child
+#                            it waits for (TERM ends it, FAKE_AGY_TERM_FILE and
+#                            FAKE_AGY_PID_FILE apply)
+#   FAKE_AGY_USAGE_LOG       each `-p /usage` run appends "$*", one line
+#   FAKE_AGY_REFUSE_GEMINI_DIR  with --gemini_dir in argv: an agy that does not know
+#                            the flag (an error on stderr, exit 1)
+# `-p /usage` is a run that spends nothing: it records no ARGS_FILE and reads no
+# stdin, only its folder and the names of its environment. Every run that is given
+# --log-file writes one made-up line there, as agy writes its log.
+# The environment of a test's agent holds what the developer's own holds, real
+# credentials among it: this script never prints the whole of it, and a test asks
+# for the value only of a variable that holds the test's own made-up value. Every
+# file goes into the test's own folder.
+#
+# `--version` alone first: it is no run, so it leaves every record of a run as it was.
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+  printf '%s\n' "${FAKE_AGY_VERSION:-1.5.18}"
+  exit 0
+fi
+# argv is read once: the values after these flags, and whether the folder flag is there.
+log_file=""
+schema_file=""
+prompt=""
+has_gemini_dir=""
+previous=""
+for a in "$@"; do
+  case "$previous" in
+    --log-file) log_file="$a" ;;
+    --json-schema) schema_file="$a" ;;
+    -p) prompt="$a" ;;
+  esac
+  if [ "$a" = "--gemini_dir" ]; then has_gemini_dir=1; fi
+  previous="$a"
+done
+if [ -n "$FAKE_AGY_REFUSE_GEMINI_DIR" ] && [ -n "$has_gemini_dir" ]; then
+  printf 'error: unknown flag: --gemini_dir\n' >&2
+  exit 1
+fi
+if [ -n "$log_file" ]; then
+  printf 'a made-up log line\n' > "$log_file"
+fi
+# What the environment holds is written before any other branch: one that exits
+# early still has it recorded. awk reads the names and values from its own
+# environment, so no value passes through the shell's words.
+write_env() {
+  if [ -n "$FAKE_AGY_ENV_NAMES_FILE" ]; then
+    awk 'BEGIN { for (name in ENVIRON) print name }' | LC_ALL=C sort > "$FAKE_AGY_ENV_NAMES_FILE"
+  fi
+}
+# Before the pid file says this process runs: a test may ask it to stop at once.
+set_term_trap() {
+  if [ -n "$FAKE_AGY_TERM_FILE" ]; then
+    trap 'echo stopped > "$FAKE_AGY_TERM_FILE"; exit 0' TERM
+  fi
+}
+if [ "$prompt" = "/usage" ]; then
+  if [ -n "$FAKE_AGY_USAGE_LOG" ]; then
+    printf '%s\n' "$*" >> "$FAKE_AGY_USAGE_LOG"
+  fi
+  if [ -n "$FAKE_AGY_CWD_FILE" ]; then
+    pwd -P > "$FAKE_AGY_CWD_FILE"
+  fi
+  write_env
+  usage_file="${FAKE_AGY_USAGE:-$(dirname "$0")/../fixtures/agy_usage.txt}"
+  if [ -n "$FAKE_AGY_CONTROL_DIR" ] && [ -f "$FAKE_AGY_CONTROL_DIR/usage" ]; then
+    usage_file=$(tr -d '\n' < "$FAKE_AGY_CONTROL_DIR/usage")
+  fi
+  cat "$usage_file"
+  if [ -n "$FAKE_AGY_USAGE_SLEEP" ]; then
+    set_term_trap
+    if [ -n "$FAKE_AGY_PID_FILE" ]; then
+      echo "$$" > "$FAKE_AGY_PID_FILE"
+    fi
+    sleep "$FAKE_AGY_USAGE_SLEEP" >/dev/null 2>&1 </dev/null &
+    wait $!
+  fi
+  exit "${FAKE_AGY_USAGE_EXIT:-0}"
+fi
+write_env
+if [ -n "$FAKE_AGY_ENV_VALUES_FILE" ]; then
+  awk 'BEGIN {
+    n = split(ENVIRON["FAKE_AGY_ENV_VALUES"], names, " ")
+    for (i = 1; i <= n; i++) if (names[i] in ENVIRON) print names[i] "=" ENVIRON[names[i]]
+  }' > "$FAKE_AGY_ENV_VALUES_FILE"
+fi
+set_term_trap
+if [ -n "$FAKE_AGY_PID_FILE" ]; then
+  echo "$$" > "$FAKE_AGY_PID_FILE"
+fi
+if [ -n "$FAKE_AGY_ARGS_FILE" ]; then
+  : > "$FAKE_AGY_ARGS_FILE"
+  for a in "$@"; do
+    printf '%s\n' "$a" >> "$FAKE_AGY_ARGS_FILE"
+  done
+fi
+if [ -n "$FAKE_AGY_CWD_FILE" ]; then
+  pwd -P > "$FAKE_AGY_CWD_FILE"
+fi
+if [ -n "$FAKE_AGY_STDIN_FILE" ]; then
+  cat > "$FAKE_AGY_STDIN_FILE"
+fi
+exit_code="${FAKE_AGY_EXIT:-0}"
+sleep_secs="${FAKE_AGY_SLEEP:-}"
+fixture="${FAKE_AGY_FIXTURE:-}"
+structured_file="${FAKE_AGY_STRUCTURED_FILE:-}"
+if [ -n "$FAKE_AGY_CONTROL_DIR" ]; then
+  if [ -f "$FAKE_AGY_CONTROL_DIR/exit" ]; then
+    exit_code=$(tr -d '[:space:]' < "$FAKE_AGY_CONTROL_DIR/exit")
+  fi
+  if [ -f "$FAKE_AGY_CONTROL_DIR/sleep" ]; then
+    sleep_secs=$(tr -d '[:space:]' < "$FAKE_AGY_CONTROL_DIR/sleep")
+  fi
+  if [ -f "$FAKE_AGY_CONTROL_DIR/fixture" ]; then
+    fixture=$(tr -d '\n' < "$FAKE_AGY_CONTROL_DIR/fixture")
+  fi
+  if [ -f "$FAKE_AGY_CONTROL_DIR/structured" ]; then
+    structured_file=$(tr -d '\n' < "$FAKE_AGY_CONTROL_DIR/structured")
+  fi
+fi
+printed=""
+if [ -n "$schema_file" ]; then
+  if [ -n "$FAKE_AGY_SCHEMA_COPY" ]; then
+    cp "$schema_file" "$FAKE_AGY_SCHEMA_COPY"
+  fi
+  # A structured run: the recording's lines but its result, then a result that
+  # holds the answer the test gave (agy's own result carries it as structured_output).
+  if [ -n "$structured_file" ] && [ -n "$fixture" ]; then
+    grep -v '"event":"result"' "$fixture"
+    printf '{"event":"result","result":{"conversation_id":"33333333-4444-4555-8666-777777777777","status":"SUCCESS","response":"","num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},"structured_output":%s}}\n' "$(tr '\n' ' ' < "$structured_file")"
+    printed=1
+  fi
+fi
+if [ -n "$fixture" ] && [ -z "$printed" ]; then
+  cat "$fixture"
+fi
+if [ -n "$FAKE_AGY_STDERR" ]; then
+  printf '%s\n' "$FAKE_AGY_STDERR" >&2
+fi
+if [ -n "$sleep_secs" ]; then
+  # Waited for with `wait`, which a trapped SIGTERM ends at once. Behind a
+  # foreground sleep the trap waits for the sleep to end, and its fds are
+  # detached so an orphaned sleep cannot hold the daemon's pipes open.
+  sleep "$sleep_secs" >/dev/null 2>&1 </dev/null &
+  wait $!
+fi
+exit "$exit_code"
