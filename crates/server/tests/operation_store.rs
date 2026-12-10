@@ -20,6 +20,9 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
 
+#[path = "common/logs.rs"]
+mod logs;
+
 async fn memory() -> Store {
     Store::open_in_memory()
         .await
@@ -909,4 +912,138 @@ async fn an_effort_this_build_does_not_know_reads_as_none() {
             effort: None
         }
     );
+}
+
+/// A call row written as a later build might, with a state this build does
+/// not know.
+async fn raw_insert_call(raw: &SqlitePool, id: OperationCallId, alert: AlertId, state: &str) {
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO operation_calls (id, operation_id, label, started_by, alert_id, monitor_id, \
+         automatic, state, outcome, record_count, left_out, created_at, updated_at) \
+         VALUES (?, 'op', 'Triage', 'alert', ?, 'm', 1, ?, 'chat', 0, 0, ?, ?)",
+    )
+    .bind(id.to_string())
+    .bind(alert.to_string())
+    .bind(state)
+    .bind(&now)
+    .bind(&now)
+    .execute(raw)
+    .await
+    .unwrap_or_else(|e| panic!("raw insert of a call: {e}"));
+}
+
+/// Pins behaviour already present: no red.
+#[tokio::test]
+async fn an_unreadable_call_is_left_out_answers_corrupt_and_still_counts() {
+    let log = logs::logs();
+    let (_dir, store, raw) = on_disk().await;
+    let good = call_of(AlertId::new(), CallState::Started);
+    store.insert_call(&good, &[], true).await.unwrap();
+    let bad = OperationCallId::new();
+    raw_insert_call(&raw, bad, AlertId::new(), "sleeping").await;
+    let listed: Vec<OperationCallId> = store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(listed, [good.id]);
+    let Err(e) = store.call(bad).await else {
+        panic!("an unreadable call read");
+    };
+    assert_eq!(
+        e.to_string(),
+        "corrupt stored value: a stored operation call cannot be read"
+    );
+    // It still counts against the caps.
+    let since = Utc::now() - TimeDelta::hours(24);
+    assert_eq!(store.automatic_runs_since(None, since).await.unwrap(), 2);
+    // Listed twice, it is warned about once, by its id.
+    store.calls(&OperationCallsQuery::default()).await.unwrap();
+    assert_eq!(
+        log.lines_with(&[&bad.to_string(), "cannot be read"]).len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_call_still_starting_is_never_purged() {
+    let store = memory().await;
+    let old = Utc::now() - TimeDelta::days(40);
+    let mut starting = call_of(AlertId::new(), CallState::Starting);
+    starting.created_at = old;
+    let mut done = call_of(AlertId::new(), CallState::NotRun);
+    done.created_at = old;
+    store.insert_call(&starting, &[], true).await.unwrap();
+    store.insert_call(&done, &[], true).await.unwrap();
+    let purged = store
+        .purge_operation_calls(Utc::now() - TimeDelta::days(30))
+        .await
+        .unwrap();
+    assert_eq!(purged, 1);
+    assert!(store.call(starting.id).await.unwrap().is_some());
+    assert!(store.call(done.id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn an_agent_or_intent_id_that_cannot_be_read_counts_as_starting() {
+    let log = logs::logs();
+    let (_dir, store, raw) = on_disk().await;
+    let repo = add_repo(&store, "/path/to/gamma").await;
+    let agent = add_agent(&store, repo, Utc::now(), None).await;
+    sqlx::query("UPDATE agents SET id = 'not-an-agent-id' WHERE id = ?")
+        .bind(agent.to_string())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let mut chat = call_of(AlertId::new(), CallState::Started);
+    chat.agent_id = Some(agent);
+    let mut intent = call_of(AlertId::new(), CallState::Started);
+    intent.outcome = OperationOutcome::Intent;
+    intent.intent_id = Some(IntentId::new());
+    for c in [&chat, &intent] {
+        store.insert_call(c, &[], true).await.unwrap();
+    }
+    sqlx::query("UPDATE operation_calls SET agent_id = 'not-an-agent-id' WHERE id = ?")
+        .bind(chat.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE operation_calls SET intent_id = 'not-an-intent-id' WHERE id = ?")
+        .bind(intent.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let since = Utc::now() - TimeDelta::hours(24);
+    let held = store.automatic_in_flight(since).await.unwrap();
+    assert_eq!(
+        held,
+        AutomaticInFlight {
+            starting_chat: 1,
+            starting_intent: 1,
+            chat_agents: vec![],
+            intents: vec![]
+        }
+    );
+    // Read again, it is warned about once per call, by the call's id.
+    store.automatic_in_flight(since).await.unwrap();
+    for id in [chat.id, intent.id] {
+        assert_eq!(
+            log.lines_with(&[&id.to_string(), "counts as still starting"])
+                .len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_call_id_made_twice_is_an_error_not_a_second_automatic_run() {
+    let store = memory().await;
+    let first = call_of(AlertId::new(), CallState::Starting);
+    assert!(store.insert_call(&first, &[], true).await.unwrap());
+    let mut again = call_of(AlertId::new(), CallState::Starting);
+    again.id = first.id;
+    assert!(store.insert_call(&again, &[], true).await.is_err());
 }

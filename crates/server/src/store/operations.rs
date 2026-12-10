@@ -73,9 +73,11 @@ impl fmt::Debug for StoredOperation {
 /// What automatic calls hold now ([`Store::automatic_in_flight`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutomaticInFlight {
-    /// Automatic `chat` calls whose agent is not made yet.
+    /// Automatic `chat` calls whose agent is not made yet, and those whose
+    /// agent's id cannot be read.
     pub starting_chat: u32,
-    /// Automatic `intent` calls whose intent is not made yet.
+    /// Automatic `intent` calls whose intent is not made yet, and those whose
+    /// intent's id cannot be read.
     pub starting_intent: u32,
     /// The open agents of the `started` automatic `chat` calls.
     pub chat_agents: Vec<AgentId>,
@@ -496,9 +498,10 @@ impl Store {
                 )
             };
         }
-        // An automatic call of an alert that has one is no error, only no call.
+        // An automatic call of an alert that has one is no error, only no call;
+        // naming the index keeps a call id used twice an error.
         let sql = if automatic {
-            insert_call_sql!(" ON CONFLICT DO NOTHING")
+            insert_call_sql!(" ON CONFLICT (alert_id) WHERE automatic = 1 DO NOTHING")
         } else {
             insert_call_sql!("")
         };
@@ -731,15 +734,15 @@ impl Store {
         )
         .fetch_all(&mut *tx)
         .await?;
-        let agents: Vec<String> = sqlx::query_scalar(
-            "SELECT c.agent_id FROM operation_calls c JOIN agents a ON a.id = c.agent_id \
+        let agents: Vec<(String, String)> = sqlx::query_as(
+            "SELECT c.id, c.agent_id FROM operation_calls c JOIN agents a ON a.id = c.agent_id \
              WHERE c.state = 'started' AND c.automatic = 1 AND c.outcome = 'chat' \
              AND a.closed_at IS NULL ORDER BY c.created_at, c.rowid",
         )
         .fetch_all(&mut *tx)
         .await?;
-        let intents: Vec<String> = sqlx::query_scalar(
-            "SELECT intent_id FROM operation_calls \
+        let intents: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, intent_id FROM operation_calls \
              WHERE state = 'started' AND automatic = 1 AND outcome = 'intent' \
              AND intent_id IS NOT NULL AND created_at >= ? ORDER BY created_at, rowid",
         )
@@ -754,12 +757,37 @@ impl Store {
                 .find(|(o, _)| *o == word)
                 .map_or(0, |(_, n)| count_of(*n))
         };
+        let (chat_agents, unread_chat) = self.readable_ids(&agents);
+        let (intents, unread_intent) = self.readable_ids(&intents);
         Ok(AutomaticInFlight {
-            starting_chat: starting_of(OperationOutcome::Chat),
-            starting_intent: starting_of(OperationOutcome::Intent),
-            chat_agents: agents.iter().filter_map(|id| id.parse().ok()).collect(),
-            intents: intents.iter().filter_map(|id| id.parse().ok()).collect(),
+            starting_chat: starting_of(OperationOutcome::Chat).saturating_add(unread_chat),
+            starting_intent: starting_of(OperationOutcome::Intent).saturating_add(unread_intent),
+            chat_agents,
+            intents,
         })
+    }
+
+    /// The ids of `(call id, id)` pairs that read, and how many did not. A call
+    /// whose id cannot be read still holds a place, so a caller counts it as
+    /// one that has not started; it is warned about by the call's id, once.
+    fn readable_ids<T: FromStr>(&self, pairs: &[(String, String)]) -> (Vec<T>, u32) {
+        let mut ids = Vec::with_capacity(pairs.len());
+        let mut unread: u32 = 0;
+        for (call_id, id) in pairs {
+            match id.parse() {
+                Ok(id) => ids.push(id),
+                Err(_) => {
+                    unread = unread.saturating_add(1);
+                    if self
+                        .unreadable_operations
+                        .first_sight(&format!("in-flight:{call_id}"))
+                    {
+                        tracing::warn!(call = %call_id, "the agent or intent of an automatic call cannot be read, so it counts as still starting");
+                    }
+                }
+            }
+        }
+        (ids, unread)
     }
 
     /// The agents (open ones) and intents of the calls made on `record`,
@@ -827,14 +855,15 @@ impl Store {
     }
 
     /// Removes the calls made before `before` whose agent is closed or that
-    /// have none, with their records; how many.
+    /// have none, with their records, never one still `starting`; how many.
     ///
     /// # Errors
     ///
     /// [`StoreError::Sqlx`] on a database failure.
     pub async fn purge_operation_calls(&self, before: DateTime<Utc>) -> Result<u64, StoreError> {
         let done = sqlx::query(
-            "DELETE FROM operation_calls WHERE created_at < ? AND NOT EXISTS \
+            "DELETE FROM operation_calls WHERE created_at < ? AND state <> 'starting' \
+             AND NOT EXISTS \
              (SELECT 1 FROM agents a WHERE a.id = operation_calls.agent_id AND a.closed_at IS NULL)",
         )
         .bind(ts(before))

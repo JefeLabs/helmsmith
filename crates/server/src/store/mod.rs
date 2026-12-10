@@ -969,6 +969,17 @@ pub(super) mod tests {
                 .unwrap();
             assert_eq!(count, 0, "{table} is there and empty");
         }
+        // The two indexes the automatic runs' reads rest on.
+        for index in ["operation_calls_state", "operation_calls_alert"] {
+            let found: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?",
+            )
+            .bind(index)
+            .fetch_one(store.state.reader())
+            .await
+            .unwrap();
+            assert_eq!(found, 1, "{index} exists");
+        }
     }
 
     #[tokio::test]
