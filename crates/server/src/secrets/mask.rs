@@ -745,21 +745,27 @@ impl Masker {
             .filter(|(_, masked)| masked.is_none())
             .map(|(key, _)| key.clone())
             .collect();
-        for ((key, value), masked) in std::mem::take(entries).into_iter().zip(masked) {
-            let key = match masked {
-                None => key,
-                Some(masked) => {
-                    let mut free = masked.clone();
-                    let mut n = 1;
-                    while taken.contains(&free) {
-                        n += 1;
-                        free = format!("{masked} ({n})");
-                    }
-                    taken.insert(free.clone());
-                    free
-                }
+        // The suffixes go in the sorted order of the keys as they were, so
+        // which key keeps the plain one never depends on the map's own order.
+        let mut by_key: Vec<usize> = (0..masked.len()).collect();
+        let keys: Vec<&String> = entries.keys().collect();
+        by_key.sort_by(|a, b| keys[*a].cmp(keys[*b]));
+        let mut free_of: Vec<Option<String>> = vec![None; masked.len()];
+        for index in by_key {
+            let Some(masked) = &masked[index] else {
+                continue;
             };
-            entries.insert(key, value);
+            let mut free = masked.clone();
+            let mut n = 1;
+            while taken.contains(&free) {
+                n += 1;
+                free = format!("{masked} ({n})");
+            }
+            taken.insert(free.clone());
+            free_of[index] = Some(free);
+        }
+        for ((key, value), free) in std::mem::take(entries).into_iter().zip(free_of) {
+            entries.insert(free.unwrap_or(key), value);
         }
     }
 
@@ -1887,6 +1893,37 @@ mod tests {
             .collect();
         values.sort_unstable();
         assert_eq!(values, [1, 2]);
+    }
+
+    #[test]
+    fn colliding_keys_pair_the_same_whatever_the_insertion_order() {
+        // The suffixes are assigned in the sorted order of the keys as they
+        // were, so a map that keeps insertion order (serde_json's
+        // `preserve_order`) pairs them as one that sorts does.
+        let first = "[GH_TOKEN]ghx-12345-5ecret";
+        let second = "ghx-12345-5ecret[GH_TOKEN]";
+        let pairs = |order: [(&str, i64); 2]| {
+            let mut entries = Map::new();
+            for (key, value) in order {
+                entries.insert(key.to_owned(), Value::from(value));
+            }
+            let mut v = Value::Object(entries);
+            masker().mask_json(&mut v);
+            let mut pairs: Vec<(String, i64)> = v
+                .as_object()
+                .into_iter()
+                .flat_map(Map::iter)
+                .filter_map(|(key, value)| Some((key.clone(), value.as_i64()?)))
+                .collect();
+            pairs.sort();
+            pairs
+        };
+        let expected = vec![
+            ("[GH_TOKEN][GH_TOKEN]".to_owned(), 1),
+            ("[GH_TOKEN][GH_TOKEN] (2)".to_owned(), 2),
+        ];
+        assert_eq!(pairs([(first, 1), (second, 2)]), expected);
+        assert_eq!(pairs([(second, 2), (first, 1)]), expected);
     }
 
     #[test]

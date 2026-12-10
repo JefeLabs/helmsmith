@@ -445,8 +445,8 @@ pub(crate) fn turn_events_shaped(
                 // still hold stdout open, so stop waiting for the end.
                 () = tokio::time::sleep_until(since_exit(DRAIN_AFTER_EXIT)),
                     if exited_at.is_some() => break,
-                // Last, so a line already in the pipe (the first step's)
-                // wins over the deadline.
+                // Last, so a first step already printed is read before the
+                // limit stops the run.
                 () = tokio::time::sleep_until(first_deadline.unwrap_or(started)),
                     if first_deadline.is_some() && status.is_none() => {
                     let failure = first_step_failure(&parser);
@@ -893,13 +893,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_line_already_in_the_pipe_wins_over_the_deadline() {
+    async fn a_first_step_already_printed_is_not_lost_to_a_short_limit() {
         let dir = tempfile::tempdir().unwrap();
         let printed = dir.path().join("printed");
         let script = format!("echo step; : > {}; sleep 2", printed.display());
         let cmd = command(Path::new("/bin/sh"), vec!["-c".into(), script], dir.path());
         let child = spawn(cmd, dir.path(), "sh").await.unwrap();
-        // The line is in the pipe before the runner is called.
+        // The step is already printed when the runner is called, and the
+        // limit is shorter than any wait: the run is still not failed.
         for _ in 0..500 {
             if printed.exists() {
                 break;
