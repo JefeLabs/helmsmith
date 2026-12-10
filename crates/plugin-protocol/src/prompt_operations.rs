@@ -9,7 +9,7 @@ use smithagents_plugin_sdk::text::hidden;
 
 use crate::actions::is_action_id;
 use crate::manifest::{check_text, Manifest, ManifestError, ResourceDecl, MAX_LABEL_CHARS};
-use crate::monitors::{is_message_key, MESSAGE_BUILT_INS};
+use crate::monitors::{is_message_key, MAX_MESSAGE_KEY_CHARS, MESSAGE_BUILT_INS};
 use crate::vocabulary::{Role, Shape};
 
 /// The most operations a plugin declares.
@@ -127,14 +127,11 @@ fn placeholder_at(text: &str) -> Option<(Placeholder<'_>, usize)> {
     // A key is at most 64 characters, so its closing brace is within 65 bytes.
     let end = after
         .bytes()
-        .take(MAX_KEY_BYTES + 1)
+        .take(MAX_MESSAGE_KEY_CHARS + 1)
         .position(|b| b == b'}')?;
     let key = &after[..end];
     is_message_key(key).then(|| (Placeholder::Row(key), "{row.}".len() + key.len()))
 }
-
-/// The most bytes of a key `{row.<key>}` names.
-const MAX_KEY_BYTES: usize = 64;
 
 /// Why a prompt is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

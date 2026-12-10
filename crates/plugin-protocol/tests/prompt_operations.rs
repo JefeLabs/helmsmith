@@ -171,6 +171,10 @@ fn a_manifest_operation_that_breaks_a_rule_refuses_the_manifest() {
             "applies_to names",
         ),
         ("prompt = \"{row.nope}\"", "which is not a built-in member"),
+        (
+            "label = \"\"",
+            "prompt_operations[0].label must be 1 to 128 characters",
+        ),
     ];
     for (line, says) in cases {
         let e = Manifest::parse(&manifest_with(&one_op_with(line)))
@@ -184,6 +188,11 @@ fn a_manifest_operation_that_breaks_a_rule_refuses_the_manifest() {
     assert!(matches!(
         Manifest::parse(&manifest_with(&seventeen)),
         Err(ManifestError::TooManyOperations)
+    ));
+    let twice = format!("{}{}", one_op_with(""), one_op_with(""));
+    assert!(matches!(
+        Manifest::parse(&manifest_with(&twice)),
+        Err(ManifestError::DuplicateOperationId(ref id)) if id == "triage"
     ));
 }
 
