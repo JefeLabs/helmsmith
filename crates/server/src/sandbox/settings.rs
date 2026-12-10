@@ -197,7 +197,7 @@ mod tests {
         );
         // A route every tool can place is not refused.
         let bearer = inject("BEARER_A", Some(RouteHeader::Bearer));
-        assert_eq!(unplaced_refusal(&[bearer.clone()], &[]), None);
+        assert_eq!(unplaced_refusal(std::slice::from_ref(&bearer), &[]), None);
         // A stored route is never refused again, and a changed one is.
         assert_eq!(
             unplaced_refusal(std::slice::from_ref(&basic), std::slice::from_ref(&basic)),

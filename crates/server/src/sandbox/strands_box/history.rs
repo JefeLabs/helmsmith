@@ -174,6 +174,7 @@ pub async fn after_box_turn(
             record: ToolRecord::Unreadable,
             clean_again_after: None,
             said: None,
+            brought: None,
         };
     };
     let call = BoxCall {
@@ -193,6 +194,7 @@ pub async fn after_box_turn(
         record,
         clean_again_after: (cleaned == CleanEnd::Refused).then_some(CLEAN_AGAIN_AFTER),
         said: None,
+        brought: None,
     }
 }
 

@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use super::create::{exited_zero, start_args, stop_args, BORROWS_OBJECTS};
 use super::env::{SbxConfig, System};
-use super::record::{read_totals, turn_record, HostTotal};
+use super::record::{read_totals, turn_record, with_sandbox_name, HostTotal};
 use super::runner::{args, call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR};
 use super::state::{self, AgentFile};
 use crate::git::HostGit;
@@ -38,6 +38,10 @@ pub const CLEAN_AGAIN_AFTER: Duration = SANDBOX_STOP_GRACE.saturating_add(Durati
 /// All the clearing up again has, the wait for the repository's lock and
 /// every call included (`SbxConfig::clean_again_for` in production).
 pub const CLEAN_AGAIN_FOR: Duration = Duration::from_secs(45);
+
+/// Said in the turn's record, never to the conversation, when the way back
+/// moved the branch here or found it as it was.
+pub const SAID_BROUGHT: &str = "Its branch {branch} is on this computer.";
 
 /// Said when this computer's branch moved or is checked out: the sandbox's
 /// commits stay under their own ref.
@@ -89,6 +93,12 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
 #[must_use]
 pub fn said_left(branch: &str, name: &str) -> String {
     fill(SAID_LEFT, &[("{branch}", branch), ("{name}", name)])
+}
+
+/// `SAID_BROUGHT` for `branch`.
+#[must_use]
+pub fn said_brought(branch: &str) -> String {
+    fill(SAID_BROUGHT, &[("{branch}", branch)])
 }
 
 /// `SAID_NOT_COPIED` for `branch`, with `line` as the reason.
@@ -535,6 +545,8 @@ pub struct AfterSteps {
     pub record: ToolRecord,
     /// A sentence for the agent's conversation.
     pub said: Option<String>,
+    /// A sentence for the turn's record only: the branch is on this computer.
+    pub brought: Option<String>,
     /// sbx answered 0 to every request to remove the key and the
     /// placeholders, and to the last stop.
     pub cleaned: bool,
@@ -578,7 +590,10 @@ async fn read_record(file: &Path, config: &SbxConfig, state: &mut AgentFile) -> 
         .totals
         .as_ref()
         .and_then(|kept| serde_json::from_value(kept.clone()).ok());
-    let record = turn_record(&totals, unreadable, before.as_deref());
+    let record = with_sandbox_name(
+        turn_record(&totals, unreadable, before.as_deref()),
+        &state.name,
+    );
     state.totals = serde_json::to_value(&totals).ok();
     record
 }
@@ -626,6 +641,7 @@ fn nothing_read() -> AfterSteps {
     AfterSteps {
         record: ToolRecord::Unreadable,
         said: None,
+        brought: None,
         cleaned: false,
     }
 }
@@ -687,11 +703,11 @@ pub async fn after_steps(
         stop_and_start_again(file, config, locks, &state).await
     };
     let still_runs = skipped.is_some_and(|(_, runs)| runs);
-    let said = match (skipped, state.branch.clone()) {
-        (Some((line, _)), Some(branch)) => Some(said_not_copied(&branch, line)),
-        (Some(_), None) => None,
+    let (said, brought) = match (skipped, state.branch.clone()) {
+        (Some((line, _)), Some(branch)) => (Some(said_not_copied(&branch, line)), None),
+        (Some(_), None) => (None, None),
         (None, _) => {
-            bring_back(
+            let (moved, said) = bring_back(
                 file,
                 config,
                 locks,
@@ -700,8 +716,12 @@ pub async fn after_steps(
                 &mut state,
                 turn.ended_by_itself,
             )
-            .await
-            .1
+            .await;
+            let brought = match (moved, state.branch.as_deref()) {
+                (Brought::Moved | Brought::Same, Some(branch)) => Some(said_brought(branch)),
+                _ => None,
+            };
+            (said, brought)
         }
     };
     // What the way back left in the file (it writes its own changes). The file
@@ -731,6 +751,7 @@ pub async fn after_steps(
     AfterSteps {
         record,
         said,
+        brought,
         cleaned: removed && stopped,
     }
 }

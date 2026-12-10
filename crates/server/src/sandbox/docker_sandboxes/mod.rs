@@ -373,6 +373,7 @@ impl SandboxAdapter for DockerSandboxes {
         AfterTurn {
             record: steps.record,
             said: steps.said,
+            brought: steps.brought,
             clean_again_after: (!steps.cleaned && !turn.stopping)
                 .then_some(self.config.clean_again_after),
         }

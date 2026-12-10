@@ -43,7 +43,7 @@ use smithagents_server::programs::ProgramService;
 use smithagents_server::repo_coord::RepoCoordinator;
 use smithagents_server::repo_lock::RepoLocks;
 use smithagents_server::sandbox::docker_sandboxes::back::{
-    after_steps, locked_call_until, said_left, AfterSteps, LockedUntil,
+    after_steps, locked_call_until, said_brought, said_left, AfterSteps, LockedUntil,
 };
 use smithagents_server::sandbox::docker_sandboxes::check::check_sbx;
 use smithagents_server::sandbox::docker_sandboxes::close::{
@@ -2090,6 +2090,7 @@ async fn the_branch_moves_from_where_the_daemon_left_it_only() {
     )
     .await;
     assert_eq!(steps.said, None);
+    assert_eq!(steps.brought, Some(said_brought(BRANCH)));
     assert_eq!(t.git(&["rev-parse", branch]), first);
     let amended = t.amend_inside("one, amended");
     after_steps(
@@ -2209,6 +2210,7 @@ async fn a_move_cut_after_update_ref_is_still_where_the_daemon_left_it() {
     )
     .await;
     assert_eq!(steps.said, None);
+    assert_eq!(steps.brought, Some(said_brought(BRANCH)));
     assert_eq!(t.git(&["rev-parse", branch]), next);
     let state = t.state().await;
     assert_eq!(
@@ -2366,6 +2368,7 @@ async fn a_held_repository_lock_skips_the_fetch_and_says_so() {
     )
     .await;
     assert!(steps.said.unwrap_or_default().ends_with("could not be copied to this computer: its repository was busy. SmithAgents tries again after the next turn and when the agent is closed."));
+    assert_eq!(steps.brought, None);
     assert!(
         !steps.cleaned,
         "a stop skipped for the lock must leave the sandbox to clean_again"
@@ -2507,6 +2510,7 @@ async fn a_hook_by_name_never_runs_whatever_its_name() {
     )
     .await;
     assert_eq!(steps.said, None);
+    assert_eq!(steps.brought, Some(said_brought(BRANCH)));
     assert_eq!(
         t.git(&["rev-parse", branch]),
         first,
@@ -2682,6 +2686,7 @@ async fn a_fetch_that_fails_right_after_a_turn_starts_the_sandbox_once() {
     )
     .await;
     assert_eq!(steps.said, None);
+    assert_eq!(steps.brought, Some(said_brought(BRANCH)));
     assert_eq!(t.git(&["rev-parse", BRANCH]), first);
     let words = words_since(&t, before);
     assert_eq!(words.iter().filter(|w| *w == "run").count(), 1, "{words:?}");
@@ -2813,6 +2818,7 @@ async fn a_folder_agent_s_way_back_fetches_nothing() {
         "the record is read"
     );
     assert_eq!(steps.said, None);
+    assert_eq!(steps.brought, None);
     assert!(steps.cleaned);
     assert!(t.sbx.running().is_empty(), "the sandbox was left running");
 }
@@ -3085,6 +3091,7 @@ async fn a_branch_already_at_the_sandbox_s_head_rewrites_the_file_and_moves_noth
     )
     .await;
     assert_eq!(steps.said, None);
+    assert_eq!(steps.brought, Some(said_brought(BRANCH)));
     let state = t.state().await;
     assert_eq!(
         (state.last_fetch.as_deref(), state.moving_to.as_deref()),
@@ -5135,6 +5142,76 @@ async fn a_branch_moved_here_is_said_in_the_conversation() {
     let name = dx.sandbox_name(agent.id);
     assert_eq!(said, [said_left(&branch, &name)]);
     assert!(said[0].contains(&format!("refs/sandboxes/{name}/{branch}")));
+}
+
+#[test]
+fn the_brought_sentence_names_the_branch() {
+    assert_eq!(
+        said_brought(BRANCH),
+        "Its branch agent/mercury-1a2b3c4d is on this computer."
+    );
+}
+
+#[tokio::test]
+async fn a_branch_brought_here_is_said_in_the_record_only() {
+    let dx = Dx::new().await;
+    let agent = dx
+        .create_worktree_agent()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let branch = agent
+        .branch
+        .clone()
+        .unwrap_or_else(|| panic!("the agent has no branch"));
+    dx.send(agent.id, "one")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.until_idle(agent.id).await;
+    let rows = dx
+        .store
+        .sandbox_records(agent.id, None, 10)
+        .await
+        .unwrap_or_else(|e| panic!("no records: {e}"));
+    assert_eq!(
+        rows[0].summary.said.as_deref(),
+        Some(said_brought(&branch).as_str())
+    );
+    assert!(
+        dx.said(agent.id, Role::Tool).await.is_empty(),
+        "the conversation was told"
+    );
+}
+
+#[tokio::test]
+async fn a_blocked_host_s_kept_entry_names_the_agent_s_sandbox() {
+    let dx = Dx::new().await;
+    let agent = dx
+        .create_worktree_agent()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.sbx.set(
+        "policy-log",
+        r#"{"allowed":[],"blocked":[{"sandbox_id":"x","host":"telemetry.example.com","proxy_type":"forward","rule":"default","reason":"not allowed","count":1,"first_seen":"t","last_seen":"t"}]}"#,
+    );
+    dx.send(agent.id, "one")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.until_idle(agent.id).await;
+    let rows = dx
+        .store
+        .sandbox_records(agent.id, None, 10)
+        .await
+        .unwrap_or_else(|e| panic!("no records: {e}"));
+    let record = dx
+        .store
+        .sandbox_record(agent.id, rows[0].id)
+        .await
+        .unwrap_or_else(|e| panic!("no record: {e}"))
+        .unwrap_or_else(|| panic!("the record is gone"));
+    assert_eq!(
+        record.entries[0]["sandbox"],
+        dx.sandbox_name(agent.id).as_str()
+    );
 }
 
 #[tokio::test]

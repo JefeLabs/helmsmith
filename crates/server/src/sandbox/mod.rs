@@ -301,6 +301,9 @@ pub struct AfterTurn {
     /// as a tool message after the turn's own messages and before its end
     /// state is published.
     pub said: Option<String>,
+    /// A sentence for the turn's record only, never the conversation: what the tool did that
+    /// went as it should (Docker Sandboxes: the branch is on this computer).
+    pub brought: Option<String>,
 }
 
 impl fmt::Debug for AfterTurn {
@@ -309,6 +312,7 @@ impl fmt::Debug for AfterTurn {
             .field("record", &self.record)
             .field("clean_again_after", &self.clean_again_after)
             .field("said", &self.said.is_some())
+            .field("brought", &self.brought.is_some())
             .finish()
     }
 }
@@ -622,6 +626,7 @@ mod tests {
             record: read.clone(),
             clean_again_after: None,
             said: None,
+            brought: None,
         };
         let texts = [
             format!("{read:?}"),

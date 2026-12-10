@@ -76,6 +76,8 @@ pub(super) struct CleanAgainAsked {
 pub(super) struct AfterSteps {
     pub record: ToolRecord,
     pub said: Option<String>,
+    /// A sentence for the turn's record only, never the conversation.
+    pub brought: Option<String>,
     pub again: Option<CleanAgainAsked>,
 }
 
@@ -86,6 +88,7 @@ impl AfterSteps {
         Self {
             record: ToolRecord::Unreadable,
             said: None,
+            brought: None,
             again: None,
         }
     }
@@ -687,6 +690,7 @@ impl AgentService {
         let AfterSteps {
             record,
             said,
+            brought,
             again,
         } = self.record_after(&run, &turn).await;
         let home = self.programs().and_then(|programs| {
@@ -701,7 +705,7 @@ impl AgentService {
             TurnNotes {
                 held_back: run.routes.held_back.clone(),
                 unplaced: run.routes.unplaced.clone(),
-                said: said.clone(),
+                said: said.clone().or(brought),
             },
         );
         let stored = NewSandboxRecord {
@@ -772,6 +776,7 @@ impl AgentService {
                 AfterSteps {
                     record: after.record,
                     said: after.said,
+                    brought: after.brought,
                     again,
                 }
             }
