@@ -7,7 +7,7 @@ pub fn branch_name_for_intent(slug: &str) -> String {
 
 /// Whether `name` is refused as a local branch's name before git is asked: an empty name,
 /// `@`, a leading `-`, white space or control characters, `..`, `@{`, and a trailing `/`
-/// or `.lock`.
+/// or `.lock`. The guarded git's checks call it too, so the two cannot drift apart.
 pub(super) fn branch_name_refused(name: &str) -> bool {
     name.is_empty()
         || name == "@"

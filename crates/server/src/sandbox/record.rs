@@ -7,7 +7,9 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{record_unreadable, RecordState, RecordSummary, SandboxKind};
+use smithagents_core::sandbox::{
+    record_unreadable, RecordState, RecordSummary, SandboxKind, UnplacedRoute,
+};
 use tokio::task::JoinHandle;
 
 use super::{RecordEntry, ToolRecord};
@@ -43,19 +45,47 @@ pub(crate) struct KeptRecord {
     pub denied: usize,
 }
 
+/// What a turn's record says besides what the tool kept: the names the turn
+/// was not given, the names its tool could not place, and what the tool said
+/// after the turn.
+#[derive(Clone, Default)]
+pub(crate) struct TurnNotes {
+    pub held_back: Vec<String>,
+    pub unplaced: Vec<UnplacedRoute>,
+    pub said: Option<String>,
+}
+
+// `Debug` prints counts and whether something was said: never a name or a
+// sentence.
+impl std::fmt::Debug for TurnNotes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnNotes")
+            .field("held_back", &self.held_back.len())
+            .field("unplaced", &self.unplaced.len())
+            .field("said", &self.said.is_some())
+            .finish()
+    }
+}
+
 /// `record` as kept: every denied entry first, then the rest in the tool's
 /// order, at most [`MAX_RECORD_ENTRIES`] (`truncated` when more); every
 /// string and key of every entry masked by `masker`, and each occurrence of
-/// `home` that stands alone written `~` (see `home_as_tilde`); `held_back` in the
-/// summary; an unreadable record is `Unreadable` with
-/// [`record_unreadable`]'s sentence and no entries.
+/// `home` that stands alone written `~` (see `home_as_tilde`); `notes` in the
+/// summary (what was said, masked and with the home as `~` like the note); an
+/// unreadable record is `Unreadable` with [`record_unreadable`]'s sentence and
+/// no entries.
 pub(crate) fn keep(
     kind: SandboxKind,
     record: ToolRecord,
     masker: &Masker,
     home: Option<&Path>,
-    held_back: Vec<String>,
+    notes: TurnNotes,
 ) -> KeptRecord {
+    let TurnNotes {
+        held_back,
+        unplaced,
+        said,
+    } = notes;
     let home = home
         .and_then(Path::to_str)
         .map(|home| home.trim_end_matches('/'));
@@ -76,6 +106,8 @@ pub(crate) fn keep(
             summary: RecordSummary {
                 held_back,
                 sentence: Some(record_unreadable(kind)),
+                unplaced,
+                said: said.map(|said| clean(&said)),
                 ..RecordSummary::default()
             },
             entries: Vec::new(),
@@ -111,6 +143,8 @@ pub(crate) fn keep(
             truncated,
             note: note.map(|note| clean(&note)),
             sentence: None,
+            unplaced,
+            said: said.map(|said| clean(&said)),
         },
         entries: kept,
         totals: totals.map(|totals| cleaned(totals, masker, home)),
@@ -276,6 +310,7 @@ mod tests {
     use chrono::{TimeDelta, Utc};
     use serde_json::json;
     use smithagents_core::ids::{AgentId, MessageId};
+    use smithagents_core::sandbox::Unplaced;
     use smithagents_plugin_host::Secret;
 
     use super::*;
@@ -471,7 +506,10 @@ mod tests {
             record,
             &masker(),
             Some(Path::new("/path/to/home")),
-            vec!["NPM_TOKEN".into()],
+            TurnNotes {
+                held_back: vec!["NPM_TOKEN".into()],
+                ..TurnNotes::default()
+            },
         );
         let text = serde_json::to_string(&kept.entries).unwrap();
         assert!(
@@ -505,7 +543,13 @@ mod tests {
             totals: None,
             note: None,
         };
-        let kept = keep(SandboxKind::StrandsBox, record, &masker(), None, vec![]);
+        let kept = keep(
+            SandboxKind::StrandsBox,
+            record,
+            &masker(),
+            None,
+            TurnNotes::default(),
+        );
         assert_eq!(kept.entries.len(), MAX_RECORD_ENTRIES);
         assert!(kept.summary.truncated);
         assert_eq!(kept.denied, 6);
@@ -525,7 +569,10 @@ mod tests {
             ToolRecord::Unreadable,
             &masker(),
             None,
-            vec!["NPM_TOKEN".into()],
+            TurnNotes {
+                held_back: vec!["NPM_TOKEN".into()],
+                ..TurnNotes::default()
+            },
         );
         assert_eq!(kept.state, RecordState::Unreadable);
         assert_eq!(
@@ -553,7 +600,7 @@ mod tests {
             record,
             &masker(),
             Some(Path::new("/path/to/home")),
-            vec![],
+            TurnNotes::default(),
         );
         kept.entries
             .iter()
@@ -612,9 +659,39 @@ mod tests {
             record,
             &masker(),
             Some(Path::new("/path/to/home")),
-            vec![],
+            TurnNotes::default(),
         );
         assert_eq!(kept.entries, [json!({"~/.ssh": {"~": 1}})]);
         assert_eq!(kept.totals, Some(json!({"~/x": "[GH_TOKEN]"})));
+    }
+
+    #[test]
+    fn notes_reach_the_summary_read_or_not_and_the_said_sentence_is_cleaned() {
+        let notes = || TurnNotes {
+            held_back: vec!["LOG_LEVEL".into()],
+            unplaced: vec![UnplacedRoute {
+                variable: "NPM_TOKEN".into(),
+                reason: Unplaced::Header,
+            }],
+            said: Some("Left under /path/to/home/repo.".into()),
+        };
+        let read = ToolRecord::Read {
+            entries: vec![entry(false, 1, "git status")],
+            counts: BTreeMap::new(),
+            totals: None,
+            note: None,
+        };
+        for record in [ToolRecord::Unreadable, read] {
+            let kept = keep(
+                SandboxKind::DockerSandboxes,
+                record,
+                &masker(),
+                Some(Path::new("/path/to/home")),
+                notes(),
+            );
+            assert_eq!(kept.summary.held_back, ["LOG_LEVEL"]);
+            assert_eq!(kept.summary.unplaced.len(), 1);
+            assert_eq!(kept.summary.said.as_deref(), Some("Left under ~/repo."));
+        }
     }
 }

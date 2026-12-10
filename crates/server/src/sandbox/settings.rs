@@ -2,7 +2,8 @@
 //! sentence. A sentence names a rule, never what was typed.
 
 use smithagents_core::sandbox::{
-    RouteHeader, RouteKind, SandboxSettings, SecretRoute, MAX_BOX_TOOLS, MAX_ROUTE_HOSTS,
+    unplaced_reason, RouteHeader, RouteKind, SandboxKind, SandboxSettings, SecretRoute,
+    MAX_BOX_TOOLS, MAX_ROUTE_HOSTS,
 };
 use smithagents_plugin_protocol::CommandDecl;
 
@@ -21,6 +22,24 @@ pub const INJECT_RULE: &str = "an inject route names 1 to 8 hosts, each a plain 
 pub const HEADER_RULE: &str = "a header's name is 1 to 64 letters, digits and hyphens";
 /// A plain route's hosts and header.
 pub const PLAIN_RULE: &str = "a plain route names no host and no header";
+/// A route a save adds or changes that no sandbox tool can place.
+pub const ROUTE_PLACED_RULE: &str = "each route is one at least one sandbox tool can give (Strands Box gives a header as bearer or a named header, Docker Sandboxes as bearer, token or a named header, and neither gives a variable it sets itself)";
+
+/// [`ROUTE_PLACED_RULE`] when a route of `routes` that `stored` does not hold
+/// as it is (its variable is new, or its route changed) is one every sandbox
+/// tool leaves unplaced. A stored route is never refused again: Settings and
+/// each turn's record say it was not given.
+pub fn unplaced_refusal(routes: &[SecretRoute], stored: &[SecretRoute]) -> Option<&'static str> {
+    routes
+        .iter()
+        .filter(|route| !stored.contains(route))
+        .any(|route| {
+            SandboxKind::ALL
+                .into_iter()
+                .all(|kind| unplaced_reason(kind, &route.variable, Some(route)).is_some())
+        })
+        .then_some(ROUTE_PLACED_RULE)
+}
 
 /// The first rule `settings` breaks, as its sentence; `is_sign_in` says
 /// whether a name is a program's sign-in or folder variable. The default
@@ -304,7 +323,7 @@ mod tests {
 
     #[test]
     fn the_rule_sentences_are_fixed() {
-        // Each of the seven constants equals, exactly, its fixed text;
+        // Each of the eight constants equals, exactly, its fixed text;
         // none holds a `.` at its end (the 400's own sentence adds it) and
         // none names a value.
         let texts = [
@@ -330,6 +349,10 @@ mod tests {
                 "a header's name is 1 to 64 letters, digits and hyphens",
             ),
             (PLAIN_RULE, "a plain route names no host and no header"),
+            (
+                ROUTE_PLACED_RULE,
+                "each route is one at least one sandbox tool can give (Strands Box gives a header as bearer or a named header, Docker Sandboxes as bearer, token or a named header, and neither gives a variable it sets itself)",
+            ),
         ];
         for (constant, text) in texts {
             assert_eq!(constant, text);

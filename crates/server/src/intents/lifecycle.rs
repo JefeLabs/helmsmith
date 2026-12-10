@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::settings::unplaced_refusal;
 
 impl IntentService {
     pub async fn get(&self, id: IntentId) -> Result<Intent, IntentError> {
@@ -673,7 +674,9 @@ impl IntentService {
     /// without `limits` turns every limit off), and the program and the
     /// programs' models and efforts each only when the request has them,
     /// else what is stored stays. Its read of what is stored and its write
-    /// are one step: two saves at once never lose one's settings.
+    /// are one step: two saves at once never lose one's settings. A route this
+    /// save adds or changes that no sandbox tool can place is
+    /// `InvalidSandboxSettings`; a route stored before is never refused again.
     pub async fn put_agent_defaults(
         &self,
         request: AgentDefaultsRequest,
@@ -714,12 +717,24 @@ impl IntentService {
             // that leaves a member out never writes back what another save
             // replaced meanwhile.
             let saving = svc.inner.agent_defaults.lock().await;
+            let whole = request.program.is_some()
+                && request.programs.is_some()
+                && request
+                    .isolation
+                    .as_ref()
+                    .is_some_and(|isolation| isolation.sandbox.is_some());
+            let sandbox = request
+                .isolation
+                .as_ref()
+                .and_then(|isolation| isolation.sandbox.as_ref());
+            let stored = svc.stored_with_routes_checked(sandbox, whole).await?;
             // The program, each program's model and effort and the
             // isolation: as given, and what is stored for the one a request
             // leaves out.
             let (program, programs, isolation) =
                 match (request.program, request.programs, request.isolation) {
-                    // Nothing is read when the isolation brings its sandbox.
+                    // An isolation that brings its sandbox is taken whole; what is
+                    // stored was read for its routes only.
                     (Some(program), Some(programs), Some(isolation))
                         if isolation.sandbox.is_some() =>
                     {
@@ -730,7 +745,6 @@ impl IntentService {
                         )
                     }
                     (program, programs, isolation) => {
-                        let stored = svc.inner.store.agent_defaults().await?;
                         let isolation = match isolation {
                             Some(given) => given.into_settings(&stored.isolation),
                             None => stored.isolation,
@@ -764,6 +778,31 @@ impl IntentService {
             Ok(reported_without_bad_models(defaults))
         })
         .await
+    }
+
+    /// What is stored, read by a save that holds the defaults' lock, once the routes of the
+    /// `sandbox` the save brings (if it does) that it adds or changes are checked against it: a
+    /// route no sandbox tool can place is `InvalidSandboxSettings`. `whole`: the save brings the
+    /// program, the programs and an isolation with its sandbox, so it writes the record over;
+    /// for it alone a stored record that cannot be read (`StoreError::Corrupt`) reads as the
+    /// defaults, which hold no route, so every route of the save is checked, and the save writes
+    /// the record over as before. Any other store error is the error: a failing store never
+    /// refuses a stored route.
+    async fn stored_with_routes_checked(
+        &self,
+        sandbox: Option<&SandboxSettings>,
+        whole: bool,
+    ) -> Result<AgentDefaults, IntentError> {
+        let stored = match self.inner.store.agent_defaults().await {
+            Err(StoreError::Corrupt(_)) if whole => AgentDefaults::default(),
+            read => read?,
+        };
+        if let Some(rule) =
+            sandbox.and_then(|s| unplaced_refusal(&s.routes, &stored.isolation.sandbox.routes))
+        {
+            return Err(IntentError::InvalidSandboxSettings(rule));
+        }
+        Ok(stored)
     }
 
     /// `Err` with the first rule `sandbox` breaks. A route may not name a

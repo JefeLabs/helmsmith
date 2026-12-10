@@ -32,7 +32,7 @@ use smithagents_core::limits::{PlanStatus, RateLimitReading};
 use smithagents_core::program::{HoldReason, ProgramHold};
 use smithagents_core::sandbox::{
     self, AgentSandbox, BoxPolicy, BoxSettings, RecordState, RouteHeader, RouteKind, SandboxChoice,
-    SandboxKind, SandboxSettings, SandboxState, SecretRoute,
+    SandboxKind, SandboxSettings, SandboxState, SecretRoute, Unplaced, UnplacedRoute,
 };
 use smithagents_plugin_host::{CommandFinder, CommandOverride, OverrideTo, Secret, StaticSecrets};
 use smithagents_plugin_protocol::Manifest;
@@ -1646,6 +1646,58 @@ async fn a_sandboxed_turn_runs_in_its_sandbox_and_keeps_a_record() {
         "denied first"
     );
     sx.assert_the_tool_never_ran();
+}
+
+#[tokio::test]
+async fn a_record_names_the_routes_its_tool_could_not_place_and_what_it_said() {
+    let harness = Arc::new(FakeHarness::scripted(vec![completes()]));
+    let setup = SxSetup {
+        env: env_of(&[
+            ("ANTHROPIC_API_KEY", API_KEY),
+            ("NPM_TOKEN", "5ecret-npm-77"),
+            ("BOX_HOME", "/path/to/elsewhere"),
+            ("LOG_LEVEL", "info"),
+        ]),
+        ..SxSetup::default()
+    };
+    let sx = Sx::with(harness, setup).await;
+    sx.save_routes(vec![SecretRoute {
+        variable: "NPM_TOKEN".into(),
+        kind: RouteKind::Inject,
+        hosts: vec!["registry.npmjs.org".into()],
+        header: Some(RouteHeader::Token),
+    }])
+    .await;
+    sx.fake
+        .saying("The branch moved. Its line said 5ecret-npm-77.");
+    let agent = sx.strands_agent().await;
+    let mut rx = live(&sx);
+    sx.svc
+        .send_message(agent.id, "go".into())
+        .await
+        .unwrap_or_else(|e| panic!("the message was refused: {e}"));
+    assert_eq!(turn_end(&mut rx, agent.id).await, AgentState::Done);
+    let rows = sx.records_of(agent.id).await;
+    assert_eq!(rows[0].summary.held_back, ["LOG_LEVEL"]);
+    assert_eq!(
+        rows[0].summary.unplaced,
+        [
+            UnplacedRoute {
+                variable: "BOX_HOME".into(),
+                reason: Unplaced::ToolsOwnName
+            },
+            UnplacedRoute {
+                variable: "NPM_TOKEN".into(),
+                reason: Unplaced::Header
+            },
+        ]
+    );
+    let said = rows[0].summary.said.clone().unwrap_or_default();
+    assert!(said.starts_with("The branch moved."), "{said}");
+    assert!(
+        !said.contains("5ecret-npm-77"),
+        "the value was kept: {said}"
+    );
 }
 
 /// One turn of a fresh Strands Box agent in `sx`; `stop`: the daemon is shut

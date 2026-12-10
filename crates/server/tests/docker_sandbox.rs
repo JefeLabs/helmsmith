@@ -4776,7 +4776,7 @@ async fn a_retry_due_during_the_next_turn_takes_neither_its_secrets_nor_its_sand
 // agent for the whole wait, longer than the retry's first two tries. The retry
 // keeps trying until the turn has let the agent go, and then stops the
 // sandbox. A clearing up's bound is tuned below `repo_wait`, so the sum the
-// retry keeps trying for (2 s and one wait) is mostly the turn's wait: a
+// retry keeps trying for (4 s and one wait) is mostly the turn's wait: a
 // turn that held the agent past it would fail the test.
 #[tokio::test]
 async fn a_retry_made_while_a_turn_waits_for_the_repository_s_lock_stops_the_sandbox_after_it() {
@@ -4840,17 +4840,15 @@ async fn a_retry_made_while_a_turn_waits_for_the_repository_s_lock_stops_the_san
 // keeps trying through both holds, and stops the sandbox once the lock is
 // let go.
 //
-// With a wait of 2 s, `repo_wait` and `clean_again_for` 4 s each, t0 the
-// first turn's end and d the second turn's length (about a second, sent 0.2 s
-// after t0): the first retry takes the agent at 2 s and lets it go at 6 s; the
-// second retry's tries are at d + 2 s, d + 4 s and so on, and its first finds
-// the first retry; the third turn is sent as the first retry lets go and is
-// refused at 10 s; a retry that gave up at the larger of the two holds (its
-// deadline d + 2 + 4 + 2 s, so its try at d + 8 s) did so with about a second
-// to spare before that, and one that keeps on (deadline d + 2 + 8 + 2 s) takes
-// the agent at its try at d + 10 s. The test says so itself when the second
-// turn was not over before the first retry's try, or the third turn met no
-// clearing up: it did not run the sequence it describes.
+// With a wait of 2 s, `repo_wait` and `clean_again_for` 4 s each, t0 the first turn's end and d
+// the time from t0 to the second turn's end (about a second: it is sent 0.2 s after t0): the first
+// retry takes the agent at 2 s and lets it go at 6 s; the second retry's tries are at d + 2 s,
+// d + 4 s and so on, and its first finds the first retry; the third turn is sent as the first
+// retry lets go and is refused at 10 s; a retry that gave up at the larger of the two holds (its
+// deadline d + 2 + 4 + 2 s, so its try at d + 8 s) did so with about a second to spare before
+// that, and one that keeps on (deadline d + 2 + 8 + 2 s) takes the agent at its try at d + 10 s.
+// The test says so itself when the second turn was not over before the first retry's try, or the
+// third turn met no clearing up: it did not run the sequence it describes.
 #[tokio::test]
 async fn a_retry_that_meets_a_clearing_up_and_then_a_turn_waiting_for_the_lock_stops_the_sandbox() {
     let wait = Duration::from_secs(2);
@@ -4892,7 +4890,7 @@ async fn a_retry_that_meets_a_clearing_up_and_then_a_turn_waiting_for_the_lock_s
     // the third turn is sent as it lets the agent go (a message sent while it
     // holds it is refused as a clearing up), and is refused for the lock after
     // its whole wait.
-    tokio::time::sleep_until(first_end + wait + Duration::from_millis(300)).await;
+    tokio::time::sleep_until(first_end + wait + Duration::from_secs(1)).await;
     let mut cleared_up = 0;
     let refused = loop {
         match dx.send(agent.id, "three").await {

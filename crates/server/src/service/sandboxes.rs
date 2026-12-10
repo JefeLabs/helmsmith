@@ -29,7 +29,7 @@ use crate::repo_coord::{
     refuse_folder_over_registered, refuse_repo_under_folder_agents, COULD_NOT_CHECK,
     GIT_FOLDER_OPEN,
 };
-use crate::sandbox::record::{keep, log_kept};
+use crate::sandbox::record::{keep, log_kept, TurnNotes};
 use crate::sandbox::routes::{route_table, RouteTable};
 use crate::sandbox::service::{does_not_guard, not_provided, ReadySandbox};
 use crate::sandbox::{
@@ -698,7 +698,11 @@ impl AgentService {
             record,
             masker,
             home.as_deref(),
-            run.routes.held_back.clone(),
+            TurnNotes {
+                held_back: run.routes.held_back.clone(),
+                unplaced: run.routes.unplaced.clone(),
+                said: said.clone(),
+            },
         );
         let stored = NewSandboxRecord {
             agent_id: agent,

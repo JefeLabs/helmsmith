@@ -46,7 +46,7 @@ use smithagents_core::program::{
 use smithagents_core::sandbox::{
     AgentSandbox, BoxPolicy, BoxSettings, RecordState, RecordSummary, RouteHeader, RouteKind,
     SandboxChoice, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxSettings, SandboxState,
-    SandboxStatus, SecretRoute,
+    SandboxStatus, SecretRoute, Unplaced, UnplacedRoute,
 };
 use smithagents_core::secrets::{
     AgentVariable, CheckRequest, PointerInput, SecretStatus, SecretsOverview,
@@ -337,6 +337,8 @@ macro_rules! wire_types {
             SignInsOverview,
             StartRunsRequest,
             ToolInfo,
+            Unplaced,
+            UnplacedRoute,
             ValuesPage,
             ValuesQuery,
             VocabularyOverrides,
