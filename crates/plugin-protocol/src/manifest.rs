@@ -10,6 +10,7 @@ use crate::fields::{FieldDecl, FieldType, BUILT_IN_FIELDS};
 use crate::filter::{FilterError, MAX_FILTER_BYTES};
 use crate::hosts::HostRole;
 use crate::monitors::{MonitorDecl, RuleError, MAX_MONITORS_PER_PLUGIN};
+use crate::prompt_operations::{PromptError, PromptOperationDecl, MAX_OPERATIONS_PER_PLUGIN};
 use crate::resource_command::{self, ResourceCommand};
 use crate::tools::{self, IconDecl, ToolDecl, MAX_TOOLS};
 use crate::views::{self, ViewDecl, MAX_COLUMNS, MAX_VIEWS};
@@ -871,6 +872,7 @@ pub struct Manifest {
     sign_in: Option<SignInDecl>,
     actions: Vec<ActionDecl>,
     monitors: Vec<MonitorDecl>,
+    prompt_operations: Vec<PromptOperationDecl>,
     #[serde(skip)]
     notes: Vec<ManifestNote>,
 }
@@ -914,6 +916,8 @@ struct RawManifest {
     actions: Vec<ActionDecl>,
     #[serde(default)]
     monitors: Vec<MonitorDecl>,
+    #[serde(default)]
+    prompt_operations: Vec<PromptOperationDecl>,
 }
 
 /// The most unknown-field notes retained on one [`Manifest`].
@@ -1306,6 +1310,18 @@ pub enum ManifestError {
     /// `why` is a fixed sentence that quotes nothing from the file.
     #[error("monitor {monitor:?}: {why}")]
     BadMonitor { monitor: String, why: RuleError },
+    #[error("the manifest declares more than {max} prompt-based operations", max = MAX_OPERATIONS_PER_PLUGIN)]
+    TooManyOperations,
+    #[error("prompt-based operation {0:?}: not an operation id")]
+    BadOperationId(String),
+    #[error("prompt-based operation {0:?}: declared more than once")]
+    DuplicateOperationId(String),
+    /// `operation` here and below is the operation's id, already checked.
+    #[error("prompt-based operation {operation:?}: applies_to names a resource the manifest does not declare, a shape the vocabulary does not know, or both or neither")]
+    OperationTarget { operation: String },
+    /// `why` quotes only a checked key.
+    #[error("prompt-based operation {operation:?}: {why}")]
+    OperationPrompt { operation: String, why: PromptError },
     #[error("a plugin whose host is command has no entry file")]
     CommandHostEntry,
     #[error("a plugin whose host is command makes no HTTP requests, so it declares no hosts")]
@@ -1590,6 +1606,19 @@ impl ManifestError {
                 "a monitor's filter is longer than 4096 bytes as compact JSON"
             }
             ManifestError::BadMonitor { why, .. } => why.rule(),
+            ManifestError::TooManyOperations => {
+                "a manifest declares more than 16 prompt-based operations"
+            }
+            ManifestError::BadOperationId(_) => "a prompt-based operation's id is not valid",
+            ManifestError::DuplicateOperationId(_) => {
+                "two prompt-based operations of a manifest share an id"
+            }
+            ManifestError::OperationTarget { .. } => {
+                "a prompt-based operation's applies_to names a resource the manifest does not declare, a shape the vocabulary does not know, or both or neither"
+            }
+            ManifestError::OperationPrompt { .. } => {
+                "a prompt-based operation's prompt breaks a rule"
+            }
             ManifestError::CommandHostEntry => "a plugin whose host is command has no entry file",
             ManifestError::CommandHostHosts => {
                 "a plugin whose host is command makes no HTTP requests, so it declares no hosts"
@@ -1839,6 +1868,7 @@ impl Manifest {
             sign_in: raw.sign_in,
             actions: raw.actions,
             monitors: raw.monitors,
+            prompt_operations: raw.prompt_operations,
             notes: Vec::new(),
         };
         if !(MIN_CONTRACT_VERSION..=CONTRACT_VERSION).contains(&m.contract) {
@@ -2047,6 +2077,7 @@ impl Manifest {
         crate::hosts::check_host_role(&m)?;
         check_sign_in(&m)?;
         crate::monitors::check_monitors(&m)?;
+        crate::prompt_operations::check_prompt_operations(&m)?;
         if let Ok(table) = toml::from_str::<toml::Table>(toml_text) {
             let mut unknown = Vec::new();
             collect_unknown_fields(&table, &mut unknown);
@@ -2139,6 +2170,11 @@ impl Manifest {
 
     pub fn monitors(&self) -> &[MonitorDecl] {
         &self.monitors
+    }
+
+    /// The manifest's `[[prompt_operations]]`, checked.
+    pub fn prompt_operations(&self) -> &[PromptOperationDecl] {
+        &self.prompt_operations
     }
 
     pub fn notes(&self) -> &[ManifestNote] {
@@ -2825,6 +2861,31 @@ fn inspect_monitors(value: &toml::Value, prefix: &str, out: &mut Vec<String>) {
     });
 }
 
+/// `[[prompt_operations]]`' own keys, and the keys of its `applies_to`.
+fn inspect_prompt_operations(value: &toml::Value, prefix: &str, out: &mut Vec<String>) {
+    inspect_array(value, prefix, out, |t, p, out| {
+        inspect_table(
+            t,
+            p,
+            &["id", "label", "applies_to", "prompt", "outcome"],
+            out,
+            |key, sub, v, out| {
+                if key == "applies_to" {
+                    if let Some(at) = v.as_table() {
+                        inspect_table(
+                            at,
+                            sub,
+                            &["resource", "shape", "scope"],
+                            out,
+                            |_, _, _, _| {},
+                        );
+                    }
+                }
+            },
+        );
+    });
+}
+
 fn collect_unknown_fields(table: &toml::Table, out: &mut Vec<String>) {
     const TOP_KEYS: &[&str] = &[
         "id",
@@ -2848,6 +2909,7 @@ fn collect_unknown_fields(table: &toml::Table, out: &mut Vec<String>) {
         "sign_in",
         "actions",
         "monitors",
+        "prompt_operations",
     ];
     inspect_table(table, "", TOP_KEYS, out, |key, path, val, out| match key {
         "icon" => inspect_icon(val, path, out),
@@ -3168,6 +3230,7 @@ fn collect_unknown_fields(table: &toml::Table, out: &mut Vec<String>) {
             );
         }),
         "monitors" => inspect_monitors(val, path, out),
+        "prompt_operations" => inspect_prompt_operations(val, path, out),
         _ => {}
     });
 }

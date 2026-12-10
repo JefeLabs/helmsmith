@@ -289,7 +289,7 @@ fn placeholder(text: &str) -> Option<(&str, usize)> {
 }
 
 /// `^[a-z][a-z0-9_]{0,63}$`: the form of a field key.
-fn is_message_key(key: &str) -> bool {
+pub(crate) fn is_message_key(key: &str) -> bool {
     let b = key.as_bytes();
     b.len() <= MAX_MESSAGE_KEY_CHARS
         && b.first().is_some_and(u8::is_ascii_lowercase)
