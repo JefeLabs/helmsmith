@@ -7,9 +7,7 @@ mod common;
 mod operations_support;
 
 use chrono::Utc;
-use operations_support::{
-    dataset_op, ops_fixture, ops_fixture_on, ops_fixture_with_programs, row_op,
-};
+use operations_support::{dataset_op, ops_fixture, ops_fixture_on, row_op};
 use smithagents_core::agent::{AgentProgram, INVALID_MODEL};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::RepoId;
@@ -275,15 +273,11 @@ async fn an_unreadable_operation_is_left_out_never_written_over_and_may_be_delet
             .unwrap();
     assert_eq!(spec, "{\"label\": 7}");
     // It still counts toward the 200, and may be deleted.
+    assert_eq!(fx.state.store.user_operation_count().await.unwrap(), 1);
     ops.delete("bad").await.unwrap();
+    assert_eq!(fx.state.store.user_operation_count().await.unwrap(), 0);
     assert!(matches!(
         ops.get("bad").await,
         Err(OperationError::NotFound)
     ));
-}
-
-#[tokio::test]
-async fn the_fixture_with_programs_keeps_holds() {
-    let fx = ops_fixture_with_programs().await;
-    assert!(fx.state.programs.is_some());
 }
