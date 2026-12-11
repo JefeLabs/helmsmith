@@ -30,7 +30,7 @@
 - A real run of `claude`, `agy` or `codex` spends the owner's money: no test, check or step runs one. Every test daemon passes `--claude-bin`, `--agy-bin` and `--codex-bin`; never clear `SMITHAGENTS_NO_PROGRAM_LOOKUP` or `SMITHAGENTS_NO_MISE_INSTALL`; no `#[ignore]` test that would run a real program. No test runs a real `gh`, `mise`, `work`, `docker`, `sbx` or `box`.
 - The daemon's log never holds a part's text, a tool's input or output, a diff, a plan, a to-do entry, a path, a secret's value or a label a person typed: kinds, counts, sizes and codes only. The plan file's path (a home path) is never in the daemon's own fields (a part's `path`, `locations`, `rawInput`, `_meta`) or its log; the model's own reply text is never rewritten, even when it names that file (decisions 278 and 279).
 - Masking: every stored part text (tool input and output, diff texts and patches, plan, to-do) goes through the daemon's existing masking, before it is bounded, stored, streamed or published.
-- `--thinking-display summarized` and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` go only to a Claude Code whose version the daemon has read at 2.1.341 or later; never to an unknown version (a container, a sandbox's own program). Both go together where the daemon can set the turn's environment; where it cannot (a box), the thinking option alone (decision 279, item 5). Only Task 16 passes either.
+- `--thinking-display summarized` and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` go only to a Claude Code whose version the daemon has read at 2.1.341 or later; never to an unknown version (a container, any sandbox: a Strands Box turn does not know the version its program runs at, decision 282). Both go together, to a host turn only. Only Task 16 passes either.
 - A migration file is immutable once committed. Every sentence a person reads is the design's or one this plan's decisions write; Workspace and runtime as the vocabulary has them; guides and comments name no decision, plan, task, branch or review item.
 - The repository is public: no personal names, emails, tokens, home-directory paths or private repository names, in code, tests, fixtures or comments. The raw recordings are never committed; only the scrubbed fixtures of Task 11 are.
 - Agents that build this never install system software and never run a global `rustup update`.
@@ -53,6 +53,8 @@
 - A turn's end (completed, `record_failure`, `abort_turn`, the shutdown arm) closes its open rows before the end state is published: a running tool call becomes `failed` with `_meta.endedWithTurn: true`; the to-do list and the artifacts are kept as they are, closed. Each close is a change. At the daemon's start no row stays open.
 - The stream: text keeps `text-start`/`text-delta`/`text-end` with the part's id in place of `"t1"`; a thought is `reasoning-start`/`reasoning-delta`/`reasoning-end`; the running thought's count is `{"type":"data-thinking","id":"<thought's id>","data":{"estimatedTokens":240},"transient":true}` at most every 500 ms; a structured part is `{"type":"data-part","id":"<message id>","data":{"seq":7,"rev":0,"kind":"tool_call","part":{…folded…}}}`, sent again whole (folded) with each change. `start`, `finish`, `error`, `[DONE]`, the keep-alive and the lag rule do not change.
 - The event `message_updated` (a changed row, folded); the route `GET /v1/agents/{id}/messages/{seq}` (one row, whole).
+
+- **No `{:?}` of a message or an event outside tests** (decision 283): never format a `ChatMessage`, `Event`, `EventKind`, `Action::Event`, `TurnDelta` or `DeltaItem` with `{:?}` outside tests; their derived `Debug`s print a message's text and its whole part. A log line names kinds, ids and counts only.
 
 ## Review Focus
 
@@ -99,7 +101,7 @@ Each: what, why, and what it costs if wrong.
 2. Shell edits: as 277 item 6 amended. Part 1's types allow `_meta.diffs` on any tool call; part 2 maps `bashEditDiff`.
 3. `TaskList`: a whole-list resync (277 item 2 amended), in part 2 (`TodoChange::Resync`, decision 23).
 4. The React page is not a merge gate: nothing in the app serves `web/`'s build, and the shipped reader is the native client, which skips unknown chunk types. The web contract test stays outside the full check.
-5. One version rule for both switches: both where the daemon has read the version at 2.1.341 or later and can set the turn's environment; where it cannot (a box), the thinking option alone, and that turn has no to-do card. Part 2 settles Strands Box from its code (Task 16).
+5. One version rule for both switches: both where the daemon has read the version at 2.1.341 or later and can set the turn's environment. Amended by decision 282: a Strands Box turn gets neither (below).
 6. "Cards plan 1, part 1" and "part 2" on `feat/chat-cards`; part 2 is planned once part 1's pre-flight rulings land, while part 1 is built.
 
 ## Rulings on this draft's last two questions (decision 281)
@@ -107,10 +109,25 @@ Each: what, why, and what it costs if wrong.
 1. **Strands Box gets the thinking option alone.** Its program is this computer's Claude Code at the version read
    when the agent was made, so `--thinking-display summarized` reaches it; the to-do switch could reach it only
    through the profile's `[agent.env]` entries, which sandboxes plan 4 owns, so Task 16 leaves it out and that
-   turn has no to-do card (`.superpowers/roadmap/small-fixes-list.md` item 103 carries it).
+   turn has no to-do card (`.superpowers/roadmap/small-fixes-list.md` item 103 carries it). **Amended by decision 282:**
+   a Strands Box turn gets neither option (below).
 2. **In a Plan turn, any `.md` `Write` outside the agent's folder is the plan**, whether or not the configuration
    folder is known: the program may spell that folder differently (a link, `/private`), and Plan mode lets the
    model write nothing else. Its path is in no daemon field or log.
+
+## Rulings on part 2's pre-flight (decision 282)
+
+1. **A Strands Box turn gets neither option.** `sandbox_place` builds a turn's run with `made_with: None`, so no box
+   turn knows the version its program runs at, and the harness's own version is the host's, which a box pinned by
+   mise does not follow. `turn_options` gives every sandboxed place no option (Task 16). Small-fixes item 103 carries
+   both switches for a box, and what they need: the version an agent was made with, kept and given to its turns.
+2. **The scrub joins every block's deltas** (text, thinking and `input_json_delta`) before it replaces, and Task 11
+   stops before `git add` until the coordinator's scan of the fixtures is clean.
+3. **The `Agent` card's output is the sub-agent's report** (`tool_use_result.content`), never the hand-back frame.
+4. **One id map across the eight fixtures**, of ids of 12 characters or more, in compact JSON; the test walks each
+   line's keys.
+5. **A thought's kept block index is cleared at its stop** (Task 12), and a `ThoughtEnded` with no thought running
+   stores nothing (Task 6).
 
 ---
 
@@ -401,7 +418,7 @@ A message can carry a part, and the wire says so; nothing makes a part yet, so e
 
 - [ ] **Step 2: Run them and see them fail** — `cargo test -p smithagents-core 2>&1 | head -30`. Expected: `could not find parts in smithagents_core` / `no field kind`.
 
-- [ ] **Step 3: Write `crates/core/src/parts.rs`** as under Interfaces. `PartError` follows the error style of core's other modules. The hand-written `Debug`s print, for example, `ToolCall { toolCallId: "toolu_01", kind: Execute, status: Completed, content: 2, locations: 1, diffs: 1 }`.
+- [ ] **Step 3: Write `crates/core/src/parts.rs`** as under Interfaces. `PartError` follows the error style of core's other modules. The hand-written `Debug`s print, for example, `ToolCall { toolCallId: "toolu_01", kind: execute, status: completed, content: 2, locations: 1, diffs: 1 }`.
 
 - [ ] **Step 4: Add the fields to `ChatMessage`, the event, and `PROTOCOL`.** `EventKind::MessageUpdated(ChatMessage)` goes after `MessageAppended`; `TYPES` and `type_name` gain `"message_updated"`. `PROTOCOL` becomes `19`, with the history line:
   `/// 19: a chat message's part: kind, part (folded), open, rev and updated_at; the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat stream's reasoning, data-part and data-thinking chunks, and each text's id its message's.`
@@ -1182,7 +1199,7 @@ A harness can report parts; the turn masks them, and the service stores each as 
 - Before a `ThoughtStarted`, `ToolCall`, `Todo`, `Plan` or `Artifact`, a running thought is stored (`store_thought`). Before a thought begins (a `ThoughtStarted`, or a `ThoughtText` with none running) and before a `ToolCall`, `Todo`, `Plan` or `Artifact`, the pending reply is saved (`save_reply`), so the text before it keeps its place in `seq` order. `drive_turn`'s `AssistantText` arm also stores a running thought before it pushes.
 - `ThoughtStarted` (and a `ThoughtText` with no thought running): a thought begins, its `MessageId` made now and its start time read from `tokio::time::Instant::now()`.
 - `ThoughtText`: appended to the thought's text. `ThinkingTokens`: kept as the thought's count; with no thought running, nothing.
-- `ThoughtEnded`: the thought is stored: `Thought { text: Some(text), duration_ms: the event's or the clock's, estimated_tokens: the last count, meta: more false }`, one insert, never open.
+- `ThoughtEnded`: the thought is stored: `Thought { text: Some(text), duration_ms: the event's or the clock's, estimated_tokens: the last count, meta: more false }`, one insert, never open. With no thought running, it stores nothing and publishes nothing.
 - `ToolCall`: the row kept for its `toolCallId` is changed, or a row is inserted and kept.
 - `Todo`: the turn's to-do list. At its first change in the turn, the list starts from the newest `todo` row of the same session (`newest_todo`; empty with no session or none found); the row is inserted at that change and changed after. `Added` puts or replaces the entry with that `taskId` (`content`, `status: pending`, `priority: medium`, `_meta.activeForm`, `_meta.taskId`); `Status` sets an entry's status; `Replaced` replaces the entries; `Resync` replaces them by task id, each entry taking `_meta.activeForm` and `priority` from the current list's entry with the same `taskId` (decision 23). A change that leaves the list as it was writes nothing: no row is started and `rev` does not rise (a `Status` of a `taskId` the list does not hold, a `Resync` of the same list). `_meta.sessionId` is the session; `_meta.counts` are counted again.
 - `Plan`: the turn's plan row is inserted at the first, and changed by each later one (one plan per turn).
@@ -1256,6 +1273,14 @@ A harness can report parts; the turn masks them, and the service stores each as 
   }
 
   #[tokio::test]
+  async fn a_thought_end_with_no_thought_running_stores_nothing() {
+      // ThoughtStarted, ThoughtText "Why", ThoughtEnded { duration_ms: Some(2_000) }, then ThoughtEnded again
+      // (as a second block stop of the same index would give), a text and the completion
+      assert_eq!(rows_of_kind(&fx, agent.id, PartKind::Thought).await.len(), 1);
+      assert_eq!(texts_after_user, [(Role::Tool, "Thought for 2 s"), (Role::Assistant, "Done.")]);
+  }
+
+  #[tokio::test]
   async fn a_thought_with_no_text_keeps_its_count() {
       // ThoughtStarted, ThinkingTokens 120, ThinkingTokens 240, ThoughtEnded { duration_ms: Some(4_000) }
       assert_eq!(thought, json!({"text": "", "durationMs": 4000, "estimatedTokens": 240, "_meta": {"more": false}}));
@@ -1307,7 +1332,8 @@ A harness can report parts; the turn masks them, and the service stores each as 
 
   #[tokio::test]
   async fn a_later_write_of_an_artifact_changes_its_size_and_one_past_its_bound_is_not_kept() {
-      // Artifact report.md size 12, then size 40: one row, size 40, rev 1;
+      // Artifact report.md size 12, then size 40: one row, size 40, rev 1 at the change and rev 2 once the
+      // turn's end closes it;
       // an artifact whose name is 1,025 bytes: no row
   }
 
@@ -1750,7 +1776,7 @@ Part 2 changes nothing in the store, the stream or the service: it makes the `Ha
 
 **What a reader of part 2 needs from part 1:** `PartEvent` (`ThoughtStarted`, `ThoughtText`, `ThinkingTokens`, `ThoughtEnded { duration_ms }`, `ToolCall`, `Todo`, `Plan`, `Artifact`), `TodoChange` (`Added`, `Status`, `Replaced`, `Resync`), and the core types `ToolCall`, `ToolCallMeta` (`more_files`, `diffs_folded`, `sub_agent`), `FilePatch`, `Diff`, `PlanPart`, `PlanEntry`, `ResourceLink`. The service bounds and masks every part, so the mapper gives each part whole.
 
-**Its own review focus** (each pinned in its task): a result that comes before the next call's input, and results out of order (Task 13); a sub-agent's lines making no card (Task 13); the agent's folder tested by path component, so `/work/app2/x.md` is not inside `/work/app` (Task 15); the configuration folder's path in no part field, chunk field, event field or log line, while the reply's text keeps it (Tasks 15 and 17).
+**Its own review focus** (each pinned in its task): a result that comes before the next call's input, and results out of order (Task 13); a sub-agent's lines making no card, and its card showing its report rather than the hand-back frame (Task 13); a block index that starts again in each message, so a thought ends once (Task 12); the agent's folder tested by path component, so `/work/app2/x.md` is not inside `/work/app` (Task 15); the configuration folder's path in no part field, chunk field, event field or log line, while the reply's text keeps it (Tasks 15 and 17).
 
 ### Task 11: Fixtures from the recordings
 
@@ -1772,14 +1798,27 @@ The eight recorded turns the mapper is tested against, scrubbed, and a test that
 - Create: `crates/server/tests/claude_cards_fixtures.rs`
 - Not committed: the scrub script and the raw recordings. The implementer writes the script in the session's scratch folder and runs it with `python3 -I`; it reads the runs from `../../.superpowers/roadmap/recordings/cards/claude/` (the coordination folder, beside the worktree).
 
-**The scrub** (every rule applies to every line of every run; a line is kept whole or left out, never cut):
-- **The run's folder** (the init line's `cwd`, which is also `original_cwd`, and its spellings with and without `/private`) becomes `/work/app` wherever it appears, in values and in text. `messaging_socket_path` becomes `/work/tmp/cc.sock`; `task_notification`'s `output_file` becomes `/work/tmp/task.out`.
-- **The configuration folder** (C4: what comes before `/plans/` in the plan's Write) becomes `/config` everywhere: the Write's input, its result's `filePath`, the init line, the `assistant` text line, the `result`'s `result`, and the text deltas. A path in text deltas is split across lines: the deltas of one block are joined, scrubbed, and split again at the same boundaries, a boundary that falls inside a replaced span moved to the span's end. No other home path is left (the user's home becomes `/work/home` if any other appears).
-- **Ids**, each replaced by an invented one, the same original always the same invented one across all eight files: session ids (`session_id`; T4-asked and T4-resume share one, `session-fx-t4`; the others `session-fx-c1`, `session-fx-c1n`, `session-fx-c2`, `session-fx-c3`, `session-fx-c4`, `session-fx-t3`); `uuid`, `report_message_uuids` and every other uuid-shaped string as `00000000-0000-4000-8000-` and twelve digits counted from 1; message ids (`message.id`, `api_message_id`, `begun_message_ids`, and every `msg_…`) as `msg_fx_01` …; tool use ids (`toolu_…`, in values and in object keys, `wire_tool_inputs` and `wire_ingest_context` among them) as `toolu_fx_01` … (numbered in the order they first appear, the files taken in the table's order); `request_id` as `req_fx_01` …; the top-level `agent_id` of a sub-agent's lines and the `Agent` result's `agentId` as `agent-fx-01`; the `system` `task_*` lines' `run_id` and `task_id` as `run-fx-01` and `task-fx-01`; `tool_result_meta[].id` as tool use ids; `harnessSectionHash` as `"hash"`. Task ids of the to-do tools (`taskId`, `task.id`, `tasks[].id`: `"1"` …) are kept.
-- **Signatures:** every `signature` (blocks and `signature_delta`) becomes `"sig"`.
+**The scrub** (every rule applies to every line of every run; a line is kept or left out, never split or merged):
+- **How a replacement is made.** Every replacement below is made on the whole line: every key and every string value, prose inside a value included. A block's deltas are first joined: the deltas of one block (`text_delta`'s `text`, `thinking_delta`'s `thinking`, `input_json_delta`'s `partial_json`), keyed by the message (from its `message_start` to its `message_stop`) and the block's `index`, are joined, replaced on the joined text, and split again at the same boundaries. A replacement whose original straddles a boundary goes whole into the fragment where the original begins, and the original's rest is trimmed from the fragments after it (a fragment left empty keeps its line, with `""`). Both folders stream split across `input_json_delta` fragments in every run that names them, so a fragment-by-fragment scrub would leave pieces.
+- **The run's folder** (the init line's `cwd`, which is also `original_cwd`, and its spellings with and without `/private`) becomes `/work/app`; `messaging_socket_path` becomes `/work/tmp/cc.sock`; `task_notification`'s `output_file` becomes `/work/tmp/task.out`.
+- **The configuration folder** (C4: what comes before `/plans/` in the plan's `Write`) becomes `/config`, in every string of every line, keys included: among them the `Write`'s input and its streamed input, `wire_tool_inputs.<id>.file_path`, the `tool_result` text, the result's `filePath`, the init line, the `assistant` text, its text deltas and the `result`'s `result`.
+- **The dash-spelled forms** of both folders (each `/` and `.` as `-`, as Claude Code names a project's folder) become `-work-app` and `-config`.
+- **The home folder** (`$HOME`, in any spelling the runs hold) becomes `/work/user` wherever it is left after the two folders. The longer original is always replaced first.
+- **Ids: one map** from each original to its invented one, built over all eight files (in the table's order) before any is written, and applied as above, so the same original is the same invented id wherever it is: in a value, a key (`wire_tool_inputs`, `wire_ingest_context`, `safeguard_results[].status.tool_uses`) or prose (the `Agent` result's text names the sub-agent). Only originals of 12 characters or more are in it, so the to-do tools' task ids (`"1"` to `"4"`) stay. The map holds:
+  - session ids: T4-asked and T4-resume share `session-fx-t4`; the others are `session-fx-c1`, `session-fx-c1n`, `session-fx-c2`, `session-fx-c3`, `session-fx-c4` and `session-fx-t3`;
+  - `uuid`, `report_message_uuids` and every other uuid-shaped string: `00000000-0000-4000-8000-` and twelve digits counted from 1;
+  - message ids (`message.id`, `api_message_id`, `begun_message_ids`, every `msg_…`): `msg_fx_01` …;
+  - tool use ids (every `toolu_…`, `tool_result_meta[].id` among them): `toolu_fx_01` …;
+  - `request_id` (every `req_…`): `req_fx_01` …;
+  - the sub-agent's one id, which is the sub-agent lines' `agent_id`, the `Agent` result's `agentId` and the `system` `task_*` lines' `task_id`: `agent-fx-01`;
+  - `run_id`: `run-fx-01` …; `harnessSectionHash`: `hash-fx-01` ….
+  Each kind is numbered in the order its originals first appear.
+- **Signatures:** every `signature` (blocks and `signature_delta`), an empty one too, becomes `"sig"`.
 - **The init line:** `slash_commands`, `terminal_slash_commands`, `agents`, `skills`, `plugins`, `mcp_servers`, `capabilities`, `additional_directories` and `memory_paths` become empty; `tools`, `model`, `permissionMode` and `claude_code_version` are kept.
-- **Times:** `credential_expires_at`, `written_at` and `timestamp` become `2026-12-10T10:00:00.000Z`.
+- **Times:** `credential_expires_at`, `written_at` and `timestamp` become `2026-12-10T10:00:00.000Z`; `task_updated`'s `patch.end_time` becomes `1796896800000`, the same time in milliseconds.
 - **Left out:** `rate_limit_event` lines.
+- **Written** as compact JSON, one object per line, as Claude Code writes it (`json.dumps(v, separators=(",", ":"), ensure_ascii=False)`).
+- **The script's last check** (never committed): no line, no joined block and no decoded string holds either folder (each spelling, the dash forms included), `$HOME`, `$HOME`'s last component, or any original in the id map; it prints counts only, never a value.
 
 **Interfaces:**
 - Produces: the eight files, each line one JSON object; `const CARDS_FIXTURES: [&str; 8]` (the file names) in `crates/server/tests/claude_cards_fixtures.rs`, which Task 17 copies.
@@ -1787,24 +1826,43 @@ The eight recorded turns the mapper is tested against, scrubbed, and a test that
 - [ ] **Step 1: Write the failing test** in `crates/server/tests/claude_cards_fixtures.rs`:
 
   ```rust
+  const WORDS: [&str; 7] = ["/Users/", "/home/", "/private/", "/var/folders/", "sa-rec", "/.claude", "claude-501"];
+
   #[test]
   fn cards_fixtures_hold_no_private_detail() {
       for name in CARDS_FIXTURES {
           let text = std::fs::read_to_string(fixture(name)).unwrap();
           assert!(text.lines().count() > 10, "{name}");
-          for (n, line) in text.lines().enumerate() {
-              let v: Value = serde_json::from_str(line).unwrap_or_else(|_| panic!("{name}:{n} is not JSON"));
-              assert_ne!(v["type"], "rate_limit_event", "{name}:{n}");
+          let lines: Vec<Value> = text.lines().enumerate()
+              .map(|(n, line)| serde_json::from_str(line).unwrap_or_else(|_| panic!("{name}:{n} is not JSON")))
+              .collect();
+          assert!(lines.iter().all(|v| v["type"] != "rate_limit_event"), "{name}");
+          // the lines, and each block's deltas joined, so a path split across fragments is seen whole
+          for (what, hay) in std::iter::once(("lines".to_owned(), text.clone())).chain(joined_blocks(&lines)) {
+              for word in WORDS {
+                  assert!(!hay.contains(word), "{name}: {what} holds {word}");
+              }
+              assert!(!has_email(&hay), "{name}: {what} holds an address");
           }
-          for word in ["/Users/", "/home/", "/private/", "/var/folders/", "sa-rec", "/.claude", "claude-501"] {
-              assert!(!text.contains(word), "{name} holds {word}");
+          for prefix in ["toolu_", "msg_", "req_"] {
+              assert!(every_after(&text, prefix, "fx_"), "{name}: a {prefix} id that is not invented");
           }
-          assert!(!has_email(&text), "{name} holds an address");
-          assert!(every_after(&text, "toolu_", "fx_"), "{name}: a tool use id that is not invented");
-          assert!(every_after(&text, "msg_", "fx_"), "{name}: a message id that is not invented");
           assert!(uuids(&text).iter().all(|u| u.starts_with("00000000-0000-4000-8000-")), "{name}: a uuid");
-          assert!(signatures(&text).iter().all(|s| s == "sig"), "{name}: a signature");
+          for (key, value) in string_values(&lines) {        // every key of every line, at any depth
+              assert!(is_invented(&key, &value), "{name}: the value under {key} is not invented");
+          }
       }
+  }
+
+  #[test]
+  fn every_plans_path_in_the_plan_fixture_is_under_the_invented_folder() {
+      let text = std::fs::read_to_string(fixture("claude_cards_plan.jsonl")).unwrap();
+      let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+      for (what, hay) in std::iter::once(("lines".to_owned(), text.clone())).chain(joined_blocks(&lines)) {
+          let at: Vec<usize> = hay.match_indices("/plans/").map(|(i, _)| i).collect();
+          assert!(at.iter().all(|&i| hay[..i].ends_with("/config")), "{what}: a /plans/ not under /config");
+      }
+      assert!(text.contains("/config/plans/"));
   }
 
   #[test]
@@ -1817,17 +1875,25 @@ The eight recorded turns the mapper is tested against, scrubbed, and a test that
       assert!(init_line("claude_cards_edits.jsonl")["cwd"] == "/work/app");
   }
   ```
-  The helpers scan with `str::find` (no new dependency): `has_email` looks for an `@` with a letter before it and a dot after it in the same word; `every_after(text, prefix, then)` checks that every occurrence of `prefix` is followed by `then`; `uuids` finds every 36-character run of hex digits and hyphens in the 8-4-4-4-12 shape; `signatures` reads every `"signature":"…"` value.
+  The helpers scan with `str::find` and `serde_json` (no new dependency):
+  - `joined_blocks(&lines) -> Vec<(String, String)>`: for each block of each message (from a `message_start` to its `message_stop`, by the block's `index`), its deltas' strings (`text`, `thinking`, `partial_json`) joined, named `"message M block I"`;
+  - `string_values(&lines) -> Vec<(String, String)>`: every string under the keys `session_id`, `request_id`, `agent_id`, `agentId`, `task_id`, `run_id`, `harnessSectionHash` and `signature`, at any depth;
+  - `is_invented(key, value)`: `session_id` starts `session-fx-`; `request_id` starts `req_fx_`; `agent_id`, `agentId` and `task_id` start `agent-fx-`; `run_id` starts `run-fx-`; `harnessSectionHash` starts `hash-fx-`; `signature` is `sig`;
+  - `has_email` looks for an `@` with a letter before it and a dot after it in the same word; `every_after(text, prefix, then)` checks that every occurrence of `prefix` is followed by `then`; `uuids` finds every 36-character run of hex digits and hyphens in the 8-4-4-4-12 shape.
+
+  The home's last component and the login are not checked here: a word such as "user" or "work" is in the fixtures, and another machine's home could end in one. The scrub's own last check and the coordinator's scan cover them.
 
 - [ ] **Step 2: Run it and see it fail** — `cargo test -p smithagents-server --test claude_cards_fixtures`. Expected: FAIL, the files are missing.
 
-- [ ] **Step 3: Write and run the scrub,** then read each fixture's first and last lines and one line of each kind by eye. Do not commit the script or the raw runs.
+- [ ] **Step 3: Write and run the scrub,** until its last check passes, then read each fixture's first and last lines and one line of each kind by eye. Do not commit the script or the raw runs.
 
 - [ ] **Step 4: Run the test** — the command of Step 2. Expected: PASS.
 
 - [ ] **Step 5: Run the full check** — `bash ../../.superpowers/roadmap/gate.sh "$PWD"`. Expected: `cargo test exit 0` and every other `… exit 0`.
 
-- [ ] **Step 6: Commit** — `test(server): Claude Code's recorded card turns, scrubbed`.
+- [ ] **Step 6: Stop before `git add`, and report.** Report the eight files' names and line counts and the scrub's last check (counts only). The coordinator scans the fixtures (their lines, their joined blocks and their decoded strings) for the home, the login, the short host name, the account's full name and the dash-spelled forms of both folders, read at run time and reported as counts only. Nothing is staged until the coordinator reports the scan clean; a finding goes back to Step 3.
+
+- [ ] **Step 7: Commit, after the clean scan** — `test(server): Claude Code's recorded card turns, scrubbed`.
 
 ---
 
@@ -1863,14 +1929,14 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
       pub fn line(&mut self, line: &Value) -> Vec<HarnessEvent>;
   }
   ```
-  `ClaudeLines` becomes `struct ClaudeLines { cards: Cards }`: `line` parses once, then gives `parse_value(&v)` followed by `self.cards.line(&v)`. Every `ClaudeLines` is made with `TurnFacts::default()` in this task (Task 16 gives a host turn its folder).
+  `ClaudeLines` becomes `struct ClaudeLines { cards: Cards }`: `line` parses once, then gives `parse_value(&v)` followed by `self.cards.line(&v)`. It is made with `ClaudeLines::new(facts: TurnFacts)`, one per spawn; every one gets `TurnFacts::default()` in this task (Task 16 gives a host turn its folder).
 
   **Thinking** (main agent only: a line whose `parent_tool_use_id` is set gives nothing):
   - `stream_event` `content_block_start` whose `content_block.type` is `thinking`: `ThoughtStarted`; its `index` is kept.
   - `content_block_delta` whose `delta.type` is `thinking_delta`: `ThoughtText { text: delta.thinking }` when not empty. A `signature_delta` gives nothing.
   - `system` `thinking_tokens`: `ThinkingTokens { estimated: estimated_tokens }`.
   - `assistant` with a `thinking` block: its `thinking_duration_ms` is kept for the running thought; when no `ThoughtText` came for that thought and the block's `thinking` is not empty, it gives `ThoughtText` with that whole text (a version whose text comes only on this line).
-  - `content_block_stop` of the kept index: `ThoughtEnded { duration_ms: the kept thinking_duration_ms }` (the `assistant` line comes before the stop in every recording; when none came, `None`, and the service's clock measures it).
+  - `content_block_stop` of the kept index: `ThoughtEnded { duration_ms: the kept thinking_duration_ms }` (the `assistant` line comes before the stop in all ten recorded thoughts; when none came, `None`, and the service's clock measures it). The kept index and duration are then cleared: block indexes start again at 0 in each message, so a later message's tool call at index 0 must not end a thought again.
 
 - [ ] **Step 1: Write the failing tests** in `crates/server/src/harness/claude_cards.rs` (`cards_of(fixture)` runs every line of a fixture through one `Cards` and keeps the part events; `parts_of` keeps them from `ClaudeLines`, so the other events can be seen in place):
 
@@ -1901,6 +1967,18 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
       // "signature":"sig"} and thinking_duration_ms 1200, then the stop
       assert_eq!(cards_of_lines(&lines), [part(PartEvent::ThoughtStarted), part(PartEvent::ThoughtText { text: "Why".into() }),
                                           part(PartEvent::ThoughtEnded { duration_ms: Some(1200) })]);
+  }
+
+  #[test]
+  fn each_message_s_thought_ends_once_though_indexes_start_again() {
+      // C2: three of its six messages open with a thought at index 0; the other three open with an Edit,
+      // a text and a Read at index 0, after a thought at index 0 has stopped
+      let marks: Vec<&str> = cards_of("claude_cards_edits.jsonl").iter().filter_map(|e| match e {
+          HarnessEvent::Part(PartEvent::ThoughtStarted) => Some("start"),
+          HarnessEvent::Part(PartEvent::ThoughtEnded { .. }) => Some("end"),
+          _ => None,
+      }).collect();
+      assert_eq!(marks, ["start", "end", "start", "end", "start", "end"]);
   }
 
   #[test]
@@ -1941,15 +2019,15 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
 **Interfaces:**
 - Produces (in `claude_cards`, private): `fn kind_of(tool: &str) -> ToolKind`, `fn title_of(tool: &str, input: &Value) -> String`, `fn output_of(result: &Value, tool_use_result: Option<&Value>) -> Option<String>`, `fn raw_output_of(tool: &str, tool_use_result: Option<&Value>) -> Option<Value>`.
 - The rules (main agent only; a `tool_use` or `tool_result` with `parent_tool_use_id` set, and the `system` `task_*` and `status` lines, give nothing):
-  - **No card** for `ToolSearch`, `TaskGet`, `TaskList`, `TaskCreate`, `TaskUpdate`, `TodoWrite` and `ExitPlanMode` (Task 15 maps the to-do and plan tools), nor for a Plan turn's `Write` until its input is read (Task 15).
+  - **No card** for `ToolSearch`, `TaskGet`, `TaskList`, `TaskCreate`, `TaskUpdate`, `TodoWrite` and `ExitPlanMode` (Task 15 maps the to-do and plan tools).
   - **Start:** `stream_event` `content_block_start` of a `tool_use` block `{id, name}`: `ToolCall { toolCallId: id, title: name, kind: kind_of(name), status: Pending, meta.tool: name }`, the call kept by `id`.
   - **Input:** an `assistant` line's `tool_use { id, name, input }`: the kept call (made now when no start came) gets `title: title_of(name, input)`, `locations` (`[{path: file_path or path}]` when the input has one as a string), `rawInput: input`, `status: InProgress`; the whole call is given again.
   - **Result:** a `user` line's `tool_result { tool_use_id, content, is_error }`, with the line's top-level `tool_use_result` when the line holds one `tool_result` (else none): the kept call gets `Failed` when `is_error` is true, else `Completed`; one text item `output_of`; `rawOutput: raw_output_of`; given again. A result whose id is not kept gives nothing. Results are matched by id, whatever their order.
   - `kind_of`: `Read` read; `Edit`, `Write`, `NotebookEdit`, `MultiEdit` edit; `Bash`, `BashOutput`, `KillShell` execute; `Grep`, `Glob` search; `WebFetch`, `WebSearch` fetch; `Agent`, `Task` think; anything else (an `mcp__…` tool too) other.
   - `title_of`: for `Agent` and `Task`, the input's `description`; else the first string of `command`, `file_path`, `path`, `pattern`, `url`, `description`, whole (the service's bound cuts it at 1 KiB and the plain line at 80 characters, so the row's text is today's `Name: summary`); else the tool's name.
-  - `output_of`: `content` as a string, or its `text` blocks joined by a newline; when that is empty and `tool_use_result` is a string (a failed Bash), that string; `None` when both are empty. A `tool_use_result` is never assumed an object: `null` and a string are read as such.
+  - `output_of`: `content` as a string, or its `text` blocks joined by a newline; when that is empty and `tool_use_result` is a string (a failed Bash), that string; `None` when both are empty. A `tool_use_result` is never assumed an object: a string, `null` (never recorded) and an absent key (a sub-agent's nested result) are read as such.
   - `raw_output_of`: `None` for a string or `null`; else the object without `originalFile`, `content`, `structuredPatch`, `oldString`, `newString`, `edits` (`Edit`, `Write`, `MultiEdit`), without `file.content` (`Read`), without `stdout`, `stderr`, `bashEditDiff` (`Bash`), without `content`, `prompt` (`Agent`).
-  - **The `Agent` card:** its result's `content` text blocks are its output, and `_meta.subAgent` is `{toolUses: totalToolUseCount, durationMs: totalDurationMs}` when both are numbers.
+  - **The `Agent` (and `Task`) card** (the result rule picks by the kept call's tool name; `output_of` is for every other tool): its output is `tool_use_result.content`'s `text` blocks joined by a newline, the sub-agent's report; the `tool_result`'s own text only when that is absent or empty, since that text is the harness's hand-back frame to the model (a `[Subagent hand-back]` paragraph, the sub-agent's id and a usage block). `_meta.subAgent` is `{toolUses: totalToolUseCount, durationMs: totalDurationMs}` when both are numbers.
 
 - [ ] **Step 1: Write the failing tests** in `crates/server/src/harness/claude_cards.rs`:
 
@@ -1994,6 +2072,8 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
       assert_eq!((calls[0].kind, calls[0].status), (ToolKind::Think, ToolStatus::Completed));
       assert_eq!(calls[0].meta.sub_agent, Some(SubAgent { tool_uses: 1, duration_ms: 5324 }));
       assert!(!text_of(&calls[0]).is_empty());
+      assert!(!text_of(&calls[0]).contains("[Subagent hand-back]"), "the report, not the frame");
+      assert!(!text_of(&calls[0]).contains("agent-fx-01"));
       let raw = calls[0].raw_output.as_ref().unwrap();
       assert!(raw.get("content").is_none() && raw.get("prompt").is_none());
   }
@@ -2015,12 +2095,16 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
   }
 
   #[test]
-  fn a_null_tool_use_result_is_no_output_object() {
-      // written here from C2's Bash result with "tool_use_result": null and an empty content
+  fn an_absent_or_null_tool_use_result_is_no_output_object() {
+      // recorded: the sub-agent's nested Bash result in C3 has no tool_use_result key; its content is a string
+      let nested = nested_result_of("claude_cards_subagent.jsonl");
+      assert!(output_of(&nested, None).is_some_and(|t| !t.is_empty()));
+      assert_eq!(raw_output_of("Bash", None), None);
+      // unrecorded, written here: "tool_use_result": null with an empty content
       assert_eq!((output_of(&result_with_content(""), Some(&Value::Null)), raw_output_of("Bash", Some(&Value::Null))), (None, None));
   }
   ```
-  In `crates/server/src/harness/claude_parser.rs`, the four `ToolUse` tests become one, `a_tool_use_block_is_left_to_the_cards` (`parse_events` of an `assistant` line with two `tool_use` blocks gives no event; a refusal on the same line still comes).
+  In `crates/server/src/harness/claude_parser.rs`: `parses_tool_use_block_to_tool_use`, `tool_use_summary_is_truncated` and `tool_use_without_input_has_empty_summary` become one, `a_tool_use_block_is_left_to_the_cards` (`parse_events` of an `assistant` line with two `tool_use` blocks gives no event; a refusal on the same line still comes); the cut at 80 characters is part 1's plain line now (Task 3). `tool_use_fixture_keeps_text_blocks_and_tool_call_in_order` stays, its `ToolUse` entry removed: it is the parser's only check that text blocks keep their order around a call.
 
 - [ ] **Step 2: Run them and see them fail** — `cargo test -p smithagents-server --lib harness::`. Expected: FAIL, no `ToolCall` events.
 
@@ -2145,7 +2229,7 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
   - None of them makes a card.
 - **The plan** (a Plan turn only):
   - A `Write` is the plan's when its `file_path` is inside `<config>/plans/` (when the facts know `<config>`), or when it is a `.md` file not inside the agent's folder. The second holds whether or not `<config>` is known: a Plan turn may write only its plan file, and the program may spell the folder otherwise than the daemon does (a link, `/private`), so a plan is never made a card that would carry its path.
-  - That `Write` makes no card at its start; at its `assistant` line it is kept (its `content`) and gives nothing; at a successful result it gives `Plan(PlanPart { form: Markdown, plan_id: the turn's first plan write's tool use id, content, path: None, meta.more: false })`. Its path is in no part, and its `rawInput`, `locations` and result are not kept.
+  - In a Plan turn, a `Write`'s `content_block_start` makes no card (Task 13's start rule waits, since the path is not known until the input is read). The plan's `Write`, at its `assistant` line, is kept (its `content`) and gives nothing; at a successful result it gives `Plan(PlanPart { form: Markdown, plan_id: the turn's first plan write's tool use id, content, path: None, meta.more: false })`. Its path is in no part, and its `rawInput`, `locations` and result are not kept.
   - Another `Write` of a Plan turn is a tool call, made at its `assistant` line.
   - `ExitPlanMode` (a version that offers it in `-p`): its input's `plan` gives the same `Plan` at its `assistant` line.
 - **Artifacts:** a successful `Write` whose `tool_use_result.type` is `create`, whose `filePath` is inside the agent's folder, with no `..`, and whose extension is a document's (`.md`, `.markdown`, `.html`, `.htm`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.csv`), gives `Artifact(ResourceLink { uri: "file://" + path, name: the file name, mime_type: mime_of, size: content's bytes, meta.relative_path: the path within the folder })`, after its tool call; the path is kept. A later successful `Write` to a kept path in the turn gives it again with the new size. `mime_of`: `text/markdown`, `text/html`, `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/svg+xml`, `text/csv`.
@@ -2249,24 +2333,23 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
 
 ---
 
-### Task 16: Two options by version and place, and the configuration folder
+### Task 16: Two options for a known host Claude Code, and the configuration folder
 
 **Files:**
-- Modify: `crates/server/src/harness/claude.rs` (`MIN_THINKING_DISPLAY_VERSION`, `MIN_TODO_TOOLS_VERSION`, `TurnOptions`, `turn_options`, `turn_line`, `config_folder_of`; `run_turn` uses them for every place)
+- Modify: `crates/server/src/harness/claude.rs` (`MIN_THINKING_DISPLAY_VERSION`, `MIN_TODO_TOOLS_VERSION`, `TurnOptions`, `turn_options`, `turn_line`, `config_folder_of`; `run_turn`'s host path builds its command with `self.command(..)` and starts it with `run::spawn`, in place of `self.spawn(..)`; `run_structured` keeps `spawn`)
 - Test: `crates/server/src/harness/claude.rs`, `crates/server/tests/claude_harness.rs`, `crates/server/tests/sandbox_seam.rs`
 
 **Interfaces:**
 - Produces (`smithagents_server::harness::claude`):
   ```rust
-  pub const MIN_THINKING_DISPLAY_VERSION: &str = "2.1.341";
-  pub const MIN_TODO_TOOLS_VERSION: &str = "2.1.341";
+  pub const MIN_THINKING_DISPLAY_VERSION: semver::Version = semver::Version::new(2, 1, 341);  // a const fn
+  pub const MIN_TODO_TOOLS_VERSION: semver::Version = semver::Version::new(2, 1, 341);
   #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
   pub struct TurnOptions { pub thinking_display: bool, pub todo_tools: bool }
   impl ClaudeCodeHarness {
-      /// What a turn at `place` gets: both on the host when `self.version` is at or above the floors;
-      /// the thinking option alone in a Strands Box when the version read as its agent was made
-      /// (`made_with.program_version`, the program its profile runs) is; nothing in a container or a
-      /// sandbox that brings its own program (`runs_its_own_program`), or when a version is unknown.
+      /// What a turn at `place` gets: on the host, each option whose floor `self.version` is at or above;
+      /// nothing in a container or any sandbox (a Strands Box turn does not know the version its program
+      /// runs at), or when the version is unknown.
       pub fn turn_options(&self, place: &TurnPlace) -> TurnOptions;
   }
   /// `build_args(req)`, then `--thinking-display summarized` when `options.thinking_display`.
@@ -2276,9 +2359,11 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
   /// variables (`Command::as_std().get_envs()`: the command clears its environment and sets each one).
   fn config_folder_of(cmd: &Command) -> Option<PathBuf>;
   ```
-  `run_turn`: every place's line is `turn_line(&req, self.turn_options(&req.place))` in place of `build_args(&req)` (the container's `turn_args`, the sandbox's `turn_command` and the host's spawn). On the host, when `todo_tools`, the command gets `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` after `command_from` builds it: never through `fixed_env` (which `container_command_from` and `run_structured` read too), never to a container or a sandbox. The host's `ClaudeLines` gets `TurnFacts { config_dir: config_folder_of(&cmd) }`; a container's and a sandbox's get `TurnFacts::default()`. `build_args`, `build_structured_args` and `run_structured` do not change. A version below a floor and one not read are the same: no option.
+  The floors are compared as `version >= &MIN_…`, never through `Version::parse(..).expect(..)`, which would add counted `expect_used` warnings.
 
-  **Strands Box, settled from its code** (decision 279, item 5): `StrandsBox::turn_command` runs the profile's program, which `create_profile` pinned to this computer's file for the version read when the agent was made (`claude_path`), and passes the program's arguments after `--` (only `--dangerously-skip-permissions` is taken out), so the thinking option reaches it. Its environment reaches the program only through the profile's `[agent.env]` entries, which the routes own, so the to-do switch does not (the coordinator's question 1).
+  `run_turn`'s host path: `let options = self.turn_options(&req.place);`, `let mut cmd = self.command(turn_line(&req, options), &req.cwd, &req.env);`, then, when `options.todo_tools`, `cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")` (never through `fixed_env`, which `container_command_from` and `run_structured` read too); then `let facts = TurnFacts { config_dir: config_folder_of(&cmd) };` and `run::spawn(cmd, &req.cwd, WORD)`, the reader made with `ClaudeLines::new(facts)`. The container's and the sandbox's lines stay `build_args(&req)` and their readers get `TurnFacts::default()`: `turn_options` gives them nothing, and its test pins that. `build_args`, `build_structured_args` and `run_structured` do not change. A version below a floor and one not read are the same: no option.
+
+  **Strands Box gets neither** (decision 282, amending 279 item 5 and 281 item 1). `sandbox_place` (`crates/server/src/service/sandboxes.rs`) builds a turn's run with `made_with: None`, so a box turn does not know the version its program runs at; the harness's own version is the host's, which a box pinned by mise to the version it was made with does not follow, and an older Claude Code may refuse an option it does not know, failing every turn. Small-fixes item 103 carries both switches for a box.
 
 - [ ] **Step 1: Write the failing tests.** In `crates/server/src/harness/claude.rs`:
 
@@ -2294,14 +2379,13 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
   }
 
   #[test]
-  fn a_container_and_an_own_program_sandbox_get_neither_and_a_box_the_thinking_option_alone() {
+  fn a_container_and_every_sandbox_get_neither() {   // the box's own test, by its ruled name, is the seam test below
+      // each sandboxed run built as `sandbox_place` builds it: `made_with: None`
       let h = harness_at(Some(Version::new(2, 1, 341)));
       assert_eq!(h.turn_options(&container_place()), TurnOptions::default());
-      assert_eq!(h.turn_options(&sandbox_place(SandboxKind::DockerSandboxes, Some(Version::new(2, 1, 341)))), TurnOptions::default());
-      assert_eq!(h.turn_options(&sandbox_place(SandboxKind::StrandsBox, Some(Version::new(2, 1, 341)))),
-                 TurnOptions { thinking_display: true, todo_tools: false });
-      assert_eq!(h.turn_options(&sandbox_place(SandboxKind::StrandsBox, Some(Version::new(2, 1, 300)))), TurnOptions::default());
-      assert_eq!(h.turn_options(&sandbox_place(SandboxKind::StrandsBox, None)), TurnOptions::default());
+      for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+          assert_eq!(h.turn_options(&sandbox_place(kind)), TurnOptions::default(), "{kind:?}");
+      }
   }
 
   #[test]
@@ -2335,17 +2419,31 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
       assert!(parts.iter().all(|p| !format!("{}", part_json(p)).contains("/config")));
   }
   ```
-  In `crates/server/tests/sandbox_seam.rs`: `a_box_turn_is_given_the_thinking_option_and_not_the_to_do_switch` (the fake adapter's recorded `program_args` end with `--thinking-display summarized` for a Strands Box agent made with 2.1.341, and its spawn's environment names no `CLAUDE_CODE_ENABLE_TODO_TOOLS`).
+  In `crates/server/tests/sandbox_seam.rs`:
+  ```rust
+  #[tokio::test]
+  async fn a_box_turn_is_given_neither_option() {
+      // `seam(&[])`: a Strands Box run with `made_with: None`, as `sandbox_place` builds it, and a harness
+      // that has read 2.1.341, so the host's version is there to be misused
+      let mut seam = seam(&[]);
+      seam.harness = ClaudeCodeHarness { version: Some(Version::new(2, 1, 341)), ..ClaudeCodeHarness::new(fake_claude()) };
+      collect(&seam).await;
+      let calls = seam.fake.calls();
+      let [FakeCall::TurnCommand { args, .. }] = calls.as_slice() else { panic!("one turn command was expected") };
+      assert!(!args.iter().any(|a| a == "--thinking-display"));
+      assert_eq!(lines_of(&seam.file("seam-env")), ["ONLY_THIS"], "no CLAUDE_CODE_ENABLE_TODO_TOOLS");
+  }
+  ```
 
-- [ ] **Step 2: Run them and see them fail** — `cargo test -p smithagents-server --lib harness::claude`, `cargo test -p smithagents-server --test claude_harness` and `cargo test -p smithagents-server --test sandbox_seam`. Expected: compile errors, then failures.
+- [ ] **Step 2: Run them and see them fail** — `cargo test -p smithagents-server --lib harness::claude` and `cargo test -p smithagents-server --test claude_harness`. Expected: compile errors, then failures. `cargo test -p smithagents-server --test sandbox_seam a_box_turn` passes from the start (no sandboxed line changes); it pins that none will.
 
 - [ ] **Step 3: Write the options, the line and the folder** as under Interfaces.
 
-- [ ] **Step 4: Run the tests** — the commands of Step 2. Expected: PASS, every existing command-line test unchanged (their harnesses read no version).
+- [ ] **Step 4: Run the tests** — the commands of Step 2 and `cargo test -p smithagents-server --test sandbox_seam`. Expected: PASS, every existing command-line test unchanged (their harnesses read no version).
 
 - [ ] **Step 5: Run the full check** — `bash ../../.superpowers/roadmap/gate.sh "$PWD"`. Expected: `cargo test exit 0` and every other `… exit 0`.
 
-- [ ] **Step 6: Commit** — `feat(server): a known Claude Code is given the thinking text and the to-do tools`.
+- [ ] **Step 6: Commit** — `feat(server): a known Claude Code on the host is given the thinking text and the to-do tools`.
 
 ---
 
@@ -2392,9 +2490,11 @@ A daemon with fake-claude replaying each fixture: what `/chat` streamed is what 
       // per fixture, the rows' (role, kind, text) in order:
       // thinking: user, thought "Thought for 2 s", the reply's text
       // thinking_omitted: user, thought "Thought for 1 s" whose whole part's text is "", the reply
-      // edits: …, "Read: /work/app/a.txt", "Read: /work/app/existing.md", "Edit: /work/app/a.txt" ×2,
-      //        "Write: /work/app/notes.md", "Artifact: notes.md", "Write: /work/app/existing.md",
-      //        "Bash: ls", "Bash: cat no-such-file" (failed), "Read: /work/app/big.txt", …
+      // edits (a sketch from the run's block order): user, thought, text, "Read: /work/app/a.txt",
+      //        "Read: /work/app/existing.md", "Edit: /work/app/a.txt", thought, text, "Edit: /work/app/a.txt",
+      //        "Write: /work/app/notes.md", "Write: /work/app/existing.md", "Artifact: notes.md" (the second
+      //        Write starts before the first's result), text, "Bash: ls", "Bash: cat no-such-file" (failed),
+      //        "Read: /work/app/big.txt", thought, the reply
       // subagent: user, "Agent: <description>", the reply: no row for the sub-agent's Bash
       // plan: user, thought, "Bash: …", "Plan", thought, the reply
       // todo then todo_resume on one agent: the second turn's to-do row starts from the first's two
@@ -2404,10 +2504,12 @@ A daemon with fake-claude replaying each fixture: what `/chat` streamed is what 
 
   #[tokio::test]
   async fn the_plan_file_s_folder_is_in_none_of_the_daemon_s_fields() {
-      // the plan fixture: every data-part and data-thinking chunk, every part row (listed and whole),
-      // and every message_updated event of a part row hold no "/config"; the daemon's log holds no
-      // "/config"; the reply's text row keeps the model's own words, "/config/plans/" among them
+      // the plan fixture: in every data-part and data-thinking chunk, every part row (listed and whole)
+      // and every message_updated event of a part row, no JSON string value starts with "/config";
+      // the reply's text row keeps the model's own words, "/config/plans/" among them
       assert!(reply.text.contains("/config/plans/"));
+      // the log is checked for the leak itself: a bare "/config" is in any git folder's ".git/config"
+      assert!(!daemon_log.contains("/config/plans"));
   }
   ```
   The exact lists in `each_recorded_turn_makes_the_cards_the_design_draws` are read from the fixtures once Tasks 12 to 15 pass, and written into the test then.
@@ -2424,4 +2526,4 @@ A daemon with fake-claude replaying each fixture: what `/chat` streamed is what 
 
 - At the take-main with D7 and sandboxes plan 4, as after Task 10.
 - The version floors stay 2.1.341 until a recording of an older Claude Code moves them; the constants are the only change then.
-- The coordinator's question 1 (a boxed turn's to-do switch) stays open; nothing here depends on it.
+- A Strands Box turn gets neither option until a later plan keeps the version an agent was made with and gives a box turn that version (small-fixes item 103); nothing here depends on it.
