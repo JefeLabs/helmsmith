@@ -97,8 +97,14 @@
 //! of `Secret::expose` here: [`Masker::new`] takes each value's length and
 //! first byte (and masks each name once), `Masker::next` compares a value
 //! with the text, and the stderr tail's rules (`Masker::line_at`,
-//! `Masker::end_at_cut`) compare a value's lines and ends with the tail. Nothing here logs, and no error carries
-//! text.
+//! `Masker::end_at_cut`) compare a value's lines and ends with the tail; a
+//! part's line rule (`parts`) compares a whole value with a line. Nothing
+//! here logs, and no error carries text.
+//!
+//! A reply's parts are masked in `parts`: a diff's texts and a patch line by
+//! line, so each keeps its number of lines and its counts.
+
+mod parts;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -1281,7 +1287,7 @@ mod tests {
         ]))
     }
 
-    fn env_of(vars: &[(&str, &str)]) -> AgentEnv {
+    pub(super) fn env_of(vars: &[(&str, &str)]) -> AgentEnv {
         AgentEnv::new(
             vars.iter()
                 .map(|(name, value)| ((*name).to_owned(), Secret::new(*value)))
