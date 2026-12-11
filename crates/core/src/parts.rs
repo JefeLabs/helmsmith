@@ -1081,9 +1081,10 @@ mod tests {
     }
 
     /// Every variant of a unit enum, in its order: serde's derive reads a
-    /// variant by its index too, and refuses an index past the last.
+    /// variant by its index too, and refuses an index past the last. At most
+    /// 256, so an enum that reads every index ends the loop all the same.
     fn every<T: serde::de::DeserializeOwned>() -> Vec<T> {
-        (0_u32..)
+        (0_u32..=255)
             .map_while(|index| {
                 let at = serde::de::value::U32Deserializer::<serde::de::value::Error>::new(index);
                 T::deserialize(at).ok()

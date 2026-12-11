@@ -110,9 +110,11 @@ fn fold_thought(thought: &Thought) -> Thought {
 }
 
 /// The call's head (its id, its title's first characters, its kind, status
-/// and `_meta` counts), then, while it fits: its first locations, the last
-/// lines of each text output, and its files' patches without their texts.
-/// The patches left out are summed into `_meta.diffsFolded`.
+/// and `_meta` counts), then, while it fits: the last lines of each text
+/// output (a failed call's card draws its error), its first locations, and
+/// its files' patches without their texts. Each list stops at its first
+/// item that does not fit, and the next list is still tried. The patches
+/// left out are summed into `_meta.diffsFolded`.
 fn fold_tool_call(call: &ToolCall) -> ToolCall {
     let mut folded = ToolCall {
         tool_call_id: call.tool_call_id.clone(),
@@ -134,6 +136,13 @@ fn fold_tool_call(call: &ToolCall) -> ToolCall {
             sub_agent: call.meta.sub_agent.clone(),
         },
     };
+    let outputs = call.content.iter().filter_map(|item| match item {
+        ToolCallContent::Content {
+            content: ContentBlock::Text { text },
+        } => Some(text_item(&last_lines(text))),
+        ToolCallContent::Diff(_) => None,
+    });
+    push_while_fits(&mut folded, |folded| &mut folded.content, outputs);
     let locations = call
         .locations
         .iter()
@@ -143,13 +152,6 @@ fn fold_tool_call(call: &ToolCall) -> ToolCall {
             line: at.line,
         });
     push_while_fits(&mut folded, |folded| &mut folded.locations, locations);
-    let outputs = call.content.iter().filter_map(|item| match item {
-        ToolCallContent::Content {
-            content: ContentBlock::Text { text },
-        } => Some(text_item(&last_lines(text))),
-        ToolCallContent::Diff(_) => None,
-    });
-    push_while_fits(&mut folded, |folded| &mut folded.content, outputs);
     let patches = call.meta.diffs.iter().map(|patch| FilePatch {
         path: first_chars(&patch.path, SHORT_CHARS),
         patch: String::new(),
@@ -238,53 +240,20 @@ fn fold_todo(list: &TodoList) -> TodoList {
 mod tests {
     use serde_json::json;
     use smithagents_core::parts::{
-        ContentBlock, Diff, DiffsFolded, EntryMeta, EntryStatus, FilePatch, FoldMeta, LinkMeta,
-        LinkType, Location, Notice, NoticeMeta, NoticeSeverity, PlanEntry, PlanForm, PlanPart,
-        Priority, ResourceLink, Thought, TodoCounts, TodoList, TodoMeta, ToolCall, ToolCallContent,
-        ToolCallMeta, ToolKind, ToolStatus,
+        ContentBlock, Diff, DiffsFolded, EntryMeta, EntryStatus, FoldMeta, Location, PlanEntry,
+        PlanForm, PlanPart, Priority, SubAgent, Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
+        ToolCallContent, ToolKind, ToolStatus,
     };
 
+    use super::super::bound::bound;
+    use super::super::fixtures::{call, file_patch, link, notice};
     use super::*;
 
     // Parts to fold, every path under `/work/`.
 
-    fn call(tool: &str, kind: ToolKind) -> ToolCall {
-        ToolCall {
-            tool_call_id: "toolu_01".into(),
-            title: format!("{tool} /work/a.rs"),
-            kind,
-            status: ToolStatus::Completed,
-            raw_input: None,
-            raw_output: None,
-            content: vec![],
-            locations: vec![],
-            meta: ToolCallMeta {
-                tool: tool.into(),
-                more: false,
-                ended_with_turn: false,
-                diffs: vec![],
-                more_files: None,
-                diffs_folded: None,
-                sub_agent: None,
-            },
-        }
-    }
-
     fn output(text: &str) -> ToolCallContent {
         ToolCallContent::Content {
             content: ContentBlock::Text { text: text.into() },
-        }
-    }
-
-    fn file_patch(path: &str, patch: String, added: u32, removed: u32) -> FilePatch {
-        FilePatch {
-            path: path.into(),
-            patch,
-            added,
-            removed,
-            cut: false,
-            positions: true,
-            texts_omitted: false,
         }
     }
 
@@ -410,30 +379,63 @@ mod tests {
         list
     }
 
-    fn link() -> ResourceLink {
-        ResourceLink {
-            link: LinkType::ResourceLink,
-            uri: "file:///work/report.md".into(),
-            name: "report.md".into(),
-            mime_type: Some("text/markdown".into()),
-            title: None,
-            size: Some(12),
-            meta: LinkMeta {
-                relative_path: "report.md".into(),
-                more: false,
-            },
-        }
+    /// Five lines of 300 characters, the last saying what failed.
+    fn error_output() -> String {
+        let mut lines = vec!["e".repeat(300); 4];
+        lines.push(format!("error: the test failed {}", "x".repeat(278)));
+        lines.join("\n")
     }
 
-    fn notice() -> Notice {
-        Notice {
-            title: "The branch is behind.".into(),
-            severity: NoticeSeverity::Info,
-            meta: NoticeMeta {
-                source: "sandbox".into(),
-                more: false,
-            },
-        }
+    /// A Bash call that failed with [`error_output`], given `locations`
+    /// paths of `path_chars` characters each and one patch of a short path.
+    fn failed_bash(locations: u32, path_chars: usize, path_char: char) -> ToolCall {
+        let mut call = bash_with_output(&error_output());
+        call.status = ToolStatus::Failed;
+        call.locations = (1..=locations)
+            .map(|line| Location {
+                path: path_char.to_string().repeat(path_chars),
+                line: Some(line),
+            })
+            .collect();
+        let patch = "@@ -1,1 +1,1 @@\n-a\n+b\n".to_owned();
+        call.meta.diffs = vec![file_patch("/work/a.rs", patch, 1, 1)];
+        call
+    }
+
+    /// The largest head a stored call can have: an id and a tool name of
+    /// 256 bytes, a title of 1,024 bytes, every count at its largest and the
+    /// call ended with its turn; five locations of 200 "é", and
+    /// [`error_output`].
+    fn worst_head_failed_bash() -> ToolCall {
+        let mut call = failed_bash(5, 200, 'é');
+        call.tool_call_id = "i".repeat(1_000);
+        call.meta.tool = "t".repeat(1_000);
+        call.title = "🦀".repeat(1_000);
+        call.meta.ended_with_turn = true;
+        call.meta.more_files = Some(u32::MAX);
+        call.meta.diffs_folded = Some(DiffsFolded {
+            files: u32::MAX,
+            added: u32::MAX,
+            removed: u32::MAX,
+        });
+        call.meta.sub_agent = Some(SubAgent {
+            tool_uses: u64::MAX,
+            duration_ms: u64::MAX,
+        });
+        let Some(Part::ToolCall(stored)) = bound(Part::ToolCall(call)) else {
+            panic!("a tool call");
+        };
+        stored
+    }
+
+    /// The text of the folded call's text items.
+    fn folded_texts(folded: &Value) -> Vec<&str> {
+        folded["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["content"]["text"].as_str().unwrap())
+            .collect()
     }
 
     #[test]
@@ -499,10 +501,51 @@ mod tests {
                 .sum::<u64>()
                 + 7
         );
+        let removed = shown
+            .iter()
+            .map(|d| d["removed"].as_u64().unwrap())
+            .sum::<u64>()
+            + summed["removed"].as_u64().unwrap();
+        assert_eq!(removed, 50 + 1);
+        assert!(!shown.is_empty(), "the first files that fit are shown");
         assert_eq!(folded["_meta"]["moreFiles"], json!(3));
         assert!(shown
             .iter()
             .all(|d| d["path"].as_str().unwrap().chars().count() <= 201));
+    }
+
+    #[test]
+    fn a_location_that_does_not_fit_stops_only_the_locations() {
+        // five locations of 200 control characters, each written as 1,200 bytes, an output and a patch
+        let folded = fold(&Part::ToolCall(failed_bash(5, 200, '\u{1}'))).unwrap();
+        assert!(serde_json::to_vec(&folded).unwrap().len() <= 4096);
+        let locations = folded["locations"].as_array().unwrap().len();
+        assert!(locations < 5, "{locations} locations fit");
+        assert_eq!(folded_texts(&folded).len(), 1, "the output is shown");
+        assert_eq!(
+            folded["_meta"]["diffs"].as_array().map(Vec::len),
+            Some(1),
+            "so is the patch after the locations"
+        );
+    }
+
+    #[test]
+    // the head at its largest and five paths of 200 "é" (400 bytes each) would leave no room for the output after them
+    fn a_failed_call_at_the_largest_head_keeps_its_error_s_last_line() {
+        let folded = fold(&Part::ToolCall(worst_head_failed_bash())).unwrap();
+        assert!(serde_json::to_vec(&folded).unwrap().len() <= 4096);
+        let texts = folded_texts(&folded);
+        assert_eq!(texts.len(), 1, "the output is shown");
+        let last = texts[0].lines().last().unwrap();
+        assert!(last.starts_with("error: the test failed"), "{last}");
+    }
+
+    #[test]
+    fn a_plan_with_no_line_end_in_its_first_3_kib_is_cut_at_a_character() {
+        // 3,000 "é" (6,000 bytes) on one line, then a short line
+        let plan = plan_with(None, &format!("{}\nend\n", "é".repeat(3_000)));
+        let folded = fold(&Part::Plan(plan)).unwrap();
+        assert_eq!(folded["content"], json!("é".repeat(1_536)), "3,072 bytes");
     }
 
     #[test]

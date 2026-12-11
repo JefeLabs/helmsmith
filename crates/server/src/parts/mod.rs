@@ -4,6 +4,8 @@
 //! leaves open.
 
 pub mod bound;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub mod fold;
 
 pub use fold::{fold, FOLDED_MAX};
@@ -78,34 +80,50 @@ fn first_chars(text: &str, count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use smithagents_core::parts::{
-        EntryMeta, EntryStatus, FoldMeta, LinkMeta, LinkType, Notice, NoticeMeta, NoticeSeverity,
-        PlanEntry, PlanForm, PlanPart, Priority, ResourceLink, Thought, TodoCounts, TodoList,
-        TodoMeta, ToolCall, ToolCallMeta, ToolKind, ToolStatus,
+        DiffsFolded, EntryMeta, EntryStatus, FoldMeta, Location, PlanEntry, PlanForm, PlanPart,
+        Priority, SubAgent, Thought, TodoCounts, TodoList, TodoMeta, ToolKind, ToolStatus,
     };
 
+    use super::bound::text_item;
+    use super::fixtures::{call, file_patch, link, notice};
     use super::*;
 
+    fn bash_with_status(status: ToolStatus) -> ToolCall {
+        let mut call = call("Bash", ToolKind::Execute);
+        call.title = "cargo test".into();
+        call.status = status;
+        call
+    }
+
     fn tool_with_status(status: ToolStatus) -> Part {
-        Part::ToolCall(ToolCall {
-            tool_call_id: "toolu_01".into(),
-            title: "cargo test".into(),
-            kind: ToolKind::Execute,
-            status,
-            raw_input: None,
-            raw_output: None,
-            content: vec![],
-            locations: vec![],
-            meta: ToolCallMeta {
-                tool: "Bash".into(),
-                more: false,
-                ended_with_turn: false,
-                diffs: vec![],
-                more_files: None,
-                diffs_folded: None,
-                sub_agent: None,
-            },
-        })
+        Part::ToolCall(bash_with_status(status))
+    }
+
+    /// A call in `status` with every field it can have set.
+    fn call_with_everything(status: ToolStatus) -> ToolCall {
+        let mut call = bash_with_status(status);
+        call.raw_input = Some(json!({"command": "cargo test"}));
+        call.raw_output = Some(json!("running 3 tests"));
+        call.content = vec![text_item("test a ... ok")];
+        call.locations = vec![Location {
+            path: "/work/a.rs".into(),
+            line: Some(3),
+        }];
+        let patch = "@@ -1,1 +1,1 @@\n-a\n+b\n".to_owned();
+        call.meta.diffs = vec![file_patch("/work/a.rs", patch, 1, 1)];
+        call.meta.more_files = Some(2);
+        call.meta.diffs_folded = Some(DiffsFolded {
+            files: 1,
+            added: 3,
+            removed: 0,
+        });
+        call.meta.sub_agent = Some(SubAgent {
+            tool_uses: 4,
+            duration_ms: 900,
+        });
+        call
     }
 
     fn tool(name: &str, title: &str) -> Part {
@@ -177,32 +195,6 @@ mod tests {
         }
     }
 
-    fn link() -> ResourceLink {
-        ResourceLink {
-            link: LinkType::ResourceLink,
-            uri: "file:///work/report.md".into(),
-            name: "report.md".into(),
-            mime_type: Some("text/markdown".into()),
-            title: None,
-            size: Some(12),
-            meta: LinkMeta {
-                relative_path: "report.md".into(),
-                more: false,
-            },
-        }
-    }
-
-    fn notice() -> Notice {
-        Notice {
-            title: "The branch is behind.".into(),
-            severity: NoticeSeverity::Info,
-            meta: NoticeMeta {
-                source: "sandbox".into(),
-                more: false,
-            },
-        }
-    }
-
     #[test]
     fn plain_lines_are_the_design_s() {
         assert_eq!(plain_line(&tool("Bash", "cargo test")), "Bash: cargo test");
@@ -223,12 +215,14 @@ mod tests {
     #[test]
     fn closing_fails_a_running_tool_call_and_keeps_the_rest() {
         for status in [ToolStatus::Pending, ToolStatus::InProgress] {
-            let Part::ToolCall(closed) = close(tool_with_status(status)) else {
-                panic!()
-            };
+            let running = call_with_everything(status);
+            let mut failed = running.clone();
+            failed.status = ToolStatus::Failed;
+            failed.meta.ended_with_turn = true;
             assert_eq!(
-                (closed.status, closed.meta.ended_with_turn),
-                (ToolStatus::Failed, true)
+                close(Part::ToolCall(running)),
+                Part::ToolCall(failed),
+                "only its status and endedWithTurn change"
             );
         }
         assert_eq!(

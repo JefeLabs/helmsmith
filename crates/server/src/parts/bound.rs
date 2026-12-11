@@ -594,47 +594,14 @@ impl io::Write for ByteCount {
 mod tests {
     use serde_json::json;
     use smithagents_core::parts::{
-        EntryMeta, EntryStatus, FoldMeta, LinkMeta, LinkType, NoticeMeta, NoticeSeverity,
-        PlanEntry, PlanForm, Priority, TodoCounts, TodoMeta, ToolCallMeta, ToolKind, ToolStatus,
+        EntryMeta, EntryStatus, FoldMeta, PlanEntry, PlanForm, Priority, TodoCounts, TodoMeta,
+        ToolKind, ToolStatus,
     };
 
+    use super::super::fixtures::{call, file_patch, link, notice};
     use super::*;
 
     // Parts to bound, every path under `/work/`.
-
-    fn call(tool: &str, kind: ToolKind) -> ToolCall {
-        ToolCall {
-            tool_call_id: "toolu_01".into(),
-            title: format!("{tool} /work/a.rs"),
-            kind,
-            status: ToolStatus::Completed,
-            raw_input: None,
-            raw_output: None,
-            content: vec![],
-            locations: vec![],
-            meta: ToolCallMeta {
-                tool: tool.into(),
-                more: false,
-                ended_with_turn: false,
-                diffs: vec![],
-                more_files: None,
-                diffs_folded: None,
-                sub_agent: None,
-            },
-        }
-    }
-
-    fn file_patch(path: &str, patch: String, added: u32, removed: u32) -> FilePatch {
-        FilePatch {
-            path: path.into(),
-            patch,
-            added,
-            removed,
-            cut: false,
-            positions: true,
-            texts_omitted: false,
-        }
-    }
 
     /// A patch of `path` whose hunks have these numbers of body lines, each
     /// an added line.
@@ -844,11 +811,7 @@ mod tests {
     fn notice_saying(sentence: &str) -> Notice {
         Notice {
             title: sentence.into(),
-            severity: NoticeSeverity::Info,
-            meta: NoticeMeta {
-                source: "sandbox".into(),
-                more: false,
-            },
+            ..notice()
         }
     }
 
@@ -901,21 +864,6 @@ mod tests {
             duration_ms: 6_000,
             estimated_tokens: Some(240),
             meta: FoldMeta { more: false },
-        }
-    }
-
-    fn link() -> ResourceLink {
-        ResourceLink {
-            link: LinkType::ResourceLink,
-            uri: "file:///work/report.md".into(),
-            name: "report.md".into(),
-            mime_type: Some("text/markdown".into()),
-            title: None,
-            size: Some(12),
-            meta: LinkMeta {
-                relative_path: "report.md".into(),
-                more: false,
-            },
         }
     }
 
@@ -1305,7 +1253,7 @@ mod tests {
     fn a_running_call_is_fitted_so_its_closed_form_still_fits() {
         // Closing a running call writes `failed` and adds `,"endedWithTurn":true` (21 bytes).
         for status in [ToolStatus::Pending, ToolStatus::InProgress] {
-            for size in [PART_MAX - 21, PART_MAX - 20, PART_MAX] {
+            for size in PART_MAX - 21..=PART_MAX {
                 let kept = bound(Part::ToolCall(bash_written_as(status, size))).unwrap();
                 let closed = tool_call_of(crate::parts::close(kept));
                 assert_eq!(closed.status, ToolStatus::Failed);
