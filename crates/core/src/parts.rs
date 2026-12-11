@@ -1057,6 +1057,75 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_call_s_inner_debugs_hold_no_text_or_path() {
+        // The call's Debug prints counts, so it never reaches these: each is
+        // formatted on its own.
+        let call = tool_call_with_secret_strings();
+        let ToolCallContent::Diff(diff) = &call.content[0] else {
+            panic!("the first item is the diff");
+        };
+        let ToolCallContent::Content { content: block } = &call.content[1] else {
+            panic!("the second item is the output");
+        };
+        let shown = [
+            format!("{diff:?}"),
+            format!("{block:?}"),
+            format!("{:?}", call.content[0]),
+            format!("{:?}", call.content[1]),
+            format!("{:?}", call.locations[0]),
+            format!("{:?}", call.meta.diffs[0]),
+        ];
+        for one in shown {
+            assert!(!one.contains("s3cr3t"), "{one}");
+        }
+    }
+
+    #[test]
+    fn tool_kinds_and_statuses_debug_as_their_wire_words() {
+        // A new kind or status fails to compile here until it is listed.
+        let _every_kind = |kind: ToolKind| match kind {
+            ToolKind::Read
+            | ToolKind::Edit
+            | ToolKind::Delete
+            | ToolKind::Move
+            | ToolKind::Search
+            | ToolKind::Execute
+            | ToolKind::Think
+            | ToolKind::Fetch
+            | ToolKind::SwitchMode
+            | ToolKind::Other => (),
+        };
+        let _every_status = |status: ToolStatus| match status {
+            ToolStatus::Pending
+            | ToolStatus::InProgress
+            | ToolStatus::Completed
+            | ToolStatus::Failed => (),
+        };
+        for kind in [
+            ToolKind::Read,
+            ToolKind::Edit,
+            ToolKind::Delete,
+            ToolKind::Move,
+            ToolKind::Search,
+            ToolKind::Execute,
+            ToolKind::Think,
+            ToolKind::Fetch,
+            ToolKind::SwitchMode,
+            ToolKind::Other,
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.word()));
+        }
+        for status in [
+            ToolStatus::Pending,
+            ToolStatus::InProgress,
+            ToolStatus::Completed,
+            ToolStatus::Failed,
+        ] {
+            assert_eq!(serde_json::to_value(status).unwrap(), json!(status.word()));
+        }
+    }
+
+    #[test]
     fn a_to_do_list_counts_its_entries() {
         let entry = |status| PlanEntry {
             content: "Write the test".into(),

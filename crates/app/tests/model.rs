@@ -311,14 +311,18 @@ fn ignored_kinds_advance_seq_only() {
         rev: 0,
         updated_at: None,
     };
-    assert!(m.apply(ev(2, EventKind::MessageAppended(msg))).is_empty());
+    assert!(m
+        .apply(ev(2, EventKind::MessageAppended(msg.clone())))
+        .is_empty());
     assert_eq!(m.last_seq(), Some(2));
+    assert!(m.apply(ev(3, EventKind::MessageUpdated(msg))).is_empty());
+    assert_eq!(m.last_seq(), Some(3));
     let delta = EventKind::TurnDelta {
         agent_id: a.id,
         text: "x".into(),
     };
-    assert!(m.apply(ev(3, delta)).is_empty());
-    assert_eq!(m.last_seq(), Some(3));
+    assert!(m.apply(ev(4, delta)).is_empty());
+    assert_eq!(m.last_seq(), Some(4));
     assert_eq!(names(&m), ["A"]);
 }
 

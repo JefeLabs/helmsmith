@@ -979,6 +979,13 @@ mod tests {
             message.decoded_part(),
             Some(Ok(Part::ToolCall(_)))
         ));
+        // A row stored before parts has no kind: whatever it holds, no part
+        // is read from it.
+        let no_kind = ChatMessage {
+            kind: None,
+            ..message.clone()
+        };
+        assert_eq!(no_kind.decoded_part(), None);
         // A text row has no part.
         let text_row = ChatMessage {
             role: Role::Assistant,
@@ -991,5 +998,15 @@ mod tests {
             ..message
         };
         assert_eq!(text_row.decoded_part(), None);
+        // A text row that holds a part anyway reads as an error, never as a
+        // part.
+        let text_with_part = ChatMessage {
+            part: Some(json!({"title": "cargo test"})),
+            ..text_row
+        };
+        assert_eq!(
+            text_with_part.decoded_part(),
+            Some(Err(PartError::TextHasNoPart))
+        );
     }
 }
