@@ -203,7 +203,8 @@ ToolCall {
   locations: [ { path, line? } ],                          // at most 20
   _meta: { tool: "Bash", endedWithTurn?: true, more: bool,
            diffs?: [ FilePatch ],                          // one per changed file whose change is known; what the card draws
-           moreFiles? }                                    // files the program changed but did not report (a shell edit)
+           moreFiles?,                                     // files the program changed but did not report (a shell edit)
+           diffsFolded?: { files, added, removed } }       // FilePatches folded away to fit a bound, summed (below)
 }
 Diff {                         // ACP's own shape, with nothing of ours in it (decisions 275 and 277)
   type: "diff",
@@ -283,7 +284,7 @@ for the card's duration only, never for order.
 
   | Kind | Its folded form when the whole is over 4 KiB |
   |---|---|
-  | Tool call | the title cut to 256 characters, the kind, the status, the first 5 locations, each diff's path and counts (no texts, no patch), and the last 5 lines of a text output, each cut to 200 characters |
+  | Tool call | the title cut to 256 characters, the kind, the status, the first 5 locations, the diffs' paths and counts (no texts, no patch) as many as fit and the rest summed (below), and the last 5 lines of a text output, each cut to 200 characters |
   | Thought | `durationMs`, `estimatedTokens` and no text |
   | Plan | `planId`, `path`, and the Markdown's first 3 KiB, cut at a line's end |
   | To-do | the counts (done, in progress, all) and the first entries that fit, each `content` cut to 200 characters |
@@ -291,6 +292,13 @@ for the card's duration only, never for order.
   | Notice | always whole: the sentence is the daemon's, at most 1 KiB |
 
   A folded diff still shows its counts on its line: the counts are never left out (decision 276).
+
+  **A tool call's diffs, when they do not all fit** (decision 280, item 2). A call may change many files (a shell edit
+  can report dozens), so the fold's last step keeps the first `FilePatch`es that fit, measured in bytes, and sums the
+  rest into one summary, `_meta.diffsFolded: {files, added, removed}`. The card draws it as "and N more files, +a −r",
+  so every count survives in sum: the kept diffs' counts plus the summary's equal the whole's. The summary is apart
+  from `moreFiles`, which counts files that came with no counts at all. With it, the folded form stays under 4 KiB for
+  any number of files, whatever their paths.
 
 - A card drawn open whose folded form has `more: true` reads the whole row once from a new route,
   `GET /v1/agents/{id}/messages/{seq}`, and keeps it by `seq` and `rev`. A plan or to-do card is open by default, so
@@ -632,6 +640,11 @@ NULL reads as:
 
 New turns store tool calls with parts, and a sandbox's sentence as a `notice`.
 
+**A stored part that does not decode** (decision 280, item 3). A build may meet a part it cannot read, for example one
+a newer build wrote. That row is served as its plain line with no part (`kind` and `part` absent), so it reads as a
+legacy row. The part is never written over, and the event is logged by kind and count only. Reads never fail on it,
+and closing an open row never depends on decoding its part. So a newer build's rows stay readable by an older one.
+
 **Size bounds, per reader** [designer's call]. A file's contents and a tool's output can be huge, and each reader has a cap
 of its own: a list page holds 1,000 rows within the client's 32 MiB answer bound, and the native reader takes one
 stream event of at most 1 MiB.
@@ -648,7 +661,7 @@ stream event of at most 1 MiB.
 | A tool call's title; its locations | 1 KiB; 20 | cut with an ellipsis; the rest dropped |
 | An artifact's `uri` and `name` | 1 KiB each | no artifact card past it |
 | A thought's stored text | 64 KiB | cut with the mark; the live stream showed it whole |
-| A stored part, whole | 128 KiB | past it, `rawInput` and then `rawOutput` are dropped, the title kept |
+| A stored part, whole | 128 KiB | past it, `rawInput` and then `rawOutput` are dropped, the title kept; the last step keeps the first `FilePatch`es that fit, measured in bytes, and sums the rest into `_meta.diffsFolded`, the fold's rule (section 1, decision 280), so the part ends under 128 KiB for any number of files |
 | A list row's or an event's part (folded) | 4 KiB | the folded form (section 1) |
 | A stream chunk | the folded form, 4 KiB | text and thinking deltas are as small as today's |
 
@@ -763,11 +776,17 @@ Diff, folded, open, and a Codex file change (no `Diff`, section 3):
    └────────────────────────────────────────────────────────── (kit Diff, at most 400 px, scrolls)
 ✓  Edit  src/a.rs  updated · src/b.rs  added                           (nothing to open)
 ✓  Run   cat >> calc.py <<'EOF' …                            +24 −0  ▸   (a shell edit Claude Code reported)
+✓  Run   ./scripts/rename-all.sh                            +310 −290  ▸
+   src/a.rs  +4 −4 · src/b.rs  +4 −4 · … and 37 more files, +302 −282       (folded: diffsFolded summed)
 ```
 
 - The open card draws `_meta.diffs`' patches, never the two texts, so a change too large for ACP's `Diff` looks the
   same. A tool call that touched several files has one section per file.
 - A cut patch ends with "Cut: 6,100 lines changed in all."
+- **Folded, many files:** the line's counts are the whole call's. Under it, the kept diffs' paths and counts, then
+  "and N more files, +a −r" from `_meta.diffsFolded` (decision 280). `moreFiles` adds its own "and N more files",
+  with no counts. Opened, the card reads the whole row and draws each file it holds; files the whole part itself
+  folded away to stay under 128 KiB appear only in that summary line.
 
 Plan, in a Plan-mode reply:
 
@@ -940,7 +959,9 @@ parser for ExitPlanMode.
 - **Daemon:**
   - fake-claude fixtures made from the scrubbed recording, for every row of section 3's Claude Code table;
   - masking across a split thought delta, inside `rawInput`, `rawOutput`, a patch line and a plan;
-  - each bound;
+  - each bound; a tool call with many long-pathed diffs folding under 4 KiB and its whole part under 128 KiB, with
+    the kept diffs' counts plus `diffsFolded`'s equal to the whole's;
+  - a part that does not decode served as its plain line with no part, left as stored, and still closed;
   - the closing of open rows at each turn end and at start;
   - `rev` up by one with each change and each close;
   - a thought, plan, to-do, artifact and notice stored as `role: tool` with a plain line, and absent from polish's
@@ -984,7 +1005,7 @@ The existing rules hold: no real program, no window, no screen.
 6. An artifact's "Reveal in Finder".
 7. A sandbox's notice after a turn.
 
-## 9. Rulings and answers (decisions 275 to 279)
+## 9. Rulings and answers (decisions 275 to 280)
 
 The coordinator ruled (decision 275):
 1. **The wire:** ACP-shaped payloads as typed data parts inside today's `/chat` stream, the designer's pick
@@ -1020,7 +1041,9 @@ What the recordings settle (decision 277, amending 275 item 4):
 
 The owner approved the design (decision 278). Cards plan 1's draft was ruled (decision 279): the reply text is never
 rewritten; `_meta.diffs` may be on any tool call; `TaskList` resyncs; the React page is not a merge gate; one version
-rule for both switches, and a box gets the thinking option alone; cards plan 1 is built in two parts.
+rule for both switches, and a box gets the thinking option alone; cards plan 1 is built in two parts. Its part 1's
+pre-flight was ruled (decision 280): diffs that do not fit a bound are summed into `_meta.diffsFolded`, and a stored
+part that does not decode is served as its row's plain line, never written over (sections 1 and 4).
 
 The owner answered (decision 276):
 - **Artifacts:** new documents only. An edit is a diff card; a file made by a command is no artifact.
