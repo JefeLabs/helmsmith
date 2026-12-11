@@ -98,11 +98,12 @@
 //! first byte (and masks each name once), `Masker::next` compares a value
 //! with the text, and the stderr tail's rules (`Masker::line_at`,
 //! `Masker::end_at_cut`) compare a value's lines and ends with the tail; a
-//! part's line rule (`parts`) looks for a value and its lines in a line.
+//! part's line rule (`parts`) looks for a value and its lines in a text.
 //! Nothing here logs, and no error carries text.
 //!
-//! A reply's parts are masked in `parts`: a diff's texts and a patch line by
-//! line, so each keeps its number of lines and its counts.
+//! A reply's parts are masked in `parts`: a tool's output and input and a
+//! diff's texts as texts of lines, and a patch line by line, so each keeps
+//! its number of lines and its counts.
 
 mod parts;
 
@@ -724,54 +725,26 @@ impl Masker {
     /// a key already there takes the first of `KEY (2)`, `KEY (3)`, … that
     /// is not, so no entry is lost and the entries masked alike say so.
     pub(crate) fn mask_json(&self, value: &mut Value) {
+        self.mask_json_with(value, &|text| self.mask(text));
+    }
+
+    /// Every string of `value`, object keys included, through `mask`, as
+    /// [`Masker::mask_json`] walks them.
+    fn mask_json_with(&self, value: &mut Value, mask: &dyn Fn(&str) -> String) {
         if self.is_empty() {
             return;
         }
         let mut stack = vec![value];
         while let Some(value) = stack.pop() {
             match value {
-                Value::String(text) => *text = self.mask(text),
+                Value::String(text) => *text = mask(text),
                 Value::Array(items) => stack.extend(items.iter_mut()),
                 Value::Object(entries) => {
-                    self.mask_keys(entries);
+                    mask_keys(entries, mask);
                     stack.extend(entries.values_mut());
                 }
                 Value::Null | Value::Bool(_) | Value::Number(_) => {}
             }
-        }
-    }
-
-    /// Masks each key of `entries`, as [`Masker::mask_json`] says, keeping
-    /// the entries in their order.
-    fn mask_keys(&self, entries: &mut Map<String, Value>) {
-        let masked: Vec<Option<String>> = entries
-            .keys()
-            .map(|key| Some(self.mask(key)).filter(|masked| masked != key))
-            .collect();
-        if masked.iter().all(Option::is_none) {
-            return;
-        }
-        let mut taken: HashSet<String> = entries
-            .keys()
-            .zip(&masked)
-            .filter(|(_, masked)| masked.is_none())
-            .map(|(key, _)| key.clone())
-            .collect();
-        for ((key, value), masked) in std::mem::take(entries).into_iter().zip(masked) {
-            let key = match masked {
-                None => key,
-                Some(masked) => {
-                    let mut free = masked.clone();
-                    let mut n = 1;
-                    while taken.contains(&free) {
-                        n += 1;
-                        free = format!("{masked} ({n})");
-                    }
-                    taken.insert(free.clone());
-                    free
-                }
-            };
-            entries.insert(key, value);
         }
     }
 
@@ -793,6 +766,40 @@ impl Masker {
         }
         let mut chars = rest.chars();
         chars.next().map(|c| Next::Kept(c, chars.as_str()))
+    }
+}
+
+/// Masks each key of `entries` through `mask`, as [`Masker::mask_json`]
+/// says, keeping the entries in their order.
+fn mask_keys(entries: &mut Map<String, Value>, mask: &dyn Fn(&str) -> String) {
+    let masked: Vec<Option<String>> = entries
+        .keys()
+        .map(|key| Some(mask(key)).filter(|masked| masked != key))
+        .collect();
+    if masked.iter().all(Option::is_none) {
+        return;
+    }
+    let mut taken: HashSet<String> = entries
+        .keys()
+        .zip(&masked)
+        .filter(|(_, masked)| masked.is_none())
+        .map(|(key, _)| key.clone())
+        .collect();
+    for ((key, value), masked) in std::mem::take(entries).into_iter().zip(masked) {
+        let key = match masked {
+            None => key,
+            Some(masked) => {
+                let mut free = masked.clone();
+                let mut n = 1;
+                while taken.contains(&free) {
+                    n += 1;
+                    free = format!("{masked} ({n})");
+                }
+                taken.insert(free.clone());
+                free
+            }
+        };
+        entries.insert(key, value);
     }
 }
 

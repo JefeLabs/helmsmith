@@ -1,26 +1,46 @@
 //! Masking a reply's parts: every string a program wrote into one, before
 //! it is bounded, stored, streamed or published.
 //!
-//! A tool's input and output are masked as a polish pass's answer is
-//! ([`Masker::mask_json`]), keys included. A diff's texts are masked line by
-//! line ([`Masker::mask_lines`]), and so is a patch, its markers and its
-//! hunks' counts kept ([`Masker::mask_patch`]): each keeps its number of
-//! lines. A line rule takes the place of the whole text's: each line of a
-//! value of several lines, of [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES)
-//! or more and not blank, is masked wherever it is in a line, so such a
-//! value written with other text on its first or last line still shows
-//! none of those lines. What it cannot do is the masker's: a line of a value
-//! shorter than [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) shows, and so
-//! does a value printed transformed. Every other
-//! string is masked whole ([`Masker::mask`]). The program's own ids (a tool
-//! call's, a plan's, a to-do entry's and its session's) are left, as a
-//! session id is, and so are the daemon's own words (an artifact's media
-//! type, a notice's source).
+//! What each string gets:
+//! - A tool's output and input (each text item, and every string of its
+//!   `rawInput` and `rawOutput`, keys included) and a diff's two texts are
+//!   masked as a text of lines ([`Masker::mask_lines`]): each whole value
+//!   first, then the line rule below, so a value read or written line by
+//!   line (a `Read` result numbers each line, a `Grep` result puts a path
+//!   before it) is masked too. Each keeps its number of lines.
+//! - A patch is masked line by line ([`Masker::mask_patch`]) by the line
+//!   rule, its markers and its hunks' counts kept.
+//! - Every other string is masked whole ([`Masker::mask`]): a tool call's
+//!   title, its tool's name and each path; a thought's text; a plan's
+//!   Markdown and path; a to-do entry's words; an artifact's address, name,
+//!   title and path; a notice's sentence.
+//! - The program's own ids (a tool call's, a plan's, a to-do entry's and
+//!   its session's) are left, as a session id is, and so are the daemon's
+//!   own words (an artifact's media type, a notice's source).
+//!
+//! The line rule: each line of a value of several lines, of
+//! [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or more and not of white
+//! space alone, is masked wherever it is in a line, so such a value written
+//! with other text on its first or last line, or before each of its lines,
+//! shows none of those lines. A whole value is masked on every line it
+//! covers, its short lines included. Where two places to mask overlap (a
+//! value's line running into another value, or two values), both are masked
+//! as one, under the mark of the first, so no tail of either shows.
+//!
+//! Kept limits, which are not safe:
+//! - A thought's, a plan's and the reply's own text are masked by whole
+//!   values only: a value the model writes indented or quoted, line by line,
+//!   shows.
+//! - A value of several lines that is broken up (read line by line, or in a
+//!   patch, where each line has its marker) shows its lines shorter than
+//!   [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES).
+//! - A value printed transformed shows.
 
 // The turn's masking is the caller; until it gives a part here, only the
 // tests do.
 #![allow(dead_code)]
 
+use aho_corasick::Input;
 use smithagents_core::parts::{
     ContentBlock, Part, PlanEntry, PlanPart, ResourceLink, ToolCall, ToolCallContent,
 };
@@ -58,9 +78,10 @@ impl Masker {
     }
 
     /// A tool call's title, its input and output (every string, keys
-    /// included), its text items, each diff's path and its texts line by
-    /// line, each location's path, its tool's name, and each patch's path
-    /// and its lines. Its id is the program's own, and left.
+    /// included) and its text items as texts of lines, each diff's path and
+    /// its texts as texts of lines, each location's path, its tool's name,
+    /// and each patch's path and its lines. Its id is the program's own, and
+    /// left.
     pub(crate) fn mask_tool_call(&self, call: &mut ToolCall) {
         if self.is_empty() {
             return;
@@ -70,13 +91,13 @@ impl Masker {
             .into_iter()
             .flatten()
         {
-            self.mask_json(raw);
+            self.mask_json_with(raw, &|text| self.mask_lines(text));
         }
         for item in &mut call.content {
             match item {
                 ToolCallContent::Content {
                     content: ContentBlock::Text { text },
-                } => *text = self.mask(text),
+                } => *text = self.mask_lines(text),
                 ToolCallContent::Diff(diff) => {
                     diff.path = self.mask(&diff.path);
                     if let Some(old_text) = &mut diff.old_text {
@@ -135,31 +156,25 @@ impl Masker {
         link.meta.relative_path = self.mask(&link.meta.relative_path);
     }
 
-    /// Each line of `text` (to and with its `\n`) masked on its own, by the
-    /// line rule: a line that is a whole line, of
-    /// [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or more, of a value of
-    /// several lines (compared without its `\r`) is replaced by that value's
-    /// mark, as a failure's stderr tail is read; else each whole value in
-    /// the line, and each line of a value of several lines of
-    /// [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or more that is not
-    /// blank, is replaced by its value's mark wherever it is in the line (so a
-    /// value written with text before its first line or after its last is
-    /// masked). Of what starts at one place, the longest; of a value of one
-    /// line and a value's line alike, the whole value's mark. The text keeps
-    /// its number of lines.
+    /// `text` masked as a text of lines: each whole value in it, wherever
+    /// it is and however many lines it covers, and each line of a value of
+    /// several lines, of [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or
+    /// more and not of white space alone, wherever it is in a line, is
+    /// replaced by its value's mark, one mark on each line it covers. Of what
+    /// starts at one place, the longest; of a value and a value's line alike,
+    /// the whole value's mark; places that overlap are masked as one. The
+    /// text keeps its number of lines, and each line its end.
     pub(crate) fn mask_lines(&self, text: &str) -> String {
         if self.is_empty() {
             return text.to_owned();
         }
         let mut masked = String::with_capacity(text.len());
-        for line in text.split_inclusive('\n') {
-            self.mask_line(line, &mut masked);
-        }
+        self.put_masked(text, &mut masked);
         masked
     }
 
-    /// A unified diff, line by line, each part of a line masked by the line
-    /// rule of [`Masker::mask_lines`]. The lines before its first hunk are
+    /// A unified diff, line by line, each part of a line masked as
+    /// [`Masker::mask_lines`] masks a line. The lines before its first hunk are
     /// headers: one that begins `--- ` or `+++ ` keeps those four characters
     /// and the rest (a path) is masked. A line beginning `@@` whose text up
     /// to its second `@@` is a hunk's counts (` -N[,N] +N[,N] `, each `N`
@@ -205,66 +220,85 @@ impl Masker {
         match kept.and_then(|end| line.split_at_checked(end)) {
             Some((kept, rest)) if !self.begins_within(line, kept.len()) => {
                 masked.push_str(kept);
-                self.mask_line(rest, masked);
+                self.put_masked(rest, masked);
             }
-            _ => self.mask_line(line, masked),
+            _ => self.put_masked(line, masked),
         }
     }
 
-    /// One line of [`Masker::mask_lines`], put in `masked`.
-    fn mask_line(&self, line: &str, masked: &mut String) {
-        match self.line_at(line) {
-            Some((name, end)) if !self.is_a_value(&line[..line.len() - end.len()]) => {
-                Mask::Name.put(masked, name);
-                masked.push_str(end);
-            }
-            _ => self.mask_in_line(line, masked),
-        }
-    }
-
-    /// `line` into `masked`, each whole value and each of `value_lines` in it
-    /// replaced by its value's mark: of what starts at one place the
-    /// longest, of two alike the whole value.
-    fn mask_in_line(&self, line: &str, masked: &mut String) {
-        if self.value_lines.is_empty() {
-            self.read(line, false, Mask::Name, masked);
-            return;
-        }
-        let Some(ac) = &self.line_rule_ac else {
-            self.mask_in_line_slow(line, masked);
-            return;
-        };
+    /// `text` into `masked` as [`Masker::mask_lines`] masks it: each place
+    /// of [`Masker::spans`] becomes its mark on each line it covers, each
+    /// line keeping its end (`\n` or `\r\n`).
+    fn put_masked(&self, text: &str, masked: &mut String) {
         let mut pos = 0;
-        for found in ac.find_iter(line) {
-            masked.push_str(&line[pos..found.start()]);
-            let pattern = found.pattern().as_usize();
-            let value = match pattern.checked_sub(self.values.len()) {
-                None => pattern,
-                Some(at) => self.value_lines[at].1,
-            };
-            Mask::Name.put(masked, &self.values[value].0);
-            pos = found.end();
+        for (start, end, name) in self.spans(text) {
+            masked.push_str(&text[pos..start]);
+            for piece in text[start..end].split_inclusive('\n') {
+                Mask::Name.put(masked, name);
+                let line_end = if piece.ends_with("\r\n") {
+                    "\r\n"
+                } else if piece.ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                };
+                masked.push_str(line_end);
+            }
+            pos = end;
         }
-        masked.push_str(&line[pos..]);
+        masked.push_str(&text[pos..]);
     }
 
-    /// [`Masker::mask_in_line`] one character at a time, used only if its
-    /// matcher could not be built.
-    fn mask_in_line_slow(&self, line: &str, masked: &mut String) {
-        let mut rest = line;
-        while let Some(c) = rest.chars().next() {
+    /// The places of `text` to mask, in order, each with the name of its
+    /// mark: each match of [`Masker::next_match`], joined with every match
+    /// that begins inside it and runs past its end, so that what overlaps is
+    /// masked as one under the first match's name and no tail shows.
+    fn spans(&self, text: &str) -> Vec<(usize, usize, &str)> {
+        let mut spans = Vec::new();
+        let mut from = 0;
+        while let Some((start, mut end, name)) = self.next_match(text, from) {
+            let mut next = after_char(text, start);
+            while next < end {
+                match self.next_match(text, next) {
+                    Some((other, other_end, _)) if other < end => {
+                        end = end.max(other_end);
+                        next = after_char(text, other);
+                    }
+                    _ => break,
+                }
+            }
+            spans.push((start, end, name));
             // Every value and value line is at least one byte long.
-            rest = match self.longest_at(rest) {
-                Some((name, len)) => {
-                    Mask::Name.put(masked, name);
-                    &rest[len..]
-                }
-                None => {
-                    masked.push(c);
-                    &rest[c.len_utf8()..]
-                }
-            };
+            from = end;
         }
+        spans
+    }
+
+    /// The first whole value or one of `value_lines` that begins in `text`
+    /// at byte `from` (a character's boundary) or after: where it begins and
+    /// ends, and its value's name. Of what begins at one place the longest,
+    /// of two alike the whole value. Read one character at a time if the
+    /// matcher could not be built.
+    fn next_match(&self, text: &str, from: usize) -> Option<(usize, usize, &str)> {
+        let matcher = if self.value_lines.is_empty() {
+            &self.values_ac
+        } else {
+            &self.line_rule_ac
+        };
+        let Some(ac) = matcher else {
+            return text[from..].char_indices().find_map(|(at, _)| {
+                let at = from + at;
+                self.longest_at(&text[at..])
+                    .map(|(name, len)| (at, at + len, name))
+            });
+        };
+        let found = ac.find(Input::new(text).range(from..))?;
+        let pattern = found.pattern().as_usize();
+        let value = match pattern.checked_sub(self.values.len()) {
+            None => pattern,
+            Some(at) => self.value_lines[at].1,
+        };
+        Some((found.start(), found.end(), self.values[value].0.as_str()))
     }
 
     /// Of the whole values and `value_lines` that `text` begins with, the
@@ -295,11 +329,11 @@ impl Masker {
             .take_while(|(at, _)| *at < end)
             .any(|(at, _)| self.longest_at(&line[at..]).is_some())
     }
+}
 
-    /// Whether `text` is a whole value, as it is matched.
-    fn is_a_value(&self, text: &str) -> bool {
-        self.values.iter().any(|(_, value)| matched(value) == text)
-    }
+/// The byte after the character that begins at byte `at` of `text`.
+fn after_char(text: &str, at: usize) -> usize {
+    at + text[at..].chars().next().map_or(1, char::len_utf8)
 }
 
 /// Whether `counts`, the text between a hunk line's two `@@`, is
@@ -654,6 +688,94 @@ mod tests {
             let before = part.clone();
             empty.mask_part(&mut part);
             assert!(part == before, "a {} part changed", part.kind().as_str());
+        }
+    }
+
+    /// A masker of `vars` with its matchers, and one without them, which
+    /// reads one character at a time.
+    fn fast_and_slow(vars: &[(&str, &str)]) -> [Masker; 2] {
+        let mut slow = Masker::new(&env_of(vars));
+        slow.values_ac = None;
+        slow.line_rule_ac = None;
+        [Masker::new(&env_of(vars)), slow]
+    }
+
+    #[test]
+    fn a_key_read_line_by_line_is_masked_in_a_tool_s_output_and_input() {
+        // a Read result numbers each line, so the key never shows whole: as a text item, inside
+        // rawOutput, and indented in an Edit's rawInput
+        let masker = masker();
+        let numbered = "1\tBEGIN-KEY-LINE-ONE\n2\tSECOND-KEY-LINE-TWO\n";
+        let mut call = call_holding("plain");
+        call.content = vec![text_item(numbered.into())];
+        call.raw_output = Some(json!({"type": "text", "file": {"content": numbered}}));
+        call.raw_input = Some(json!({
+            "old_string": "    BEGIN-KEY-LINE-ONE\n    SECOND-KEY-LINE-TWO\n",
+            "new_string": "",
+        }));
+        masker.mask_tool_call(&mut call);
+        assert_eq!(call.content, vec![text_item("1\t[PEM]\n2\t[PEM]\n".into())]);
+        assert_eq!(
+            call.raw_output,
+            Some(json!({"type": "text", "file": {"content": "1\t[PEM]\n2\t[PEM]\n"}}))
+        );
+        assert_eq!(
+            call.raw_input,
+            Some(json!({"old_string": "    [PEM]\n    [PEM]\n", "new_string": ""}))
+        );
+    }
+
+    #[test]
+    fn a_key_written_whole_shows_none_of_its_lines() {
+        // its last line is under 8 bytes: masked with the rest when the key is there whole,
+        // on lines of its own or with text before its first line and after its last
+        let vars = [
+            ("KEY", "first-line-of-the-key\nsecond-line-of-it\nend="),
+            ("CRLF", "first-line-of-crlf\r\nsecond-line-of-crlf\r\nfin="),
+        ];
+        for masker in fast_and_slow(&vars) {
+            let text = "a\nfirst-line-of-the-key\nsecond-line-of-it\nend=\nz\n";
+            assert_eq!(masker.mask_lines(text), "a\n[KEY]\n[KEY]\n[KEY]\nz\n");
+            let beside = "KEY=\"first-line-of-the-key\nsecond-line-of-it\nend=\"\n";
+            assert_eq!(masker.mask_lines(beside), "KEY=\"[KEY]\n[KEY]\n[KEY]\"\n");
+            let crlf = "B=first-line-of-crlf\r\nsecond-line-of-crlf\r\nfin=;\r\n";
+            assert_eq!(masker.mask_lines(crlf), "B=[CRLF]\r\n[CRLF]\r\n[CRLF];\r\n");
+        }
+    }
+
+    #[test]
+    fn overlapping_values_are_masked_as_one() {
+        // a value's line runs into a whole value, and two whole values overlap: the mark of the
+        // first covers both, in a text and in a patch's line
+        let vars = [
+            ("API_KEY", VALUE),
+            ("SPLIT", "prefix-s3cr\nsecond-line-x"),
+            ("FIRST", "aaa-5ecret-zzz"),
+            ("SECOND", "zzz-5ecret-aaa"),
+        ];
+        for masker in fast_and_slow(&vars) {
+            assert_eq!(
+                masker.mask_lines("prefix-s3cr3t-value-99 and aaa-5ecret-zzz-5ecret-aaa.\n"),
+                "[SPLIT] and [FIRST].\n"
+            );
+            assert_eq!(
+                masker.mask_patch("@@ -1 +1 @@\n+prefix-s3cr3t-value-99\n"),
+                "@@ -1 +1 @@\n+[SPLIT]\n"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_of_white_space_is_never_a_value_s_line() {
+        // the value's middle line is eight spaces: an indented blank line is no part of it
+        let vars = [("INDENTED", "first-line-secret\n        \nlast-line-secret")];
+        for masker in fast_and_slow(&vars) {
+            assert_eq!(
+                masker.mask_lines("fn a() {\n        \n}\n"),
+                "fn a() {\n        \n}\n"
+            );
+            let patch = "@@ -1,3 +1,3 @@\n fn a() {\n+        \n }\n";
+            assert_eq!(masker.mask_patch(patch), patch);
         }
     }
 }
