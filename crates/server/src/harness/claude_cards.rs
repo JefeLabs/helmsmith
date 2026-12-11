@@ -2,16 +2,21 @@
 //! made of several lines (a thought's start, its text, the line that gives
 //! its length, its stop; a tool call's start, its input, its result), so
 //! the line reader keeps one [`Cards`] for the turn and gives it every line,
-//! after the line's other events.
+//! after the line's other events. The to-do tools, the plan's file and a
+//! new document make parts of their own: the to-do list, the plan and an
+//! artifact.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
-use smithagents_core::parts::ToolCall;
+use smithagents_core::parts::{
+    EntryMeta, EntryStatus, FoldMeta, LinkMeta, LinkType, PlanEntry, PlanForm, PlanPart, Priority,
+    ResourceLink, ToolCall, ToolStatus,
+};
 
-use super::{HarnessEvent, PartEvent};
+use super::{HarnessEvent, PartEvent, TodoChange};
 use tools::{begun, makes_card, tool_call};
 
 mod tools;
@@ -36,10 +41,36 @@ impl fmt::Debug for TurnFacts {
 /// `Debug` prints counts only.
 pub struct Cards {
     facts: TurnFacts,
+    /// The agent's folder, as the turn's init line gives it.
+    folder: Option<PathBuf>,
+    /// Whether the init line made this a Plan turn.
+    plan_turn: bool,
     /// The thought a line began and no line has ended yet.
     thought: Option<RunningThought>,
     /// The tool calls begun whose result has not come, by tool use id.
     calls: HashMap<String, ToolCall>,
+    /// The calls that make no card and give a part at their result, by
+    /// tool use id.
+    held: HashMap<String, Held>,
+    /// The id the turn's plan goes by: its first plan call's.
+    plan_id: Option<String>,
+    /// The path of each artifact the turn wrote.
+    artifacts: HashSet<String>,
+}
+
+/// What a call that makes no card keeps for its result.
+enum Held {
+    /// A task to add: its words, and its words while it runs.
+    Task {
+        subject: String,
+        active_form: Option<String>,
+    },
+    /// A task's new status.
+    Status,
+    /// The program's whole list.
+    List,
+    /// The plan's Markdown, from the Write that puts it in its file.
+    Plan(String),
 }
 
 /// What a running thought's lines have said of it so far.
@@ -56,8 +87,12 @@ impl fmt::Debug for Cards {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Cards")
             .field("facts", &self.facts)
+            .field("folder_known", &self.folder.is_some())
+            .field("plan_turn", &self.plan_turn)
             .field("thought_running", &self.thought.is_some())
             .field("calls_running", &self.calls.len())
+            .field("held", &self.held.len())
+            .field("artifacts", &self.artifacts.len())
             .finish_non_exhaustive()
     }
 }
@@ -67,8 +102,13 @@ impl Cards {
     pub fn new(facts: TurnFacts) -> Cards {
         Cards {
             facts,
+            folder: None,
+            plan_turn: false,
             thought: None,
             calls: HashMap::new(),
+            held: HashMap::new(),
+            plan_id: None,
+            artifacts: HashSet::new(),
         }
     }
 
@@ -87,11 +127,21 @@ impl Cards {
             Some("system") if str_at(line, "subtype") == Some("thinking_tokens") => {
                 thinking_tokens(line)
             }
+            Some("system") if str_at(line, "subtype") == Some("init") => {
+                self.init(line);
+                Vec::new()
+            }
             Some("assistant") => self.assistant(line),
             Some("user") => self.user(line),
             _ => Vec::new(),
         };
         events.into_iter().map(HarnessEvent::Part).collect()
+    }
+
+    /// The init line: the agent's folder, and whether this is a Plan turn.
+    fn init(&mut self, line: &Value) {
+        self.folder = str_at(line, "cwd").map(PathBuf::from);
+        self.plan_turn = str_at(line, "permissionMode") == Some("plan");
     }
 
     /// A thinking block's start, text and stop; a tool call's start.
@@ -123,7 +173,9 @@ impl Cards {
     }
 
     /// A block's start: a thought's begins; a tool call's is made
-    /// `pending`, its tool's name for its title, and kept by its id.
+    /// `pending`, its tool's name for its title, and kept by its id. A Plan
+    /// turn's Write waits for its input, whose path says whether it is the
+    /// plan's, which makes no card.
     fn block_started(&mut self, block: &Value, index: Option<u64>) -> Vec<PartEvent> {
         match str_at(block, "type") {
             Some("thinking") => {
@@ -138,7 +190,7 @@ impl Cards {
                 let (Some(id), Some(tool)) = (str_at(block, "id"), str_at(block, "name")) else {
                     return Vec::new();
                 };
-                if !makes_card(tool) {
+                if !makes_card(tool) || (self.plan_turn && tool == "Write") {
                     return Vec::new();
                 }
                 let call = begun(id, tool);
@@ -180,9 +232,68 @@ impl Cards {
             blocks
                 .iter()
                 .filter(|block| str_at(block, "type") == Some("tool_use"))
-                .filter_map(|block| self.call_input(block)),
+                .filter_map(|block| self.tool_use(block)),
         );
         events
+    }
+
+    /// A `tool_use` block's input: a to-do call is kept for its result,
+    /// save a TodoWrite, whose list is given now; the plan is kept for its
+    /// result or given now; any other call runs.
+    fn tool_use(&mut self, block: &Value) -> Option<PartEvent> {
+        let (id, tool) = (str_at(block, "id")?, str_at(block, "name")?);
+        let input = block.get("input").unwrap_or(&Value::Null);
+        let held = match tool {
+            "TaskCreate" => Held::Task {
+                subject: str_at(input, "subject")?.to_owned(),
+                active_form: str_at(input, "activeForm").map(str::to_owned),
+            },
+            "TaskUpdate" => Held::Status,
+            "TaskList" => Held::List,
+            "TodoWrite" => return todo_write(input),
+            "ExitPlanMode" if self.plan_turn => {
+                let content = str_at(input, "plan")?.to_owned();
+                return Some(self.plan(id, content));
+            }
+            "Write" if self.plan_turn && self.is_plan_file(input) => {
+                let content = str_at(input, "content")?.to_owned();
+                self.plan_id.get_or_insert_with(|| id.to_owned());
+                Held::Plan(content)
+            }
+            _ => return self.call_input(block),
+        };
+        self.held.insert(id.to_owned(), held);
+        None
+    }
+
+    /// Whether a Plan turn's Write of `input` is the plan's: a file in the
+    /// configuration folder's `plans` when that folder is known, or any
+    /// Markdown file, wherever it is. A Plan turn writes only its plan, and
+    /// the program may spell a folder otherwise than the daemon does, so
+    /// the plan's path is never put on a card.
+    fn is_plan_file(&self, input: &Value) -> bool {
+        let Some(path) = str_at(input, "file_path").map(Path::new) else {
+            return false;
+        };
+        let in_plans = self
+            .facts
+            .config_dir
+            .as_ref()
+            .is_some_and(|config| is_inside(path, &config.join("plans")));
+        in_plans || is_markdown(path)
+    }
+
+    /// The plan part of `content`, under the turn's plan id (`id` when the
+    /// turn has none yet). It has no path.
+    fn plan(&mut self, id: &str, content: String) -> PartEvent {
+        let plan_id = self.plan_id.get_or_insert_with(|| id.to_owned()).clone();
+        PartEvent::Plan(Box::new(PlanPart {
+            form: PlanForm::Markdown,
+            plan_id,
+            content,
+            path: None,
+            meta: FoldMeta { more: false },
+        }))
     }
 
     /// The running thought's block of an `assistant` line: its length is
@@ -232,8 +343,84 @@ impl Cards {
         };
         results
             .into_iter()
-            .filter_map(|result| self.call_ended(result, tool_use_result))
+            .flat_map(|result| self.result(result, tool_use_result))
             .collect()
+    }
+
+    /// A `tool_result` block: a held call's part when it did not fail;
+    /// else its call's end, then the artifact a Write made.
+    fn result(&mut self, result: &Value, tool_use_result: Option<&Value>) -> Vec<PartEvent> {
+        let Some(id) = str_at(result, "tool_use_id") else {
+            return Vec::new();
+        };
+        if let Some(held) = self.held.remove(id) {
+            let failed = result.get("is_error").and_then(Value::as_bool) == Some(true);
+            let given = tool_use_result.filter(|_| !failed);
+            return given
+                .and_then(|given| self.held_result(id, held, given))
+                .into_iter()
+                .collect();
+        }
+        let Some(ended) = self.call_ended(result, tool_use_result) else {
+            return Vec::new();
+        };
+        let artifact = match &ended {
+            PartEvent::ToolCall(call) => self.artifact(call, tool_use_result),
+            _ => None,
+        };
+        std::iter::once(ended).chain(artifact).collect()
+    }
+
+    /// The part a held call's result gives: a task added, a task's status
+    /// when it changed to one the list knows, the program's whole list, or
+    /// the plan.
+    fn held_result(&mut self, id: &str, held: Held, result: &Value) -> Option<PartEvent> {
+        let change = match held {
+            Held::Task {
+                subject,
+                active_form,
+            } => TodoChange::Added {
+                task_id: str_at(result.get("task")?, "id")?.to_owned(),
+                content: subject,
+                active_form,
+            },
+            Held::Status => {
+                if result.get("success").and_then(Value::as_bool) != Some(true) {
+                    return None;
+                }
+                TodoChange::Status {
+                    task_id: str_at(result, "taskId")?.to_owned(),
+                    status: entry_status(result.pointer("/statusChange/to")?)?,
+                }
+            }
+            Held::List => TodoChange::Resync(
+                result
+                    .get("tasks")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(listed_task)
+                    .collect(),
+            ),
+            Held::Plan(content) => return Some(self.plan(id, content)),
+        };
+        Some(PartEvent::Todo(change))
+    }
+
+    /// The artifact a Write that ended well made: a new document in the
+    /// agent's folder, or one the turn made before, written again. Its path
+    /// is kept for a later write.
+    fn artifact(&mut self, call: &ToolCall, tool_use_result: Option<&Value>) -> Option<PartEvent> {
+        if call.meta.tool != "Write" || call.status != ToolStatus::Completed {
+            return None;
+        }
+        let result = tool_use_result?;
+        let path = str_at(result, "filePath")?;
+        if str_at(result, "type") != Some("create") && !self.artifacts.contains(path) {
+            return None;
+        }
+        let link = link_of(path, self.folder.as_deref()?, str_at(result, "content"))?;
+        self.artifacts.insert(path.to_owned());
+        Some(PartEvent::Artifact(Box::new(link)))
     }
 }
 
@@ -251,13 +438,132 @@ fn str_at<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
     v.get(key).and_then(Value::as_str)
 }
 
+/// A TodoWrite's list: each of its entries with words and a status the
+/// list knows.
+fn todo_write(input: &Value) -> Option<PartEvent> {
+    let todos = input.get("todos")?.as_array()?;
+    let entries = todos
+        .iter()
+        .filter_map(|todo| {
+            entry(
+                str_at(todo, "content")?,
+                todo.get("status")?,
+                str_at(todo, "activeForm"),
+                None,
+            )
+        })
+        .collect();
+    Some(PartEvent::Todo(TodoChange::Replaced(entries)))
+}
+
+/// An entry of the program's own list (`TaskList`'s), by its task id; its
+/// `blockedBy` is not kept.
+fn listed_task(task: &Value) -> Option<PlanEntry> {
+    entry(
+        str_at(task, "subject")?,
+        task.get("status")?,
+        None,
+        Some(str_at(task, "id")?),
+    )
+}
+
+/// A to-do entry of medium priority, when `status` is one the list knows.
+fn entry(
+    content: &str,
+    status: &Value,
+    active_form: Option<&str>,
+    task_id: Option<&str>,
+) -> Option<PlanEntry> {
+    Some(PlanEntry {
+        content: content.to_owned(),
+        priority: Priority::Medium,
+        status: entry_status(status)?,
+        meta: EntryMeta {
+            active_form: active_form.map(str::to_owned),
+            task_id: task_id.map(str::to_owned),
+        },
+    })
+}
+
+/// A to-do status in the program's words: `pending`, `in_progress` or
+/// `completed`.
+fn entry_status(status: &Value) -> Option<EntryStatus> {
+    match status.as_str()? {
+        "pending" => Some(EntryStatus::Pending),
+        "in_progress" => Some(EntryStatus::InProgress),
+        "completed" => Some(EntryStatus::Completed),
+        _ => None,
+    }
+}
+
+/// The link to the file at `path`, when it is a document inside `folder`;
+/// `content` is its text.
+fn link_of(path: &str, folder: &Path, content: Option<&str>) -> Option<ResourceLink> {
+    let file = Path::new(path);
+    if !is_inside(file, folder) {
+        return None;
+    }
+    Some(ResourceLink {
+        link: LinkType::ResourceLink,
+        uri: format!("file://{path}"),
+        name: file.file_name()?.to_str()?.to_owned(),
+        mime_type: Some(mime_of(file)?.to_owned()),
+        title: None,
+        size: content.and_then(|text| u64::try_from(text.len()).ok()),
+        meta: LinkMeta {
+            relative_path: file.strip_prefix(folder).ok()?.to_str()?.to_owned(),
+            more: false,
+        },
+    })
+}
+
+/// Whether `path` is inside `folder`, read by path component, so
+/// `/work/app2` is not inside `/work/app`; a path with a `..` component is
+/// never inside. Neither is read on the disk.
+fn is_inside(path: &Path, folder: &Path) -> bool {
+    !path
+        .components()
+        .any(|component| component == Component::ParentDir)
+        && path.starts_with(folder)
+}
+
+/// A document's media type, by its file's extension in any case; `None`
+/// for a file that is no document.
+fn mime_of(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "md" | "markdown" => "text/markdown",
+        "html" | "htm" => "text/html",
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "csv" => "text/csv",
+        _ => return None,
+    })
+}
+
+/// Whether `path` names a Markdown file (`.md`, in any case).
+fn is_markdown(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+    use smithagents_core::parts::EntryStatus::{Completed, InProgress};
+    use smithagents_core::parts::{
+        EntryStatus, PlanPart, Priority, ResourceLink, ToolCallContent, ToolStatus,
+    };
 
     use super::*;
     use crate::harness::claude::ClaudeLines;
     use crate::harness::run::RunParser;
+    use crate::harness::TodoChange;
 
     /// The text of the fixture `name`.
     fn fixture(name: &str) -> String {
@@ -378,6 +684,182 @@ mod tests {
             .collect()
     }
 
+    /// The part events of `lines`, through one [`Cards`] given `facts`.
+    fn cards_of_with_lines(lines: &[Value], facts: TurnFacts) -> Vec<HarnessEvent> {
+        let mut cards = Cards::new(facts);
+        lines.iter().flat_map(|line| cards.line(line)).collect()
+    }
+
+    /// The part events of every line of the fixture `name`, through one
+    /// [`Cards`] given `facts`.
+    fn cards_of_with(name: &str, facts: TurnFacts) -> Vec<HarnessEvent> {
+        cards_of_with_lines(&lines_of(name), facts)
+    }
+
+    /// Every to-do change of `events`, in order.
+    fn todo_changes(events: &[HarnessEvent]) -> Vec<TodoChange> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::Part(PartEvent::Todo(change)) => Some(change.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The task id and status of each `Status` change of `changes`.
+    fn statuses(changes: &[TodoChange]) -> Vec<(&str, EntryStatus)> {
+        changes
+            .iter()
+            .filter_map(|change| match change {
+                TodoChange::Status { task_id, status } => Some((task_id.as_str(), *status)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every plan of `events`, in order.
+    fn plans_of(events: &[HarnessEvent]) -> Vec<&PlanPart> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::Part(PartEvent::Plan(plan)) => Some(plan.as_ref()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every artifact of `events`, in order.
+    fn artifacts_of(events: &[HarnessEvent]) -> Vec<ResourceLink> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                HarnessEvent::Part(PartEvent::Artifact(link)) => Some(link.as_ref().clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The tool of each card of `events`, in the order the cards first
+    /// came.
+    fn tools_of(events: &[HarnessEvent]) -> Vec<String> {
+        last_call_by_id(events)
+            .into_iter()
+            .map(|call| call.meta.tool)
+            .collect()
+    }
+
+    /// The id of the fixture `name`'s first call of `tool`.
+    fn tool_use_id_of(name: &str, tool: &str) -> String {
+        lines_of(name)
+            .iter()
+            .filter(|line| line["type"] == "assistant")
+            .filter_map(|line| line["message"]["content"].as_array())
+            .flatten()
+            .find(|block| block["type"] == "tool_use" && block["name"] == tool)
+            .and_then(|block| block["id"].as_str())
+            .unwrap_or_else(|| panic!("{name} has no {tool} call"))
+            .to_owned()
+    }
+
+    /// A part event's part as JSON, every field as it would be stored;
+    /// `null` for an event that holds no words.
+    fn part_json(event: &HarnessEvent) -> Value {
+        let HarnessEvent::Part(part) = event else {
+            return Value::Null;
+        };
+        match part {
+            PartEvent::ToolCall(call) => serde_json::to_value(call),
+            PartEvent::Plan(plan) => serde_json::to_value(plan),
+            PartEvent::Artifact(link) => serde_json::to_value(link),
+            PartEvent::Todo(TodoChange::Replaced(entries) | TodoChange::Resync(entries)) => {
+                serde_json::to_value(entries)
+            }
+            PartEvent::Todo(TodoChange::Added {
+                task_id,
+                content,
+                active_form,
+            }) => Ok(json!([task_id, content, active_form])),
+            PartEvent::Todo(TodoChange::Status { task_id, .. }) => Ok(json!(task_id)),
+            PartEvent::ThoughtText { text } => Ok(json!(text)),
+            PartEvent::ThoughtStarted
+            | PartEvent::ThinkingTokens { .. }
+            | PartEvent::ThoughtEnded { .. } => Ok(Value::Null),
+        }
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// The plan fixture's lines with its init line's mode changed to
+    /// `bypassPermissions`: no Plan turn.
+    fn not_plan_mode() -> Vec<Value> {
+        let mut lines = lines_of("claude_cards_plan.jsonl");
+        for line in &mut lines {
+            if line["type"] == "system" && line["subtype"] == "init" {
+                line["permissionMode"] = json!("bypassPermissions");
+            }
+        }
+        lines
+    }
+
+    /// An init line, written here in the recorded shape: the turn's folder
+    /// and its mode.
+    fn init_line(cwd: &str, mode: &str) -> Value {
+        json!({"type": "system", "subtype": "init", "cwd": cwd, "permissionMode": mode,
+            "session_id": "session-fx-99"})
+    }
+
+    /// An `assistant` line holding one call of `tool` with `input`.
+    fn call_line(id: &str, tool: &str, input: Value) -> Value {
+        json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
+            {"type": "tool_use", "id": id, "name": tool, "input": input},
+        ]}})
+    }
+
+    /// A `user` line holding the result of the call `id`, an error when
+    /// `failed`, with its `tool_use_result`.
+    fn result_line(id: &str, failed: bool, tool_use_result: Value) -> Value {
+        json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": "Done", "is_error": failed},
+        ]}, "tool_use_result": tool_use_result})
+    }
+
+    /// A Write's lines, written here in the recorded shapes: its start, its
+    /// input, and its result, of `kind` `create` or `update`.
+    fn write_lines(id: &str, path: &str, content: &str, kind: &str) -> [Value; 3] {
+        [
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 0,
+                "content_block": {"type": "tool_use", "id": id, "name": "Write", "input": {}}}}),
+            call_line(id, "Write", json!({"file_path": path, "content": content})),
+            result_line(
+                id,
+                false,
+                json!({"type": kind, "filePath": path, "content": content,
+                    "structuredPatch": [], "originalFile": null, "userModified": false}),
+            ),
+        ]
+    }
+
+    /// A Plan turn whose plan goes into a folder of the project, as a
+    /// project's own plans folder puts it.
+    fn plan_turn_write_inside() -> Vec<Value> {
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(write_lines(
+            "toolu_fx_83",
+            "/work/app/plans-here/a-plan.md",
+            "# Plan\n",
+            "create",
+        ));
+        lines
+    }
+
+    /// The configuration folder the plan fixture names.
+    fn config() -> TurnFacts {
+        TurnFacts {
+            config_dir: Some("/config".into()),
+        }
+    }
+
     #[test]
     fn a_summarized_thought_starts_streams_counts_and_ends_with_its_duration() {
         let events = cards_of("claude_cards_thinking.jsonl");
@@ -495,5 +977,424 @@ mod tests {
             assert!(printed.contains("config_dir_known: true"), "{printed}");
             assert!(!printed.contains("s3cr3t"), "the folder is printed");
         }
+    }
+
+    #[test]
+    fn the_to_do_turn_adds_two_tasks_and_moves_them_to_done() {
+        let todos = todo_changes(&cards_of("claude_cards_todo.jsonl"));
+        assert_eq!(todos.len(), 6);
+        assert!(
+            matches!(&todos[0], TodoChange::Added { task_id, active_form: Some(_), .. } if task_id == "1")
+        );
+        assert!(matches!(&todos[1], TodoChange::Added { task_id, .. } if task_id == "2"));
+        assert_eq!(
+            statuses(&todos[2..]),
+            [
+                ("1", InProgress),
+                ("1", Completed),
+                ("2", InProgress),
+                ("2", Completed)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_resumed_turn_resyncs_its_list_then_adds_to_it() {
+        let todos = todo_changes(&cards_of("claude_cards_todo_resume.jsonl"));
+        let TodoChange::Resync(entries) = &todos[0] else {
+            panic!("the TaskList first")
+        };
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.meta.task_id.as_deref(), e.status))
+                .collect::<Vec<_>>(),
+            [(Some("1"), Completed), (Some("2"), Completed)]
+        );
+        assert!(entries
+            .iter()
+            .all(|e| e.meta.active_form.is_none() && e.priority == Priority::Medium));
+        assert!(matches!(&todos[1], TodoChange::Added { task_id, .. } if task_id == "3"));
+    }
+
+    #[test]
+    fn unrecorded_todo_write_replaces_the_list() {
+        // written here: an assistant line with TodoWrite {todos: [{content, status: "in_progress", activeForm}]}
+        let lines = [call_line(
+            "toolu_fx_70",
+            "TodoWrite",
+            json!({"todos": [{"content": "Add sub", "status": "in_progress",
+                "activeForm": "Adding sub"}]}),
+        )];
+        assert!(
+            matches!(&todo_changes(&cards_of_lines(&lines))[..], [TodoChange::Replaced(e)] if e.len() == 1)
+        );
+    }
+
+    #[test]
+    fn a_plan_turn_s_plan_write_is_the_plan_and_its_path_is_in_no_part() {
+        let events = cards_of_with(
+            "claude_cards_plan.jsonl",
+            TurnFacts {
+                config_dir: Some("/config".into()),
+            },
+        );
+        let plans: Vec<&PlanPart> = plans_of(&events);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(
+            (plans[0].path.clone(), plans[0].plan_id.clone()),
+            (None, tool_use_id_of("claude_cards_plan.jsonl", "Write"))
+        );
+        assert!(plans[0].content.starts_with('#'));
+        assert_eq!(
+            tools_of(&events),
+            ["Bash"],
+            "no card for the plan's Write or the ToolSearch"
+        );
+        assert!(events
+            .iter()
+            .all(|e| !format!("{:?}", part_json(e)).contains("/config")));
+        let first_line = plans[0].content.lines().next().unwrap_or_default();
+        assert!(
+            tool_calls(&events).all(|call| !json!(call).to_string().contains(first_line)),
+            "the plan's text is on no card"
+        );
+        // the control: where the same Write is a card, the same scans find its path and its
+        // text, in its diffs and its Diff
+        let control = cards_of_with_lines(&not_plan_mode(), config());
+        assert!(control
+            .iter()
+            .any(|e| format!("{:?}", part_json(e)).contains("/config")));
+        assert!(tool_calls(&control).any(|call| json!(call).to_string().contains(first_line)));
+        let write = tool_calls(&control)
+            .filter(|call| call.meta.tool == "Write")
+            .last()
+            .unwrap_or_else(|| panic!("no Write card"));
+        assert!(write.meta.diffs[0].path.starts_with("/config/plans/"));
+        assert!(write.content.iter().any(|item| matches!(item,
+            ToolCallContent::Diff(diff) if diff.path.starts_with("/config/plans/")
+                && diff.new_text == plans[0].content)));
+    }
+
+    #[test]
+    fn where_the_folder_is_unknown_or_spelled_otherwise_a_plan_turn_s_markdown_outside_the_folder_is_the_plan(
+    ) {
+        for facts in [
+            TurnFacts::default(),
+            TurnFacts {
+                config_dir: Some("/elsewhere/config".into()),
+            },
+        ] {
+            let events = cards_of_with("claude_cards_plan.jsonl", facts);
+            assert_eq!(plans_of(&events).len(), 1);
+            assert_eq!(tools_of(&events), ["Bash"]);
+        }
+        // written here: a Plan turn's Write of Markdown inside the folder, as a project's own
+        // plans folder puts it: the plan too, no card and no artifact
+        let inside = cards_of_lines(&plan_turn_write_inside());
+        assert_eq!(plans_of(&inside).len(), 1);
+        assert!(tools_of(&inside).is_empty() && artifacts_of(&inside).is_empty());
+    }
+
+    #[test]
+    fn outside_a_plan_turn_a_write_into_the_plans_folder_is_a_card() {
+        // the plan fixture's lines with permissionMode "bypassPermissions"
+        let events = cards_of_with_lines(
+            &not_plan_mode(),
+            TurnFacts {
+                config_dir: Some("/config".into()),
+            },
+        );
+        assert!(plans_of(&events).is_empty());
+        assert_eq!(tools_of(&events), ["Bash", "Write"]);
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_other_write_is_a_card_made_at_its_input() {
+        // written here: a Plan turn's Write of a file that is not Markdown
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(write_lines(
+            "toolu_fx_84",
+            "/work/app/notes.txt",
+            "x\n",
+            "create",
+        ));
+        let events = cards_of_lines(&lines);
+        assert!(plans_of(&events).is_empty());
+        assert_eq!(
+            tool_calls(&events).map(|c| c.status).collect::<Vec<_>>(),
+            [ToolStatus::InProgress, ToolStatus::Completed],
+            "no card at its start, whose path is not known yet"
+        );
+    }
+
+    #[test]
+    fn unrecorded_exit_plan_mode_gives_the_plan_at_its_input() {
+        // written here: a version that offers ExitPlanMode, in a Plan turn
+        let lines = [
+            init_line("/work/app", "plan"),
+            call_line(
+                "toolu_fx_85",
+                "ExitPlanMode",
+                json!({"plan": "# Plan\n\n1. Add it\n"}),
+            ),
+        ];
+        let events = cards_of_lines(&lines);
+        assert_eq!(
+            plans_of(&events)
+                .iter()
+                .map(|p| (p.plan_id.as_str(), p.content.as_str(), p.path.as_deref()))
+                .collect::<Vec<_>>(),
+            [("toolu_fx_85", "# Plan\n\n1. Add it\n", None)]
+        );
+        assert!(tools_of(&events).is_empty());
+    }
+
+    #[test]
+    fn unrecorded_a_later_plan_write_keeps_the_first_s_id_and_a_failed_one_gives_nothing() {
+        // written here: three writes of the plan's file in one Plan turn, the last failed
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(write_lines(
+            "toolu_fx_86",
+            "/config/plans/p.md",
+            "# One\n",
+            "create",
+        ));
+        lines.extend(write_lines(
+            "toolu_fx_87",
+            "/config/plans/p.md",
+            "# Two\n",
+            "update",
+        ));
+        lines.extend(write_lines(
+            "toolu_fx_88",
+            "/config/plans/p.md",
+            "# Three\n",
+            "update",
+        ));
+        if let Some(last) = lines.last_mut() {
+            last["message"]["content"][0]["is_error"] = json!(true);
+        }
+        let events = cards_of_with_lines(&lines, config());
+        assert_eq!(
+            plans_of(&events)
+                .iter()
+                .map(|p| (p.plan_id.as_str(), p.content.as_str()))
+                .collect::<Vec<_>>(),
+            [("toolu_fx_86", "# One\n"), ("toolu_fx_86", "# Two\n")]
+        );
+        assert!(tools_of(&events).is_empty());
+    }
+
+    #[test]
+    fn unrecorded_a_to_do_call_that_did_not_succeed_gives_nothing() {
+        // written here: a TaskUpdate that did not succeed, one to a status the list has no
+        // word for, and a TaskCreate whose result is an error
+        let lines = [
+            call_line(
+                "toolu_fx_71",
+                "TaskUpdate",
+                json!({"taskId": "1", "status": "completed"}),
+            ),
+            result_line(
+                "toolu_fx_71",
+                false,
+                json!({"success": false, "taskId": "1",
+                    "statusChange": {"from": "pending", "to": "completed"}}),
+            ),
+            call_line(
+                "toolu_fx_72",
+                "TaskUpdate",
+                json!({"taskId": "1", "status": "deleted"}),
+            ),
+            result_line(
+                "toolu_fx_72",
+                false,
+                json!({"success": true, "taskId": "1",
+                    "statusChange": {"from": "pending", "to": "deleted"}}),
+            ),
+            call_line(
+                "toolu_fx_73",
+                "TaskCreate",
+                json!({"subject": "Add it", "activeForm": "Adding it"}),
+            ),
+            result_line(
+                "toolu_fx_73",
+                true,
+                json!({"task": {"id": "3", "subject": "Add it"}}),
+            ),
+        ];
+        assert!(todo_changes(&cards_of_lines(&lines)).is_empty());
+    }
+
+    #[test]
+    fn a_new_document_in_the_folder_is_an_artifact_and_an_overwrite_is_not() {
+        let links = artifacts_of(&cards_of("claude_cards_edits.jsonl"));
+        assert_eq!(links.len(), 1, "notes.md is new; existing.md was there");
+        assert_eq!(
+            (
+                links[0].name.as_str(),
+                links[0].uri.as_str(),
+                links[0].mime_type.as_deref()
+            ),
+            (
+                "notes.md",
+                "file:///work/app/notes.md",
+                Some("text/markdown")
+            )
+        );
+        assert_eq!(links[0].meta.relative_path, "notes.md");
+    }
+
+    #[test]
+    fn a_new_document_s_artifact_comes_after_its_card() {
+        let events = cards_of("claude_cards_edits.jsonl");
+        let at = events
+            .iter()
+            .position(|e| matches!(e, HarnessEvent::Part(PartEvent::Artifact(_))));
+        let ended = events.iter().position(|e| {
+            matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call))
+                if call.meta.tool == "Write" && call.status == ToolStatus::Completed)
+        });
+        assert_eq!(at, ended.map(|ended| ended + 1));
+    }
+
+    #[test]
+    fn a_heredoc_s_new_file_is_no_artifact() {
+        assert!(artifacts_of(&cards_of("claude_cards_shell_edits.jsonl")).is_empty());
+    }
+
+    #[test]
+    fn unrecorded_a_write_outside_the_folder_or_of_no_document_or_that_failed_is_no_artifact() {
+        // written here: four new files that are no artifact, then one in a folder of the
+        // project that is
+        let mut lines = vec![init_line("/work/app", "bypassPermissions")];
+        for (id, path) in [
+            ("toolu_fx_74", "/work/app2/notes.md"),
+            ("toolu_fx_75", "/work/app/../notes.md"),
+            ("toolu_fx_76", "/work/app/notes.txt"),
+            ("toolu_fx_77", "/work/app/failed.md"),
+        ] {
+            lines.extend(write_lines(id, path, "x\n", "create"));
+        }
+        if let Some(last) = lines.last_mut() {
+            last["message"]["content"][0]["is_error"] = json!(true);
+        }
+        let events = cards_of_lines(&lines);
+        assert_eq!(tools_of(&events).len(), 4, "each is a card");
+        assert!(artifacts_of(&events).is_empty());
+        lines.extend(write_lines(
+            "toolu_fx_78",
+            "/work/app/docs/report.html",
+            "<p>x</p>\n",
+            "create",
+        ));
+        let events = cards_of_lines(&lines);
+        assert_eq!(
+            artifacts_of(&events)
+                .iter()
+                .map(|l| (
+                    l.name.as_str(),
+                    l.meta.relative_path.as_str(),
+                    l.mime_type.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [("report.html", "docs/report.html", Some("text/html"))]
+        );
+    }
+
+    #[test]
+    fn the_folder_is_tested_by_component() {
+        assert!(is_inside(
+            Path::new("/work/app/docs/x.md"),
+            Path::new("/work/app")
+        ));
+        assert!(!is_inside(
+            Path::new("/work/app2/x.md"),
+            Path::new("/work/app")
+        ));
+        assert!(!is_inside(
+            Path::new("/work/app/../x.md"),
+            Path::new("/work/app")
+        ));
+        assert!(!is_inside(
+            Path::new("/config/plans/p.md"),
+            Path::new("/config/plans/..")
+        ));
+    }
+
+    #[test]
+    fn each_document_s_extension_names_its_type() {
+        let names = [
+            "a.md",
+            "a.markdown",
+            "a.html",
+            "a.htm",
+            "a.pdf",
+            "a.png",
+            "a.jpg",
+            "a.jpeg",
+            "a.gif",
+            "a.webp",
+            "a.svg",
+            "a.csv",
+            "A.PNG",
+            "a.txt",
+            "a.py",
+            "md",
+        ];
+        assert_eq!(
+            names.map(|name| mime_of(Path::new(name))),
+            [
+                Some("text/markdown"),
+                Some("text/markdown"),
+                Some("text/html"),
+                Some("text/html"),
+                Some("application/pdf"),
+                Some("image/png"),
+                Some("image/jpeg"),
+                Some("image/jpeg"),
+                Some("image/gif"),
+                Some("image/webp"),
+                Some("image/svg+xml"),
+                Some("text/csv"),
+                Some("image/png"),
+                None,
+                None,
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn unrecorded_a_later_write_of_an_artifact_sends_its_new_size() {
+        // written here from C2's create and update shapes: notes.md created (12 bytes), then updated (40)
+        let mut lines = vec![init_line("/work/app", "bypassPermissions")];
+        lines.extend(write_lines(
+            "toolu_fx_81",
+            "/work/app/notes.md",
+            "# Notes\n\nOne",
+            "create",
+        ));
+        lines.extend(write_lines(
+            "toolu_fx_82",
+            "/work/app/notes.md",
+            &"x".repeat(40),
+            "update",
+        ));
+        let events = cards_of_lines(&lines);
+        assert_eq!(
+            artifacts_of(&events)
+                .iter()
+                .map(|l| l.size)
+                .collect::<Vec<_>>(),
+            [Some(12), Some(40)]
+        );
+        let links = artifacts_of(&events);
+        let uris: Vec<&str> = links.iter().map(|l| l.uri.as_str()).collect();
+        assert_eq!(
+            uris, ["file:///work/app/notes.md"; 2],
+            "one row, kept by its uri"
+        );
     }
 }
