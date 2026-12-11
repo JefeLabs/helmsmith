@@ -184,7 +184,7 @@ pub const LEFT_PANE_RESIZE_ID: &str = "left-pane-resize";
 const DOCK_AREA_ID: &str = "smithagents-shell";
 /// Layout changes (a resize drag fires many) are written this long after the
 /// last one.
-const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Registers the shell's key bindings and the app-wide [`Quit`]:
 /// - `cmd-q` quits (anywhere, also with no window focused);
@@ -1179,7 +1179,8 @@ impl Shell {
     }
 
     /// Ends this shell's work; harmless to call again. Saves the layout now
-    /// (a debounced save is dropped), shuts its tabs down (on
+    /// (a debounced save is dropped), and the tabs' arrangement when a save
+    /// of it is waiting, shuts its tabs down (on
     /// [`ShellTabs`](crate::engine::ShellTabs): closes them on the engine)
     /// and stops its daemon link (the daemon keeps running).
     ///
@@ -1189,6 +1190,8 @@ impl Shell {
     /// with it, so quitting and closing pass `None`.
     pub fn shut_down(&mut self, window: Option<&mut Window>, cx: &mut App) {
         self.annotator_occlusion = None;
+        self.center
+            .update(cx, |center, cx| center.save_pending_layout(cx));
         self.pending_save = None;
         self.save_layout(cx);
         self.services

@@ -11,7 +11,9 @@
 //! - `last_repo_id` and `bottom_tool` at the top are the values of the
 //!   runtime whose id is its Workspace's id (every older file has them
 //!   there, and an older app reads them there); every other runtime's are
-//!   in `runtimes`, an object keyed by runtime id.
+//!   in `runtimes`, an object keyed by runtime id. `tab_layout`, how the
+//!   runtime's tabs were arranged, is a runtime's value too, in the same
+//!   places.
 //! - `shown_runtime` is the id of the runtime the shell showed last.
 //!
 //! A store writes over what the file holds, key by key: every key it does
@@ -78,6 +80,12 @@ pub struct AppState {
     /// It is kept while the daemon does not list it, and shown again once it
     /// does.
     pub bottom_tool: Option<String>,
+    /// How the runtime's tabs were arranged, as the tabs' area saved it:
+    /// its groups, their tabs by agent id, each group's shown tab and the
+    /// groups' sizes. Kept as the file holds it (an object); the tabs' area
+    /// reads it when it puts the arrangement back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_layout: Option<Value>,
 }
 
 /// One value of [`AppState`]: what a save names when one value changed, so
@@ -88,6 +96,7 @@ pub enum AppStateKey {
     CollapsedSections,
     RightPane,
     BottomTool,
+    TabLayout,
 }
 
 impl AppStateKey {
@@ -98,6 +107,7 @@ impl AppStateKey {
             Self::CollapsedSections => "collapsed_settings_sections",
             Self::RightPane => "right_pane",
             Self::BottomTool => "bottom_tool",
+            Self::TabLayout => "tab_layout",
         }
     }
 
@@ -105,7 +115,7 @@ impl AppStateKey {
     /// every runtime but the one whose id is the Workspace's), not the
     /// Workspace's.
     fn is_the_runtimes(self) -> bool {
-        matches!(self, Self::LastRepoId | Self::BottomTool)
+        matches!(self, Self::LastRepoId | Self::BottomTool | Self::TabLayout)
     }
 
     /// Its value in `state`, as the file holds it.
@@ -124,6 +134,7 @@ impl AppStateKey {
                 .right_pane
                 .map_or(Value::Null, |entry| Value::from(entry.as_str())),
             Self::BottomTool => state.bottom_tool.clone().map_or(Value::Null, Value::from),
+            Self::TabLayout => state.tab_layout.clone().unwrap_or(Value::Null),
         })
     }
 }
@@ -156,6 +167,20 @@ fn is_full_tool_id(text: &str) -> bool {
         .is_some_and(|(plugin, tool)| part(plugin) && part(tool))
 }
 
+/// The `tab_layout` of a runtime's own values: an object as it is; null or
+/// absent is nothing remembered, and so is anything else (with a warning that
+/// holds none of it).
+fn tab_layout_in(own: Option<&Value>) -> Option<Value> {
+    match own?.get("tab_layout")? {
+        Value::Null => None,
+        layout @ Value::Object(_) => Some(layout.clone()),
+        _ => {
+            tracing::warn!("ignoring a tab_layout that is not an object");
+            None
+        }
+    }
+}
+
 /// Sets `key` to `value`: in its place when the map has the key, else at the
 /// end.
 fn set_key(map: &mut Map<String, Value>, key: &str, value: Value) {
@@ -181,8 +206,8 @@ fn object_at<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Stri
 #[derive(Debug, Clone)]
 pub struct AppStateStore {
     home: PathBuf,
-    /// Whose `last_repo_id` and `bottom_tool` the store keeps: `None` for
-    /// the two keys at the top, else a runtime's id (its place in
+    /// Whose `last_repo_id`, `bottom_tool` and `tab_layout` the store keeps:
+    /// `None` for the keys at the top, else a runtime's id (its place in
     /// `runtimes`).
     runtime: Option<String>,
 }
@@ -199,10 +224,10 @@ impl AppStateStore {
 
     /// The store of the shell that shows `runtime` of Workspace `workspace`,
     /// whose folder is `home`. When the runtime's id is the Workspace's, it
-    /// is `new(home)`: the two keys at the top are that runtime's. For any
-    /// other runtime, `last_repo_id` and `bottom_tool` are read from and
-    /// written to `runtimes.<runtime id>`, and the two keys at the top are
-    /// neither read nor changed.
+    /// is `new(home)`: the runtime's keys at the top are that runtime's. For
+    /// any other runtime, `last_repo_id`, `bottom_tool` and `tab_layout` are
+    /// read from and written to `runtimes.<runtime id>`, and those keys at
+    /// the top are neither read nor changed.
     pub fn for_runtime(home: &Path, workspace: &WorkspaceId, runtime: &RuntimeId) -> Self {
         if runtime.as_str() == workspace.as_str() {
             return Self::new(home);
@@ -308,6 +333,7 @@ impl AppStateStore {
             collapsed_sections,
             right_pane,
             bottom_tool,
+            tab_layout: tab_layout_in(own),
         }
     }
 

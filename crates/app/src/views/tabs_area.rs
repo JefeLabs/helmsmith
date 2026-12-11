@@ -5,6 +5,10 @@
 //! the tab before it in its group, and the active agent is the shown tab of the group last used.
 //! The other way, the model follows the area when the person drops a tab or splits a group:
 //! the tab moved becomes the active one, so its group is the one last used.
+//!
+//! The arrangement is saved for the runtime the shell shows, a moment after each change, and
+//! put back once, when the shell has its first snapshot from the daemon and is connected.
+//! Nothing is saved before that.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -13,20 +17,24 @@ use std::rc::Rc;
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
     panel_handle, DockArea, DockEvent, DockPlacement, InsertTarget, NodeId, PaneRef, PaneTree,
-    PanelId,
+    PanelId, PanelState,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, WeakEntity,
-    Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Pixels, Size, Subscription,
+    Task, WeakEntity, Window,
 };
 use smithagents_core::ids::AgentId;
 
-use crate::model::Action;
+use crate::model::{Action, Connection};
+use crate::shell::LAYOUT_SAVE_DELAY;
 use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::agent_bar::AgentBar;
 use crate::views::center::CenterPanel;
 use crate::views::chat_panel::ChatPanel;
-use crate::views::tab_layout::{arrangement_of, nearest_before, settle_drop, GroupTabs};
+use crate::views::tab_layout::{
+    arrangement_of, group_count, layout_of, nearest_before, prune_saved, restore_order,
+    saved_tab_count, settle_drop, GroupTabs, SavedNode, TabKind,
+};
 use crate::views::tab_strip::{TabStrip, TabStripActions, TabsAreaSkin, WindowAction};
 
 /// The name the toolkit knows the tabs' area by.
@@ -99,6 +107,15 @@ pub(crate) struct TabsArea {
     arranged: Vec<GroupTabs>,
     /// The agent whose tab the person last started to drag, until a drop settles it.
     dragged: Rc<Cell<Option<AgentId>>>,
+    /// The size the tabs' area's place was last painted at.
+    painted: Rc<Cell<Option<Size<Pixels>>>>,
+    /// A snapshot from the daemon has come.
+    snapshot_seen: bool,
+    /// The saved arrangement was put back (or there was nothing to put back): from then on
+    /// each change is saved.
+    restored: bool,
+    /// The save waiting out its delay.
+    pending_save: Option<Task<()>>,
     _layout_changed: Subscription,
 }
 
@@ -121,7 +138,9 @@ impl TabsArea {
         });
         let layout_changed = cx.subscribe_in(&area, window, |center, _, event, window, cx| {
             if matches!(event, DockEvent::LayoutChanged) {
-                center.tabs_mut().settle(window, cx);
+                let tabs = center.tabs_mut();
+                tabs.settle(window, cx);
+                tabs.schedule_save(cx);
             }
         });
         let bar = cx.new(|cx| AgentBar::new(services.clone(), cx));
@@ -135,12 +154,122 @@ impl TabsArea {
             owes_focus: false,
             arranged: Vec::new(),
             dragged,
+            painted: Rc::new(Cell::new(None)),
+            snapshot_seen: false,
+            restored: false,
+            pending_save: None,
             _layout_changed: layout_changed,
         }
     }
 
     pub(crate) fn area(&self) -> &Entity<DockArea> {
         &self.area
+    }
+
+    /// Where the center keeps the size it last painted the tabs' area's place at.
+    pub(crate) fn painted(&self) -> Rc<Cell<Option<Size<Pixels>>>> {
+        self.painted.clone()
+    }
+
+    /// A snapshot from the daemon has come: the saved arrangement may come back now.
+    pub(crate) fn snapshot_applied(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
+        self.snapshot_seen = true;
+        self.try_restore(window, cx);
+    }
+
+    /// Puts back the arrangement saved for this runtime, once: at the first call after a
+    /// snapshot from the daemon, while connected (a tab opened before cannot open). When a tab
+    /// is open by then, nothing is put back. A layout that cannot be read is left alone.
+    pub(crate) fn try_restore(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
+        if self.restored || !self.snapshot_seen || !connected {
+            return;
+        }
+        self.restored = true;
+        let (open, saved) = {
+            let agents = self.services.agents.read(cx);
+            (!agents.tabs().is_empty(), agents.tab_layout())
+        };
+        let Some(saved) = saved.filter(|_| !open && self.panels.is_empty()) else {
+            return;
+        };
+        // Its error is not logged: it quotes what the file holds.
+        let Ok(state) = serde_json::from_value::<PanelState>(saved) else {
+            tracing::warn!("ignoring a saved tab layout that cannot be read");
+            return;
+        };
+        let node = {
+            let agents = self.services.agents.read(cx);
+            prune_saved(&state, &|agent| agents.has_agent(agent))
+        };
+        let (groups, tabs) = node.as_ref().map_or((0, 0), |node| {
+            (group_count(node), restore_order(node).len())
+        });
+        let left_out = saved_tab_count(&state).saturating_sub(tabs);
+        if let Some(node) = node {
+            self.restore(&node, window, cx);
+        }
+        tracing::info!(groups, tabs, left_out, "restored the tab layout");
+    }
+
+    /// Makes `node` the area's arrangement in one pass: a panel for each tab, the layout, and
+    /// an open of each tab in the model, in [`restore_order`], so each group shows its saved
+    /// tab and the first group's is the active one. Nothing may come between: a follow before
+    /// the panels are known would close them.
+    fn restore(&mut self, node: &SavedNode, window: &mut Window, cx: &mut Context<CenterPanel>) {
+        let order = restore_order(node);
+        let mut chats = HashMap::new();
+        for &agent in &order {
+            let (services, bar) = (self.services.clone(), self.bar.clone());
+            let panel = cx.new(|cx| ChatPanel::new(agent, services, bar, window, cx));
+            chats.insert(agent, panel_handle(panel.clone()));
+            self.panels.insert(agent, panel);
+        }
+        let extent = self.painted.get().unwrap_or_else(|| window.viewport_size());
+        let mut make = |kind: TabKind, agent: AgentId| match (kind, chats.get(&agent)) {
+            (TabKind::Chat, Some(chat)) => chat.clone(),
+            (TabKind::Chat, None) => unreachable!("a panel is made for every tab first"),
+        };
+        let layout = layout_of(node, extent, &mut make, cx);
+        self.area
+            .update(cx, |area, cx| area.set_center(layout, window, cx));
+        for agent in order {
+            ShellDispatcher::dispatch(&self.services, Action::OpenTab(agent), cx);
+        }
+        self.arranged = self.arrangement(cx);
+    }
+
+    /// Saves the arrangement after the shell's delay, unless another change comes first; only
+    /// once the saved one was put back.
+    fn schedule_save(&mut self, cx: &mut Context<CenterPanel>) {
+        if !self.restored {
+            return;
+        }
+        // Replacing the task cancels the wait before: a debounce.
+        self.pending_save = Some(cx.spawn(async move |center, cx| {
+            cx.background_executor().timer(LAYOUT_SAVE_DELAY).await;
+            let _ = center.update(cx, |center, cx| center.tabs_mut().save_layout(cx));
+        }));
+    }
+
+    /// Saves now a save that is waiting out its delay.
+    pub(crate) fn save_pending(&mut self, cx: &mut App) {
+        if self.pending_save.take().is_some() {
+            self.save_layout(cx);
+        }
+    }
+
+    /// Keeps the area's arrangement as this runtime's; the agents domain writes it when it
+    /// changed.
+    fn save_layout(&self, cx: &mut App) {
+        let center = self.area.read(cx).dump(cx).center;
+        match serde_json::to_value(center) {
+            Ok(layout) => self
+                .services
+                .agents
+                .update(cx, |agents, _| agents.set_tab_layout(layout)),
+            Err(_) => tracing::warn!("cannot save the tab layout"),
+        }
     }
 
     /// The panel of `agent`'s open tab.

@@ -8,7 +8,7 @@
 
 mod common;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
@@ -17,8 +17,8 @@ use common::tab_groups::{area_scene, describe, groups, panel_id, AreaScene};
 use common::ui::agent;
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    panel_handle, BasePanel as _, DockArea, DockEvent, DockPlacement, InsertTarget, NodeId,
-    PanelInfo, PanelState,
+    panel_handle, register_panel, BasePanel as _, DockArea, DockAreaState, DockEvent,
+    DockPlacement, InsertTarget, NodeId, PanelInfo, PanelState,
 };
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, Window};
@@ -343,4 +343,70 @@ fn opening_into_a_second_group_is_add_move_then_select(cx: &mut TestAppContext) 
     });
     let text = text(cx, &scene);
     assert_eq!(text.matches("Mercury").count(), 2, "{text}");
+}
+
+/// Loads `saved` into the scene's area, as the toolkit's own restore does.
+fn load(cx: &mut TestAppContext, scene: &AreaScene, saved: &DockAreaState) {
+    let saved = saved.clone();
+    edit(cx, scene, |area, window, cx| {
+        if let Err(e) = area.load(saved, window, cx) {
+            panic!("the area did not load: {e}");
+        }
+    });
+}
+
+/// Why the app walks a saved layout with its own code: the toolkit's restore keeps a stand-in
+/// for a panel no builder answers to, and a builder registered for chats is asked for every
+/// saved chat, a gone agent's too, and must hand back a panel.
+#[gpui_kit::test]
+fn load_keeps_an_unknown_panel_and_a_registered_builder_cannot_decline(cx: &mut TestAppContext) {
+    let (mercury, venus) = (agent("Mercury"), agent("Venus"));
+    let scene = area_scene(cx, &[&[&mercury, &venus]], SIZE);
+    // Venus's tab is saved under an agent the shell does not hold: a gone agent.
+    let gone = AgentId::new();
+    let mut saved = cx.read(|cx| scene.area.read(cx).dump(cx));
+    let Some(group) = saved.center.children.first_mut() else {
+        panic!("the saved center has no group");
+    };
+    let Some(tab) = group.children.get_mut(1) else {
+        panic!("the saved group has no second tab");
+    };
+    tab.info = PanelInfo::Panel(json!({ "agent": gone.0.to_string() }));
+
+    // No builder answers to "Chat": each saved chat becomes a stand-in that keeps its state.
+    load(cx, &scene, &saved);
+    assert_eq!(text(cx, &scene), "[?*,?]", "stand-ins, which name no tab");
+    let again = cx.read(|cx| scene.area.read(cx).dump(cx));
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    leaves(&saved.center, &mut before);
+    leaves(&again.center, &mut after);
+    assert_eq!(after, before, "the stand-in keeps the gone agent's tab");
+
+    // A registered builder is asked for every saved chat, the gone agent's included.
+    let services = scene
+        .shell
+        .read_with(cx, |shell, _| shell.services().clone());
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let sink = asked.clone();
+    cx.update(|cx| {
+        register_panel(cx, ChatPanel::NAME, move |context, window, cx| {
+            let PanelInfo::Panel(info) = context.info() else {
+                panic!("a chat's state is a panel's");
+            };
+            let Some(Ok(agent)) = info["agent"].as_str().map(str::parse::<AgentId>) else {
+                panic!("a chat names its agent");
+            };
+            sink.borrow_mut().push(agent);
+            let bar = cx.new(|cx| AgentBar::new(services.clone(), cx));
+            let services = services.clone();
+            panel_handle(cx.new(|cx| ChatPanel::new(agent, services, bar, window, cx)))
+        });
+    });
+    load(cx, &scene, &saved);
+    assert_eq!(*asked.borrow(), vec![mercury.id, gone]);
+    assert_eq!(
+        text(cx, &scene),
+        "[Mercury*,?]",
+        "the gone agent got a panel all the same"
+    );
 }

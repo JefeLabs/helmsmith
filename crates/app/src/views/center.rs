@@ -16,7 +16,10 @@ use gpui_kit::{
 
 use smithagents_core::ids::AgentId;
 
-use crate::shell_state::{report_agents_center_bounds, ShellServices, WorkspaceAgentsState};
+use crate::shell_state::{
+    report_agents_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
+    WorkspaceAgentsState,
+};
 use crate::theme_adapter::{region_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
 use crate::views::banner::banner;
@@ -97,6 +100,21 @@ impl CenterPanel {
                 this.tabs.follow(&this.services, window, cx);
                 cx.notify();
             }),
+            // The saved arrangement comes back after the first snapshot, once connected.
+            cx.subscribe_in(&services.agents, window, |this, _, event, window, cx| {
+                if *event == WorkspaceAgentsEvent::SnapshotApplied {
+                    this.tabs.snapshot_applied(window, cx);
+                }
+            }),
+            cx.subscribe_in(
+                &services.connection,
+                window,
+                |this, _, event, window, cx| {
+                    if *event == ConnectionEvent::Connected {
+                        this.tabs.try_restore(window, cx);
+                    }
+                },
+            ),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
@@ -116,6 +134,11 @@ impl CenterPanel {
     /// The dock area whose groups hold the open tabs.
     pub fn tabs_area(&self) -> &Entity<DockArea> {
         self.tabs.area()
+    }
+
+    /// Writes at once the tabs' arrangement when a save of it is waiting out its delay.
+    pub(crate) fn save_pending_layout(&mut self, cx: &mut Context<Self>) {
+        self.tabs.save_pending(cx);
     }
 
     /// The tabs' area and its edits, for its strip's buttons and its own events.
@@ -139,6 +162,7 @@ impl CenterPanel {
     /// the hint under it. Its bounds are reported on every prepaint that lays it out.
     fn empty_center(&self, cx: &App) -> impl IntoElement {
         let agents = self.services.agents.downgrade();
+        let painted = self.tabs.painted();
         v_flex()
             .id(TABS_AREA_ID)
             .test_support()
@@ -146,6 +170,7 @@ impl CenterPanel {
             .min_h_0()
             .w_full()
             .on_prepaint(move |bounds, window, cx| {
+                painted.set(Some(bounds.size));
                 report_center_bounds(&agents, bounds, window, cx);
             })
             .child(empty_strip(
@@ -216,6 +241,7 @@ impl Render for CenterPanel {
         let native = self.services.appearance.read(cx).native_theme();
         let (surface, foreground) = region_paint(native, Region::Center, cx);
         let area = (!self.tabs.is_empty()).then(|| self.tabs.area().clone());
+        let painted = self.tabs.painted();
 
         v_flex()
             .id(CENTER_PANEL_ID)
@@ -233,6 +259,7 @@ impl Render for CenterPanel {
                         .flex_1()
                         .min_h_0()
                         .w_full()
+                        .on_prepaint(move |bounds, _, _| painted.set(Some(bounds.size)))
                         .child(area),
                 ),
                 None => this.child(self.empty_center(cx)),

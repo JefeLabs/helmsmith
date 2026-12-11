@@ -1033,6 +1033,8 @@ pub enum WorkspaceAgentsEvent {
     /// A message an agent stored, as its event brought it: the chats domain
     /// takes it.
     MessageAppended(ChatMessage),
+    /// A snapshot from the daemon replaced the agents and repositories.
+    SnapshotApplied,
 }
 
 pub struct WorkspaceAgentsState {
@@ -1155,6 +1157,21 @@ impl WorkspaceAgentsState {
         holder.save(AppStateKey::LastRepoId);
     }
 
+    /// How this runtime's tabs were arranged when last saved, as the tabs' area saved it.
+    pub fn tab_layout(&self) -> Option<serde_json::Value> {
+        self.app_state.borrow().state.tab_layout.clone()
+    }
+
+    /// Keeps `layout` as this runtime's arrangement of tabs, and saves it when it changed.
+    pub fn set_tab_layout(&mut self, layout: serde_json::Value) {
+        let mut holder = self.app_state.borrow_mut();
+        if holder.state.tab_layout.as_ref() == Some(&layout) {
+            return;
+        }
+        holder.state.tab_layout = Some(layout);
+        holder.save(AppStateKey::TabLayout);
+    }
+
     pub fn set_center_bounds_listener(
         &mut self,
         listener: impl Fn(PixelRect, &mut App) + 'static,
@@ -1258,6 +1275,7 @@ impl WorkspaceAgentsState {
                 self.repos = repos;
                 self.drop_missing_tabs(&mut effects);
                 self.fix_selection();
+                cx.emit(WorkspaceAgentsEvent::SnapshotApplied);
                 changed = true;
             }
             Action::SelectAgent(id) => {

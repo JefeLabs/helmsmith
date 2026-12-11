@@ -1,8 +1,237 @@
 //! What the tabs' area holds, read from its tree with no window: each group's tabs and the
-//! tab it shows, and the tab shown in place of one that leaves a group.
+//! tab it shows, and the tab shown in place of one that leaves a group. And the way back from
+//! a saved arrangement: the saved tree pruned of what cannot come back, then made into a layout
+//! for the area.
 
-use gpui_kit::component::dock::{PaneRef, PaneTree, PanelId};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use gpui_kit::component::dock::{
+    BasePanelView, DockLayout, PaneRef, PaneTree, PanelId, PanelInfo, PanelState,
+};
+use gpui_kit::{px, App, Axis, Pixels, Size};
 use smithagents_core::ids::AgentId;
+
+use crate::views::chat_panel::{saved_agent, ChatPanel};
+
+/// How far past its room a split's saved sizes may add up and still be kept: what measuring a
+/// split in floating point leaves over.
+const SIZES_SLACK: Pixels = px(1.);
+
+/// A kind of tab the app can make again from what it saved: the keys of its table of builders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabKind {
+    Chat,
+}
+
+/// The kind of tab a panel saved under `panel_name` is, when the app has a builder for it.
+pub(crate) fn tab_kind(panel_name: &str) -> Option<TabKind> {
+    (panel_name == ChatPanel::NAME).then_some(TabKind::Chat)
+}
+
+/// A saved arrangement, pruned to what can come back.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SavedNode {
+    /// Groups side by side or stacked, with their saved sizes when each of them had one.
+    Split {
+        axis: Axis,
+        children: Vec<SavedNode>,
+        sizes: Option<Vec<Pixels>>,
+    },
+    /// A group of tabs, each a kind and its agent, and the tab it shows.
+    Tabs {
+        tabs: Vec<(TabKind, AgentId)>,
+        shown: usize,
+    },
+}
+
+/// The saved tree `state` pruned to what can come back: a tab whose kind has a builder and
+/// whose agent is `present`, at the first place the agent is named, depth first. A group left
+/// with no tab goes, as does a split left with none, and a split left with one is that one. A
+/// group shows its saved tab when it is kept, else the nearest kept tab before it, else its
+/// first.
+pub(crate) fn prune_saved(
+    state: &PanelState,
+    present: &dyn Fn(AgentId) -> bool,
+) -> Option<SavedNode> {
+    prune(state, present, &mut HashSet::new())
+}
+
+fn prune(
+    state: &PanelState,
+    present: &dyn Fn(AgentId) -> bool,
+    seen: &mut HashSet<AgentId>,
+) -> Option<SavedNode> {
+    match &state.info {
+        PanelInfo::Stack { sizes, .. } => {
+            let axis = state.info.axis()?;
+            prune_split(axis, &state.children, sizes, present, seen)
+        }
+        PanelInfo::Tabs { active_index } => {
+            prune_group(&state.children, *active_index, present, seen)
+        }
+        // A tab where a group belongs is not what the tabs' area saves.
+        PanelInfo::Panel(_) => None,
+    }
+}
+
+fn prune_split(
+    axis: Axis,
+    children: &[PanelState],
+    sizes: &[Pixels],
+    present: &dyn Fn(AgentId) -> bool,
+    seen: &mut HashSet<AgentId>,
+) -> Option<SavedNode> {
+    let mut kept = Vec::new();
+    let mut kept_sizes = Vec::new();
+    for (ix, child) in children.iter().enumerate() {
+        if let Some(node) = prune(child, present, seen) {
+            kept.push(node);
+            // A size of 0 or less is the toolkit's "no size".
+            kept_sizes.push(sizes.get(ix).copied().filter(|size| *size > Pixels::ZERO));
+        }
+    }
+    if kept.len() < 2 {
+        return kept.pop();
+    }
+    Some(SavedNode::Split {
+        axis,
+        children: kept,
+        sizes: kept_sizes.into_iter().collect(),
+    })
+}
+
+fn prune_group(
+    children: &[PanelState],
+    active: usize,
+    present: &dyn Fn(AgentId) -> bool,
+    seen: &mut HashSet<AgentId>,
+) -> Option<SavedNode> {
+    let mut tabs = Vec::new();
+    let mut shown = 0;
+    for (ix, child) in children.iter().enumerate() {
+        let Some(tab) = kept_tab(child, present, seen) else {
+            continue;
+        };
+        if ix <= active {
+            shown = tabs.len();
+        }
+        tabs.push(tab);
+    }
+    (!tabs.is_empty()).then_some(SavedNode::Tabs { tabs, shown })
+}
+
+/// The kind and agent of the saved tab `leaf`, when it comes back.
+fn kept_tab(
+    leaf: &PanelState,
+    present: &dyn Fn(AgentId) -> bool,
+    seen: &mut HashSet<AgentId>,
+) -> Option<(TabKind, AgentId)> {
+    let kind = tab_kind(&leaf.panel_name)?;
+    let agent = saved_agent(leaf).filter(|agent| present(*agent))?;
+    seen.insert(agent).then_some((kind, agent))
+}
+
+/// The layout for the area of `node`, each tab's panel made by `make`. A split keeps its sizes
+/// while they fit `extent` along its axis; else its groups share it equally.
+pub(crate) fn layout_of(
+    node: &SavedNode,
+    extent: Size<Pixels>,
+    make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn BasePanelView>,
+    cx: &App,
+) -> DockLayout {
+    match node {
+        SavedNode::Split {
+            axis,
+            children,
+            sizes,
+        } => {
+            let mut split = match axis {
+                Axis::Horizontal => DockLayout::h_split(),
+                Axis::Vertical => DockLayout::v_split(),
+            };
+            let room = match axis {
+                Axis::Horizontal => extent.width,
+                Axis::Vertical => extent.height,
+            };
+            let sizes = fitting_sizes(sizes.as_deref(), room);
+            for (ix, child) in children.iter().enumerate() {
+                let size = sizes.and_then(|sizes| sizes.get(ix).copied());
+                split = split.child(layout_of(child, extent, make, cx), size);
+            }
+            split
+        }
+        SavedNode::Tabs { tabs, shown } => {
+            let mut group = DockLayout::tabs();
+            for (kind, agent) in tabs {
+                group = group.panel_view(make(*kind, *agent), cx);
+            }
+            group.active_index(*shown)
+        }
+    }
+}
+
+/// `sizes` while their sum fits `room`; `None` when it is wider.
+fn fitting_sizes(sizes: Option<&[Pixels]>, room: Pixels) -> Option<&[Pixels]> {
+    sizes.filter(|sizes| {
+        let sum: f32 = sizes.iter().map(|size| f32::from(*size)).sum();
+        sum <= f32::from(room + SIZES_SLACK)
+    })
+}
+
+/// The agents of `node`'s tabs in the order to open them: every tab a group does not show,
+/// depth first, then each group's shown tab, the first group's last, so it is the active one.
+pub(crate) fn restore_order(node: &SavedNode) -> Vec<AgentId> {
+    let mut groups = Vec::new();
+    groups_of(node, &mut groups);
+    let mut order: Vec<AgentId> = groups
+        .iter()
+        .flat_map(|(tabs, shown)| {
+            tabs.iter()
+                .enumerate()
+                .filter(move |(ix, _)| ix != shown)
+                .map(|(_, (_, agent))| *agent)
+        })
+        .collect();
+    let mut shown: Vec<AgentId> = groups
+        .iter()
+        .filter_map(|(tabs, shown)| tabs.get(*shown).map(|(_, agent)| *agent))
+        .collect();
+    if !shown.is_empty() {
+        shown.rotate_left(1);
+    }
+    order.extend(shown);
+    order
+}
+
+/// The groups of `node`, depth first: each one's tabs and shown index.
+fn groups_of<'a>(node: &'a SavedNode, out: &mut Vec<(&'a [(TabKind, AgentId)], usize)>) {
+    match node {
+        SavedNode::Split { children, .. } => {
+            for child in children {
+                groups_of(child, out);
+            }
+        }
+        SavedNode::Tabs { tabs, shown } => out.push((tabs, *shown)),
+    }
+}
+
+/// The number of groups of `node`.
+pub(crate) fn group_count(node: &SavedNode) -> usize {
+    let mut groups = Vec::new();
+    groups_of(node, &mut groups);
+    groups.len()
+}
+
+/// The number of tabs `state` saved, whatever their kind.
+pub(crate) fn saved_tab_count(state: &PanelState) -> usize {
+    match state.info {
+        PanelInfo::Panel(_) => 1,
+        PanelInfo::Stack { .. } | PanelInfo::Tabs { .. } => {
+            state.children.iter().map(saved_tab_count).sum()
+        }
+    }
+}
 
 /// One group of tabs: the node the area knows it by, its tabs in order and the tab it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,5 +421,195 @@ mod tests {
             active: m,
         };
         assert_eq!(settle_drop(&before, &after, m), Some(settled));
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use gpui_kit::component::dock::{PanelInfo, PanelState};
+    use gpui_kit::{px, Axis, Pixels};
+    use serde_json::{json, Value};
+    use smithagents_core::ids::AgentId;
+
+    use super::{fitting_sizes, prune_saved, restore_order, SavedNode, TabKind};
+    use crate::views::chat_panel::ChatPanel;
+
+    fn leaf(name: &str, info: Value) -> PanelState {
+        let mut state = PanelState::new(name);
+        state.info = PanelInfo::panel(info);
+        state
+    }
+
+    /// A chat tab as the chat panel saves it.
+    fn chat(agent: AgentId) -> PanelState {
+        leaf(ChatPanel::NAME, json!({ "agent": agent.to_string() }))
+    }
+
+    /// A saved group of `children`, showing tab `active`.
+    fn tabs(children: Vec<PanelState>, active: usize) -> PanelState {
+        PanelState {
+            panel_name: "TabPanel".into(),
+            children,
+            info: PanelInfo::tabs(active),
+        }
+    }
+
+    /// A saved split along `axis` of `children`, with `sizes`.
+    fn split(axis: Axis, children: Vec<PanelState>, sizes: &[f32]) -> PanelState {
+        PanelState {
+            panel_name: "StackPanel".into(),
+            children,
+            info: PanelInfo::stack(sizes.iter().map(|size| px(*size)).collect(), axis),
+        }
+    }
+
+    fn row(children: Vec<PanelState>, sizes: &[f32]) -> PanelState {
+        split(Axis::Horizontal, children, sizes)
+    }
+
+    /// The group of the chats of `agents`, showing tab `shown`, as pruned.
+    fn kept(agents: &[AgentId], shown: usize) -> SavedNode {
+        SavedNode::Tabs {
+            tabs: agents.iter().map(|agent| (TabKind::Chat, *agent)).collect(),
+            shown,
+        }
+    }
+
+    fn sizes(sizes: &[f32]) -> Option<Vec<Pixels>> {
+        Some(sizes.iter().map(|size| px(*size)).collect())
+    }
+
+    #[test]
+    fn prune_drops_gone_agents_and_shows_the_tab_before() {
+        let [m, v, a] = [(); 3].map(|()| AgentId::new());
+        let saved = |active| row(vec![tabs(vec![chat(m), chat(v), chat(a)], active)], &[900.]);
+        let all = |_: AgentId| true;
+        let no_v = |agent: AgentId| agent != v;
+        let no_m = |agent: AgentId| agent != m;
+        // The shown tab is kept: it stays shown, at its new place.
+        assert_eq!(prune_saved(&saved(2), &no_v), Some(kept(&[m, a], 1)));
+        // The shown tab is gone: the tab before it is shown.
+        assert_eq!(prune_saved(&saved(1), &no_v), Some(kept(&[m, a], 0)));
+        // The first tab, shown, is gone: nothing is before it, so the first kept.
+        assert_eq!(prune_saved(&saved(0), &no_m), Some(kept(&[v, a], 0)));
+        // A shown index past the end shows the last tab.
+        assert_eq!(prune_saved(&saved(7), &all), Some(kept(&[m, v, a], 2)));
+        // Nobody left: nothing to restore.
+        assert_eq!(prune_saved(&saved(0), &|_| false), None);
+    }
+
+    #[test]
+    fn prune_keeps_the_first_place_of_an_agent_named_twice() {
+        let [m, v] = [(); 2].map(|()| AgentId::new());
+        let saved = row(
+            vec![tabs(vec![chat(m)], 0), tabs(vec![chat(m), chat(v)], 1)],
+            &[300., 600.],
+        );
+        let pruned = SavedNode::Split {
+            axis: Axis::Horizontal,
+            children: vec![kept(&[m], 0), kept(&[v], 0)],
+            sizes: sizes(&[300., 600.]),
+        };
+        assert_eq!(prune_saved(&saved, &|_| true), Some(pruned));
+        // Twice in one group: its first place.
+        let saved = row(vec![tabs(vec![chat(v), chat(m), chat(v)], 2)], &[900.]);
+        assert_eq!(prune_saved(&saved, &|_| true), Some(kept(&[v, m], 1)));
+    }
+
+    #[test]
+    fn prune_drops_empty_groups_and_collapses_a_one_child_split() {
+        let [m, v, gone] = [(); 3].map(|()| AgentId::new());
+        let present = |agent: AgentId| agent != gone;
+        let saved = row(
+            vec![tabs(vec![chat(gone)], 0), tabs(vec![chat(m), chat(v)], 1)],
+            &[300., 600.],
+        );
+        assert_eq!(prune_saved(&saved, &present), Some(kept(&[m, v], 1)));
+        // A stacked split left with one group becomes that group, in its parent's place.
+        let column = split(
+            Axis::Vertical,
+            vec![tabs(vec![chat(v)], 0), tabs(vec![chat(gone)], 0)],
+            &[200., 200.],
+        );
+        let saved = row(vec![tabs(vec![chat(m)], 0), column], &[300., 600.]);
+        let pruned = SavedNode::Split {
+            axis: Axis::Horizontal,
+            children: vec![kept(&[m], 0), kept(&[v], 0)],
+            sizes: sizes(&[300., 600.]),
+        };
+        assert_eq!(prune_saved(&saved, &present), Some(pruned));
+        // A split with no group left is dropped.
+        let saved = row(vec![tabs(vec![chat(gone)], 0)], &[900.]);
+        assert_eq!(prune_saved(&saved, &present), None);
+    }
+
+    #[test]
+    fn prune_reads_nothing_from_a_panel_of_another_kind() {
+        let [m, v] = [(); 2].map(|()| AgentId::new());
+        let terminal = leaf("Terminal", json!({ "agent": m.to_string() }));
+        let saved = row(vec![tabs(vec![terminal.clone(), chat(v)], 1)], &[900.]);
+        assert_eq!(prune_saved(&saved, &|_| true), Some(kept(&[v], 0)));
+        let saved = row(vec![tabs(vec![terminal], 0)], &[900.]);
+        assert_eq!(prune_saved(&saved, &|_| true), None);
+    }
+
+    #[test]
+    fn prune_drops_sizes_unless_every_child_has_one() {
+        let [m, v, a] = [(); 3].map(|()| AgentId::new());
+        let groups = || {
+            vec![
+                tabs(vec![chat(m)], 0),
+                tabs(vec![chat(v)], 0),
+                tabs(vec![chat(a)], 0),
+            ]
+        };
+        let pruned = |kept_sizes: Option<Vec<Pixels>>, agents: &[AgentId]| SavedNode::Split {
+            axis: Axis::Horizontal,
+            children: agents.iter().map(|agent| kept(&[*agent], 0)).collect(),
+            sizes: kept_sizes,
+        };
+        let all = |_: AgentId| true;
+        // A size of 0 is the toolkit's "no size".
+        let saved = row(groups(), &[300., 0., 600.]);
+        assert_eq!(prune_saved(&saved, &all), Some(pruned(None, &[m, v, a])));
+        // Fewer sizes than children.
+        let saved = row(groups(), &[300., 600.]);
+        assert_eq!(prune_saved(&saved, &all), Some(pruned(None, &[m, v, a])));
+        // The sizes of the children kept, when each of them had one.
+        let saved = row(groups(), &[300., 0., 600.]);
+        let no_v = |agent: AgentId| agent != v;
+        let expected = pruned(sizes(&[300., 600.]), &[m, a]);
+        assert_eq!(prune_saved(&saved, &no_v), Some(expected));
+    }
+
+    #[test]
+    fn layout_of_drops_sizes_wider_than_the_extent() {
+        let room = px(1200.);
+        let wide = [px(3000.), px(3000.)];
+        assert_eq!(fitting_sizes(Some(&wide), room), None);
+        let fit = [px(400.), px(800.)];
+        assert_eq!(fitting_sizes(Some(&fit), room), Some(&fit[..]));
+        // A sum a rounding over the room, as a split measured in it saves, still fits.
+        let measured = [px(400.000_06), px(800.000_1)];
+        assert_eq!(fitting_sizes(Some(&measured), room), Some(&measured[..]));
+        assert_eq!(fitting_sizes(None, room), None);
+    }
+
+    #[test]
+    fn restore_order_ends_with_the_first_groups_shown_tab() {
+        let [a, b, c, d, e] = [(); 5].map(|()| AgentId::new());
+        // H(V([a, b*] / [c*]) | [d*, e])
+        let column = SavedNode::Split {
+            axis: Axis::Vertical,
+            children: vec![kept(&[a, b], 1), kept(&[c], 0)],
+            sizes: None,
+        };
+        let node = SavedNode::Split {
+            axis: Axis::Horizontal,
+            children: vec![column, kept(&[d, e], 0)],
+            sizes: None,
+        };
+        assert_eq!(restore_order(&node), vec![a, e, c, d, b]);
+        assert_eq!(restore_order(&kept(&[a, b], 0)), vec![b, a]);
     }
 }
