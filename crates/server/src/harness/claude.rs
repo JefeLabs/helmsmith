@@ -10,11 +10,13 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use serde_json::Value;
 use smithagents_core::agent::{is_model_name, AgentProgram, Effort};
 use smithagents_core::secrets::{ProgramSignIn, SignInRules, CLAUDE_CODE_SIGN_IN};
 use tokio::process::{Child, Command};
 
-use super::claude_parser::parse_events;
+use super::claude_cards::{Cards, TurnFacts};
+use super::claude_parser::{parse_value, ParseError};
 use super::run::{self, RunParser, RunShape, STDERR_TAIL};
 use super::structured::parse_cli_result;
 use super::ContainerRun;
@@ -54,12 +56,27 @@ fn claude_code_rules() -> Arc<SignInRules> {
 /// (`claude exited with …`).
 const WORD: &str = "claude";
 
-/// Claude Code's lines, each through [`parse_events`]; its end adds nothing.
-struct ClaudeLines;
+/// Claude Code's lines, each parsed once: its events through
+/// [`parse_value`], then its part events through the turn's [`Cards`]. One
+/// per spawn; its end adds nothing.
+pub(super) struct ClaudeLines {
+    cards: Cards,
+}
+
+impl ClaudeLines {
+    pub(super) fn new(facts: TurnFacts) -> ClaudeLines {
+        ClaudeLines {
+            cards: Cards::new(facts),
+        }
+    }
+}
 
 impl RunParser for ClaudeLines {
     fn line(&mut self, line: &str) -> Result<Vec<HarnessEvent>, String> {
-        parse_events(line).map_err(|e| e.to_string())
+        let v: Value = serde_json::from_str(line).map_err(|e| ParseError::from(e).to_string())?;
+        let mut events = parse_value(&v);
+        events.extend(self.cards.line(&v));
+        Ok(events)
     }
 
     fn end(&mut self) -> Vec<HarnessEvent> {
@@ -414,7 +431,7 @@ impl Harness for ClaudeCodeHarness {
             let events = run::turn_events_with(
                 child,
                 req.prompt,
-                ClaudeLines,
+                ClaudeLines::new(TurnFacts::default()),
                 WORD,
                 container::exit_sentence,
             );
@@ -431,13 +448,14 @@ impl Harness for ClaudeCodeHarness {
             return Ok(run::turn_events_shaped(
                 child,
                 req.prompt,
-                ClaudeLines,
+                ClaudeLines::new(TurnFacts::default()),
                 WORD,
                 shape,
             ));
         }
         let child = self.spawn(build_args(&req), &req.cwd, &req.env).await?;
-        Ok(run::turn_events(child, req.prompt, ClaudeLines, WORD))
+        let lines = ClaudeLines::new(TurnFacts::default());
+        Ok(run::turn_events(child, req.prompt, lines, WORD))
     }
 
     async fn run_structured(

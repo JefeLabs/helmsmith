@@ -38,25 +38,38 @@ const RESET_MILLIS_BEFORE: f64 = 253_402_300_800_000.0;
 /// The event is the first that [`parse_events`] yields, so a `result` line
 /// that reports its usage gives its [`HarnessEvent::Usage`] and its
 /// `TurnCompleted` is dropped. Only tests call this; the harness reads every
-/// line with [`parse_events`].
+/// line with [`parse_value`].
+///
+/// # Errors
+/// [`ParseError::InvalidJson`]: the line is not JSON.
 pub fn parse_line(line: &str) -> Result<Option<HarnessEvent>, ParseError> {
     Ok(parse_events(line)?.into_iter().next())
 }
 
-/// Like [`parse_line`] but returns every event the line yields. A `result`
-/// line yields its [`HarnessEvent::Usage`] (when it has one) before its
+/// Like [`parse_line`] but returns every event the line yields: those of
+/// [`parse_value`], for the tests that read a line alone. A `result` line
+/// yields its [`HarnessEvent::Usage`] (when it has one) before its
 /// [`HarnessEvent::TurnCompleted`].
+///
+/// # Errors
+/// [`ParseError::InvalidJson`]: the line is not JSON.
 pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
-    let v: Value = serde_json::from_str(line)?;
+    Ok(parse_value(&serde_json::from_str(line)?))
+}
+
+/// The events of one parsed line that need no turn state, in the order
+/// [`parse_events`] gives them. A part's events are the turn's mapper's
+/// ([`super::claude_cards::Cards`]); a tool call's [`HarnessEvent::ToolUse`]
+/// is still given here.
+pub fn parse_value(v: &Value) -> Vec<HarnessEvent> {
     let str_at = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-    let events = match v.get("type").and_then(Value::as_str) {
+    match v.get("type").and_then(Value::as_str) {
         Some("system") if v.get("subtype").and_then(Value::as_str) == Some("init") => {
-            str_at(&v, "session_id")
+            str_at(v, "session_id")
                 .map(|session_id| HarnessEvent::SessionStarted { session_id })
                 .into_iter()
                 .chain(
-                    key_source_of(&v)
-                        .map(|key| HarnessEvent::SignIn(SignInReading::KeySource(key))),
+                    key_source_of(v).map(|key| HarnessEvent::SignIn(SignInReading::KeySource(key))),
                 )
                 .collect()
         }
@@ -86,7 +99,7 @@ pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
             }
         }
         // A refusal comes before the line's tool calls (a refused turn has none).
-        Some("assistant") => refusal_of(&v)
+        Some("assistant") => refusal_of(v)
             .map(HarnessEvent::Refusal)
             .into_iter()
             .chain(
@@ -113,22 +126,22 @@ pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
             .collect(),
         // The usage is reported whether or not the turn can complete, and a
         // refusal comes before the completion it ends.
-        Some("result") => usage_of(&v)
+        Some("result") => usage_of(v)
             .map(HarnessEvent::Usage)
             .into_iter()
-            .chain(refusal_of(&v).map(HarnessEvent::Refusal))
-            .chain(result_readings(&v).map(HarnessEvent::SignIn))
+            .chain(refusal_of(v).map(HarnessEvent::Refusal))
+            .chain(result_readings(v).map(HarnessEvent::SignIn))
             .chain(
-                str_at(&v, "session_id").map(|session_id| HarnessEvent::TurnCompleted {
+                str_at(v, "session_id").map(|session_id| HarnessEvent::TurnCompleted {
                     session_id,
                     is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-                    result_text: str_at(&v, "result"),
+                    result_text: str_at(v, "result"),
                 }),
             )
             .collect(),
         // The spelling of this line is not documented: one that cannot be
         // read is skipped, never failing the turn.
-        Some("rate_limit_event") => match rate_limit_of(&v) {
+        Some("rate_limit_event") => match rate_limit_of(v) {
             Some(reading) => vec![HarnessEvent::RateLimit(reading)],
             None => {
                 // Only the status is logged, cut to a window name's length:
@@ -142,8 +155,7 @@ pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
             }
         },
         _ => Vec::new(),
-    };
-    Ok(events)
+    }
 }
 
 /// What an `assistant` or a `result` line says about the program's sign-in,

@@ -27,6 +27,11 @@ const TOOL_USE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/claude_stream_tool_use.jsonl"
 );
+/// A recorded turn that thinks, then answers.
+const THINKING: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/claude_cards_thinking.jsonl"
+);
 
 /// How long a test waits for what it is about to happen: a file the fake
 /// writes, a process gone, a turn's stream ended. Generous, so a busy machine
@@ -1374,29 +1379,38 @@ async fn the_agent_program_is_told_that_mise_installs_nothing() {
     }
 }
 
+/// The events of `text`'s lines that are not blank, each parsed once: the
+/// parser's, then the part events of one turn's cards.
+fn what_the_lines_give(text: &str) -> Vec<HarnessEvent> {
+    use smithagents_server::harness::claude_cards::{Cards, TurnFacts};
+    use smithagents_server::harness::claude_parser::parse_value;
+    let mut cards = Cards::new(TurnFacts::default());
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .flat_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+            let mut events = parse_value(&v);
+            events.extend(cards.line(&v));
+            events
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_turn_gives_the_parser_s_events_of_each_line_in_order() {
-    use smithagents_server::harness::claude_parser::parse_events;
-    for fixture in [FIXTURE, TOOL_USE] {
+    for fixture in [FIXTURE, TOOL_USE, THINKING] {
+        let name = fixture.rsplit('/').next().unwrap_or_default();
         let env = setup(&[("FAKE_CLAUDE_FIXTURE", fixture)]);
         let events = collect(&env, req(env.dir.path(), None)).await;
-        let want: Vec<HarnessEvent> = std::fs::read_to_string(fixture)
-            .unwrap()
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .flat_map(|line| parse_events(line).unwrap_or_default())
-            .collect();
-        assert!(want.len() > 3, "{fixture}: {want:?}");
-        assert_eq!(events, want, "{fixture}");
+        let want = what_the_lines_give(&std::fs::read_to_string(fixture).unwrap());
+        assert!(want.len() > 3, "{name}: {want:?}");
+        assert_eq!(events, want, "{name}");
     }
 
     // A blank line and one of blanks only, between events, give no event
     // and end nothing: the events are those of the fixture without them.
     let hello = std::fs::read_to_string(FIXTURE).unwrap();
-    let want: Vec<HarnessEvent> = hello
-        .lines()
-        .flat_map(|line| parse_events(line).unwrap())
-        .collect();
+    let want = what_the_lines_give(&hello);
     let mut lines: Vec<&str> = hello.lines().collect();
     assert!(lines.iter().all(|line| !line.trim().is_empty()));
     lines.insert(2, "   ");
