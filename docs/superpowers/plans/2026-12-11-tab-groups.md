@@ -255,6 +255,7 @@ pub const TAB_ACCENT_FADED: f32 = 0.35;                        // the builder ma
 pub const SPLIT_RIGHT: &str = "Split right";                   // hover and label
 pub const SPLIT_DISABLED: &str = "Open a second tab to split"; // hover while disabled
 pub const ALL_TABS: &str = "All tabs in this group";           // list button's hover and label
+pub const DROP_INDICATOR_ID: &str = "drop-indicator";
 pub fn tab_id(agent: AgentId) -> ElementId;          // "tab-<uuid>"
 pub fn tab_title_id(agent: AgentId) -> ElementId;    // "tab-title-<uuid>"
 pub fn tab_accent_id(agent: AgentId) -> ElementId;   // "tab-accent-<uuid>"
@@ -304,6 +305,7 @@ The strip's rules, which the tests pin:
 - A tab's one `on_drop::<DragPanel>` calls `group.drop_panel(drag, Some(ix), true, ..)`.
 - The strip end's one `on_drop::<DragPanel>` calls `drop_panel(drag, (drag.source == group.node).then(|| count - 1), true, ..)`. Every drop shows the dropped tab.
 - `content_frame` and `frame` add no listener.
+- `render_drop_indicator` returns an absolute div `DROP_INDICATOR_ID` over `indicator.to()`, filled with `cx.theme().tokens.drop_target`. The toolkit's default draws nothing, and the spike's strip had to draw one (`spike_tab_groups.rs:630-660`).
 
 **Paint.** The strip paints the center's surface and draws no bottom line, so `the_shell_regions_draw_no_divider` holds.
 
@@ -331,11 +333,13 @@ The strip's rules, which the tests pin:
 // drag Mercury onto strip_end_id(group 1) → "H([Venus*] | [Mars,Mercury*])".
 
 #[gpui_kit::test] fn dragging_a_tab_onto_a_content_edge_starts_a_group_beside_or_below(cx)
-// from H([Mercury*,Venus] | [Mars*]): Venus to group 1's content at (0.9, 0.5) → "H([Mercury*] | [Mars*] | [Venus*])";
+// from H([Mercury*,Venus] | [Mars*]): press on Venus's title and move to group 1's content at (0.9, 0.5) without releasing →
+// DROP_INDICATOR_ID found and painted in tokens.drop_target over group 1's content (the spike's Scene::hover_to / release);
+// release → "H([Mercury*] | [Mars*] | [Venus*])";
 // Mars to group 0's content at (0.5, 0.9) → "H(V([Mercury*] / [Mars*]) | [Venus*])". No panic (one drop listener per type).
 
 #[gpui_kit::test] fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx)
-// 900 px, H([six agents, last shown] | [Mars*] | [Ceres*]) with equal thirds:
+// 900 px, H([Mercury,Venus,Earth,Jupiter,Saturn,Uranus*] | [Mars*] | [Ceres*]) with equal thirds:
 // list_button_id(group 0) found, list_button_id(group 1) absent; the shown tab's bounds lie inside group_strip_id(group 0);
 // a click at the centre of group 1's tab records Select(Mars) only;
 // hover the list button, advance 1 s → texts contain "All tabs in this group"; its label is "All tabs in this group";
@@ -410,7 +414,7 @@ pub(crate) fn nearest_before(tabs: &[AgentId], left: AgentId, still: &[AgentId])
 `follow` runs on every notify of the agents domain, outside its update, as `follow_tabs` does today. The order of its steps is the design:
 
 1. `tabs = agents.tabs()` and `active = agents.active_agent()`.
-2. **Closes.** Handle each panel whose agent is not in `tabs`:
+2. **Closes.** Handle each panel whose agent is not in `tabs`. In this part an agent has one tab; `panels` is keyed by agent so that closing an agent closes its tabs in every group, and later kinds key it by `(TabKind, AgentId)`.
    - Hand its `composer_text` to `chats.close_tab(agent, text)` as today.
    - Note its group in `arranged` and whether it was shown there.
    - Call `area.remove_panel(panel)` and drop it from `panels`.
@@ -608,20 +612,30 @@ impl TabsArea {
 // "H([Mercury,Venus*,Mars] | [Ceres*])": click into Venus's chat, press "cmd-w" →
 // "H([Mercury*,Mars] | [Ceres*])"; active Mercury after run_until_parked and two frames
 ```
-- [ ] **Step 3: Write the failing side-panel guard** in `tests/tab_groups_side_panels.rs`. It rewrites `spike_tab_groups.rs:1813-2157` against the real shell:
-  - **Setup.** A shell with a `LayoutStore` and an `AppStateStore` in a temp home, four agents with tabs open, and a `Sides` taken by `sides(..)`. `Sides` holds:
-    - the bounds of `LEFT_PANE_ID`, `SETTINGS_PANEL`, `RAIL_ID` and the bottom pane;
+- [ ] **Step 3: Write the failing side-panel guard** in `tests/tab_groups_side_panels.rs`. It brings in the trial's real-shell test, `q2_in_the_shell_the_side_panels_never_change_and_only_the_center_splits` with its `Sides` and `sides` (`spike_tab_groups.rs:1799-2157`). On the spike, a `spike_show` hook in `center.rs` put the chats' area into the shell; here the real `CenterPanel` holds it. Name it `the_side_panels_never_change_while_the_center_splits_stacks_and_closes`, and split it into `sides(..) -> Sides` plus one helper per numbered part below, each under 100 lines.
+  - **`Sides`** holds:
+    - the bounds of the left pane, the bottom pane, the right dock (`SETTINGS_PANEL`) and the rail;
+    - the shell dock's regions;
     - the right dock's size and open state;
     - the left and bottom layouts;
-    - the rail entry;
-    - `shell.dock().read(cx).dump(cx)` serialized.
-  - **The edits.** Split with the button, stack by an edge drop, make 20 drops of tabs onto the side panels' centres and edges, then close two tabs.
-  - **Assertions.**
-    - `Sides` after == `Sides` before.
-    - The shell dock's `LayoutChanged` count is 0.
-    - Every dropped tab is still in `describe(tabs_area)`.
-    - The layout file's bytes are unchanged, and they do not contain `"Chat"`.
-  - **Name:** `the_side_panels_never_change_while_the_center_splits_stacks_and_closes`.
+    - the rail's active entry;
+    - the shell dock's serialized dump.
+  - **Setup:**
+    - a shell with a `LayoutStore` in a temp home, the bottom pane opened, and four agents arranged `H([Mercury*,Venus,Mars] | [Ceres*])`;
+    - a positive control: widen the right dock, then check that the layout file changed, and take its bytes;
+    - check that the shell's dock is locked;
+    - take `before = sides(..)`, and count the shell dock's `LayoutChanged` from here.
+
+    After every part, `sides(..) == before` and that count is 0.
+  - **The parts:**
+    1. The split button makes a third group, inside the tabs' area's bounds.
+    2. A drop on a group's right edge starts a group.
+    3. A positive control mid-drag: over a group's edge, `DROP_INDICATOR_ID` is painted there and over no side panel. Then the drag is carried on to the rail and released: the indicator is gone and the arrangement is unchanged.
+    4. A tab dropped on each side panel and the rail, at its middle and its four edges (20 drops): no indicator, nothing moves.
+    5. A drag started in each side panel and the rail, dropped on the center: nothing moves.
+    6. Stacking: a drop on a group's bottom band splits it top and bottom, inside the tabs' area's bounds.
+    7. Closing a group's only tab closes the group, then every tab closes, leaving `describe == ""`.
+    8. The layout file's bytes are those of the positive control, and they do not contain `"Chat"`.
 - [ ] **Step 4: Run them and see them fail**
 
 Run: `nice -n 10 cargo test -p smithagents-app --lib tab_layout`, then `nice -n 10 cargo test -p smithagents-app --test tab_groups --test tab_groups_side_panels`
@@ -673,10 +687,10 @@ impl WorkspaceAgentsState {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SavedNode {
     Split { axis: Axis, children: Vec<SavedNode>, sizes: Option<Vec<Pixels>> },
-    Tabs { agents: Vec<AgentId>, shown: usize },
+    Tabs { tabs: Vec<(TabKind, AgentId)>, shown: usize },
 }
 pub(crate) fn prune_saved(state: &PanelState, present: &dyn Fn(AgentId) -> bool) -> Option<SavedNode>;
-pub(crate) fn layout_of(node: &SavedNode, extent: Size<Pixels>, make: &mut dyn FnMut(AgentId) -> Arc<dyn PanelView>, cx: &App) -> DockLayout;
+pub(crate) fn layout_of(node: &SavedNode, extent: Size<Pixels>, make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn PanelView>, cx: &App) -> DockLayout;
 pub(crate) fn restore_order(node: &SavedNode) -> Vec<AgentId>; // every hidden tab depth-first, then each group's shown tab, the first group's last
 
 // views/center.rs
@@ -684,7 +698,8 @@ impl CenterPanel { pub(crate) fn save_pending_layout(&mut self, cx: &mut Context
 ```
 
 **`prune_saved`'s rules.**
-- A leaf counts only when `saved_agent(leaf)` is `Some` and the agent is present. Its kind has a builder only for `Chat` in this part, and the lookup is a `match` on `panel_name`, the app's table of builders.
+- **The builders.** The app's table of builders is keyed by tab kind: `pub(crate) enum TabKind { Chat }` and `pub(crate) fn tab_kind(panel_name: &str) -> Option<TabKind>`, where `"Chat"` maps to `TabKind::Chat` and anything else to `None`. Terminal, browser and document tabs add variants later.
+- **Which leaves count.** A leaf counts only when its kind has a builder, `saved_agent(leaf)` is `Some`, and that agent is present. `SavedNode::Tabs` holds `(TabKind, AgentId)` pairs, and `layout_of`'s `make` takes the pair.
 - An agent named a second time is dropped. The first place in depth-first order wins.
 - A group left with no tab is dropped. Its `shown` is the saved `active_index` when that tab is kept. Otherwise it is the nearest earlier kept tab, or else 0.
 - A split left with no child is dropped. A split with one child becomes that child.
@@ -759,7 +774,7 @@ Unit tests in `tab_layout.rs`:
 #[test] fn prune_drops_gone_agents_and_shows_the_tab_before()
 #[test] fn prune_keeps_the_first_place_of_an_agent_named_twice()
 #[test] fn prune_drops_empty_groups_and_collapses_a_one_child_split()
-#[test] fn prune_reads_nothing_from_a_panel_of_another_kind()
+#[test] fn prune_reads_nothing_from_a_panel_of_another_kind()   // panel_name "Terminal" with {"agent": present} → left out (no builder)
 #[test] fn prune_drops_sizes_unless_every_child_has_one()
 #[test] fn layout_of_drops_sizes_wider_than_the_extent()
 #[test] fn restore_order_ends_with_the_first_groups_shown_tab()
