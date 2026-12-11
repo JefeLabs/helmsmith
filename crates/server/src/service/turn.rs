@@ -512,36 +512,18 @@ impl AgentService {
         let mut quiet = false;
         let cancel = self.inner.tasks.token();
         loop {
-            let next = if quiet {
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
-                        drop(stream);
-                        return self
-                            .fail_turn(id, parts, reply.take(), "daemon shutting down")
-                            .await;
-                    }
-                    next = stream.next() => next,
+            let next = match self.next_event(&mut stream, quiet, cancel).await {
+                Next::Event(next) => next,
+                Next::ShuttingDown => {
+                    drop(stream);
+                    return self
+                        .fail_turn(id, parts, reply.take(), "daemon shutting down")
+                        .await;
                 }
-            } else {
-                tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
-                        drop(stream);
-                        return self
-                            .fail_turn(id, parts, reply.take(), "daemon shutting down")
-                            .await;
-                    }
-                    res = tokio::time::timeout(self.inner.quiet_after, stream.next()) => {
-                        match res {
-                            Ok(next) => next,
-                            Err(_silent) => {
-                                quiet = true;
-                                self.set_state(id, AgentState::Quiet).await?;
-                                continue;
-                            }
-                        }
-                    }
+                Next::WentQuiet => {
+                    quiet = true;
+                    self.set_state(id, AgentState::Quiet).await?;
+                    continue;
                 }
             };
             let Some(event) = next else {
@@ -621,6 +603,34 @@ impl AgentService {
                 HarnessEvent::Refusal(_) | HarnessEvent::SignIn(_) => {}
                 HarnessEvent::Part(event) => self.take_part(id, parts, &mut reply, event).await?,
             }
+        }
+    }
+
+    /// Waits for what comes next in a turn: the daemon's stop first, then
+    /// the stream's next event, which, unless the turn is `quiet` already,
+    /// is waited for `quiet_after` at most.
+    async fn next_event(
+        &self,
+        stream: &mut BoxStream<'static, HarnessEvent>,
+        quiet: bool,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Next {
+        let read = async {
+            if quiet {
+                Some(stream.next().await)
+            } else {
+                tokio::time::timeout(self.inner.quiet_after, stream.next())
+                    .await
+                    .ok()
+            }
+        };
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Next::ShuttingDown,
+            read = read => match read {
+                Some(next) => Next::Event(next),
+                None => Next::WentQuiet,
+            },
         }
     }
 
@@ -730,6 +740,16 @@ impl AgentService {
         }
         TurnEnd::Dead
     }
+}
+
+/// What came next in a turn ([`AgentService::next_event`]).
+enum Next {
+    /// The stream's next event; `None` when the stream ended.
+    Event(Option<HarnessEvent>),
+    /// The daemon is stopping.
+    ShuttingDown,
+    /// Nothing came for `quiet_after`.
+    WentQuiet,
 }
 
 /// Whether a message to `agent` may be kept as far as its program goes. A
