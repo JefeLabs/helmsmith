@@ -307,7 +307,7 @@ The strip's rules, which the tests pin:
 - `content_frame` and `frame` add no listener.
 - `render_drop_indicator` returns an absolute div `DROP_INDICATOR_ID` over `indicator.to()`, filled with `cx.theme().tokens.drop_target`. The toolkit's default draws nothing, and the spike's strip had to draw one (`spike_tab_groups.rs:630-660`).
 
-**Paint.** The strip paints the center's surface and draws no bottom line, so `the_shell_regions_draw_no_divider` holds.
+**Paint.** The strip paints as today's strip does, through the region mapping (`region_paint(.., Region::TabStrip, ..)` for the strip; the shown tab through `Region::Center`), never a token named directly, and draws no bottom line, so `the_shell_regions_draw_no_divider` holds. (The Appearance work gives the tab strip its own Frame colour through that mapping.)
 
 - [ ] **Step 1: Write the failing tests** in `tests/tab_strip.rs`. Use 900×500 unless a test says otherwise.
 
