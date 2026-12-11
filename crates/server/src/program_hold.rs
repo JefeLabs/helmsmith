@@ -115,7 +115,9 @@ impl RunWatch {
     pub fn see(&mut self, event: &HarnessEvent) {
         match event {
             HarnessEvent::AssistantText { text } if !text.trim().is_empty() => self.began = true,
-            HarnessEvent::ToolUse { .. } => self.began = true,
+            // A part (a thought, a tool call, a to-do, a plan or an
+            // artifact) is the program at work, as a tool line is.
+            HarnessEvent::ToolUse { .. } | HarnessEvent::Part(_) => self.began = true,
             HarnessEvent::TurnCompleted {
                 is_error: false, ..
             } => {
@@ -1410,5 +1412,24 @@ mod tests {
             hold_sentence(codex, HoldReason::Unrecognised, false),
             "Codex is held, so its agents wait."
         );
+    }
+
+    #[test]
+    fn a_turn_whose_only_events_are_parts_began() {
+        let call = crate::parts::fixtures::call("Bash", smithagents_core::parts::ToolKind::Execute);
+        let part = HarnessEvent::Part(crate::harness::PartEvent::ToolCall(Box::new(call)));
+        let failed = HarnessEvent::Failed {
+            message: "boom".into(),
+        };
+        let tool = HarnessEvent::ToolUse {
+            name: "Read".into(),
+            summary: String::new(),
+        };
+        assert_eq!(
+            watching(vec![part, failed.clone()]).failed(),
+            watching(vec![tool, failed]).failed()
+        );
+        let thought = HarnessEvent::Part(crate::harness::PartEvent::ThoughtStarted);
+        assert_eq!(watching(vec![thought]).failed(), RunEnd::Answered);
     }
 }

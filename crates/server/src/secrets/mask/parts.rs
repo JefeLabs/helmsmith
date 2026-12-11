@@ -36,10 +36,6 @@
 //!   [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES).
 //! - A value printed transformed shows.
 
-// The turn's masking is the caller; until it gives a part here, only the
-// tests do.
-#![allow(dead_code)]
-
 use aho_corasick::Input;
 use smithagents_core::parts::{
     ContentBlock, Part, PlanEntry, PlanPart, ResourceLink, ToolCall, ToolCallContent,
@@ -59,6 +55,9 @@ impl Masker {
     /// thought's text; a tool call's as [`Masker::mask_tool_call`] says; a
     /// plan's, the to-do entries' and an artifact's as their own methods
     /// say; a notice's sentence.
+    // The turn masks each part event by its kind; a whole part, read only
+    // by the tests so far, waits for a caller that holds one.
+    #[allow(dead_code)]
     pub(crate) fn mask_part(&self, part: &mut Part) {
         if self.is_empty() {
             return;

@@ -17,6 +17,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::limits::{RateLimitReading, TurnUsage};
+use smithagents_core::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
 
 use crate::engine::container::{InFlight, Labels, Limits};
 use crate::sandbox::SandboxRun;
@@ -115,6 +116,96 @@ pub enum HarnessEvent {
     /// What the run's own lines say of the sign-in it ran under: no text,
     /// so nothing to log or mask.
     SignIn(SignInReading),
+    /// A part of the reply beside its text: a thought, a tool call, the
+    /// to-do list, a plan or an artifact. What the program wrote in it is
+    /// masked on its way, as text is.
+    Part(PartEvent),
+}
+
+/// A part of the reply as the run gives it. Its `Debug` names the variant,
+/// ids, counts and lengths: never what the program wrote.
+#[derive(Clone, PartialEq)]
+pub enum PartEvent {
+    /// A thought begins.
+    ThoughtStarted,
+    /// More of the running thought's text.
+    ThoughtText { text: String },
+    /// The program's estimate of the running thought's tokens so far.
+    ThinkingTokens { estimated: u64 },
+    /// The running thought ends; its length, when the program measures it.
+    ThoughtEnded { duration_ms: Option<u64> },
+    /// A tool call, whole, each time it changes.
+    ToolCall(Box<ToolCall>),
+    /// A change of the to-do list.
+    Todo(TodoChange),
+    /// A plan written in the turn, whole.
+    Plan(Box<PlanPart>),
+    /// An artifact the turn wrote, each time it writes it.
+    Artifact(Box<ResourceLink>),
+}
+
+/// A change of the turn's to-do list. Its `Debug` names the variant, task
+/// ids and counts: never an entry's words.
+#[derive(Clone, PartialEq)]
+pub enum TodoChange {
+    /// An entry, `pending`, put in place of the one with its task id or
+    /// after the others.
+    Added {
+        task_id: String,
+        content: String,
+        active_form: Option<String>,
+    },
+    /// The status of the entry with its task id.
+    Status {
+        task_id: String,
+        status: EntryStatus,
+    },
+    /// The whole list, in place of the one kept.
+    Replaced(Vec<PlanEntry>),
+    /// The program's whole list, keyed by each entry's `_meta.taskId`.
+    Resync(Vec<PlanEntry>),
+}
+
+impl fmt::Debug for PartEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PartEvent::ThoughtStarted => f.write_str("ThoughtStarted"),
+            PartEvent::ThoughtText { text } => f
+                .debug_struct("ThoughtText")
+                .field("text", &text.len())
+                .finish(),
+            PartEvent::ThinkingTokens { estimated } => f
+                .debug_struct("ThinkingTokens")
+                .field("estimated", estimated)
+                .finish(),
+            PartEvent::ThoughtEnded { duration_ms } => f
+                .debug_struct("ThoughtEnded")
+                .field("duration_ms", duration_ms)
+                .finish(),
+            PartEvent::ToolCall(call) => f.debug_tuple("ToolCall").field(call).finish(),
+            PartEvent::Todo(change) => f.debug_tuple("Todo").field(change).finish(),
+            PartEvent::Plan(plan) => f.debug_tuple("Plan").field(plan).finish(),
+            PartEvent::Artifact(link) => f.debug_tuple("Artifact").field(link).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for TodoChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TodoChange::Added { task_id, .. } => f
+                .debug_struct("Added")
+                .field("task_id", task_id)
+                .finish_non_exhaustive(),
+            TodoChange::Status { task_id, status } => f
+                .debug_struct("Status")
+                .field("task_id", task_id)
+                .field("status", status)
+                .finish(),
+            TodoChange::Replaced(entries) => f.debug_tuple("Replaced").field(entries).finish(),
+            TodoChange::Resync(entries) => f.debug_tuple("Resync").field(entries).finish(),
+        }
+    }
 }
 
 /// One thing a run's lines say of the sign-in it ran under. Fixed words, a

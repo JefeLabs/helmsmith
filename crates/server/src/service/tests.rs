@@ -29,6 +29,8 @@ use crate::secrets::AgentEnvSource;
 use crate::store::{RunKind, RunUsageRow};
 use crate::test_log::Log;
 
+mod parts;
+
 /// A `quiet_after` long enough that no test without a delay ever goes quiet.
 const NEVER_QUIET: Duration = Duration::from_secs(60);
 const TURN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1898,7 +1900,8 @@ async fn separate_text_blocks_are_saved_as_paragraphs() {
 
     fx.svc.send_message(agent.id, "go".into()).await.unwrap();
     let events = until_turn_ends(&mut rx, agent.id).await;
-    // Live deltas are passed on as they came.
+    // Live deltas are passed on as the text was kept: a new block's with
+    // the blank line before it.
     assert_eq!(
         describe_all(&events),
         [
@@ -1912,7 +1915,7 @@ async fn separate_text_blocks_are_saved_as_paragraphs() {
     while let Ok(d) = drx.try_recv() {
         deltas.push(d.text);
     }
-    assert_eq!(deltas, ["One", " more.", "Two."]);
+    assert_eq!(deltas, ["One", " more.", "\n\nTwo."]);
 }
 
 #[tokio::test]
