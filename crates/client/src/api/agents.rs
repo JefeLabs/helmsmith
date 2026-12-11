@@ -201,6 +201,7 @@ impl Client {
     /// # Errors
     ///
     /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
+    /// `invalid_path` when the agent's folder is gone or a file stands in its place,
     /// `agent_files_timeout`), or the transport's.
     pub async fn agent_changes(&self, id: AgentId) -> Result<ChangesListing, ClientError> {
         let url = self.url(&format!("/v1/agents/{id}/changes"));

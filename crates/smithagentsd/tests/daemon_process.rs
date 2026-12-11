@@ -3782,38 +3782,43 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
+const KEPT: [(&str, &str); 8] = [
+    (
+        "crates/server/src/git/clone_tests.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/server/tests/common/clone.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/server/tests/common/agent_files.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/smithagentsd/tests/daemon_process.rs",
+        "spawn_in_env sets them",
+    ),
+    (
+        "crates/server/src/child_env.rs",
+        "an agent's process, the container engine's or a sandbox tool's, no daemon",
+    ),
+    (
+        "crates/plugin-host/src/secrets.rs",
+        "a plugin's command, no daemon",
+    ),
+    (
+        "crates/client/tests/remote_scripts.rs",
+        "the login shell of its fake machine, no daemon of the build",
+    ),
+    (
+        "tools/fake-ssh/src/main.rs",
+        "the fake remote's wrapper exports them",
+    ),
+];
+
 #[test]
 fn every_cleared_environment_keeps_both_switches() {
-    const KEPT: [(&str, &str); 7] = [
-        (
-            "crates/server/src/git/clone_tests.rs",
-            "a test's own git under a scratch HOME, no daemon of the build",
-        ),
-        (
-            "crates/server/tests/common/clone.rs",
-            "a test's own git under a scratch HOME, no daemon of the build",
-        ),
-        (
-            "crates/smithagentsd/tests/daemon_process.rs",
-            "spawn_in_env sets them",
-        ),
-        (
-            "crates/server/src/child_env.rs",
-            "an agent's process, the container engine's or a sandbox tool's, no daemon",
-        ),
-        (
-            "crates/plugin-host/src/secrets.rs",
-            "a plugin's command, no daemon",
-        ),
-        (
-            "crates/client/tests/remote_scripts.rs",
-            "the login shell of its fake machine, no daemon of the build",
-        ),
-        (
-            "tools/fake-ssh/src/main.rs",
-            "the fake remote's wrapper exports them",
-        ),
-    ];
     fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,

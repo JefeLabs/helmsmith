@@ -107,6 +107,8 @@ pub(crate) async fn list_changes_of(
     repo: &Repo,
     base: &str,
 ) -> Result<ChangesListing, ServiceError> {
+    // A stated defence: the route answers a plain repository before it reads the intent, and
+    // this keeps any other caller from running git in one.
     if repo.is_plain() {
         return Ok(ChangesListing::plain());
     }

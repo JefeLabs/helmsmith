@@ -63,14 +63,15 @@ async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
         .map_err(missing_program)
 }
 
-/// The commit the changes of `folder` are counted from: where its `HEAD` left `base` (`git
-/// merge-base`); when `base` names no branch or commit there, or shares no commit with
-/// `HEAD`, `HEAD`'s own commit.
+/// The commit (or tree) the changes of `folder` are counted from: where its `HEAD` left
+/// `base` (`git merge-base`); when `base` names no branch or commit there, or shares no
+/// commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` has no commit yet (a branch
+/// begun with `--orphan`), the empty tree, so every file is added.
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
-/// when `HEAD` names no commit (what git printed is not kept); `Io` when it cannot be run.
+/// when git fails (what it printed is not kept); `Io` when it cannot be run.
 pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
@@ -80,6 +81,12 @@ pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
         }
     }
     let ran = read_only(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    if ran.status.success() {
+        return Ok(ran.stdout_text());
+    }
+    // The empty tree's id, from nothing on stdin and written nowhere: the repository's own
+    // hash names it.
+    let ran = read_only(folder, &["hash-object", "-t", "tree", "--stdin"]).await?;
     ran.ok()?;
     Ok(ran.stdout_text())
 }
@@ -304,6 +311,15 @@ mod tests {
                 changed("added.bin", ChangeStatus::Added, None, None),
                 changed("link", ChangeStatus::Modified, None, Some((1, 1))),
             ]
+        );
+    }
+
+    #[test]
+    fn a_record_cut_before_its_nul_is_left_out() {
+        // Git's output cut short ends inside `b.txt`'s path: `b.t` is no file of the folder.
+        assert_eq!(
+            parse_tracked(b"M\0a.txt\0A\0b.t", b"1\t0\ta.txt\0"),
+            [changed("a.txt", ChangeStatus::Modified, None, Some((1, 0)))]
         );
     }
 }
