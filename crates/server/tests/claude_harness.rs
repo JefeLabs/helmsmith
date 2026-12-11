@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
+use smithagents_core::parts::ToolStatus;
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::{
@@ -1431,6 +1432,45 @@ async fn a_turn_gives_the_parser_s_events_of_each_line_in_order() {
     let env = setup(&[("FAKE_CLAUDE_FIXTURE", blanks.to_str().unwrap())]);
     let events = collect(&env, req(env.dir.path(), None)).await;
     assert_eq!(events, want, "with blank lines");
+
+    // A line that gives events of both kinds gives the parser's first, then
+    // its cards'. Written here: no recorded line gives both, so the
+    // tool-using turn's call line is given a refusal's word.
+    let tool_use = std::fs::read_to_string(TOOL_USE).unwrap();
+    let refused: Vec<String> = tool_use
+        .lines()
+        .map(|line| {
+            let call = r#""type":"tool_use","id""#;
+            if line.starts_with(r#"{"type":"assistant","#) && line.contains(call) {
+                line.replacen(
+                    r#"{"type":"assistant","#,
+                    r#"{"type":"assistant","error":"authentication_failed","#,
+                    1,
+                )
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    let refused = format!("{}\n", refused.join("\n"));
+    assert_eq!(refused.matches("authentication_failed").count(), 1);
+    let refused_file = dir.path().join("refused-call.jsonl");
+    std::fs::write(&refused_file, &refused).unwrap();
+    let env = setup(&[("FAKE_CLAUDE_FIXTURE", refused_file.to_str().unwrap())]);
+    let events = collect(&env, req(env.dir.path(), None)).await;
+    assert_eq!(events, what_the_lines_give(&refused), "with a refused call");
+    let refusal = events
+        .iter()
+        .position(|e| matches!(e, HarnessEvent::Refusal(_)));
+    let input = events.iter().position(|e| {
+        matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call)) if call.status == ToolStatus::InProgress)
+    });
+    assert!(refusal.is_some(), "the line's refusal");
+    assert_eq!(
+        refusal.map(|at| at + 1),
+        input,
+        "the line's own events, then its cards'"
+    );
 }
 
 /// What the move of the spawn (Task 6) could change and no other test reads:
