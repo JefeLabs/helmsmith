@@ -1638,9 +1638,16 @@ async fn parts_left_open_by_a_previous_daemon_are_closed_at_its_start() {
         ),
         (json!(false), json!(1), json!(null))
     );
-    assert!(daemon
-        .log_text()
-        .contains("closed the parts a previous daemon left open"));
+    // One closed by reading its part, one without: each counted on its own.
+    let log = daemon.log_text();
+    let line = log
+        .lines()
+        .find(|l| l.contains("closed the parts a previous daemon left open"));
+    let line = line.unwrap_or_else(|| panic!("the start logged no line of its closing"));
+    assert!(
+        line.contains("closed=1") && line.contains("undecoded=1"),
+        "{line}"
+    );
 }
 
 /// The code a refused client call was answered with.

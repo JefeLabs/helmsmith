@@ -109,10 +109,10 @@ pub(crate) struct Closed {
 /// Closes each open row of `agent`. One whose part reads is closed
 /// ([`close`]) with its plain line again, `open` false and `rev` one more,
 /// by `update_part` alone: a stored part is never bounded again. One whose
-/// part does not read is closed by SQL alone (`close_row`, whose read logs
-/// it by kind and count). A row whose close fails is left as it is and the
-/// rest are still closed; those are logged as one line per kind with their
-/// count, never the error or the part.
+/// part does not read is closed by SQL alone (`Store::close_row`, whose
+/// read logs it by kind and count). A row whose close fails is left as it
+/// is and the rest are still closed; those are logged as one line per kind
+/// with their count, never the error or the part.
 ///
 /// # Errors
 /// A store error reading the open rows.
@@ -124,7 +124,7 @@ pub(crate) async fn close_open(store: &Store, agent: AgentId) -> Result<Closed, 
     let mut failed: BTreeMap<String, usize> = BTreeMap::new();
     for row in store.open_part_rows(agent).await? {
         let undecoded = row.part.is_none();
-        match close_row(store, agent, row.id, row.part).await {
+        match close_one(store, agent, row.id, row.part).await {
             Ok(Some(message)) => {
                 closed.undecoded += usize::from(undecoded);
                 closed.rows.push(message);
@@ -141,7 +141,7 @@ pub(crate) async fn close_open(store: &Store, agent: AgentId) -> Result<Closed, 
 
 /// Closes the row `id`: `part` closed and written back, or, with no part
 /// read, the row closed by SQL alone. `None` when the agent has no such row.
-async fn close_row(
+async fn close_one(
     store: &Store,
     agent: AgentId,
     id: MessageId,

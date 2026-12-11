@@ -1111,10 +1111,17 @@ async fn a_held_change_is_written_while_the_program_is_silent() {
         |e| matches!(e, EventKind::MessageAppended(m) if m.role == Role::Assistant),
     );
     assert!(updated < reply, "the held change waited for the turn's end");
-    // Holding and a busy machine can only lengthen the gap; without holding it is about
-    // 300 ms.
+    // The held change is due 500 ms after the insert returned, so the gap is 500 ms and the
+    // update's own write, less how late this test took the insert's event; without holding
+    // it is about 300 ms.
     let gap = events[updated].0 - events[appended].0;
     assert!(gap >= Duration::from_millis(450), "written {gap:?} after");
+    // The timer's write, then the close at the turn's end, each one rev higher.
+    let kinds: Vec<EventKind> = events.into_iter().map(|(_, kind)| kind).collect();
+    assert_eq!(
+        revs_of(&kinds, PartKind::ToolCall),
+        [("appended", 0), ("updated", 1), ("updated", 2)]
+    );
 }
 
 #[tokio::test]

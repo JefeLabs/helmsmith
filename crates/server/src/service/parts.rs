@@ -242,7 +242,8 @@ impl AgentService {
             Some(_) => self.put_part(agent, id, &part).await?,
             None => Some(self.insert_bounded(agent, id, &part).await?),
         };
-        row_writes.wrote(now);
+        // Once the write returned: the next is at least `UPDATE_EVERY` after it.
+        row_writes.wrote(Instant::now());
         Ok(written)
     }
 
@@ -283,7 +284,8 @@ impl AgentService {
         for (&row, writes) in &mut parts.writes {
             if let Some(part) = writes.take_due(now) {
                 self.put_part(agent, row, &part).await?;
-                writes.wrote(now);
+                // Each row once its own write returned.
+                writes.wrote(Instant::now());
             }
         }
         Ok(())

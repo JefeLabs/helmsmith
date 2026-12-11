@@ -352,6 +352,8 @@ async fn run(
         "marked agents left working or quiet by a previous daemon as dead"
     );
     // Their turns' open parts too: each is closed as a turn's end closes it.
+    // The two counts are apart, not a total and a share of it: `closed` the
+    // rows whose parts were read, `undecoded` those closed without reading.
     let (closed, undecoded) = close_all_open(&store).await?;
     tracing::info!(
         closed,

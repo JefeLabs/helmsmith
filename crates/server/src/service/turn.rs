@@ -614,7 +614,8 @@ impl AgentService {
     /// Waits for what comes next in a turn: the daemon's stop first, then
     /// the time `due` of a part's held change, then the stream's next event,
     /// which, unless the turn is `quiet` already, is waited for
-    /// `quiet_after` at most.
+    /// `quiet_after` at most. After a held change is written the wait starts
+    /// again, so a turn can turn quiet up to 500 ms later than that.
     async fn next_event(
         &self,
         stream: &mut BoxStream<'static, HarnessEvent>,
