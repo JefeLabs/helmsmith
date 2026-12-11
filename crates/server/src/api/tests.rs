@@ -1,5 +1,7 @@
 use super::*;
 
+use serde_json::json;
+
 use crate::git::GitError;
 use crate::program_hold::hold_sentence;
 use smithagents_core::intent::Phase;
@@ -542,23 +544,28 @@ fn updated(agent: AgentId, state: AgentState) -> Event {
     }
 }
 
+/// The user's message `id` to `agent`: `hi`.
+fn message(agent: AgentId, id: MessageId) -> ChatMessage {
+    ChatMessage {
+        id,
+        agent_id: agent,
+        seq: 1,
+        role: smithagents_core::agent::Role::User,
+        text: "hi".into(),
+        created_at: chrono::Utc::now(),
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
+    }
+}
+
 fn appended(agent: AgentId, id: MessageId) -> Event {
     Event {
         seq: 1,
         at: chrono::Utc::now(),
-        kind: EventKind::MessageAppended(ChatMessage {
-            id,
-            agent_id: agent,
-            seq: 1,
-            role: smithagents_core::agent::Role::User,
-            text: "hi".into(),
-            created_at: chrono::Utc::now(),
-            kind: None,
-            part: None,
-            open: false,
-            rev: 0,
-            updated_at: None,
-        }),
+        kind: EventKind::MessageAppended(message(agent, id)),
     }
 }
 
@@ -587,23 +594,32 @@ fn stream_of(
     ))
 }
 
+/// The text `text` of the reply `id`, as the hub carries it.
+fn text_item(id: MessageId, text: &str) -> DeltaItem {
+    DeltaItem::Text {
+        id,
+        text: text.into(),
+    }
+}
+
 #[tokio::test]
 async fn chat_stream_fences_on_its_own_message() {
     let id = AgentId::new();
     let fence = MessageId::new();
     let prev = MessageId::new();
+    let text_id = MessageId::new();
     let (tx, rx) = broadcast::channel(16);
     let hub = DeltaHub::new();
     let deltas = hub.subscribe(id);
     // The previous turn's tail, published before our message was appended.
-    hub.publish(id, prev, "stale".into());
+    hub.publish(id, prev, text_item(text_id, "stale"));
     tx.send(updated(id, AgentState::Working)).unwrap();
     tx.send(updated(id, AgentState::Done)).unwrap();
     // Another message of this agent is not the fence.
     tx.send(appended(id, MessageId::new())).unwrap();
-    hub.publish(id, MessageId::new(), "stale2".into());
+    hub.publish(id, MessageId::new(), text_item(text_id, "stale2"));
     tx.send(appended(id, fence)).unwrap();
-    hub.publish(id, fence, "own".into());
+    hub.publish(id, fence, text_item(text_id, "own"));
     tx.send(updated(id, AgentState::Done)).unwrap();
     let out = collect(stream_of(id, fence, rx, deltas, true)).await;
     assert!(out.contains(r#""delta":"own""#), "{out}");
@@ -633,11 +649,12 @@ async fn chat_stream_skips_other_agents_and_empty_deltas() {
     let (tx, rx) = broadcast::channel(16);
     let hub = DeltaHub::new();
     let deltas = hub.subscribe(id);
+    let text_id = MessageId::new();
     tx.send(appended(id, fence)).unwrap();
-    hub.publish(AgentId::new(), fence, "other".into());
-    hub.publish(id, fence, String::new());
+    hub.publish(AgentId::new(), fence, text_item(text_id, "other"));
+    hub.publish(id, fence, text_item(text_id, ""));
     tx.send(updated(AgentId::new(), AgentState::Dead)).unwrap();
-    hub.publish(id, fence, "mine".into());
+    hub.publish(id, fence, text_item(text_id, "mine"));
     tx.send(updated(id, AgentState::Done)).unwrap();
     let out = collect(stream_of(id, fence, rx, deltas, true)).await;
     assert!(out.contains(r#""delta":"mine""#), "{out}");
@@ -701,12 +718,183 @@ async fn chat_stream_streams_queued_events_even_when_the_turn_is_no_longer_in_fl
     let mut st = ChatStream::new(id, fence, rx, deltas, Box::new(|| false));
     // Queued but not yet consumed when the tick finds the turn finished.
     tx.send(appended(id, fence)).unwrap();
-    hub.publish(id, fence, "ok".into());
+    hub.publish(id, fence, text_item(MessageId::new(), "ok"));
     tx.send(updated(id, AgentState::Done)).unwrap();
     st.pending.clear();
     let out = collect(chat_stream(st)).await;
     assert!(out.contains(r#""delta":"ok""#), "{out}");
     assert!(!out.contains("stopped unexpectedly"), "{out}");
+}
+
+/// The JSON of each `data:` line of `out`, `[DONE]` as a string.
+fn sse_json(out: &str) -> Vec<serde_json::Value> {
+    out.split("\n\n")
+        .filter_map(|event| event.strip_prefix("data: "))
+        .map(|data| match data {
+            "[DONE]" => serde_json::Value::String(data.into()),
+            data => serde_json::from_str(data).unwrap(),
+        })
+        .collect()
+}
+
+/// Each event's type, `[DONE]` as itself.
+fn types(events: &[serde_json::Value]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| event.as_str().or(event["type"].as_str()).unwrap())
+        .collect()
+}
+
+/// The chat stream of agent `id`'s turn fenced by `fence`, given `items` on
+/// its hub and then the turn's end.
+async fn streamed(id: AgentId, fence: MessageId, items: Vec<DeltaItem>) -> String {
+    let (tx, rx) = broadcast::channel(16);
+    let hub = DeltaHub::new();
+    let deltas = hub.subscribe(id);
+    tx.send(appended(id, fence)).unwrap();
+    for item in items {
+        hub.publish(id, fence, item);
+    }
+    tx.send(updated(id, AgentState::Done)).unwrap();
+    collect(stream_of(id, fence, rx, deltas, true)).await
+}
+
+#[tokio::test]
+async fn chat_stream_sends_a_thought_then_text_each_under_its_id() {
+    let (id, fence) = (AgentId::new(), MessageId::new());
+    let (t, r) = (MessageId::new(), MessageId::new());
+    let items = vec![
+        DeltaItem::ThoughtStarted { id: t },
+        DeltaItem::Thought {
+            id: t,
+            text: "Why".into(),
+        },
+        DeltaItem::ThoughtTokens {
+            id: t,
+            estimated: 240,
+        },
+        DeltaItem::Ended { id: t },
+        text_item(r, "Hi"),
+        DeltaItem::Ended { id: r },
+    ];
+    let out = streamed(id, fence, items).await;
+    let events = sse_json(&out);
+    assert_eq!(
+        types(&events),
+        [
+            "start",
+            "start-step",
+            "reasoning-start",
+            "reasoning-delta",
+            "data-thinking",
+            "reasoning-end",
+            "text-start",
+            "text-delta",
+            "text-end",
+            "finish-step",
+            "finish",
+            "[DONE]"
+        ]
+    );
+    assert_eq!(events[2]["id"], json!(t.to_string()));
+    assert_eq!(events[3]["delta"], json!("Why"));
+    assert_eq!(
+        events[4],
+        json!({"type": "data-thinking", "id": t.to_string(), "data": {"estimatedTokens": 240}, "transient": true})
+    );
+    assert_eq!(events[5]["id"], json!(t.to_string()));
+    for event in &events[6..9] {
+        assert_eq!(event["id"], json!(r.to_string()), "{out}");
+    }
+}
+
+#[tokio::test]
+async fn chat_stream_sends_a_part_as_one_data_chunk_with_its_seq_rev_and_kind() {
+    let (id, fence) = (AgentId::new(), MessageId::new());
+    let r = MessageId::new();
+    let mut row = message(id, MessageId::new());
+    row.seq = 7;
+    row.rev = 1;
+    row.role = smithagents_core::agent::Role::Tool;
+    row.text = "Bash: cargo test".into();
+    row.kind = Some(smithagents_core::parts::PartKind::ToolCall);
+    row.part = Some(json!({"toolCallId": "toolu_01", "status": "completed"}));
+    let items = vec![text_item(r, "Hi"), DeltaItem::Part(Box::new(row.clone()))];
+    let out = streamed(id, fence, items).await;
+    let events = sse_json(&out);
+    assert_eq!(
+        types(&events)[2..6],
+        ["text-start", "text-delta", "text-end", "data-part"]
+    );
+    assert_eq!(
+        events[5],
+        json!({"type": "data-part", "id": row.id.to_string(),
+            "data": {"seq": 7, "rev": 1, "kind": "tool_call", "part": row.part}})
+    );
+}
+
+#[tokio::test]
+async fn chat_stream_ends_what_is_open_at_its_finish() {
+    let (id, fence) = (AgentId::new(), MessageId::new());
+    let t = MessageId::new();
+    let items = vec![
+        DeltaItem::ThoughtStarted { id: t },
+        DeltaItem::Thought {
+            id: t,
+            text: "x".into(),
+        },
+    ];
+    let out = streamed(id, fence, items).await;
+    let events = sse_json(&out);
+    assert_eq!(
+        types(&events),
+        [
+            "start",
+            "start-step",
+            "reasoning-start",
+            "reasoning-delta",
+            "reasoning-end",
+            "finish-step",
+            "finish",
+            "[DONE]"
+        ]
+    );
+    assert_eq!(events[4]["id"], json!(t.to_string()));
+}
+
+#[tokio::test]
+async fn a_delta_over_64_kib_is_sent_in_pieces_of_one_id() {
+    let (id, fence) = (AgentId::new(), MessageId::new());
+    let (r, t) = (MessageId::new(), MessageId::new());
+    // 150,000 bytes of a 3-byte character: a cut at 65,536 bytes would fall inside one.
+    let text = "€".repeat(50_000);
+    let items = vec![
+        text_item(r, &text),
+        DeltaItem::Thought {
+            id: t,
+            text: text.clone(),
+        },
+    ];
+    let out = streamed(id, fence, items).await;
+    let events = sse_json(&out);
+    for (kind, of) in [("text-delta", r), ("reasoning-delta", t)] {
+        let deltas: Vec<&serde_json::Value> = events.iter().filter(|e| e["type"] == kind).collect();
+        let sizes: Vec<usize> = deltas
+            .iter()
+            .map(|d| d["delta"].as_str().unwrap().len())
+            .collect();
+        assert_eq!(
+            sizes,
+            [65_535, 65_535, 18_930],
+            "{kind}: 21,845 characters, twice, then the rest"
+        );
+        assert!(deltas.iter().all(|d| d["id"] == json!(of.to_string())));
+        let joined: String = deltas
+            .iter()
+            .map(|d| d["delta"].as_str().unwrap())
+            .collect();
+        assert!(joined == text, "{kind}: the pieces do not join to the text");
+    }
 }
 
 // ------------------------------------------- events sockets and their peers

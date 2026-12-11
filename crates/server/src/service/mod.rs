@@ -355,8 +355,6 @@ pub(super) struct ReplyText {
 
 /// What [`Reply::push`] appended, with the id of the text it is part of.
 pub(super) struct Pushed {
-    // Read once the stream carries each text's id; the tests read it now.
-    #[allow(dead_code)]
     pub(super) id: MessageId,
     pub(super) text: String,
 }

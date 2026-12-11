@@ -2,6 +2,11 @@
 //! stored as a `tool` row with its plain line and published; the rows the
 //! turn leaves open are closed at its end.
 //!
+//! The turn's delta hub carries them too, under the turn's fence: a
+//! thought as it begins, each of its texts, its count at most once in
+//! [`UPDATE_EVERY`] (the first at once) and its end once stored; each part
+//! row as it is inserted, changed or closed, its part folded.
+//!
 //! A row is written at most once in [`UPDATE_EVERY`]: a change that comes
 //! sooner is held, a newer one taking its place, and written when that time
 //! has passed (the turn's timer, [`AgentService::flush_due`]) or at the
@@ -16,12 +21,13 @@
 //! status and its length.
 
 use smithagents_core::parts::{
-    EntryMeta, EntryStatus, FoldMeta, Part, PlanEntry, PlanPart, Priority, ResourceLink, Thought,
-    TodoCounts, TodoList, TodoMeta, ToolCall,
+    EntryMeta, EntryStatus, FoldMeta, Part, PartKind, PlanEntry, PlanPart, Priority, ResourceLink,
+    Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
 };
 use tokio::time::Instant;
 
 use super::*;
+use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::{bound, bounded_session_id, bounded_task_id};
 use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
@@ -107,6 +113,22 @@ struct RunningThought {
     started: Instant,
     /// The program's last estimate.
     tokens: Option<u64>,
+    /// When an estimate was last put on the stream.
+    tokens_sent: Option<Instant>,
+}
+
+impl RunningThought {
+    /// Whether an estimate taken at `now` goes on the stream: the first at
+    /// once, then at most one in [`UPDATE_EVERY`].
+    fn send_tokens(&mut self, now: Instant) -> bool {
+        let due = self
+            .tokens_sent
+            .is_none_or(|sent| now >= sent + UPDATE_EVERY);
+        if due {
+            self.tokens_sent = Some(now);
+        }
+        due
+    }
 }
 
 /// The turn's to-do list.
@@ -132,13 +154,17 @@ impl TurnParts {
         self.writes.values().filter_map(RowWrites::due).min()
     }
 
-    fn begin_thought(&mut self) {
+    /// A thought begins: its id.
+    fn begin_thought(&mut self) -> MessageId {
+        let id = MessageId::new();
         self.thought = Some(RunningThought {
-            id: MessageId::new(),
+            id,
             text: String::new(),
             started: Instant::now(),
             tokens: None,
+            tokens_sent: None,
         });
+        id
     }
 }
 
@@ -152,53 +178,77 @@ impl AgentService {
     pub(super) async fn take_part(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         reply: &mut Reply,
         event: PartEvent,
     ) -> Result<(), ServiceError> {
         match event {
             PartEvent::ThoughtStarted => {
-                self.store_thought(agent, parts).await?;
-                self.save_reply(agent, reply).await?;
-                parts.begin_thought();
+                self.store_thought(agent, fence, parts).await?;
+                self.save_reply(agent, fence, reply).await?;
+                self.begin_thought(agent, fence, parts);
             }
             PartEvent::ThoughtText { text } => {
                 if parts.thought.is_none() {
-                    self.save_reply(agent, reply).await?;
-                    parts.begin_thought();
+                    self.save_reply(agent, fence, reply).await?;
+                    self.begin_thought(agent, fence, parts);
                 }
                 if let Some(thought) = &mut parts.thought {
                     thought.text.push_str(&text);
+                    if !text.is_empty() {
+                        let item = DeltaItem::Thought {
+                            id: thought.id,
+                            text,
+                        };
+                        self.inner.deltas.publish(agent, fence, item);
+                    }
                 }
             }
             PartEvent::ThinkingTokens { estimated } => {
                 if let Some(thought) = &mut parts.thought {
                     thought.tokens = Some(estimated);
+                    if thought.send_tokens(Instant::now()) {
+                        let item = DeltaItem::ThoughtTokens {
+                            id: thought.id,
+                            estimated,
+                        };
+                        self.inner.deltas.publish(agent, fence, item);
+                    }
                 }
             }
             PartEvent::ThoughtEnded { duration_ms } => {
                 if let Some(thought) = parts.thought.take() {
-                    self.write_thought(agent, thought, duration_ms).await?;
+                    self.write_thought(agent, fence, thought, duration_ms)
+                        .await?;
                 }
             }
             PartEvent::ToolCall(call) => {
-                self.before_part(agent, parts, reply).await?;
-                self.write_call(agent, parts, *call).await?;
+                self.before_part(agent, fence, parts, reply).await?;
+                self.write_call(agent, fence, parts, *call).await?;
             }
             PartEvent::Todo(change) => {
-                self.before_part(agent, parts, reply).await?;
-                self.change_todo(agent, parts, change).await?;
+                self.before_part(agent, fence, parts, reply).await?;
+                self.change_todo(agent, fence, parts, change).await?;
             }
             PartEvent::Plan(plan) => {
-                self.before_part(agent, parts, reply).await?;
-                self.write_plan(agent, parts, *plan).await?;
+                self.before_part(agent, fence, parts, reply).await?;
+                self.write_plan(agent, fence, parts, *plan).await?;
             }
             PartEvent::Artifact(link) => {
-                self.before_part(agent, parts, reply).await?;
-                self.write_artifact(agent, parts, *link).await?;
+                self.before_part(agent, fence, parts, reply).await?;
+                self.write_artifact(agent, fence, parts, *link).await?;
             }
         }
         Ok(())
+    }
+
+    /// A thought begins, and goes on the stream.
+    fn begin_thought(&self, agent: AgentId, fence: MessageId, parts: &mut TurnParts) {
+        let id = parts.begin_thought();
+        self.inner
+            .deltas
+            .publish(agent, fence, DeltaItem::ThoughtStarted { id });
     }
 
     /// Before a tool call, a to-do change, a plan or an artifact: the
@@ -206,11 +256,25 @@ impl AgentService {
     async fn before_part(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         reply: &mut Reply,
     ) -> Result<(), ServiceError> {
-        self.store_thought(agent, parts).await?;
-        self.save_reply(agent, reply).await
+        self.store_thought(agent, fence, parts).await?;
+        self.save_reply(agent, fence, reply).await
+    }
+
+    /// Puts the part row `row`, as the store gave it back (its part
+    /// folded), on the turn's stream: every kind but a text and a thought,
+    /// which stream as their own items, and never a row with no part.
+    fn stream_part(&self, agent: AgentId, fence: MessageId, row: &ChatMessage) {
+        let structured = row
+            .kind
+            .is_some_and(|kind| !matches!(kind, PartKind::Text | PartKind::Thought));
+        if structured && row.part.is_some() {
+            let item = DeltaItem::Part(Box::new(row.clone()));
+            self.inner.deltas.publish(agent, fence, item);
+        }
     }
 
     /// Bounds `part`, then inserts it (`row` `None`, a new id) or changes
@@ -224,6 +288,7 @@ impl AgentService {
     async fn write_part(
         &self,
         agent: AgentId,
+        fence: MessageId,
         writes: &mut HashMap<MessageId, RowWrites>,
         row: Option<MessageId>,
         part: Part,
@@ -239,8 +304,8 @@ impl AgentService {
             return Ok(None);
         };
         let written = match row {
-            Some(_) => self.put_part(agent, id, &part).await?,
-            None => Some(self.insert_bounded(agent, id, &part).await?),
+            Some(_) => self.put_part(agent, fence, id, &part).await?,
+            None => Some(self.insert_bounded(agent, fence, id, &part).await?),
         };
         // Once the write returned: the next is at least `UPDATE_EVERY` after it.
         row_writes.wrote(Instant::now());
@@ -249,10 +314,12 @@ impl AgentService {
 
     /// Writes `part`, bounded already, to the row `row` as it is (a stored
     /// part is never bounded again), and publishes `MessageUpdated` with the
-    /// row returned. `Ok(None)`: the agent has no such row.
+    /// row returned, and the row on the turn's stream. `Ok(None)`: the agent
+    /// has no such row.
     async fn put_part(
         &self,
         agent: AgentId,
+        fence: MessageId,
         row: MessageId,
         part: &Part,
     ) -> Result<Option<ChatMessage>, ServiceError> {
@@ -267,6 +334,7 @@ impl AgentService {
             self.inner
                 .bus
                 .publish(EventKind::MessageUpdated(message.clone()));
+            self.stream_part(agent, fence, message);
         }
         Ok(changed)
     }
@@ -278,12 +346,13 @@ impl AgentService {
     pub(super) async fn flush_due(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
     ) -> Result<(), ServiceError> {
         let now = Instant::now();
         for (&row, writes) in &mut parts.writes {
             if let Some(part) = writes.take_due(now) {
-                self.put_part(agent, row, &part).await?;
+                self.put_part(agent, fence, row, &part).await?;
                 // Each row once its own write returned.
                 writes.wrote(Instant::now());
             }
@@ -295,14 +364,20 @@ impl AgentService {
     /// end, before its rows are closed. A change whose write fails is left
     /// out and the rest are still written; the failures are logged as one
     /// line, by their count and the last error's class, masked for the log.
-    async fn write_held(&self, agent: AgentId, parts: &mut TurnParts, masker: &Masker) {
+    async fn write_held(
+        &self,
+        agent: AgentId,
+        fence: MessageId,
+        parts: &mut TurnParts,
+        masker: &Masker,
+    ) {
         let mut failed = 0_usize;
         let mut last_error = None;
         for (&row, writes) in &mut parts.writes {
             let Some(part) = writes.take_held() else {
                 continue;
             };
-            if let Err(e) = self.put_part(agent, row, &part).await {
+            if let Err(e) = self.put_part(agent, fence, row, &part).await {
                 failed += 1;
                 last_error = Some(e);
             }
@@ -322,20 +397,22 @@ impl AgentService {
     async fn insert_part(
         &self,
         agent: AgentId,
+        fence: MessageId,
         id: MessageId,
         part: Part,
     ) -> Result<Option<ChatMessage>, ServiceError> {
         match bound(part) {
-            Some(part) => Ok(Some(self.insert_bounded(agent, id, &part).await?)),
+            Some(part) => Ok(Some(self.insert_bounded(agent, fence, id, &part).await?)),
             None => Ok(None),
         }
     }
 
     /// Inserts `part`, bounded already, as the row `id`, publishing
-    /// `MessageAppended`.
+    /// `MessageAppended`, and the row on the turn's stream.
     async fn insert_bounded(
         &self,
         agent: AgentId,
+        fence: MessageId,
         id: MessageId,
         part: &Part,
     ) -> Result<ChatMessage, ServiceError> {
@@ -354,6 +431,7 @@ impl AgentService {
         self.inner
             .bus
             .publish(EventKind::MessageAppended(message.clone()));
+        self.stream_part(agent, fence, &message);
         Ok(message)
     }
 
@@ -365,19 +443,22 @@ impl AgentService {
     pub(super) async fn store_thought(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
     ) -> Result<(), ServiceError> {
         match parts.thought.take() {
-            Some(thought) => self.write_thought(agent, thought, None).await,
+            Some(thought) => self.write_thought(agent, fence, thought, None).await,
             None => Ok(()),
         }
     }
 
     /// Stores `thought` under the id it was given when it began, done: its
-    /// length the program's (`duration_ms`) or else the clock's.
+    /// length the program's (`duration_ms`) or else the clock's. Its end
+    /// then goes on the stream.
     async fn write_thought(
         &self,
         agent: AgentId,
+        fence: MessageId,
         thought: RunningThought,
         duration_ms: Option<u64>,
     ) -> Result<(), ServiceError> {
@@ -390,7 +471,10 @@ impl AgentService {
             estimated_tokens: thought.tokens,
             meta: FoldMeta { more: false },
         });
-        self.insert_part(agent, thought.id, part).await?;
+        self.insert_part(agent, fence, thought.id, part).await?;
+        self.inner
+            .deltas
+            .publish(agent, fence, DeltaItem::Ended { id: thought.id });
         Ok(())
     }
 
@@ -398,13 +482,17 @@ impl AgentService {
     async fn write_call(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         call: ToolCall,
     ) -> Result<(), ServiceError> {
         let call_id = call.tool_call_id.clone();
         let row = parts.calls.get(&call_id).copied();
         let part = Part::ToolCall(call);
-        if let Some(written) = self.write_part(agent, &mut parts.writes, row, part).await? {
+        if let Some(written) = self
+            .write_part(agent, fence, &mut parts.writes, row, part)
+            .await?
+        {
             parts.calls.insert(call_id, written.id);
         }
         Ok(())
@@ -415,12 +503,13 @@ impl AgentService {
     async fn write_plan(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         plan: PlanPart,
     ) -> Result<(), ServiceError> {
         let part = Part::Plan(plan);
         if let Some(written) = self
-            .write_part(agent, &mut parts.writes, parts.plan, part)
+            .write_part(agent, fence, &mut parts.writes, parts.plan, part)
             .await?
         {
             parts.plan = Some(written.id);
@@ -433,13 +522,17 @@ impl AgentService {
     async fn write_artifact(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         link: ResourceLink,
     ) -> Result<(), ServiceError> {
         let uri = link.uri.clone();
         let row = parts.artifacts.get(&uri).copied();
         let part = Part::Artifact(link);
-        if let Some(written) = self.write_part(agent, &mut parts.writes, row, part).await? {
+        if let Some(written) = self
+            .write_part(agent, fence, &mut parts.writes, row, part)
+            .await?
+        {
             parts.artifacts.insert(uri, written.id);
         }
         Ok(())
@@ -451,6 +544,7 @@ impl AgentService {
     async fn change_todo(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         change: TodoChange,
     ) -> Result<(), ServiceError> {
@@ -472,7 +566,7 @@ impl AgentService {
         }
         let part = Part::Todo(list.clone());
         if let Some(written) = self
-            .write_part(agent, &mut parts.writes, todo.row, part)
+            .write_part(agent, fence, &mut parts.writes, todo.row, part)
             .await?
         {
             todo.row = Some(written.id);
@@ -521,12 +615,13 @@ impl AgentService {
     pub(super) async fn end_turn_parts(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         masker: &Masker,
     ) {
-        self.keep_thought(agent, parts, masker).await;
-        self.write_held(agent, parts, masker).await;
-        if let Err(e) = self.close_open_rows(agent).await {
+        self.keep_thought(agent, fence, parts, masker).await;
+        self.write_held(agent, fence, parts, masker).await;
+        if let Err(e) = self.close_open_rows(agent, fence).await {
             tracing::error!(
                 agent_id = %agent,
                 "could not close a turn's parts: {}",
@@ -540,10 +635,11 @@ impl AgentService {
     pub(super) async fn keep_thought(
         &self,
         agent: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         masker: &Masker,
     ) {
-        if let Err(e) = self.store_thought(agent, parts).await {
+        if let Err(e) = self.store_thought(agent, fence, parts).await {
             tracing::error!(
                 agent_id = %agent,
                 "could not store a turn's thought: {}",
@@ -554,15 +650,20 @@ impl AgentService {
 
     /// Closes each open row of `agent` as [`close_open`] does (a row whose
     /// close fails is left, counted in the log, and the rest are still
-    /// closed), and publishes each row closed as `MessageUpdated`. The
-    /// number closed.
+    /// closed), and publishes each row closed as `MessageUpdated` and on
+    /// the stream of the turn fenced by `fence`. The number closed.
     ///
     /// # Errors
     /// A store error reading the open rows.
-    pub(super) async fn close_open_rows(&self, agent: AgentId) -> Result<usize, ServiceError> {
+    pub(super) async fn close_open_rows(
+        &self,
+        agent: AgentId,
+        fence: MessageId,
+    ) -> Result<usize, ServiceError> {
         let closed = close_open(&self.inner.store, agent).await?;
         let count = closed.rows.len();
         for message in closed.rows {
+            self.stream_part(agent, fence, &message);
             self.inner.bus.publish(EventKind::MessageUpdated(message));
         }
         Ok(count)

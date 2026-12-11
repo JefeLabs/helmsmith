@@ -2,6 +2,7 @@ use smithagents_core::parts::PartKind;
 
 use super::containers::is_container;
 use super::*;
+use crate::events::DeltaItem;
 use crate::harness::TurnPlace;
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
 use crate::sandbox::SandboxTurnEnd;
@@ -326,7 +327,7 @@ impl AgentService {
         // turn ended, the parts it left open are closed, before the sandbox's
         // after-steps and the end state.
         let (end, run_end, signal) = self
-            .turn_outcome(id, outcome, &watch, &mut parts, &masker)
+            .turn_outcome(id, message_id, outcome, &watch, &mut parts, &masker)
             .await;
         // However the turn ended, and before the end state is published: the
         // tool's after-steps, and the record stored. The agent's slot is held
@@ -377,11 +378,12 @@ impl AgentService {
     /// What `drive_turn` gave, as the turn's end and what it says to the
     /// program's hold and the agents' source: a store error or a panic is
     /// recorded as a failure ([`Self::abort_turn`]) and counts nothing. Then,
-    /// however it ended, the parts the turn left open are closed
-    /// ([`Self::end_turn_parts`]).
+    /// however it ended, the parts the turn fenced by `fence` left open are
+    /// closed ([`Self::end_turn_parts`]).
     async fn turn_outcome(
         &self,
         id: AgentId,
+        fence: MessageId,
         outcome: Result<Result<TurnEnd, ServiceError>, Box<dyn std::any::Any + Send>>,
         watch: &RunWatch,
         parts: &mut TurnParts,
@@ -394,18 +396,21 @@ impl AgentService {
                 (end, run_end, signal)
             }
             Ok(Err(e)) => {
+                let (cause, logged) = (e.to_string(), e.logged());
                 let end = self
-                    .abort_turn(id, parts, &e.to_string(), &e.logged(), masker)
+                    .abort_turn(id, fence, parts, &cause, &logged, masker)
                     .await;
                 (end, RunEnd::NotCounted, None)
             }
             Err(panic) => {
                 let cause = crate::lifecycle::panic_message(&*panic);
-                let end = self.abort_turn(id, parts, &cause, &cause, masker).await;
+                let end = self
+                    .abort_turn(id, fence, parts, &cause, &cause, masker)
+                    .await;
                 (end, RunEnd::NotCounted, None)
             }
         };
-        self.end_turn_parts(id, parts, masker).await;
+        self.end_turn_parts(id, fence, parts, masker).await;
         ended
     }
 
@@ -492,7 +497,7 @@ impl AgentService {
         let started = tokio::select! {
             biased;
             _ = self.inner.tasks.cancelled() => {
-                return self.record_failure(id, None, "daemon shutting down").await;
+                return self.record_failure(id, message_id, None, "daemon shutting down").await;
             }
             res = self.inner.harness.run_turn(request) => res,
         };
@@ -503,26 +508,27 @@ impl AgentService {
             }
             // Before any event: the error's text, masked on its own.
             Err(e) => {
-                return self
-                    .record_failure(id, None, &masker.mask(&e.to_string()))
-                    .await
+                let reason = masker.mask(&e.to_string());
+                return self.record_failure(id, message_id, None, &reason).await;
             }
         };
         let mut reply = Reply::default();
         let mut quiet = false;
         let cancel = self.inner.tasks.token();
+        // Everything the turn streams is fenced by the message that started it.
+        let fence = message_id;
         loop {
             let due = parts.next_due();
             let next = match self.next_event(&mut stream, quiet, cancel, due).await {
                 Next::Event(next) => next,
                 Next::WriteDue => {
-                    self.flush_due(id, parts).await?;
+                    self.flush_due(id, fence, parts).await?;
                     continue;
                 }
                 Next::ShuttingDown => {
                     drop(stream);
                     return self
-                        .fail_turn(id, parts, reply.take(), "daemon shutting down")
+                        .fail_turn(id, fence, parts, reply.take(), "daemon shutting down")
                         .await;
                 }
                 Next::WentQuiet => {
@@ -533,7 +539,9 @@ impl AgentService {
             };
             let Some(event) = next else {
                 watch.ran_out();
-                return self.fail_turn(id, parts, reply.take(), STREAM_ENDED).await;
+                return self
+                    .fail_turn(id, fence, parts, reply.take(), STREAM_ENDED)
+                    .await;
             };
             if quiet {
                 quiet = false;
@@ -549,16 +557,20 @@ impl AgentService {
                 HarnessEvent::AssistantText { text } => {
                     if !text.is_empty() {
                         // A thought this text follows keeps its place before it.
-                        self.store_thought(id, parts).await?;
+                        self.store_thought(id, fence, parts).await?;
                     }
                     if let Some(pushed) = reply.push(&text) {
-                        self.inner.deltas.publish(id, message_id, pushed.text);
+                        let item = DeltaItem::Text {
+                            id: pushed.id,
+                            text: pushed.text,
+                        };
+                        self.inner.deltas.publish(id, fence, item);
                     }
                 }
                 HarnessEvent::ToolUse { name, summary } => {
                     // The thought and the text so far came before this call.
-                    self.store_thought(id, parts).await?;
-                    self.save_reply(id, &mut reply).await?;
+                    self.store_thought(id, fence, parts).await?;
+                    self.save_reply(id, fence, &mut reply).await?;
                     let text = if summary.is_empty() {
                         name
                     } else {
@@ -572,17 +584,18 @@ impl AgentService {
                     result_text,
                 } => {
                     self.save_session(id, &mut session, session_id).await?;
-                    self.store_thought(id, parts).await?;
+                    self.store_thought(id, fence, parts).await?;
                     if is_error {
                         let reason = result_text
                             .filter(|t| !t.is_empty())
                             .unwrap_or_else(|| "the turn ended with an error".into());
-                        let end = self.record_failure(id, reply.take(), &reason).await?;
+                        let partial = reply.take();
+                        let end = self.record_failure(id, fence, partial, &reason).await?;
                         let grace = self.inner.exit_grace();
                         wait_for_exit(id, stream, &mut recorder, watch, cancel, grace).await;
                         return Ok(end);
                     }
-                    self.save_reply(id, &mut reply).await?;
+                    self.save_reply(id, fence, &mut reply).await?;
                     // The result repeats the final text, which normally
                     // streamed already; it is only used when nothing did.
                     if !reply.taken_any {
@@ -595,18 +608,21 @@ impl AgentService {
                     return match wait_for_exit(id, stream, &mut recorder, watch, cancel, grace)
                         .await
                     {
-                        Some(failure) => self.record_failure(id, None, &failure).await,
+                        Some(failure) => self.record_failure(id, fence, None, &failure).await,
                         None => Ok(TurnEnd::Done),
                     };
                 }
                 HarnessEvent::Failed { message } => {
-                    return self.fail_turn(id, parts, reply.take(), &message).await;
+                    let partial = reply.take();
+                    return self.fail_turn(id, fence, parts, partial, &message).await;
                 }
                 HarnessEvent::Usage(usage) => recorder.usage(&usage).await,
                 HarnessEvent::RateLimit(reading) => recorder.plan(&reading).await,
                 // The watch read it above.
                 HarnessEvent::Refusal(_) | HarnessEvent::SignIn(_) => {}
-                HarnessEvent::Part(event) => self.take_part(id, parts, &mut reply, event).await?,
+                HarnessEvent::Part(event) => {
+                    self.take_part(id, fence, parts, &mut reply, event).await?;
+                }
             }
         }
     }
@@ -665,17 +681,23 @@ impl AgentService {
     pub(super) async fn save_reply(
         &self,
         id: AgentId,
+        fence: MessageId,
         reply: &mut Reply,
     ) -> Result<(), ServiceError> {
         if let Some(text) = reply.take() {
-            self.insert_reply(id, text).await?;
+            self.insert_reply(id, fence, text).await?;
         }
         Ok(())
     }
 
-    /// Stores `reply` as an assistant text row under its id, and publishes
-    /// it.
-    async fn insert_reply(&self, id: AgentId, reply: ReplyText) -> Result<(), ServiceError> {
+    /// Stores `reply` as an assistant text row under its id, publishes it,
+    /// and ends it on the stream of the turn fenced by `fence`.
+    async fn insert_reply(
+        &self,
+        id: AgentId,
+        fence: MessageId,
+        reply: ReplyText,
+    ) -> Result<(), ServiceError> {
         let new = NewMessage {
             id: reply.id,
             role: Role::Assistant,
@@ -686,6 +708,9 @@ impl AgentService {
         };
         let message = self.inner.store.insert_message(id, new).await?;
         self.inner.bus.publish(EventKind::MessageAppended(message));
+        self.inner
+            .deltas
+            .publish(id, fence, DeltaItem::Ended { id: reply.id });
         Ok(())
     }
 
@@ -698,11 +723,12 @@ impl AgentService {
     pub(super) async fn record_failure(
         &self,
         id: AgentId,
+        fence: MessageId,
         partial: Option<ReplyText>,
         reason: &str,
     ) -> Result<TurnEnd, ServiceError> {
         if let Some(partial) = partial {
-            self.insert_reply(id, partial).await?;
+            self.insert_reply(id, fence, partial).await?;
         }
         self.append(id, Role::Assistant, &format!("{FAILURE_PREFIX}{reason}"))
             .await?;
@@ -715,12 +741,13 @@ impl AgentService {
     async fn fail_turn(
         &self,
         id: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         partial: Option<ReplyText>,
         reason: &str,
     ) -> Result<TurnEnd, ServiceError> {
-        self.store_thought(id, parts).await?;
-        self.record_failure(id, partial, reason).await
+        self.store_thought(id, fence, parts).await?;
+        self.record_failure(id, fence, partial, reason).await
     }
 
     /// Best-effort failure record for a turn that could not finish normally,
@@ -732,15 +759,16 @@ impl AgentService {
     pub(super) async fn abort_turn(
         &self,
         id: AgentId,
+        fence: MessageId,
         parts: &mut TurnParts,
         cause: &str,
         logged: &str,
         masker: &Masker,
     ) -> TurnEnd {
         tracing::error!(agent_id = %id, "turn aborted: {}", masker.mask_for_log(logged));
-        self.keep_thought(id, parts, masker).await;
+        self.keep_thought(id, fence, parts, masker).await;
         let reason = format!("turn aborted: {}", masker.mask(cause));
-        if let Err(e) = self.record_failure(id, None, &reason).await {
+        if let Err(e) = self.record_failure(id, fence, None, &reason).await {
             tracing::error!(
                 agent_id = %id,
                 "could not record turn failure: {}",

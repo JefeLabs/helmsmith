@@ -58,6 +58,7 @@ use smithagents_core::intent::{
 };
 use smithagents_core::limits::LimitsStatus;
 use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
+use smithagents_core::parts::PartKind;
 use smithagents_core::plugin::{
     Catalog, ItemsPage, ItemsQuery, PluginState, PluginStatus, RecordLinks, RecordLinksQuery,
     RecordRef, ToolInfo, ValuesPage, ValuesQuery,
@@ -75,7 +76,7 @@ use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::events::{BusError, DeltaHub, DeltaRx, EventBus, Subscription, TurnDelta};
+use crate::events::{BusError, DeltaHub, DeltaItem, DeltaRx, EventBus, Subscription, TurnDelta};
 use crate::feedback::{upload, FeedbackError, FeedbackService};
 use crate::git;
 use crate::intents::{AgentDefaultsRequest, IntentError, IntentService};
@@ -88,7 +89,7 @@ use crate::service::{AgentService, ServiceError};
 use crate::sign_ins::{SignInError, SignInService};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
-use crate::ui_stream::{Chunk, DONE_SSE, STREAM_HEADER};
+use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 
 pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
 pub(super) const COMPRESSION_MIN_BYTES: u64 = 1024;

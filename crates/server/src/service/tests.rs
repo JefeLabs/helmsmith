@@ -18,6 +18,7 @@ use tempfile::TempDir;
 use tokio::sync::broadcast;
 
 use super::*;
+use crate::events::DeltaItem;
 use crate::harness::claude::ClaudeCodeHarness;
 use crate::harness::fake::FakeHarness;
 use crate::harness::run::STDERR_TAIL;
@@ -95,6 +96,17 @@ impl Fx {
             agent_env,
         })
     }
+}
+
+/// The texts `drx` holds now, in order; its other items are passed over.
+fn texts(drx: &mut crate::events::DeltaRx) -> Vec<String> {
+    let mut texts = Vec::new();
+    while let Ok(delta) = drx.try_recv() {
+        if let DeltaItem::Text { text, .. } = delta.item {
+            texts.push(text);
+        }
+    }
+    texts
 }
 
 /// Runs git with a fixed identity and locale, independent of user config.
@@ -1349,7 +1361,9 @@ async fn send_message_persists_and_streams_reply() {
     let mut deltas = Vec::new();
     while let Ok(d) = drx.try_recv() {
         assert_eq!(d.message_id, user.id);
-        deltas.push(d.text);
+        if let DeltaItem::Text { text, .. } = d.item {
+            deltas.push(text);
+        }
     }
     assert_eq!(deltas, ["Hello", ", world"]);
     assert!(matches!(&events[0], EventKind::MessageAppended(m) if *m == user));
@@ -1594,7 +1608,7 @@ async fn harness_failure_marks_agent_dead_and_keeps_session_id() {
             "state Dead",
         ]
     );
-    assert_eq!(drx.try_recv().unwrap().text, "partial");
+    assert_eq!(texts(&mut drx), ["partial"]);
     let stored = fx.agent(agent.id).await;
     assert_eq!(stored.state, AgentState::Dead);
     assert_eq!(stored.harness_session_id.as_deref(), Some("s1"));
@@ -1911,11 +1925,7 @@ async fn separate_text_blocks_are_saved_as_paragraphs() {
             "state Done",
         ]
     );
-    let mut deltas = Vec::new();
-    while let Ok(d) = drx.try_recv() {
-        deltas.push(d.text);
-    }
-    assert_eq!(deltas, ["One", " more.", "\n\nTwo."]);
+    assert_eq!(texts(&mut drx), ["One", " more.", "\n\nTwo."]);
 }
 
 #[tokio::test]
@@ -3089,8 +3099,10 @@ async fn what_a_turn_prints_is_masked_before_it_is_kept_or_published() {
     }
     let mut deltas = Vec::new();
     while let Ok(d) = drx.try_recv() {
-        assert!(!d.text.contains("5ecret"), "{d:?}");
-        deltas.push(d.text);
+        assert!(!format!("{:?}", d.item).contains("5ecret"), "{d:?}");
+        if let DeltaItem::Text { text, .. } = d.item {
+            deltas.push(text);
+        }
     }
     assert_eq!(deltas, ["token ", "[GH_TOKEN]", "done", "half [GH_TOKEN]"]);
     let failure = |text: &str| (Role::Assistant, format!("{FAILURE_PREFIX}{text}"));

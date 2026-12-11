@@ -8,6 +8,7 @@ use smithagents_core::parts::{
 };
 
 use super::*;
+use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::bound;
 use crate::parts::{close, fixtures};
@@ -641,8 +642,16 @@ async fn a_shutdown_closes_the_turn_s_open_rows() {
     let mut drx = fx.deltas(agent.id);
     fx.svc.send_message(agent.id, "hi".into()).await.unwrap();
     // The first text comes after the call: the daemon stops while it runs.
-    let first = tokio::time::timeout(TURN_TIMEOUT, drx.recv()).await;
-    assert!(matches!(first, Ok(Ok(_))), "no text came");
+    let first = tokio::time::timeout(TURN_TIMEOUT, async {
+        while let Ok(delta) = drx.recv().await {
+            if matches!(delta.item, DeltaItem::Text { .. }) {
+                return true;
+            }
+        }
+        false
+    })
+    .await;
+    assert!(matches!(first, Ok(true)), "no text came");
     fx.tasks.cancel();
     until_turn_ends(&mut rx, agent.id).await;
     let calls: Vec<_> = whole_parts(&fx, agent.id, PartKind::ToolCall)
@@ -979,7 +988,7 @@ async fn a_row_whose_close_fails_stays_open_and_the_rest_are_closed() {
     }
     fx.store.refuse_updates_of(planted[1]).await;
     let (log, _capturing) = Log::capture();
-    let closed = fx.svc.close_open_rows(agent.id).await;
+    let closed = fx.svc.close_open_rows(agent.id, MessageId::new()).await;
     assert!(matches!(closed, Ok(2)), "{closed:?}");
     let rows = rows(&fx, agent.id).await;
     let open: Vec<_> = planted
@@ -1153,5 +1162,42 @@ async fn changes_held_at_the_turn_s_end_are_written() {
             .collect::<Vec<_>>(),
         [(json!("completed"), Value::Null)],
         "never closed as failed"
+    );
+}
+
+#[tokio::test]
+async fn the_thinking_count_reaches_the_stream_at_most_every_500_ms() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        thought_start(),
+        thought_text("Why"),
+        tokens(100),
+        tokens(200),
+        tokens(300),
+        tokens(400),
+        tokens(500),
+        thought_end(Some(2_000)),
+        completed("s1", None),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut drx = fx.deltas(agent.id);
+    next_turn(&fx, agent.id).await;
+    let mut counts = Vec::new();
+    while let Ok(delta) = drx.try_recv() {
+        if let DeltaItem::ThoughtTokens { estimated, .. } = delta.item {
+            counts.push(estimated);
+        }
+    }
+    assert_eq!(
+        counts,
+        [100],
+        "the first at once, the four after it within 500 ms"
+    );
+    let thoughts = whole_parts(&fx, agent.id, PartKind::Thought).await;
+    assert_eq!(
+        thoughts[0]["estimatedTokens"],
+        json!(500),
+        "the stored thought keeps the last"
     );
 }

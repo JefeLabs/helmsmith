@@ -15,6 +15,7 @@ use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, MessageId};
 use smithagents_core::limits::{DiskReading, MemoryReading, GIB};
 use smithagents_core::palette::palette;
+use smithagents_core::parts::PartKind;
 use smithagents_core::program::HoldReason;
 use smithagents_core::sandbox::{RecordState, RecordSummary, SandboxKind};
 use smithagents_plugin_host::{CommandFinder, Secret, StaticSecrets};
@@ -26,7 +27,7 @@ use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::HarnessEvent;
+use smithagents_server::harness::{HarnessEvent, PartEvent, TodoChange};
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use smithagents_server::paths::Paths;
@@ -3941,7 +3942,160 @@ async fn chat_streams_a_normal_turn() {
         .collect();
     assert_eq!(joined, "Hello, world");
     assert!(events[0]["messageId"].is_string());
-    assert_eq!(events[2]["id"], "t1");
+    let rows = list(&fx, agent.id).await;
+    let stored_assistant_row = rows.iter().find(|m| m.role == Role::Assistant).unwrap();
+    assert_eq!(events[2]["id"], json!(stored_assistant_row.id.to_string()));
+}
+
+fn failed(message: &str) -> HarnessEvent {
+    HarnessEvent::Failed {
+        message: message.into(),
+    }
+}
+
+/// The rows of agent `id`, read with `GET /v1/agents/{id}/messages`.
+async fn list(fx: &Fx, id: AgentId) -> Vec<ChatMessage> {
+    let (status, body) = fx
+        .call(Method::GET, &format!("/v1/agents/{id}/messages"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_value(body).unwrap_or_else(|e| panic!("the rows did not read: {e}"))
+}
+
+/// Every `text-delta` of `events`, joined.
+fn joined_text_deltas(events: &[Value]) -> String {
+    events
+        .iter()
+        .filter(|e| e["type"] == "text-delta")
+        .filter_map(|e| e["delta"].as_str())
+        .collect()
+}
+
+/// A `Bash` call of `cargo test` in `status`, with `output` as its text.
+fn bash_call(status: &str, output: Option<&str>) -> HarnessEvent {
+    let content: Vec<Value> = output
+        .map(|text| json!({"type": "content", "content": {"type": "text", "text": text}}))
+        .into_iter()
+        .collect();
+    let call = json!({
+        "toolCallId": "toolu_01",
+        "title": "cargo test",
+        "kind": "execute",
+        "status": status,
+        "content": content,
+        "locations": [],
+        "_meta": {"tool": "Bash", "more": false}
+    });
+    let call = serde_json::from_value(call).unwrap_or_else(|e| panic!("not a tool call: {e}"));
+    HarnessEvent::Part(PartEvent::ToolCall(Box::new(call)))
+}
+
+#[tokio::test]
+async fn a_partial_reply_is_stored_under_the_id_its_stream_used() {
+    let harness = FakeHarness::scripted(vec![vec![
+        text("Half"),
+        HarnessEvent::TextBlockStarted,
+        text("a rep"),
+        failed("boom"),
+    ]]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let events =
+        parse_sse(&chat_body(post_chat(&fx, agent.id, json!({ "text": "hi" })).await).await);
+    let started = events.iter().find(|e| e["type"] == "text-start").unwrap();
+    let rows = list(&fx, agent.id).await;
+    let partial = rows.iter().find(|m| m.text == "Half\n\na rep").unwrap();
+    assert_eq!(started["id"], json!(partial.id.to_string()));
+    assert_eq!(
+        joined_text_deltas(&events),
+        partial.text,
+        "the blank line between blocks streamed too"
+    );
+}
+
+#[tokio::test]
+async fn chat_streams_a_turn_s_cards() {
+    // An output of 400 lines, far over the 4 KiB a streamed part is folded to.
+    let output: String = (0..400)
+        .map(|n| format!("test case_{n:03} ... ok\n"))
+        .collect();
+    let harness = FakeHarness::scripted(vec![vec![
+        HarnessEvent::Part(PartEvent::ThoughtStarted),
+        HarnessEvent::Part(PartEvent::ThoughtText { text: "Why".into() }),
+        HarnessEvent::Part(PartEvent::ThinkingTokens { estimated: 240 }),
+        HarnessEvent::Part(PartEvent::ThoughtEnded {
+            duration_ms: Some(2_000),
+        }),
+        text("One"),
+        HarnessEvent::TextBlockStarted,
+        text("Two."),
+        bash_call("pending", None),
+        bash_call("completed", Some(&output)),
+        HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+            task_id: "1".into(),
+            content: "Write the test".into(),
+            active_form: None,
+        })),
+        completed(),
+    ]]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+    let raw = chat_body(post_chat(&fx, agent.id, json!({ "text": "hi" })).await).await;
+    let events = parse_sse(&raw);
+    // Which row's change comes first is the 500 ms rule's: the types are not.
+    assert_eq!(
+        types(&events),
+        [
+            "start",
+            "start-step",
+            "reasoning-start",
+            "reasoning-delta",
+            "data-thinking",
+            "reasoning-end",
+            "text-start",
+            "text-delta",
+            "text-delta",
+            "text-end",
+            "data-part",
+            "data-part",
+            "data-part",
+            "data-part",
+            "finish-step",
+            "finish",
+            "[DONE]"
+        ]
+    );
+    assert!(!raw.contains("\"t1\""), "a chunk names the old text id");
+    let rows = list(&fx, agent.id).await;
+    let row_of = |kind: PartKind| rows.iter().find(|m| m.kind == Some(kind)).unwrap();
+    let thought = row_of(PartKind::Thought);
+    let reply = rows.iter().find(|m| m.role == Role::Assistant).unwrap();
+    assert_eq!(events[2]["id"], json!(thought.id.to_string()));
+    assert_eq!(events[6]["id"], json!(reply.id.to_string()));
+    assert_eq!(joined_text_deltas(&events), reply.text);
+    assert_eq!(reply.text, "One\n\nTwo.");
+    for kind in [PartKind::ToolCall, PartKind::Todo] {
+        let row = row_of(kind);
+        let chunks: Vec<&Value> = events
+            .iter()
+            .filter(|e| e["type"] == "data-part" && e["id"] == json!(row.id.to_string()))
+            .collect();
+        let revs: Vec<u64> = chunks
+            .iter()
+            .map(|c| c["data"]["rev"].as_u64().unwrap())
+            .collect();
+        assert_eq!(revs, [0, 1], "the {} row", kind.as_str());
+        let last = chunks[1];
+        assert_eq!(last["data"]["kind"], json!(kind.as_str()));
+        assert_eq!(last["data"]["seq"], json!(row.seq));
+        assert_eq!(&last["data"]["part"], row.part.as_ref().unwrap());
+    }
+    for chunk in events.iter().filter(|e| e["type"] == "data-part") {
+        let part = chunk["data"]["part"].to_string();
+        assert!(part.len() <= 4096, "a part of {} bytes", part.len());
+    }
+    let call = row_of(PartKind::ToolCall);
+    assert_eq!(call.part.as_ref().unwrap()["_meta"]["more"], json!(true));
 }
 
 #[tokio::test]
