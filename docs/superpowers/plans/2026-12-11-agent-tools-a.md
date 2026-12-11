@@ -75,10 +75,14 @@ decisions 304 and 305 and their additions at the end of `.superpowers/roadmap/de
 2. **Who is refused (409) is one core predicate,** `Agent::folder_is_readable()`: false for `Isolation::Container`
    and for any agent with a `sandbox` (Docker Sandboxes and Strands Box). `works_on_host()` cannot serve: it is
    true for a Strands Box agent. The daemon's refusal and the app's muted rule both call it.
-3. **The tools are `RailEntry::Agent(AgentTool)`,** with `AgentTool::ALL == [Intent, Files, ChangedFiles]` (the
-   owner's order). `RailEntry::ALL` stays the three built-ins. `as_str`: `agent_intent`, `files`, `changed_files`;
-   `parse` knows them, so a shown agent tool is remembered in `app-state.json` like the others (with no active agent
-   at the next start, its panel says `NO_AGENT`).
+3. **The tools are one ordered list, `AgentTool`,** drawn as `RailEntry::Agent(AgentTool)`. `AgentTool::ALL` is
+   the owner's order, `Intent, Context, Files, Changed files, Terminal, Run, Logs, Browser`, holding only the tools
+   that work: here `[Intent, Files, ChangedFiles]`. Each variant carries everything about its tool in its own match
+   arms (label, icon, element id, `as_str`, and `light`: when it applies and its hover sentence), so a later plan adds
+   a variant at its place in `ALL` with its arms and its view, and nothing else. `RailEntry::ALL` stays the three
+   built-ins. `as_str`: `agent_intent`, `files`, `changed_files`; `parse` knows them, so a shown agent tool is
+   remembered in `app-state.json` like the others (with no active agent at the next start, its panel says
+   `NO_AGENT`).
 4. **Muted sentences, when several apply,** in this order: no active agent; then a container or sandbox agent
    (`Files`, `Changed files`); then no source control (`Changed files`). An agent whose repository the app does not
    know gets `NO_SOURCE_CONTROL` on `Changed files`.
@@ -438,13 +442,21 @@ large untracked tree is never read whole; `base: Some(base)`, `git: true`.
 **Interfaces:**
 - Produces (`agent_tools_vm.rs`): the text constants above, and
   ```rust
+  /// The agent's tools on the rail, top to bottom; a tool joins only once it works.
   #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
   pub enum AgentTool { Intent, Files, ChangedFiles }
-  impl AgentTool { pub const ALL: [AgentTool; 3]; pub fn label(self) -> &'static str }
+  /// What a tool's rule reads of the active agent.
+  pub struct ToolSubject<'a> { pub agent: &'a Agent, pub repo: Option<&'a Repo>, pub intent_known: bool }
   #[derive(Debug, Clone, Copy, PartialEq, Eq)]
   pub enum ToolLight { Bright, Muted(&'static str) }
-  pub fn tool_light(tool: AgentTool, agent: Option<&Agent>, repo: Option<&Repo>, intent_known: bool) -> ToolLight
+  impl AgentTool {
+      pub const ALL: [AgentTool; 3];                                   // [Intent, Files, ChangedFiles]
+      pub fn label(self) -> &'static str;
+      pub fn light(self, subject: Option<&ToolSubject<'_>>) -> ToolLight;  // None: Muted(NO_AGENT); else this tool's own rule (call 4)
+  }
   ```
+  A later tool's rule reads what it needs from `ToolSubject` (a field added with that tool); the rail, the shell and
+  the panels never match on the tool to decide whether it applies.
 - Produces (rail): `RailEntry::Agent(AgentTool)` (`label` from the tool; `element_id` `rail-agent-intent`,
   `rail-files`, `rail-changed-files`; `icon` `Target`, `FolderTree`, `FileDiff`; `placement` right; `as_str`
   `agent_intent`, `files`, `changed_files`; `parse` searches `ALL` then `AgentTool::ALL`), and
@@ -454,7 +466,7 @@ large untracked tree is never read whole; `base: Some(base)`, `git: true`.
   the agent of the shown tab and the one place that decides it; it names no decision or branch.
 - Produces (`views/agent_tools/mod.rs`):
   ```rust
-  pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight
+  pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight  // the ToolSubject of active_agent(), then tool.light
   pub(crate) fn agent_colour(agent: &Agent, native: Option<&NativeTheme>) -> Option<Hsla>  // center.rs:172's rule
   pub(crate) fn tool_shown(tool: AgentTool, services: &ShellServices, cx: &App) -> bool   // right view is it, and the dock is open
   ```
@@ -468,7 +480,8 @@ large untracked tree is never read whole; `base: Some(base)`, `git: true`.
   Tasks 4 to 6. Panel names `Intent`, `Files`, `Changed files`.
 
 **The rail's group** (`rail.rs`), after the alerts and before the plugins' tools, a divider (today's at
-`rail.rs:311-316`) on each side: one button per `AgentToolButton` in order.
+`rail.rs:311-316`) on each side: one button per `AgentToolButton`, in `AgentTool::ALL`'s order. A muted tool is
+dimmed, never hidden, so the icons keep their places as the active agent changes.
 - Bright: the button in a frame with `border_l_2()` in `accent` (transparent when `None`), the icon at full
   strength, `.tooltip(label)`, `.selected(active == Some(entry))`, its click `on_select(entry)`.
 - Muted: the same frame with a transparent 2 px border (the icons keep their places), the icon in the muted
@@ -483,8 +496,8 @@ large untracked tree is never read whole; `base: Some(base)`, `git: true`.
     [Intent, Files, ChangedFiles]`; labels `Intent`, `Files`, `Changed files`; for each,
     `RailEntry::parse(RailEntry::Agent(t).as_str()) == Some(RailEntry::Agent(t))` and the `as_str` values are
     `agent_intent`, `files`, `changed_files`; `RailEntry::ALL` is unchanged.
-  - `with_no_active_agent_every_tool_is_muted_with_one_sentence`: `tool_light(t, None, None, false) ==
-    Muted(NO_AGENT)` for each tool.
+  - `with_no_active_agent_every_tool_is_muted_with_one_sentence`: `t.light(None) == Muted(NO_AGENT)` for each
+    tool. (The tests below build a `ToolSubject` and call `light` on it.)
   - `files_and_changed_files_are_muted_in_a_container_or_any_sandbox`: a container agent, a Docker Sandboxes
     worktree agent and a Strands Box folder agent on a git repository → `Files` and `ChangedFiles` are
     `Muted(UNAVAILABLE)`; `ChangedFiles` of a container agent on a plain folder is `Muted(UNAVAILABLE)` too.
