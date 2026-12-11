@@ -8,8 +8,10 @@
 //!   first, then the line rule below, so a value read or written line by
 //!   line (a `Read` result numbers each line, a `Grep` result puts a path
 //!   before it) is masked too. Each keeps its number of lines.
-//! - A patch is masked line by line ([`Masker::mask_patch`]) by the line
-//!   rule, its markers and its hunks' counts kept.
+//! - A patch is masked one hunk at a time ([`Masker::mask_patch`]): each
+//!   side of the file a hunk shows (its old lines, its new lines) is read
+//!   whole as a text of lines, so a value written or removed whole shows
+//!   none of its lines. Its markers and its hunks' counts are kept.
 //! - Every other string is masked whole ([`Masker::mask`]): a tool call's
 //!   title, its tool's name and each path; a thought's text; a plan's
 //!   Markdown and path; a to-do entry's words; an artifact's address, name,
@@ -31,9 +33,9 @@
 //! - A thought's, a plan's and the reply's own text are masked by whole
 //!   values only: a value the model writes indented or quoted, line by line,
 //!   shows.
-//! - A value of several lines that is broken up (read line by line, or in a
-//!   patch, where each line has its marker) shows its lines shorter than
-//!   [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES).
+//! - A value of several lines that is broken up (read line by line, split
+//!   across two hunks of a patch, or across lines a patch leaves out) shows
+//!   its lines shorter than [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES).
 //! - A value printed transformed shows.
 //! - A value's last bytes alone, after the harness's stderr-tail mark, are
 //!   masked in the harness's own stderr only (where its cut left them); in a
@@ -52,6 +54,13 @@ const HEADER_MARKERS: [&str; 2] = ["--- ", "+++ "];
 const LINE_MARKERS: [char; 4] = [' ', '+', '-', '\\'];
 /// What begins a hunk's header line, and ends its counts.
 const HUNK: &str = "@@";
+/// The markers of a hunk's lines that belong to the old side of the file,
+/// and to the new side: a context line belongs to both.
+const SIDES: [[char; 2]; 2] = [[' ', '-'], [' ', '+']];
+
+/// A place to mask in a line: where it begins and ends, in the line's
+/// bytes, and the name of its mark.
+type Place<'a> = (usize, usize, &'a str);
 
 impl Masker {
     /// Every string of `part` a program wrote, masked as its kind says: a
@@ -175,29 +184,86 @@ impl Masker {
         masked
     }
 
-    /// A unified diff, line by line, each part of a line masked as
-    /// [`Masker::mask_lines`] masks a line. The lines before its first hunk are
-    /// headers: one that begins `--- ` or `+++ ` keeps those four characters
-    /// and the rest (a path) is masked. A line beginning `@@` whose text up
-    /// to its second `@@` is a hunk's counts (` -N[,N] +N[,N] `, each `N`
-    /// digits) keeps everything through that `@@`, and what follows is
-    /// masked. Any other line of a hunk keeps its first character (` `, `+`,
-    /// `-` or `\`) and the rest is masked. A line with none of these
-    /// beginnings, and a line where a value or a value's line begins inside
-    /// what would be kept (a value whose first character is the line's `-`),
-    /// is masked whole: no value is kept. The patch keeps its lines and its
-    /// hunks' counts.
+    /// A unified diff, each part of a line masked as [`Masker::mask_lines`]
+    /// masks a line. The lines before its first hunk are headers: one that
+    /// begins `--- ` or `+++ ` keeps those four characters and the rest (a
+    /// path) is masked. A line beginning `@@` whose text up to its second
+    /// `@@` is a hunk's counts (` -N[,N] +N[,N] `, each `N` digits) keeps
+    /// everything through that `@@`, and what follows is masked. A hunk's
+    /// ` `, `-` and `+` lines are read side by side ([`Masker::mask_hunk`]),
+    /// each keeping its marker; a `\` line keeps its marker and the rest is
+    /// masked. A line with none of these beginnings, and a line where a value
+    /// or a value's line begins inside what would be kept (a value whose
+    /// first character is the line's `-`), is masked whole: no value is
+    /// kept. The patch keeps its lines and its hunks' counts.
     pub(crate) fn mask_patch(&self, patch: &str) -> String {
         if self.is_empty() {
             return patch.to_owned();
         }
         let mut masked = String::with_capacity(patch.len());
-        let mut in_hunks = false;
-        for line in patch.split_inclusive('\n') {
-            in_hunks |= line.starts_with(HUNK);
-            self.mask_patch_line(line, in_hunks, &mut masked);
+        let mut lines = patch.split_inclusive('\n').peekable();
+        while let Some(header) = lines.next_if(|line| !line.starts_with(HUNK)) {
+            self.mask_patch_line(header, false, &mut masked);
+        }
+        while let Some(counts) = lines.next() {
+            self.mask_patch_line(counts, true, &mut masked);
+            let mut hunk = Vec::new();
+            while let Some(line) = lines.next_if(|line| !line.starts_with(HUNK)) {
+                hunk.push(line);
+            }
+            self.mask_hunk(&hunk, &mut masked);
         }
         masked
+    }
+
+    /// The lines of one hunk after its `@@` line, into `masked`. Each side of
+    /// the file the hunk shows is read whole, as a text of lines: the old
+    /// side its ` ` and `-` lines, the new side its ` ` and `+` lines, each
+    /// without its marker. Each place of [`Masker::spans`] on a side becomes
+    /// its mark on each line it covers (a context line takes the places of
+    /// both sides as one), and the line keeps its marker and its end. A line
+    /// of neither side, and one where a value begins at its marker, is masked
+    /// as [`Masker::mask_patch_line`] masks a hunk's line.
+    fn mask_hunk(&self, lines: &[&str], masked: &mut String) {
+        let mut places = vec![Vec::new(); lines.len()];
+        for side in SIDES {
+            self.place_side(lines, side, &mut places);
+        }
+        for (line, places) in lines.iter().zip(places) {
+            if on_a_side(line) && !self.begins_within(line, 1) {
+                put_places(line, places, masked);
+            } else {
+                self.mask_patch_line(line, true, masked);
+            }
+        }
+    }
+
+    /// The places of one side of a hunk, the lines whose markers are
+    /// `side`'s: each put in `places` beside each line it covers, in that
+    /// line's own bytes and before its end (a place that covers only a line's
+    /// end is put at that end).
+    fn place_side<'a>(&'a self, lines: &[&str], side: [char; 2], places: &mut [Vec<Place<'a>>]) {
+        let mut text = String::new();
+        // Each line of the side, and where its text (after its marker)
+        // begins in `text`.
+        let mut starts = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            if line.starts_with(side) {
+                starts.push((at, text.len()));
+                text.push_str(&line[1..]);
+            }
+        }
+        for (start, end, name) in self.spans(&text) {
+            // The first line whose text ends after the place begins.
+            let first = starts.partition_point(|&(at, from)| from + lines[at].len() - 1 <= start);
+            let covered = starts[first..].iter().take_while(|(_, from)| *from < end);
+            for &(at, from) in covered {
+                let content = lines[at].len() - ending(lines[at]).len();
+                let begin = (1 + start.saturating_sub(from)).min(content);
+                let stop = (1 + end - from).min(content);
+                places[at].push((begin, stop, name));
+            }
+        }
     }
 
     /// One line of [`Masker::mask_patch`], put in `masked`: a header before
@@ -237,14 +303,7 @@ impl Masker {
             masked.push_str(&text[pos..start]);
             for piece in text[start..end].split_inclusive('\n') {
                 Mask::Name.put(masked, name);
-                let line_end = if piece.ends_with("\r\n") {
-                    "\r\n"
-                } else if piece.ends_with('\n') {
-                    "\n"
-                } else {
-                    ""
-                };
-                masked.push_str(line_end);
+                masked.push_str(ending(piece));
             }
             pos = end;
         }
@@ -336,6 +395,44 @@ impl Masker {
 /// The byte after the character that begins at byte `at` of `text`.
 fn after_char(text: &str, at: usize) -> usize {
     at + text[at..].chars().next().map_or(1, char::len_utf8)
+}
+
+/// How `text` ends: `\r\n`, `\n`, or with no line end.
+fn ending(text: &str) -> &'static str {
+    if text.ends_with("\r\n") {
+        "\r\n"
+    } else if text.ends_with('\n') {
+        "\n"
+    } else {
+        ""
+    }
+}
+
+/// Whether a hunk's `line` belongs to a side of the file: a context, a
+/// removed or an added line.
+fn on_a_side(line: &str) -> bool {
+    SIDES.iter().any(|side| line.starts_with(*side))
+}
+
+/// `line` into `masked`, each of its `places` replaced by its mark: places
+/// that overlap (and one that covers only the end of another) are masked as
+/// one, under the mark of the one that begins first, the longest of those.
+/// The line keeps the rest, its end included.
+fn put_places(line: &str, mut places: Vec<Place<'_>>, masked: &mut String) {
+    places.sort_unstable_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    let mut places = places.into_iter().peekable();
+    let mut pos = 0;
+    while let Some((start, mut end, name)) = places.next() {
+        while let Some((_, next_end, _)) =
+            places.next_if(|&(next, next_end, _)| next < end || (next == end && next == next_end))
+        {
+            end = end.max(next_end);
+        }
+        masked.push_str(&line[pos..start]);
+        Mask::Name.put(masked, name);
+        pos = end;
+    }
+    masked.push_str(&line[pos..]);
 }
 
 /// Whether `counts`, the text between a hunk line's two `@@`, is
@@ -742,6 +839,63 @@ mod tests {
             assert_eq!(masker.mask_lines(beside), "KEY=\"[KEY]\n[KEY]\n[KEY]\"\n");
             let crlf = "B=first-line-of-crlf\r\nsecond-line-of-crlf\r\nfin=;\r\n";
             assert_eq!(masker.mask_lines(crlf), "B=[CRLF]\r\n[CRLF]\r\n[CRLF];\r\n");
+        }
+    }
+
+    #[test]
+    fn a_key_written_whole_into_a_patch_shows_none_of_its_lines() {
+        // its last line is under 8 bytes: masked with the rest when the key is whole on one
+        // side of a hunk, added or removed, with a context line inside it, with text before its
+        // first line and after its last, before a `\` line, and with lines that end with \r\n
+        let vars = [
+            ("KEY", "first-line-of-the-key\nsecond-line-of-it\nend="),
+            ("CRLF", "first-line-of-crlf\r\nsecond-line-of-crlf\r\nfin="),
+        ];
+        let cases = [
+            (
+                "@@ -0,0 +1,3 @@\n+first-line-of-the-key\n+second-line-of-it\n+end=\n",
+                "@@ -0,0 +1,3 @@\n+[KEY]\n+[KEY]\n+[KEY]\n",
+            ),
+            (
+                "@@ -1,3 +0,0 @@\n-first-line-of-the-key\n-second-line-of-it\n-end=\n",
+                "@@ -1,3 +0,0 @@\n-[KEY]\n-[KEY]\n-[KEY]\n",
+            ),
+            (
+                "@@ -1,3 +1,3 @@\n-first-line-of-the-key\n second-line-of-it\n-end=\n+a\n+b\n",
+                "@@ -1,3 +1,3 @@\n-[KEY]\n [KEY]\n-[KEY]\n+a\n+b\n",
+            ),
+            (
+                "@@ -0,0 +1,3 @@\n+KEY=\"first-line-of-the-key\n+second-line-of-it\n+end=\"\n",
+                "@@ -0,0 +1,3 @@\n+KEY=\"[KEY]\n+[KEY]\n+[KEY]\"\n",
+            ),
+            (
+                "@@ -0,0 +1,3 @@\n+first-line-of-the-key\n+second-line-of-it\n+end=\n\\ No newline at end of file\n",
+                "@@ -0,0 +1,3 @@\n+[KEY]\n+[KEY]\n+[KEY]\n\\ No newline at end of file\n",
+            ),
+            (
+                "@@ -0,0 +1,3 @@\r\n+B=first-line-of-crlf\r\n+second-line-of-crlf\r\n+fin=;\r\n",
+                "@@ -0,0 +1,3 @@\r\n+B=[CRLF]\r\n+[CRLF]\r\n+[CRLF];\r\n",
+            ),
+        ];
+        for masker in fast_and_slow(&vars) {
+            for (patch, masked) in cases {
+                assert_eq!(masker.mask_patch(patch), masked);
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_split_across_two_hunks_shows_only_its_short_lines() {
+        // a kept limit: each hunk is read on its own, so the key is never whole; its lines of
+        // 8 bytes or more are still masked by the line rule
+        let vars = [("KEY", "first-line-of-the-key\nsecond-line-of-it\nend=")];
+        let patch =
+            "@@ -1 +1 @@\n+first-line-of-the-key\n@@ -10,2 +10,2 @@\n+second-line-of-it\n+end=\n";
+        for masker in fast_and_slow(&vars) {
+            assert_eq!(
+                masker.mask_patch(patch),
+                "@@ -1 +1 @@\n+[KEY]\n@@ -10,2 +10,2 @@\n+[KEY]\n+end=\n"
+            );
         }
     }
 
