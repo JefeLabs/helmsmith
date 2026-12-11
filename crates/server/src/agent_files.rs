@@ -1,12 +1,18 @@
 //! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what its
 //! branch changes, for `GET /v1/agents/{id}/changes`. A path is relative to the agent's
-//! folder and never leaves it; a link is listed and never followed. Nothing here logs: a
-//! path, a name, a branch and what a folder holds are the person's own.
+//! folder and never leaves it; a link is listed and never followed. The agent's folder is
+//! opened once, and everything in it is read through that handle, one folder at a time and
+//! never through a link, so a folder the agent swaps for a link meanwhile is never read.
+//! Nothing here logs: a path, a name, a branch and what a folder holds are the person's own.
 
 use std::fmt;
 use std::io;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
 use smithagents_core::agent::{Agent, Repo};
 use smithagents_core::agent_files::{
     ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
@@ -54,6 +60,13 @@ impl fmt::Display for FilesRefusal {
     }
 }
 
+/// The most bytes of one untracked file read to count its lines: past it, no counts.
+const FILE_READ_MAX: u64 = 16 * 1024 * 1024;
+
+/// The most bytes of all the untracked files of one answer read to count their lines: a
+/// file past it has no counts.
+const ANSWER_READ_MAX: u64 = 64 * 1024 * 1024;
+
 /// The folder `path` names in the agent's folder, its entries sorted and cut at
 /// [`MAX_FOLDER_ENTRIES`]. Git's own folder is left out at every level, and what git ignores
 /// there when the repository is under source control (a plain folder runs no git).
@@ -63,15 +76,22 @@ pub(crate) async fn list_folder_of(
     path: &str,
 ) -> Result<FolderListing, ServiceError> {
     let segments = segments(path)?;
-    let folder = resolve(&agent.worktree_path, &segments).await?;
-    let mut entries = read_entries(&folder).await?;
+    let folder = open_folder(&agent.worktree_path, &segments).await?;
+    let handle = Arc::clone(&folder.handle);
+    let mut entries = blocking(move || read_entries(&handle))
+        .await?
+        .map_err(refused)?;
     if !repo.is_plain() {
         let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
-        let ignored = git::ignored_names(&folder, &names).await?;
+        let ignored = git::ignored_names(&folder.path, &names).await?;
         entries.retain(|entry| !ignored.contains(&entry.name));
     }
     let mut listing = sorted_and_cut(entries);
-    listing.entries = with_sizes(&folder, listing.entries).await;
+    let (handle, kept) = (
+        Arc::clone(&folder.handle),
+        std::mem::take(&mut listing.entries),
+    );
+    listing.entries = blocking(move || with_sizes(&handle, kept)).await?;
     Ok(listing)
 }
 
@@ -79,8 +99,9 @@ pub(crate) async fn list_folder_of(
 /// committed, uncommitted and untracked files (not those git ignores), by path in byte
 /// order, cut at [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no
 /// commit with the folder's `HEAD`, they are counted from `HEAD`, and `base` is still named.
-/// Only the untracked files kept after the cut are read, to count their lines. A repository
-/// added without source control runs no git.
+/// Only the untracked files kept after the cut are read, to count their lines: at most
+/// [`FILE_READ_MAX`] bytes of one and [`ANSWER_READ_MAX`] of all. A repository added without
+/// source control runs no git.
 pub(crate) async fn list_changes_of(
     agent: &Agent,
     repo: &Repo,
@@ -89,16 +110,17 @@ pub(crate) async fn list_changes_of(
     if repo.is_plain() {
         return Ok(ChangesListing::plain());
     }
-    // An agent's folder that is gone is refused before git runs there.
-    let folder = resolve(&agent.worktree_path, &[]).await?;
-    let start = git::start_of(&folder, base).await?;
-    let mut changes: Vec<Change> = git::tracked_changes(&folder, &start)
+    // The agent's folder is opened before git runs there: one that is gone, or a file in its
+    // place, is refused first.
+    let folder = open_folder(&agent.worktree_path, &[]).await?;
+    let start = git::start_of(&folder.path, base).await?;
+    let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start)
         .await?
         .into_iter()
         .map(Change::Tracked)
         .collect();
     changes.extend(
-        git::untracked_paths(&folder)
+        git::untracked_paths(&folder.path)
             .await?
             .into_iter()
             .map(Change::untracked),
@@ -106,11 +128,16 @@ pub(crate) async fn list_changes_of(
     changes.sort_by(|a, b| a.path().cmp(b.path()));
     let truncated = changes.len() > MAX_CHANGED_FILES;
     changes.truncate(MAX_CHANGED_FILES);
+    let mut left = ANSWER_READ_MAX;
     let mut files = Vec::with_capacity(changes.len());
     for change in changes {
         files.push(match change {
             Change::Tracked(file) => file,
-            Change::Untracked(path) => untracked_file(&folder, path).await,
+            Change::Untracked(path) => {
+                let (adds, read) = adds_of(&folder.handle, &path, left.min(FILE_READ_MAX)).await;
+                left = left.saturating_sub(read);
+                added_as(path, adds)
+            }
             Change::Repository(path) => added(path, None),
         });
     }
@@ -148,33 +175,78 @@ impl Change {
 }
 
 /// Where a file whose first bytes hold a NUL is binary.
-const BINARY_PROBE: usize = 8 * 1024;
+const BINARY_PROBE: u64 = 8 * 1024;
 
 /// What an untracked file adds.
 enum Adds {
     Lines(u64),
     Binary,
-    /// Not read: it went away meanwhile, or cannot be opened.
-    Unread,
+    /// Not counted: it went away meanwhile, cannot be opened, is not a file, or is longer
+    /// than may be read.
+    Uncounted,
 }
 
-/// `path`, untracked in `folder`, added: a link is one line (where it points), never
-/// opened; a file whose first 8 KiB hold a NUL is binary, with no counts; any other file
-/// counts its lines. One that cannot be read is added with no counts.
-async fn untracked_file(folder: &Path, path: String) -> ChangedFile {
-    let file = folder.join(&path);
-    let adds = match tokio::fs::symlink_metadata(&file).await {
-        Ok(meta) if meta.file_type().is_symlink() => Adds::Lines(1),
-        Ok(meta) if meta.is_file() => lines_of(&file).await.unwrap_or(Adds::Unread),
-        _ => Adds::Unread,
+/// An untracked file as found through the agent's folder's handle.
+enum Found {
+    /// A link: one line (where it points), never opened.
+    Link,
+    /// A file, opened, and its length.
+    File(std::fs::File, u64),
+    /// Gone, not a file, or not reached without passing a link.
+    Other,
+}
+
+/// What the untracked file at `path` adds, and how many of its bytes were read to say so:
+/// at most `limit`.
+async fn adds_of(root: &Arc<OwnedFd>, path: &str, limit: u64) -> (Adds, u64) {
+    let (root, at) = (Arc::clone(root), path.to_owned());
+    match blocking(move || open_untracked(&root, &at)).await {
+        Ok(Found::Link) => (Adds::Lines(1), 0),
+        Ok(Found::File(file, size)) => lines_of(tokio::fs::File::from_std(file), size, limit).await,
+        Ok(Found::Other) | Err(_) => (Adds::Uncounted, 0),
+    }
+}
+
+/// Opens `path` in `root`: each folder on the way from the one before it, never through a
+/// link; the file itself without following a link and without waiting (a pipe in its place
+/// answers at once), then checked through its own handle to be a file.
+fn open_untracked(root: &OwnedFd, path: &str) -> Found {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    let Some(name) = parts.pop() else {
+        return Found::Other;
     };
-    match adds {
-        Adds::Lines(lines) => added(path, Some(lines)),
-        Adds::Binary => ChangedFile {
-            binary: true,
-            ..added(path, None)
-        },
-        Adds::Unread => added(path, None),
+    if parts
+        .iter()
+        .chain([&name])
+        .any(|part| matches!(*part, "" | "." | ".."))
+    {
+        return Found::Other;
+    }
+    let mut walked: Option<OwnedFd> = None;
+    for part in parts {
+        let from = walked.as_ref().unwrap_or(root);
+        match rustix::fs::openat(from, part, folder_flags(), Mode::empty()) {
+            Ok(folder) => walked = Some(folder),
+            Err(_) => return Found::Other,
+        }
+    }
+    let folder = walked.as_ref().unwrap_or(root);
+    match rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink => {
+            return Found::Link;
+        }
+        Ok(_) => {}
+        Err(_) => return Found::Other,
+    }
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let Ok(file) = rustix::fs::openat(folder, name, flags, Mode::empty()) else {
+        return Found::Other;
+    };
+    match rustix::fs::fstat(&file) {
+        Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+            Found::File(file.into(), u64::try_from(stat.st_size).unwrap_or(0))
+        }
+        _ => Found::Other,
     }
 }
 
@@ -190,27 +262,55 @@ fn added(path: String, lines: Option<u64>) -> ChangedFile {
     }
 }
 
-/// The lines of `file` (a last one without its newline counts), or [`Adds::Binary`] when its
-/// first [`BINARY_PROBE`] bytes hold a NUL. Read a piece at a time, never whole.
-async fn lines_of(file: &Path) -> io::Result<Adds> {
-    let mut file = tokio::fs::File::open(file).await?;
+/// An untracked file added, as `adds` says.
+fn added_as(path: String, adds: Adds) -> ChangedFile {
+    match adds {
+        Adds::Lines(lines) => added(path, Some(lines)),
+        Adds::Binary => ChangedFile {
+            binary: true,
+            ..added(path, None)
+        },
+        Adds::Uncounted => added(path, None),
+    }
+}
+
+/// The lines of `file`, `size` bytes long (a last one without its newline counts), read a
+/// piece at a time, never whole, and at most `limit` of its bytes; with how many were read.
+/// [`Adds::Binary`] when its first [`BINARY_PROBE`] bytes hold a NUL, also for a file longer
+/// than `limit` as far as `limit` reaches; any other file longer than `limit`, or that grows
+/// past it while read, is [`Adds::Uncounted`].
+async fn lines_of(file: tokio::fs::File, size: u64, limit: u64) -> (Adds, u64) {
+    let over = size > limit;
+    let mut file = file.take(if over {
+        limit.min(BINARY_PROBE)
+    } else {
+        limit.saturating_add(1)
+    });
     let mut buf = vec![0u8; 64 * 1024];
-    let (mut seen, mut lines, mut last) = (0usize, 0usize, None);
+    let (mut seen, mut lines, mut last) = (0u64, 0u64, None);
     loop {
-        let n = file.read(&mut buf).await?;
+        let Ok(n) = file.read(&mut buf).await else {
+            return (Adds::Uncounted, seen);
+        };
         let Some(piece) = buf.get(..n).filter(|piece| !piece.is_empty()) else {
             break;
         };
-        let probed = BINARY_PROBE.saturating_sub(seen).min(n);
+        let probed = usize::try_from(BINARY_PROBE.saturating_sub(seen))
+            .unwrap_or(usize::MAX)
+            .min(n);
+        seen = seen.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
         if piece[..probed].contains(&0) {
-            return Ok(Adds::Binary);
+            return (Adds::Binary, seen);
         }
-        seen = seen.saturating_add(n);
-        lines += piece.iter().filter(|b| **b == b'\n').count();
+        let newlines = piece.iter().filter(|b| **b == b'\n').count();
+        lines = lines.saturating_add(u64::try_from(newlines).unwrap_or(u64::MAX));
         last = piece.last().copied();
     }
-    let lines = lines + usize::from(last.is_some_and(|b| b != b'\n'));
-    Ok(Adds::Lines(u64::try_from(lines).unwrap_or(u64::MAX)))
+    if over || seen > limit {
+        return (Adds::Uncounted, seen);
+    }
+    let lines = lines.saturating_add(u64::from(last.is_some_and(|b| b != b'\n')));
+    (Adds::Lines(lines), seen)
 }
 
 fn invalid_path() -> ServiceError {
@@ -243,30 +343,68 @@ fn segments(path: &str) -> Result<Vec<&str>, ServiceError> {
     Ok(segments)
 }
 
-/// The folder `segments` names in `agent_folder`, canonical. Each segment is a folder of the
-/// one before, never a link, and the folder found is inside the agent's folder (both sides
-/// canonical: a temporary folder can sit behind a link). An agent's folder that is gone, or
-/// a segment that names nothing, is refused as the path.
-async fn resolve(agent_folder: &Path, segments: &[&str]) -> Result<PathBuf, ServiceError> {
+/// A folder of the agent's folder, opened. What it holds is read through `handle` alone;
+/// `path` is where it was found, for git's working folder.
+struct Opened {
+    path: PathBuf,
+    handle: Arc<OwnedFd>,
+}
+
+/// The folder `segments` names in `agent_folder`, opened from the agent's folder one segment
+/// at a time, each a folder of the one before and never a link. Its canonical path must be
+/// inside the agent's folder as well (both sides canonical: a temporary folder can sit behind
+/// a link). An agent's folder that is gone or is a file now, or a segment that names nothing,
+/// a file or a link, is refused as the path.
+async fn open_folder(agent_folder: &Path, segments: &[&str]) -> Result<Opened, ServiceError> {
     let root = tokio::fs::canonicalize(agent_folder)
         .await
         .map_err(not_a_folder)?;
-    let mut at = root.clone();
-    for segment in segments {
-        at.push(segment);
-        let meta = tokio::fs::symlink_metadata(&at)
-            .await
-            .map_err(not_a_folder)?;
-        // A link is not a folder here: it is never followed.
-        if !meta.is_dir() {
-            return Err(invalid_path());
-        }
-    }
-    let target = tokio::fs::canonicalize(&at).await.map_err(not_a_folder)?;
+    let (from, walk): (PathBuf, Vec<String>) = (
+        root.clone(),
+        segments
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect(),
+    );
+    let handle = blocking(move || walk_from(&from, &walk))
+        .await?
+        .map_err(refused)?;
+    let mut path = root.clone();
+    path.extend(segments);
+    let target = tokio::fs::canonicalize(&path).await.map_err(not_a_folder)?;
     if !target.starts_with(&root) {
         return Err(invalid_path());
     }
-    Ok(target)
+    Ok(Opened {
+        path: target,
+        handle: Arc::new(handle),
+    })
+}
+
+/// How a folder is opened here: never through a link, never waiting, and never handed to a
+/// program the daemon starts.
+fn folder_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+}
+
+/// Opens `root`, then each of `segments` from the folder before it.
+fn walk_from(root: &Path, segments: &[String]) -> Result<OwnedFd, Errno> {
+    let mut at = rustix::fs::open(root, folder_flags(), Mode::empty())?;
+    for segment in segments {
+        at = rustix::fs::openat(&at, segment.as_str(), folder_flags(), Mode::empty())?;
+    }
+    Ok(at)
+}
+
+/// Runs `work` on the blocking pool, as `tokio::fs` runs each of its calls. No git runs in
+/// it, and nothing in it waits on another process: each open in this module is
+/// non-blocking.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ServiceError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ServiceError::Git(GitError::Io(io::Error::other(e))))
 }
 
 /// A path that names nothing, or passes through a file, is refused as the path; any other
@@ -278,33 +416,46 @@ fn not_a_folder(e: io::Error) -> ServiceError {
     }
 }
 
+/// [`not_a_folder`] for an open from a handle, where a link is refused as well.
+fn refused(e: Errno) -> ServiceError {
+    match e {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => invalid_path(),
+        e => ServiceError::Git(GitError::Io(io::Error::from(e))),
+    }
+}
+
 /// The entries of `folder`, unsorted and without sizes. Left out: git's own folder, a name
 /// that is not UTF-8, an entry that is neither a file, a folder nor a link (a socket, a
 /// pipe), and one that went away while it was read.
-async fn read_entries(folder: &Path) -> Result<Vec<FolderEntry>, ServiceError> {
-    let mut dir = tokio::fs::read_dir(folder).await.map_err(not_a_folder)?;
+fn read_entries(folder: &OwnedFd) -> Result<Vec<FolderEntry>, Errno> {
+    let mut dir = Dir::read_from(folder)?;
     let mut entries = Vec::new();
-    while let Some(entry) = dir.next_entry().await.map_err(not_a_folder)? {
-        let Ok(name) = entry.file_name().into_string() else {
+    while let Some(entry) = dir.read() {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().to_str() else {
             continue;
         };
-        if is_git(&name) {
+        if matches!(name, "." | "..") || is_git(name) {
             continue;
         }
-        let Ok(file_type) = entry.file_type().await else {
-            continue;
+        // A disk that does not say an entry's kind as it lists it is asked for it.
+        let file_type = match entry.file_type() {
+            FileType::Unknown => {
+                match rustix::fs::statat(folder, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(stat) => FileType::from_raw_mode(stat.st_mode),
+                    Err(_) => continue,
+                }
+            }
+            known => known,
         };
-        let kind = if file_type.is_symlink() {
-            EntryKind::Link
-        } else if file_type.is_dir() {
-            EntryKind::Folder
-        } else if file_type.is_file() {
-            EntryKind::File
-        } else {
-            continue;
+        let kind = match file_type {
+            FileType::Symlink => EntryKind::Link,
+            FileType::Directory => EntryKind::Folder,
+            FileType::RegularFile => EntryKind::File,
+            _ => continue,
         };
         entries.push(FolderEntry {
-            name,
+            name: name.to_owned(),
             kind,
             size: None,
         });
@@ -313,16 +464,18 @@ async fn read_entries(folder: &Path) -> Result<Vec<FolderEntry>, ServiceError> {
 }
 
 /// The entries of `folder` kept after the cut, each file with its size: only theirs are
-/// read, however many the folder holds. A file that went away since its folder was read is
-/// left out; a link is never followed.
-async fn with_sizes(folder: &Path, entries: Vec<FolderEntry>) -> Vec<FolderEntry> {
+/// read, however many the folder holds. A file that went away since its folder was read, or
+/// is no longer a file, is left out; a link is never followed.
+fn with_sizes(folder: &OwnedFd, entries: Vec<FolderEntry>) -> Vec<FolderEntry> {
     let mut sized = Vec::with_capacity(entries.len());
     for mut entry in entries {
         if entry.kind == EntryKind::File {
-            let Ok(meta) = tokio::fs::symlink_metadata(folder.join(&entry.name)).await else {
-                continue;
-            };
-            entry.size = Some(meta.len());
+            match rustix::fs::statat(folder, entry.name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile => {
+                    entry.size = Some(u64::try_from(stat.st_size).unwrap_or(0));
+                }
+                _ => continue,
+            }
         }
         sized.push(entry);
     }

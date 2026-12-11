@@ -8,16 +8,22 @@ mod common;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use chrono::Utc;
 use common::hosts::{agent_with, api, intent_on, manager, Api};
+use rustix::fs::{Mode, OFlags};
 use serde_json::{json, Value};
 use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 use smithagents_server::events::EventBus;
-use smithagents_server::git::{programs_to_test, with_git_program, with_git_timeout};
+use smithagents_server::git::{
+    installed_as_last_found, programs_to_test, with_git_program, with_git_timeout,
+};
 use smithagents_server::store::Store;
 use tempfile::TempDir;
 
@@ -88,6 +94,30 @@ impl World {
     /// `GET uri`, with the stand-in as the daemon's git.
     async fn get(&self, uri: &str) -> (u16, Value) {
         with_git_program(self.git.clone(), self.api.get(uri)).await
+    }
+
+    /// `GET uri`, with `git` as the daemon's git.
+    async fn get_with(&self, git: &Path, uri: &str) -> (u16, Value) {
+        with_git_program(git.to_path_buf(), self.api.get(uri)).await
+    }
+
+    /// A stand-in that runs the real git as [`STAND_IN`] does, and the shell lines `before`
+    /// and `after` around each `git <command>`: what the agent could do between two of the
+    /// daemon's reads.
+    fn stand_in_around(&self, command: &str, before: &str, after: &str) -> PathBuf {
+        let dir = self.git_dir.display();
+        let body = format!(
+            "export HOME='{dir}/home' XDG_CONFIG_HOME='{dir}/home/.config' \
+             GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null\n\
+             case \" $* \" in *' {command} '*) {before} ;; esac\n\
+             '{real}' \"$@\"\n\
+             status=$?\n\
+             case \" $* \" in *' {command} '*) {after} ;; esac\n\
+             exit $status",
+            real = self.real.display()
+        );
+        let path = self.git_dir.join(format!("git-around-{command}"));
+        smithagents_test_support::shell_script(&path, &body)
     }
 
     /// The folder `<root>/<name>`, made.
@@ -838,4 +868,316 @@ async fn changes_past_git_s_time_answer_agent_files_timeout() {
 
     let answer = with_git_timeout(Duration::from_millis(500), w.get(&changes(agent.id))).await;
     assert_eq!(refusal(answer), (504, "agent_files_timeout".to_owned()));
+}
+
+// ------------------------------------------------------- the folder read through its own handle
+
+/// Flips `<dir>/d` between the folder it is and a link to a folder outside, on a thread of
+/// its own until dropped: what the agent could do while the daemon reads.
+struct Flipper {
+    stop: Arc<AtomicBool>,
+    flips: Arc<AtomicUsize>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Flipper {
+    fn start(dir: &Path, outside: &Path) -> Flipper {
+        let (d, link) = (dir.join("d"), dir.join("d.link"));
+        symlink(outside, &link).unwrap_or_else(|e| panic!("no link: {e}"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let flips = Arc::new(AtomicUsize::new(0));
+        let thread = std::thread::spawn({
+            let (stop, flips) = (Arc::clone(&stop), Arc::clone(&flips));
+            move || {
+                while !stop.load(Ordering::Relaxed) {
+                    // The two names trade places at once: `d` is never missing.
+                    let swapped = rustix::fs::renameat_with(
+                        rustix::fs::CWD,
+                        &d,
+                        rustix::fs::CWD,
+                        &link,
+                        rustix::fs::RenameFlags::EXCHANGE,
+                    );
+                    if swapped.is_err() {
+                        break;
+                    }
+                    flips.fetch_add(1, Ordering::Relaxed);
+                    // Each stays a little while, as long as a read takes to check and open.
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+            }
+        });
+        Flipper {
+            stop,
+            flips,
+            thread: Some(thread),
+        }
+    }
+
+    /// Stops flipping, and says how many times the folder was flipped.
+    fn stop(mut self) -> usize {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            thread
+                .join()
+                .unwrap_or_else(|_| panic!("the flipping thread panicked"));
+        }
+        self.flips.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Flipper {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_folder_swapped_for_a_link_is_never_listed() {
+    let w = World::new().await;
+    // A folder, as a folder's size is never read: a file read through the link would be
+    // left out of the listing as gone once the link is gone.
+    let outside = w.folder("outside");
+    mkdir(&outside, "zq7-outside");
+    let dir = w.folder("work");
+    write(&mkdir(&dir, "d"), "inside.txt", "");
+    let agent = w.agent(&dir, false).await;
+    let flipper = Flipper::start(&dir, &outside);
+
+    let (mut listed, mut wrong, mut other) = (0, Vec::new(), Vec::new());
+    for _ in 0..2000 {
+        match w.get(&files(agent.id, "d")).await {
+            (200, listing) if names(&listing) == ["inside.txt"] => listed += 1,
+            (200, listing) => wrong.push(names(&listing)),
+            (400, _) => {}
+            (status, body) => other.push(format!("{status} {body}")),
+        }
+    }
+    let flips = flipper.stop();
+    let leaked = wrong
+        .iter()
+        .filter(|names| names.iter().any(|name| name == "zq7-outside"))
+        .count();
+    assert_eq!(leaked, 0, "a folder outside was listed {leaked} times");
+    assert!(wrong.is_empty(), "listed otherwise: {wrong:?}");
+    assert!(other.is_empty(), "answered otherwise: {other:?}");
+    assert!(flips > 0, "the folder was never flipped");
+    assert!(listed > 0, "the folder was never listed while it flipped");
+}
+
+#[tokio::test]
+async fn a_folder_swapped_for_a_link_after_its_names_are_read_never_gives_a_size() {
+    let w = World::new().await;
+    let outside = w.folder("outside");
+    write(&outside, "a.txt", "outside text");
+    let dir = w.folder("work");
+    write(&mkdir(&dir, "d"), "a.txt", "abc");
+    w.commit_all(&dir);
+    let agent = w.agent(&dir, true).await;
+    let d = dir.join("d");
+    let swap = format!(
+        "mv '{}' '{}' && ln -s '{}' '{}'",
+        d.display(),
+        dir.join("d.real").display(),
+        outside.display(),
+        d.display()
+    );
+    let git = w.stand_in_around("check-ignore", "", &swap);
+
+    let (status, listing) = w.get_with(&git, &files(agent.id, "d")).await;
+    assert_eq!(status, 200, "{listing}");
+    assert!(d.is_symlink(), "the folder was not swapped");
+    assert_eq!(
+        entry(&listing, "a.txt")["size"],
+        3,
+        "the size of a file outside was read"
+    );
+}
+
+#[tokio::test]
+async fn a_parent_folder_swapped_for_a_link_is_never_read() {
+    let w = World::new().await;
+    let outside = w.folder("outside");
+    let seven: String = (1..=7).map(|n| format!("{n}\n")).collect();
+    write(&outside, "x.txt", seven);
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    let d = mkdir(&dir, "d");
+    write(&d, "x.txt", "one\n");
+    let agent = w.agent(&dir, true).await;
+    let swap = format!(
+        "mv '{}' '{}' && ln -s '{}' '{}'",
+        d.display(),
+        dir.join("d.real").display(),
+        outside.display(),
+        d.display()
+    );
+    let git = w.stand_in_around("ls-files", "", &swap);
+
+    let (status, listing) = w.get_with(&git, &changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert!(d.is_symlink(), "the folder was not swapped");
+    assert_eq!(
+        listing["files"],
+        json!([{"path": "d/x.txt", "status": "added", "binary": false}]),
+        "a file outside was read"
+    );
+}
+
+/// Opens the pipe at its path for writing when dropped, so that a read left waiting on it
+/// ends and the test's runtime can stop.
+struct Release(PathBuf);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = rustix::fs::open(
+            &self.0,
+            OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_named_pipe_answers_at_once_twice_in_a_row() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    write(&dir, "p.txt", "x\n");
+    let agent = w.agent(&dir, true).await;
+    // Git lists no pipe: the file is there while git lists it, and a pipe in its place after.
+    let pipe = dir.join("p.txt");
+    let git = w.stand_in_around(
+        "ls-files",
+        &format!("rm -f '{0}' && printf 'x\\n' > '{0}'", pipe.display()),
+        &format!("rm -f '{0}' && mkfifo '{0}'", pipe.display()),
+    );
+    let _release = Release(pipe.clone());
+
+    for read in ["first", "second"] {
+        let (status, listing) =
+            with_git_timeout(Duration::from_secs(5), w.get_with(&git, &changes(agent.id))).await;
+        assert_eq!(status, 200, "{read}: {listing}");
+        assert_eq!(
+            listing["files"],
+            json!([{"path": "p.txt", "status": "added", "binary": false}]),
+            "{read}"
+        );
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+
+/// What [`long_text`] counts to: its lines of text, then its NULs as one last line.
+const LONG_TEXT_LINES: u64 = 1_640;
+
+/// Writes `<dir>/<name>`, `len` bytes long: lines of text over its first 8 KiB, so it is text
+/// by its first bytes, then NULs (a hole, hardly on disk).
+fn long_text(dir: &Path, name: &str, len: u64) {
+    let path = dir.join(name);
+    std::fs::write(&path, "line\n".repeat(1_639)).unwrap_or_else(|e| panic!("no file: {e}"));
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .and_then(|file| file.set_len(len))
+        .unwrap_or_else(|e| panic!("not lengthened: {e}"));
+}
+
+#[tokio::test]
+async fn a_file_over_16_mib_has_no_counts() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    long_text(&dir, "big.txt", 16 * MIB + 1);
+    long_text(&dir, "edge.txt", 16 * MIB);
+    // Its first bytes are still read: it says binary however long it is.
+    write(&dir, "big.bin", b"a\0b");
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("big.bin"))
+        .and_then(|file| file.set_len(16 * MIB + 1))
+        .unwrap_or_else(|e| panic!("not lengthened: {e}"));
+    let agent = w.agent(&dir, true).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        listing["files"],
+        json!([
+            {"path": "big.bin", "status": "added", "binary": true},
+            {"path": "big.txt", "status": "added", "binary": false},
+            {"path": "edge.txt", "status": "added", "added": LONG_TEXT_LINES, "removed": 0,
+                "binary": false},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn files_past_64_mib_in_one_answer_have_no_counts() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    // Four files of 16 MiB are read whole: 64 MiB, all one answer reads.
+    for n in 0..4 {
+        long_text(&dir, &format!("r{n}.txt"), 16 * MIB);
+    }
+    write(&dir, "r4.txt", "x\n");
+    let agent = w.agent(&dir, true).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    let counted =
+        json!({"status": "added", "added": LONG_TEXT_LINES, "removed": 0, "binary": false});
+    let mut expected: Vec<Value> = (0..4)
+        .map(|n| {
+            let mut file = counted.clone();
+            file["path"] = json!(format!("r{n}.txt"));
+            file
+        })
+        .collect();
+    expected.push(json!({"path": "r4.txt", "status": "added", "binary": false}));
+    assert_eq!(listing["files"], json!(expected));
+}
+
+/// The agent's folder, under git, made a file once the agent is stored: `route` answers
+/// `invalid_path`, git never starts there, and git is never recorded as missing.
+async fn a_file_where_the_folder_was_is_refused(route: impl Fn(AgentId) -> String) {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    let agent = w.agent(&dir, true).await;
+    std::fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("not removed: {e}"));
+    write(&w.root, "work", "a file now\n");
+
+    assert_eq!(
+        refusal(w.get(&route(agent.id)).await),
+        (400, "invalid_path".to_owned())
+    );
+    assert!(
+        !w.git_dir.join("calls").exists(),
+        "the daemon's git started"
+    );
+    assert_ne!(
+        installed_as_last_found(),
+        Some(false),
+        "git was recorded as missing"
+    );
+}
+
+#[tokio::test]
+async fn a_file_where_the_agent_s_folder_was_is_refused_by_the_files_route() {
+    a_file_where_the_folder_was_is_refused(|id| files(id, "")).await;
+}
+
+#[tokio::test]
+async fn a_file_where_the_agent_s_folder_was_is_refused_by_the_changes_route() {
+    a_file_where_the_folder_was_is_refused(changes).await;
 }
