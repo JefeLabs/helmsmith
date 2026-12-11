@@ -20,7 +20,7 @@ intent tool whichshows active intent if agent is actively working on a intent".
 │         ││                                   ││     login.rs     ││☰ │ Intents
 │         ││                                   ││   Cargo.toml     ││──│
 │         ││                                   ││                  │▌📁│ Files          ← bright, Mercury's colour
-│         ││                                   ││                  │▌±3│ Changed files  ← bright, Mercury's colour
+│         ││                                   ││                  │▌± │ Changed files  ← bright, Mercury's colour
 │         ││                                   ││                  │▌◎ │ Intent         ← bright, Mercury's colour
 │         ││                                   ││                  ││──│
 │         ││                                   ││                  ││🔌│ plugins' tools
@@ -42,7 +42,9 @@ to 4.
     is not in a folder the daemon reads; my call: reaching them needs a command run through the engine, a part of
     its own);
   - `Changed files`: also not for an agent on a repository added without source control;
-  - `Intent`: only while the agent is working on an intent (`Agent.intent_id` is set and the intent is known).
+  - `Intent`: only while the agent has an intent: `Agent.intent_id` is set and the app knows that intent, whatever
+    the intent's state (a finished intent still lights it, and its panel says it is finished). This is the same rule
+    as the agents list's second line, so the row's title and the bright tool always agree.
 - **Clicking a bright tool** shows it in the right dock, as the other rail entries do (one at a time); clicking the
   shown one hides the dock, as today.
 - **Following the active agent:** a shown agent tool follows the active agent. When the active agent changes to one
@@ -52,9 +54,12 @@ to 4.
   `Changed files` a refresh button (`↻`).
 - The panels are part of the right dock: never split, never taking a center tab (decision 304's additions).
 
-**Intent** shows the active agent's intent with the Intents pane's own detail screen (`views/intents/detail.rs`):
-state, slug and kind, title, the body, the review sections and the actions, exactly as the Intents pane shows that
-intent, without the way back to the list. A change made there is the same change as in the Intents pane.
+**Intent** shows the active agent's intent, read-only: its state, slug and kind, its title, and its body drawn as
+the Intents pane's detail screen draws it (the current behavior, else the seed text, as Markdown that loads nothing
+and opens only `http` and `https` links), then a button `Open in Intents` that shows the Intents pane on that
+intent's detail screen, where it is changed and acted on. (The detail screen itself belongs to the Intents pane's
+own state, its title input, polish state and error line, so it is not drawn twice; the read-only panel reuses its
+helpers: `body_text`, `intent_state_label`, `kind_label`, `no_image`, `open_body_link`.)
 
 **Files** shows the agent's folder as a tree:
 - One level at a time: a folder's entries are read when it is opened. Folders first, then files, each in name order
@@ -80,7 +85,10 @@ disk) lists the files the agent's branch changes, as a pull request would show t
   in the theme's success and danger tints, hunk headers muted.
 - More than 1,000 changed files shows the first 1,000 and `Only the first 1,000 changed files are shown.`
 
-**Keeping it current:** both lists are read again when the agent's turn ends, when the person presses `↻`, and when
+**The count** (`Changed files 3`) is on the panel's title only, never on the rail's icon, so the app asks `changes`
+only while that panel is shown.
+
+**Keeping it current:** while shown, each list is read again when the agent's turn ends, when the person presses `↻`, and when
 the active agent changes. An open file or diff tab is read again on the same three occasions if its agent is the
 one whose turn ended. No watching of the folder.
 
@@ -94,7 +102,7 @@ sandbox agent (409 `agent_files_unavailable`):
 |---|---|
 | `/v1/agents/{id}/files?path=<rel>` | `{ "entries": [{ "name", "kind": "file" \| "folder" \| "link", "size": n? }], "truncated": bool }` for one folder; `path` empty or absent is the root |
 | `/v1/agents/{id}/file?path=<rel>` | `{ "text": "…", "truncated": bool }`, or `{ "binary": true, "size": n }` |
-| `/v1/agents/{id}/changes` | `{ "git": bool, "files": [{ "path", "status": "added" \| "modified" \| "deleted" \| "renamed", "from": "<old path>"?, "added": n?, "removed": n?, "binary": bool }], "truncated": bool }` |
+| `/v1/agents/{id}/changes` | `{ "git": true, "base": "<branch>", "files": [{ "path", "status": "added" \| "modified" \| "deleted" \| "renamed", "from": "<old path>"?, "added": n?, "removed": n?, "binary": bool }], "truncated": bool }`; on a repository without source control `{ "git": false, "base": null, "files": [], "truncated": false }`, and no git runs |
 | `/v1/agents/{id}/diff?path=<rel>` | `{ "text": "<unified diff>", "truncated": bool }` |
 
 Rules every route keeps:
@@ -107,17 +115,21 @@ Rules every route keeps:
 - **Secrets:** a file's text and a diff's text are masked by the agent's `Masker` (`crates/server/src/secrets/mask.rs`)
   before they are sent, as a turn's output is, so a value given to the agent never reaches the app through its
   folder. A diff is masked per hunk side as the chat's patches are (`mask_patch`, on `feat/chat-cards`).
-  **Where the masker comes from (my call):** the daemon keeps, in memory only, the masker of each agent's latest
+  **Where the masker comes from: OPEN, to settle before plan B.** A masker holds the secret values themselves, and
+  today nothing of an agent's environment is kept between calls (`agent_env`'s rule). The proposal: the daemon keeps, in memory only, the masker of each agent's latest
   turn, replaced at each turn's start and dropped when the agent closes or the daemon stops. When an agent has none
   (no turn since the daemon started), the first text read resolves the agent's environment once, as a turn's start
   does, and keeps that masker; it fails as a turn's start would, with today's 409 `agent_env_unresolved` or
-  `program_held` and their sentences. A listing (`files`, `changes`) needs no masker and never resolves anything.
+  `program_held` and their sentences. The other way keeps nothing and resolves the environment on every text read
+  (every click and refresh, with whatever its commands and providers cost). A listing (`files`, `changes`) needs no
+  masker and never resolves anything, so plan A does not wait on this.
 - **Logs:** the daemon's log never holds a path, a file's text or a diff; a refusal is logged as its code. The app's
   log holds counts and codes only.
 - **Time:** each route's git and file work answers within git's usual timeout (`with_git_timeout`); past it, 504
   `agent_files_timeout`. Resolving the environment for a masker keeps its own budget, as at a turn's start.
-- `PROTOCOL` rises by one; an older daemon is refused by the version check, so the app never asks a daemon without
-  the routes.
+- `PROTOCOL` rises by one in each plan, from main's value when that plan merges (main is 17 today; `feat/chat-cards`
+  and `feat/chat-composer` raise it too); an older daemon is refused by the version check, so the app never asks a
+  daemon without the routes.
 
 ## Texts
 
@@ -136,6 +148,8 @@ Rules every route keeps:
 | A cut file or diff (top of its tab) | `This file is longer than 1 MiB; only its start is shown.` |
 | A binary file's tab | `This file is not text ({size}).` |
 | A read that failed | `Could not read the agent's files. Press ↻ to try again.` |
+| A file or diff tab whose masker could not be made (plan B) | the daemon's sentence for `agent_env_unresolved` or `program_held`, as a turn shows it |
+| The Intent panel's button | `Open in Intents` |
 | Refresh button's hover | `Refresh` |
 
 ## The tabs this part adds
