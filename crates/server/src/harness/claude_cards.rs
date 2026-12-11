@@ -914,6 +914,12 @@ mod tests {
             {"old_string": "a = 0\nb = 0", "new_string": "a = 1\nb = 3", "replace_all": false},
             {"old_string": second, "new_string": "a = 2", "replace_all": false},
         ]);
+        multi_edit_of(&edits, "a = 0\nb = 0\n")
+    }
+
+    /// A MultiEdit of `edits` over a file whose text before is `original`,
+    /// written here in the recorded Edit result's shape.
+    fn multi_edit_of(edits: &Value, original: &str) -> ToolCall {
         let lines = [
             json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
                 {"type": "tool_use", "id": "toolu_fx_94", "name": "MultiEdit",
@@ -922,7 +928,7 @@ mod tests {
             json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
                 {"type": "tool_result", "tool_use_id": "toolu_fx_94", "content": "Applied 2 edits"},
             ]}, "tool_use_result": {"filePath": "/work/app/m.py", "edits": edits,
-                "originalFile": "a = 0\nb = 0\n", "structuredPatch": [{"oldStart": 1, "oldLines": 2,
+                "originalFile": original, "structuredPatch": [{"oldStart": 1, "oldLines": 2,
                     "newStart": 1, "newLines": 2, "lines": ["-a = 0", "-b = 0", "+a = 2", "+b = 3"]}],
                 "userModified": false}}),
         ];
@@ -1148,6 +1154,31 @@ mod tests {
             .map(|c| c.meta.tool.clone())
             .collect();
         assert_eq!(tools, ["Bash", "Bash", "Bash"]);
+        // written here: a start, an input and a result of each of the seven, named here
+        // rather than read from the list, so a misspelt entry fails
+        for tool in [
+            "ToolSearch",
+            "TaskGet",
+            "TaskList",
+            "TaskCreate",
+            "TaskUpdate",
+            "TodoWrite",
+            "ExitPlanMode",
+        ] {
+            let lines = [
+                json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                    "type": "content_block_start", "index": 0,
+                    "content_block": {"type": "tool_use", "id": "toolu_fx_95", "name": tool,
+                        "input": {}}}}),
+                json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
+                    {"type": "tool_use", "id": "toolu_fx_95", "name": tool, "input": {}},
+                ]}}),
+                json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_fx_95", "content": "done"},
+                ]}}),
+            ];
+            assert_eq!(tool_calls(&cards_of_lines(&lines)).count(), 0, "{tool}");
+        }
     }
 
     #[test]
@@ -1186,6 +1217,11 @@ mod tests {
                 raw_output_of("Bash", Some(&Value::Null))
             ),
             (None, None)
+        );
+        // unrecorded, written here: an empty content takes the line's tool_use_result string
+        assert_eq!(
+            output_of(&result_with_content(""), Some(&json!("Error: Exit code 1"))),
+            Some("Error: Exit code 1".to_owned())
         );
     }
 
@@ -1369,5 +1405,73 @@ mod tests {
         assert_eq!(edited("x x", "x", "y", false), Some("y x".into()));
         assert_eq!(edited("x x", "x", "y", true), Some("y y".into()));
         assert_eq!(edited("x x", "z", "y", false), None);
+    }
+
+    #[test]
+    fn a_write_over_a_file_carries_its_patch_and_its_new_text() {
+        let calls = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        let update = &calls[5];
+        assert_eq!(
+            update
+                .meta
+                .diffs
+                .iter()
+                .map(|d| (d.patch.as_str(), d.added, d.removed))
+                .collect::<Vec<_>>(),
+            [(
+                "--- /work/app/existing.md\n+++ /work/app/existing.md\n@@ -1,1 +1,1 @@\n\
+                 -old\n+replaced\n",
+                1,
+                1
+            )]
+        );
+        let diff = diff_of(update);
+        assert_eq!(
+            (diff.old_text.as_deref(), diff.new_text.as_str()),
+            (Some("old\n"), "replaced\n")
+        );
+    }
+
+    #[test]
+    fn unrecorded_replace_all_is_read_from_an_edit_s_result_and_a_multi_edit_s_input() {
+        // written here: the recorded Edit's result over a file holding its oldString twice
+        let edit = |all: bool| {
+            first_edit_with(|line| {
+                line["tool_use_result"]["originalFile"] = json!("line 5\nline 5\n");
+                line["tool_use_result"]["replaceAll"] = json!(all);
+            })
+        };
+        assert_eq!(diff_of(&edit(true)).new_text, "LINE FIVE\nLINE FIVE\n");
+        assert_eq!(diff_of(&edit(false)).new_text, "LINE FIVE\nline 5\n");
+        // and a MultiEdit whose one edit replaces every match
+        let edits = json!([{"old_string": "a = 0", "new_string": "a = 1", "replace_all": true}]);
+        assert_eq!(
+            diff_of(&multi_edit_of(&edits, "a = 0\na = 0\n")).new_text,
+            "a = 1\na = 1\n"
+        );
+    }
+
+    #[test]
+    fn a_shell_edit_s_changed_file_keeps_its_path_on_both_sides() {
+        let calls = last_call_by_id(&cards_of("claude_cards_shell_edits.jsonl"));
+        let shell = calls.iter().find(|c| !c.meta.diffs.is_empty()).unwrap();
+        assert!(shell.meta.diffs[0]
+            .patch
+            .starts_with("--- /work/app/calc.py\n+++ /work/app/calc.py\n@@ -"));
+    }
+
+    #[test]
+    fn a_file_tool_s_diff_comes_after_its_output() {
+        let calls = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        for call in [&calls[2], &calls[4], &calls[5]] {
+            assert!(
+                matches!(
+                    call.content.as_slice(),
+                    [ToolCallContent::Content { .. }, ToolCallContent::Diff(_)]
+                ),
+                "{}",
+                call.meta.tool
+            );
+        }
     }
 }

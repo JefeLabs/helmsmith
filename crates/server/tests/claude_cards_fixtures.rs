@@ -123,8 +123,8 @@ fn an_address_is_read_through_json_escapes() {
     // a line's JSON as written: the `n` of `\n` is no letter before the `@`
     assert!(!has_email(r#""lines":"\n@app.route(\"/\")""#));
     assert!(has_email(r"\nname@example.com"));
-    // an escape that writes a letter is that letter
-    assert!(has_email(r"A@example.com"));
+    // an escape that writes a letter is that letter: a backslash, then `u0041`, is `A`
+    assert!(has_email(&format!("{}u0041@example.com", '\\')));
     assert!(has_email("name@example.com"));
     // a dot at the word's end is no domain's
     assert!(!has_email("name@example."));
@@ -240,7 +240,8 @@ fn has_email(text: &str) -> bool {
     })
 }
 
-/// `text` with each JSON escape written as what it stands for: `A` as `A`, and every
+/// `text` with each JSON escape written as what it stands for: a backslash-u escape of four
+/// hex digits as the character it writes (a backslash, then `u0041`, as `A`), and every
 /// other escape (`\n`, `\"`, `\\`, a `\u` that is no character) as a space, which ends a word
 /// as each of those characters does.
 fn unescaped(text: &str) -> String {
