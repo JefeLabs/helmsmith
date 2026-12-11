@@ -20,9 +20,9 @@ intent tool whichshows active intent if agent is actively working on a intent".
 │ ▌○ Mars ││   Mercury's chat                  ││   ▸ api          ││💬│ Feedback
 │         ││                                   ││     login.rs     ││☰ │ Intents
 │         ││                                   ││   Cargo.toml     ││──│
+│         ││                                   ││                  │▌◎ │ Intent         ← bright, Mercury's colour
 │         ││                                   ││                  │▌📁│ Files          ← bright, Mercury's colour
 │         ││                                   ││                  │▌± │ Changed files  ← bright, Mercury's colour
-│         ││                                   ││                  │▌◎ │ Intent         ← bright, Mercury's colour
 │         ││                                   ││                  ││──│
 │         ││                                   ││                  ││🔌│ plugins' tools
 └─────────┘└───────────────────────────────────┘└──────────────────┘└──┘
@@ -30,8 +30,9 @@ intent tool whichshows active intent if agent is actively working on a intent".
 
 **The agent's tools on the rail.** A group of their own on the right rail, between the built-in entries (Settings,
 Feedback, Intents, and the action runs' Changes and the alerts) and the plugins' tools, each group set off by a
-divider. The whole group, top to bottom: `Files`, `Changed files`, `Intent` (part 1), `Terminal` (part 2), `Run` and
-`Logs` (part 3), `Browser` (part 4), `Context` (part 5). Terminal, Run's output, Logs and Browser open center tabs;
+divider. The whole group, top to bottom (the owner's order): `Intent`, `Context`, `Files`, `Changed files`,
+`Terminal`, `Run`, `Logs`, `Browser`. Built in parts: `Intent`, `Files` and `Changed files` (part 1), `Terminal`
+(part 2), `Run` and `Logs` (part 3), `Browser` (part 4), `Context` (part 5). Terminal, Run's output, Logs and Browser open center tabs;
 the others are right-dock panels. Each tool joins the rail when its part is built: no button shows before its tool
 works. The group is one ordered list of tools, each with its own rule for when it applies and its hover sentence, so
 a later part adds a tool and its rule and nothing else.
