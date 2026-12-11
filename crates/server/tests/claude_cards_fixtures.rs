@@ -118,6 +118,18 @@ fn the_two_to_do_turns_share_one_session_and_the_plan_names_the_invented_folder(
     assert!(init_line("claude_cards_edits.jsonl")["cwd"] == "/work/app");
 }
 
+#[test]
+fn an_address_is_read_through_json_escapes() {
+    // a line's JSON as written: the `n` of `\n` is no letter before the `@`
+    assert!(!has_email(r#""lines":"\n@app.route(\"/\")""#));
+    assert!(has_email(r"\nname@example.com"));
+    // an escape that writes a letter is that letter
+    assert!(has_email(r"A@example.com"));
+    assert!(has_email("name@example.com"));
+    // a dot at the word's end is no domain's
+    assert!(!has_email("name@example."));
+}
+
 /// The path of the fixture `name`.
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -152,15 +164,14 @@ fn joined_blocks(lines: &[Value]) -> Vec<(String, String)> {
         if event["type"] == "message_start" {
             message += 1;
         }
+        if event["type"] != "content_block_delta" {
+            continue;
+        }
         let delta = &event["delta"];
         let piece = ["text", "thinking", "partial_json"]
             .iter()
             .find_map(|key| delta[*key].as_str());
-        let (true, Some(index), Some(piece)) = (
-            event["type"] == "content_block_delta",
-            event["index"].as_u64(),
-            piece,
-        ) else {
+        let (Some(index), Some(piece)) = (event["index"].as_u64(), piece) else {
             continue;
         };
         match blocks.iter_mut().find(|(at, _)| *at == (message, index)) {
@@ -180,8 +191,10 @@ fn string_values(lines: &[Value]) -> Vec<(String, String)> {
         match value {
             Value::Object(map) => {
                 for (key, inner) in map {
-                    if let (true, Some(text)) = (ID_KEYS.contains(&key.as_str()), inner.as_str()) {
-                        found.push((key.clone(), text.to_owned()));
+                    if ID_KEYS.contains(&key.as_str()) {
+                        if let Some(text) = inner.as_str() {
+                            found.push((key.clone(), text.to_owned()));
+                        }
                     }
                     walk(inner, found);
                 }
@@ -209,8 +222,12 @@ fn is_invented(key: &str, value: &str) -> bool {
 }
 
 /// Whether `text` holds an address: an `@` with a letter before it and a dot after it in the
-/// same word (letters, digits, `.`, `_`, `%`, `+` and `-`).
+/// same word (letters, digits, `.`, `_`, `%`, `+` and `-`). A dot at the word's end is trimmed
+/// first, so `a@b.` is no address. `text` is read with its JSON escapes undone (`unescaped`),
+/// so the `n` of a `\n` is no letter.
 fn has_email(text: &str) -> bool {
+    let text = unescaped(text);
+    let text = text.as_str();
     let in_word = |c: &char| c.is_alphanumeric() || ".-_%+".contains(*c);
     text.match_indices('@').any(|(at, _)| {
         let letter_before = text[..at]
@@ -221,6 +238,31 @@ fn has_email(text: &str) -> bool {
         let domain: String = text[at + 1..].chars().take_while(in_word).collect();
         letter_before && domain.trim_end_matches('.').contains('.')
     })
+}
+
+/// `text` with each JSON escape written as what it stands for: `A` as `A`, and every
+/// other escape (`\n`, `\"`, `\\`, a `\u` that is no character) as a space, which ends a word
+/// as each of those characters does.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let written = match chars.next() {
+            Some('u') => {
+                let digits: String = chars.by_ref().take(4).collect();
+                u32::from_str_radix(&digits, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        out.push(written.unwrap_or(' '));
+    }
+    out
 }
 
 /// Whether every `prefix` in `text` is followed by `then`.
