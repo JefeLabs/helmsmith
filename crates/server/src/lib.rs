@@ -11,6 +11,7 @@ pub mod intents;
 pub mod lifecycle;
 pub mod limits;
 pub mod monitors;
+pub mod parts;
 pub mod paths;
 pub mod plugins;
 pub mod polish;
