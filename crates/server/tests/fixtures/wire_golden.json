@@ -217,9 +217,14 @@
           "agent_id": "22222222-2222-4222-8222-222222220001",
           "created_at": "2023-11-14T22:13:31Z",
           "id": "33333333-3333-4333-8333-333333330002",
+          "kind": null,
+          "open": false,
+          "part": null,
+          "rev": 0,
           "role": "assistant",
           "seq": 2,
-          "text": "message for assistant"
+          "text": "message for assistant",
+          "updated_at": null
         },
         "type": "message_appended"
       },
@@ -257,9 +262,9 @@
     "instance_id": "instance-golden",
     "latest_seq": 13,
     "pid": 4242,
-    "protocol": 17,
+    "protocol": 19,
     "running_agents": 1,
-    "schema_hash": "a67beaa3726a7c6b",
+    "schema_hash": "42a3259cfda404be",
     "version": "0.1.0",
     "ws_clients": 0
   },
@@ -268,25 +273,40 @@
       "agent_id": "22222222-2222-4222-8222-222222220001",
       "created_at": "2023-11-14T22:13:30Z",
       "id": "33333333-3333-4333-8333-333333330001",
+      "kind": null,
+      "open": false,
+      "part": null,
+      "rev": 0,
       "role": "user",
       "seq": 1,
-      "text": "message for user"
+      "text": "message for user",
+      "updated_at": null
     },
     {
       "agent_id": "22222222-2222-4222-8222-222222220001",
       "created_at": "2023-11-14T22:13:31Z",
       "id": "33333333-3333-4333-8333-333333330002",
+      "kind": null,
+      "open": false,
+      "part": null,
+      "rev": 0,
       "role": "assistant",
       "seq": 2,
-      "text": "message for assistant"
+      "text": "message for assistant",
+      "updated_at": null
     },
     {
       "agent_id": "22222222-2222-4222-8222-222222220001",
       "created_at": "2023-11-14T22:13:32Z",
       "id": "33333333-3333-4333-8333-333333330003",
+      "kind": null,
+      "open": false,
+      "part": null,
+      "rev": 0,
       "role": "tool",
       "seq": 3,
-      "text": "message for tool"
+      "text": "message for tool",
+      "updated_at": null
     }
   ]
 }

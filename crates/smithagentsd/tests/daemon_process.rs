@@ -1894,6 +1894,11 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         role: Role::User,
         text: "again".into(),
         created_at: Utc::now(),
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     };
     let event = |seq: u64, kind: EventKind| {
         Ok(Event {

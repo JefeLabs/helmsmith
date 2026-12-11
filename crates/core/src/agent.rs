@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{AgentId, IntentId, MessageId, RepoId};
 pub use crate::palette::next_color;
 use crate::palette::AgentColor;
+use crate::parts::{Part, PartError, PartKind};
 use crate::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 pub const PLANETS: [&str; 8] = [
@@ -458,6 +459,38 @@ pub struct ChatMessage {
         schemars(schema_with = "crate::schema_helpers::date_time")
     )]
     pub created_at: DateTime<Utc>,
+    /// What the message is; `None` for a row stored before parts.
+    #[serde(default)]
+    pub kind: Option<PartKind>,
+    /// Its part, for every kind but `text`: folded in lists and events,
+    /// whole from the route of one message. Read it typed with
+    /// [`ChatMessage::decoded_part`].
+    #[serde(default)]
+    pub part: Option<serde_json::Value>,
+    /// The part may still change: a running tool call, or the to-do list or
+    /// an artifact of a running turn.
+    #[serde(default)]
+    pub open: bool,
+    /// The part's revision: 0 when it is stored, one more with each change.
+    #[serde(default)]
+    pub rev: u64,
+    /// When the part last changed.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl ChatMessage {
+    /// The part, typed by the message's kind; `None` when the message has no
+    /// kind or no part.
+    pub fn decoded_part(&self) -> Option<Result<Part, PartError>> {
+        let kind = self.kind?;
+        let part = self.part.clone()?;
+        Some(Part::from_value(kind, part))
+    }
 }
 
 /// First name in `pool` not in `open`. When all are taken, appends ` 2`,
@@ -906,5 +939,57 @@ mod tests {
         assert!(
             serde_json::from_str::<CloseAgentRequest>(r#"{"discard_undelivered":"yes"}"#).is_err()
         );
+    }
+
+    #[test]
+    fn a_message_from_an_older_daemon_reads_as_a_row_with_no_part() {
+        let json = format!(
+            r#"{{"id":"{}","agent_id":"{}","seq":3,"role":"tool","text":"Bash: ls","created_at":"2026-12-10T10:00:00Z"}}"#,
+            MessageId::new(),
+            AgentId::new()
+        );
+        let m: ChatMessage = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            (m.kind, m.part, m.open, m.rev, m.updated_at),
+            (None, None, false, 0, None)
+        );
+    }
+
+    #[test]
+    fn a_message_s_part_is_decoded_by_its_kind() {
+        // A tool row with the JSON of a tool call.
+        let message = ChatMessage {
+            id: MessageId::new(),
+            agent_id: AgentId::new(),
+            seq: 4,
+            role: Role::Tool,
+            text: "Bash: cargo test".into(),
+            created_at: Utc::now(),
+            kind: Some(PartKind::ToolCall),
+            part: Some(json!({
+                "toolCallId": "toolu_01", "title": "cargo test", "kind": "execute",
+                "status": "in_progress", "content": [], "locations": [],
+                "_meta": {"tool": "Bash", "more": false}
+            })),
+            open: true,
+            rev: 1,
+            updated_at: Some(Utc::now()),
+        };
+        assert!(matches!(
+            message.decoded_part(),
+            Some(Ok(Part::ToolCall(_)))
+        ));
+        // A text row has no part.
+        let text_row = ChatMessage {
+            role: Role::Assistant,
+            text: "Done.".into(),
+            kind: Some(PartKind::Text),
+            part: None,
+            open: false,
+            rev: 0,
+            updated_at: None,
+            ..message
+        };
+        assert_eq!(text_row.decoded_part(), None);
     }
 }

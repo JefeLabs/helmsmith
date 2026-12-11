@@ -553,6 +553,11 @@ fn appended(agent: AgentId, id: MessageId) -> Event {
             role: smithagents_core::agent::Role::User,
             text: "hi".into(),
             created_at: chrono::Utc::now(),
+            kind: None,
+            part: None,
+            open: false,
+            rev: 0,
+            updated_at: None,
         }),
     }
 }

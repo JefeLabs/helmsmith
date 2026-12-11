@@ -54,7 +54,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/agents/{id}/pull-request); a clone from a host (POST /v1/repos: the
 /// choice clone and clone_from); Deliver's compare_url from the holding plugin's
 /// compare page.
-pub const PROTOCOL: u32 = 17;
+/// 19: a chat message's part: kind, part (folded), open, rev and updated_at;
+/// the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat
+/// stream's reasoning, data-part and data-thinking chunks, and each text's id
+/// its message's.
+pub const PROTOCOL: u32 = 19;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -74,6 +78,7 @@ pub mod limits;
 pub mod monitor;
 pub mod overrides;
 pub mod palette;
+pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod sandbox;

@@ -586,6 +586,7 @@ impl ShellModel {
             } => self.plugins.apply_synced(&plugin_id, &resource, deleted),
             // Chat content belongs to the web tab.
             EventKind::MessageAppended(_)
+            | EventKind::MessageUpdated(_)
             | EventKind::TurnDelta { .. }
             | EventKind::SecretsUpdated {} => false,
             EventKind::ActionRunUpdated(run) => self.action_runs.upsert(vec![run]),

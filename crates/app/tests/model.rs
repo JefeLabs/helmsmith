@@ -305,6 +305,11 @@ fn ignored_kinds_advance_seq_only() {
         role: Role::User,
         text: "hi".into(),
         created_at: t(3),
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     };
     assert!(m.apply(ev(2, EventKind::MessageAppended(msg))).is_empty());
     assert_eq!(m.last_seq(), Some(2));
