@@ -149,8 +149,8 @@ impl ToolStatus {
         matches!(self, ToolStatus::Pending | ToolStatus::InProgress)
     }
 
-    /// Its word on the wire, for `Debug`.
-    fn word(self) -> &'static str {
+    /// Its word on the wire.
+    pub fn word(self) -> &'static str {
         match self {
             ToolStatus::Pending => "pending",
             ToolStatus::InProgress => "in_progress",

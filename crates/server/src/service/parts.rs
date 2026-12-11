@@ -11,14 +11,14 @@
 
 use smithagents_core::parts::{
     EntryMeta, EntryStatus, FoldMeta, Part, PlanEntry, PlanPart, Priority, ResourceLink, Thought,
-    TodoCounts, TodoList, TodoMeta, ToolCall, ToolStatus,
+    TodoCounts, TodoList, TodoMeta, ToolCall,
 };
 use tokio::time::Instant;
 
 use super::*;
 use crate::harness::{PartEvent, TodoChange};
-use crate::parts::bound::bound;
-use crate::parts::{close, open_while_running, plain_line};
+use crate::parts::bound::{bound, bounded_session_id, bounded_task_id};
+use crate::parts::{close_open, open_while_running, plain_line};
 use crate::store::NewMessage;
 
 /// What a turn has written of its parts, so a later change of a part
@@ -329,14 +329,18 @@ impl AgentService {
     }
 
     /// The newest to-do list of `session`, bounded; empty with no session,
-    /// none found, or one that does not read.
+    /// none found, or one that does not read. The session is looked for in
+    /// the bounded form a stored list holds it in.
     async fn session_todo(
         &self,
         agent: AgentId,
         session: Option<&str>,
     ) -> Result<TodoList, ServiceError> {
         let stored = match session {
-            Some(session) => self.inner.store.newest_todo(agent, session).await?,
+            Some(session) => {
+                let session = bounded_session_id(session);
+                self.inner.store.newest_todo(agent, &session).await?
+            }
             None => None,
         };
         let list = match stored.and_then(|row| row.decoded_part()) {
@@ -392,35 +396,20 @@ impl AgentService {
         }
     }
 
-    /// Closes each open row of `agent`: one whose part reads is closed
-    /// ([`close`]) with its plain line again, `open` false and `rev` one
-    /// more, by `update_part` (never bounded again); one whose part does
-    /// not read is closed by SQL alone (`close_row`, whose read logs it by
-    /// kind and count). Each is published as `MessageUpdated`. The number
-    /// closed.
+    /// Closes each open row of `agent` as [`close_open`] does (a row whose
+    /// close fails is left, counted in the log, and the rest are still
+    /// closed), and publishes each row closed as `MessageUpdated`. The
+    /// number closed.
     ///
     /// # Errors
-    /// A store error.
+    /// A store error reading the open rows.
     pub(super) async fn close_open_rows(&self, agent: AgentId) -> Result<usize, ServiceError> {
-        let mut closed = 0;
-        for row in self.inner.store.open_part_rows(agent).await? {
-            let message = match row.part {
-                Some(part) => {
-                    let part = close(part);
-                    let (text, json) = row_of(&part)?;
-                    self.inner
-                        .store
-                        .update_part(agent, row.id, &text, &json, false)
-                        .await?
-                }
-                None => self.inner.store.close_row(agent, row.id).await?,
-            };
-            if let Some(message) = message {
-                self.inner.bus.publish(EventKind::MessageUpdated(message));
-                closed += 1;
-            }
+        let closed = close_open(&self.inner.store, agent).await?;
+        let count = closed.rows.len();
+        for message in closed.rows {
+            self.inner.bus.publish(EventKind::MessageUpdated(message));
         }
-        Ok(closed)
+        Ok(count)
     }
 }
 
@@ -441,14 +430,27 @@ fn bounded_todo(list: TodoList) -> Option<TodoList> {
     }
 }
 
-/// Where the entry with `task_id` is in `entries`.
+/// Where the entry with `task_id` (bounded, as the list holds it) is in
+/// `entries`.
 fn held(entries: &[PlanEntry], task_id: &str) -> Option<usize> {
     entries
         .iter()
         .position(|entry| entry.meta.task_id.as_deref() == Some(task_id))
 }
 
-/// `change` applied to a list's `entries`, each found by its task id.
+/// `entries` with each task id bounded, as a stored list holds it.
+fn with_bounded_ids(mut entries: Vec<PlanEntry>) -> Vec<PlanEntry> {
+    for entry in &mut entries {
+        if let Some(task_id) = &mut entry.meta.task_id {
+            *task_id = bounded_task_id(task_id);
+        }
+    }
+    entries
+}
+
+/// `change` applied to a list's `entries`, each found by its task id. Every
+/// id the change gives is bounded first, as the list holds its own (and as
+/// the list the session's newest row left holds them).
 fn apply(entries: &mut Vec<PlanEntry>, change: TodoChange) {
     match change {
         TodoChange::Added {
@@ -456,6 +458,7 @@ fn apply(entries: &mut Vec<PlanEntry>, change: TodoChange) {
             content,
             active_form,
         } => {
+            let task_id = bounded_task_id(&task_id);
             let at = held(entries, &task_id);
             let entry = PlanEntry {
                 content,
@@ -472,13 +475,13 @@ fn apply(entries: &mut Vec<PlanEntry>, change: TodoChange) {
             }
         }
         TodoChange::Status { task_id, status } => {
-            if let Some(at) = held(entries, &task_id) {
+            if let Some(at) = held(entries, &bounded_task_id(&task_id)) {
                 entries[at].status = status;
             }
         }
-        TodoChange::Replaced(list) => *entries = list,
+        TodoChange::Replaced(list) => *entries = with_bounded_ids(list),
         TodoChange::Resync(list) => {
-            let synced = list
+            let synced = with_bounded_ids(list)
                 .into_iter()
                 .map(|mut entry| {
                     let kept = entry
@@ -501,26 +504,100 @@ fn apply(entries: &mut Vec<PlanEntry>, change: TodoChange) {
     }
 }
 
-/// The `debug` line of a part's write: its kind, its status and its
-/// length, never what it holds.
-fn log_stored(agent: AgentId, part: &Part, bytes: usize) {
+/// The line a part's write logs: its kind, its status and its length,
+/// never what it holds.
+fn stored_line(part: &Part, bytes: usize) -> String {
     let status = match part {
-        Part::ToolCall(call) => status_word(call.status),
+        Part::ToolCall(call) => call.status.word(),
         _ => "-",
     };
-    tracing::debug!(
-        agent_id = %agent,
+    format!(
         "part stored kind={} status={status} bytes={bytes}",
         part.kind().as_str()
-    );
+    )
 }
 
-/// A tool call's status as the wire writes it.
-fn status_word(status: ToolStatus) -> &'static str {
-    match status {
-        ToolStatus::Pending => "pending",
-        ToolStatus::InProgress => "in_progress",
-        ToolStatus::Completed => "completed",
-        ToolStatus::Failed => "failed",
+/// Logs a part's write at `debug` ([`stored_line`]).
+fn log_stored(agent: AgentId, part: &Part, bytes: usize) {
+    tracing::debug!(agent_id = %agent, "{}", stored_line(part, bytes));
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use smithagents_core::parts::{PlanForm, ToolKind, ToolStatus};
+
+    use super::*;
+    use crate::parts::fixtures;
+
+    /// One part of each kind a turn writes, every string of it `s3cr3t-…`.
+    fn parts_of_secrets() -> Vec<Part> {
+        let mut call = fixtures::call("s3cr3t-tool", ToolKind::Execute);
+        call.tool_call_id = "s3cr3t-id".into();
+        call.title = "s3cr3t-title".into();
+        call.status = ToolStatus::Pending;
+        call.raw_input = Some(json!({"command": "s3cr3t-command"}));
+        call.content = vec![fixtures::text_item("s3cr3t-output")];
+        let mut link = fixtures::link();
+        link.uri = "file:///work/s3cr3t.md".into();
+        link.name = "s3cr3t.md".into();
+        let entry = PlanEntry {
+            content: "s3cr3t-entry".into(),
+            priority: Priority::High,
+            status: EntryStatus::Pending,
+            meta: EntryMeta {
+                active_form: Some("s3cr3t-doing".into()),
+                task_id: Some("s3cr3t-task".into()),
+            },
+        };
+        vec![
+            Part::ToolCall(call),
+            Part::Thought(Thought {
+                text: Some("s3cr3t-thought".into()),
+                duration_ms: 1,
+                estimated_tokens: None,
+                meta: FoldMeta { more: false },
+            }),
+            Part::Plan(PlanPart {
+                form: PlanForm::Markdown,
+                plan_id: "s3cr3t-plan-id".into(),
+                content: "# s3cr3t-plan".into(),
+                path: Some("/work/s3cr3t.md".into()),
+                meta: FoldMeta { more: false },
+            }),
+            Part::Todo(TodoList {
+                entries: vec![entry],
+                meta: TodoMeta {
+                    session_id: Some("s3cr3t-session".into()),
+                    counts: TodoCounts {
+                        done: 0,
+                        in_progress: 0,
+                        all: 1,
+                    },
+                    more: false,
+                },
+            }),
+            Part::Artifact(link),
+        ]
+    }
+
+    #[test]
+    fn the_stored_line_names_a_part_s_kind_status_and_length_alone() {
+        let parts = parts_of_secrets();
+        assert_eq!(
+            stored_line(&parts[0], 42),
+            "part stored kind=tool_call status=pending bytes=42"
+        );
+        assert_eq!(
+            stored_line(&parts[3], 7),
+            "part stored kind=todo status=- bytes=7"
+        );
+        for part in &parts {
+            assert!(
+                !stored_line(part, 1).contains("s3cr3t"),
+                "the line of a {} part holds its text",
+                part.kind().as_str()
+            );
+        }
     }
 }

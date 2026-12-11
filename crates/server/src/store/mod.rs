@@ -30,6 +30,7 @@ pub use action_runs::{PlanToSend, RunRecord};
 pub use agents::ContainerAgentIds;
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
+pub(crate) use messages::logged_word;
 pub use messages::{NewMessage, OpenPart};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};

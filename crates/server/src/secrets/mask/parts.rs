@@ -35,6 +35,9 @@
 //!   patch, where each line has its marker) shows its lines shorter than
 //!   [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES).
 //! - A value printed transformed shows.
+//! - A value's last bytes alone, after the harness's stderr-tail mark, are
+//!   masked in the harness's own stderr only (where its cut left them); in a
+//!   tool's text they are a value printed transformed.
 
 use aho_corasick::Input;
 use smithagents_core::parts::{

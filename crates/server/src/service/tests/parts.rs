@@ -144,6 +144,18 @@ fn said(lines: &[(Role, &str)]) -> Vec<(Role, String)> {
         .collect()
 }
 
+/// `lines` with a thought's line cut to `Thought for `: its seconds are the
+/// clock's, which a busy machine can lengthen.
+fn with_thought_line(mut lines: Vec<(Role, String)>) -> Vec<(Role, String)> {
+    const LINE: &str = "Thought for ";
+    for (role, text) in &mut lines {
+        if *role == Role::Tool && text.starts_with(LINE) {
+            *text = LINE.to_owned();
+        }
+    }
+    lines
+}
+
 async fn rows(fx: &Fx, agent: AgentId) -> Vec<ChatMessage> {
     let Ok(rows) = fx.store.list_messages(agent, 0, 1000).await else {
         panic!("the rows did not read");
@@ -652,10 +664,10 @@ async fn a_thought_cut_off_by_a_failure_is_kept() {
     .await;
     let (agent, _) = first_turn(&fx).await;
     assert_eq!(
-        fx.messages(agent).await,
+        with_thought_line(fx.messages(agent).await),
         said(&[
             (Role::User, "hi"),
-            (Role::Tool, "Thought for 1 s"),
+            (Role::Tool, "Thought for "),
             (Role::Assistant, "Agent process failed: boom"),
         ])
     );
@@ -701,12 +713,20 @@ async fn a_panic_stores_the_running_thought_before_the_failure_line() {
     until_turn_ends(&mut rx, agent.id).await;
     let failure = format!("{FAILURE_PREFIX}turn aborted: panic: harness stream exploded");
     assert_eq!(
-        fx.messages(agent.id).await,
+        with_thought_line(fx.messages(agent.id).await),
         said(&[
             (Role::User, "hi"),
-            (Role::Tool, "Thought for 1 s"),
+            (Role::Tool, "Thought for "),
             (Role::Assistant, &failure),
         ])
+    );
+    let thoughts = whole_parts(&fx, agent.id, PartKind::Thought).await;
+    assert_eq!(
+        (
+            thoughts[0]["text"].clone(),
+            thoughts[0]["estimatedTokens"].clone()
+        ),
+        (json!("Half"), Value::Null)
     );
     assert!(rows(&fx, agent.id).await.iter().all(|m| !m.open));
 }
@@ -790,5 +810,236 @@ async fn a_running_call_s_long_input_is_kept_byte_for_byte_when_closed() {
         whole_parts(&fx, agent, PartKind::ToolCall).await,
         closed.into_iter().collect::<Vec<_>>(),
         "closed as stored, never cut again"
+    );
+}
+
+/// A task id of 40 bytes, past the 32 a stored entry keeps of it.
+fn long_task_id() -> String {
+    format!("task-{}", "7".repeat(35))
+}
+
+/// Each entry of a to-do list: its words, its status and its words while
+/// it runs.
+fn entries_of(list: &Value) -> Vec<(String, Value, Value)> {
+    list["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            (
+                entry["content"].as_str().unwrap_or_default().to_owned(),
+                entry["status"].clone(),
+                entry["_meta"]["activeForm"].clone(),
+            )
+        })
+        .collect()
+}
+
+fn listed(entries: &[(&str, &str, Option<&str>)]) -> Vec<(String, Value, Value)> {
+    entries
+        .iter()
+        .map(|(content, status, active_form)| {
+            ((*content).to_owned(), json!(status), json!(active_form))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_task_id_past_its_bound_keeps_one_entry_across_turns() {
+    let id = long_task_id();
+    let fx = fixture(vec![
+        vec![
+            started("s1"),
+            added(&id, "one"),
+            status_of(&id, EntryStatus::Completed),
+            completed("s1", None),
+        ],
+        vec![
+            started("s1"),
+            added(&id, "one again"),
+            completed("s1", None),
+        ],
+        vec![
+            started("s1"),
+            status_of(&id, EntryStatus::InProgress),
+            completed("s1", None),
+        ],
+    ])
+    .await;
+    let (agent, _) = first_turn(&fx).await;
+    next_turn(&fx, agent).await;
+    next_turn(&fx, agent).await;
+    let lists: Vec<_> = whole_parts(&fx, agent, PartKind::Todo)
+        .await
+        .iter()
+        .map(entries_of)
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            listed(&[("one", "completed", None)]),
+            listed(&[("one again", "pending", None)]),
+            listed(&[("one again", "in_progress", None)]),
+        ],
+        "each change found the entry of that task, in its turn and in the next"
+    );
+}
+
+#[tokio::test]
+async fn a_replaced_or_resynced_task_id_past_its_bound_is_matched() {
+    let id = long_task_id();
+    let replaced = vec![entry(&id, "two", EntryStatus::Pending)];
+    let resynced = vec![entry(&id, "two", EntryStatus::InProgress)];
+    let fx = fixture(vec![
+        vec![
+            started("s1"),
+            part(PartEvent::Todo(TodoChange::Replaced(replaced))),
+            status_of(&id, EntryStatus::Completed),
+            completed("s1", None),
+        ],
+        vec![
+            started("s1"),
+            added_doing(&id, "two", Some("Doing two")),
+            part(PartEvent::Todo(TodoChange::Resync(resynced))),
+            completed("s1", None),
+        ],
+    ])
+    .await;
+    let (agent, _) = first_turn(&fx).await;
+    next_turn(&fx, agent).await;
+    let lists: Vec<_> = whole_parts(&fx, agent, PartKind::Todo)
+        .await
+        .iter()
+        .map(entries_of)
+        .collect();
+    assert_eq!(
+        lists,
+        [
+            listed(&[("two", "completed", None)]),
+            listed(&[("two", "in_progress", Some("Doing two"))]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_session_id_past_its_bound_starts_from_its_newest_list() {
+    let session = format!("session-{}", "9".repeat(300));
+    let fx = fixture(vec![
+        vec![
+            started(&session),
+            added("1", "one"),
+            completed(&session, None),
+        ],
+        vec![
+            started(&session),
+            added("2", "two"),
+            completed(&session, None),
+        ],
+    ])
+    .await;
+    let (agent, _) = first_turn(&fx).await;
+    next_turn(&fx, agent).await;
+    let lists = whole_parts(&fx, agent, PartKind::Todo).await;
+    assert_eq!(contents(&lists[1]), ["one", "two"]);
+}
+
+/// An open row of a `Bash` call of id `id`, still pending.
+async fn plant_open_call(fx: &Fx, agent: AgentId, id: &str) -> MessageId {
+    let row = MessageId::new();
+    let part = Part::ToolCall(bash(id, ToolStatus::Pending))
+        .to_value()
+        .unwrap_or_else(|e| panic!("the call did not write: {e}"));
+    let planted = fx
+        .store
+        .insert_message(
+            agent,
+            NewMessage {
+                id: row,
+                role: Role::Tool,
+                text: "Bash: cargo test".into(),
+                kind: PartKind::ToolCall,
+                part: Some(part.to_string()),
+                open: true,
+            },
+        )
+        .await;
+    assert!(planted.is_ok(), "the row was not planted");
+    row
+}
+
+#[tokio::test]
+async fn a_row_whose_close_fails_stays_open_and_the_rest_are_closed() {
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut planted = Vec::new();
+    for id in ["toolu_1", "toolu_2", "toolu_3"] {
+        planted.push(plant_open_call(&fx, agent.id, id).await);
+    }
+    fx.store.refuse_updates_of(planted[1]).await;
+    let (log, _capturing) = Log::capture();
+    let closed = fx.svc.close_open_rows(agent.id).await;
+    assert!(matches!(closed, Ok(2)), "{closed:?}");
+    let rows = rows(&fx, agent.id).await;
+    let open: Vec<_> = planted
+        .iter()
+        .map(|id| rows.iter().find(|m| m.id == *id).map(|m| m.open))
+        .collect();
+    assert_eq!(open, [Some(false), Some(true), Some(false)]);
+    let failed = log.lines("open parts could not be closed");
+    assert_eq!(failed.len(), 1, "one line for the kind, with its count");
+    assert!(failed[0].contains("kind=tool_call count=1"), "{failed:?}");
+    assert!(log.lines("refused for a test").is_empty());
+}
+
+#[tokio::test]
+async fn a_value_in_a_tool_call_s_output_is_in_no_row_or_event() {
+    let mut ran = bash("toolu_1", ToolStatus::Completed);
+    ran.content = vec![fixtures::text_item(&format!("token {VALUE}\n"))];
+    ran.raw_output = Some(json!({"stdout": format!("token {VALUE}")}));
+    let fx = fixture(vec![vec![
+        started("s1"),
+        part(PartEvent::ToolCall(Box::new(ran))),
+        completed("s1", None),
+    ]])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let source = SwitchedEnv::new();
+    let svc = fx.svc_with(
+        Arc::new(fx.harness.clone()),
+        fx.svc.limits(),
+        None,
+        Some(Arc::new(source.clone())),
+    );
+    source.give(&[("GH_TOKEN", VALUE)]);
+    let mut rx = fx.live();
+    assert!(svc.send_message(agent.id, "hi".into()).await.is_ok());
+    let events = until_turn_ends(&mut rx, agent.id).await;
+    let published: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            EventKind::MessageAppended(m) | EventKind::MessageUpdated(m)
+                if m.kind == Some(PartKind::ToolCall) =>
+            {
+                m.part.as_ref().map(Value::to_string)
+            }
+            _ => None,
+        })
+        .collect();
+    let stored: Vec<String> = whole_parts(&fx, agent.id, PartKind::ToolCall)
+        .await
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    let shown = published
+        .iter()
+        .chain(&stored)
+        .any(|p| p.contains("5ecret"));
+    assert!(!shown, "a stored or published part holds the value");
+    let marked = !published.is_empty()
+        && !stored.is_empty()
+        && stored.iter().all(|p| p.matches("[GH_TOKEN]").count() == 2);
+    assert!(
+        marked,
+        "the stored part does not carry the value's mark twice"
     );
 }

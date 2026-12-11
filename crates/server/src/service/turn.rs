@@ -789,6 +789,8 @@ pub(super) async fn wait_for_exit(
                             }
                             HarnessEvent::Usage(usage) => recorder.usage(&usage).await,
                             HarnessEvent::RateLimit(reading) => recorder.plan(&reading).await,
+                            // A part after the completion is dropped with the
+                            // rest: Claude Code's result line is its last.
                             _ => {}
                         }
                     }

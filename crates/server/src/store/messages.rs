@@ -78,10 +78,15 @@ enum Form {
 #[derive(Default)]
 struct Unread(BTreeMap<String, usize>);
 
+/// A row's kind word as a log line shows it: its first characters, since
+/// a newer build's word is not this build's to trust.
+pub(crate) fn logged_word(word: &str) -> String {
+    word.chars().take(LOGGED_WORD_CHARS).collect()
+}
+
 impl Unread {
     fn count(&mut self, word: &str) {
-        let word: String = word.chars().take(LOGGED_WORD_CHARS).collect();
-        *self.0.entry(word).or_default() += 1;
+        *self.0.entry(logged_word(word)).or_default() += 1;
     }
 
     /// One line per kind word, with its count: never a part, nor why it did
@@ -513,6 +518,20 @@ impl Store {
             .fetch_all(self.state.reader())
             .await?;
         messages_from_rows(&rows, Form::Folded)
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    /// For a test of a close that fails: the database turns every change of
+    /// the message `id` down, as it would with a full disk.
+    pub(crate) async fn refuse_updates_of(&self, id: MessageId) {
+        // `id` is a message id the test made, never outside input.
+        let sql = sqlx::AssertSqlSafe(format!(
+            "CREATE TRIGGER refuse_message_updates BEFORE UPDATE ON messages WHEN OLD.id = '{id}' \
+             BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
+        ));
+        sqlx::query(sql).execute(self.state.writer()).await.unwrap();
     }
 }
 

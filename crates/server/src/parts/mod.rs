@@ -8,8 +8,14 @@ pub mod bound;
 pub(crate) mod fixtures;
 pub mod fold;
 
+use std::collections::BTreeMap;
+
 pub use fold::{fold, FOLDED_MAX};
+use smithagents_core::agent::ChatMessage;
+use smithagents_core::ids::{AgentId, MessageId};
 use smithagents_core::parts::{Part, ToolCall, ToolStatus};
+
+use crate::store::{logged_word, Store, StoreError};
 
 /// The characters of a tool call's title its plain line shows.
 const SUMMARY_CHARS: usize = 80;
@@ -68,6 +74,68 @@ pub fn open_while_running(part: &Part) -> bool {
         Part::Todo(_) | Part::Artifact(_) => true,
         Part::Thought(_) | Part::Plan(_) | Part::Notice(_) => false,
     }
+}
+
+/// What closing an agent's open rows did.
+pub(crate) struct Closed {
+    /// Each row closed, as the store gave it back (its part folded).
+    pub(crate) rows: Vec<ChatMessage>,
+    /// How many of them were closed by SQL alone, their parts not read.
+    pub(crate) undecoded: usize,
+}
+
+/// Closes each open row of `agent`. One whose part reads is closed
+/// ([`close`]) with its plain line again, `open` false and `rev` one more,
+/// by `update_part` alone: a stored part is never bounded again. One whose
+/// part does not read is closed by SQL alone (`close_row`, whose read logs
+/// it by kind and count). A row whose close fails is left as it is and the
+/// rest are still closed; those are logged as one line per kind with their
+/// count, never the error or the part.
+///
+/// # Errors
+/// A store error reading the open rows.
+pub(crate) async fn close_open(store: &Store, agent: AgentId) -> Result<Closed, StoreError> {
+    let mut closed = Closed {
+        rows: Vec::new(),
+        undecoded: 0,
+    };
+    let mut failed: BTreeMap<String, usize> = BTreeMap::new();
+    for row in store.open_part_rows(agent).await? {
+        let undecoded = row.part.is_none();
+        match close_row(store, agent, row.id, row.part).await {
+            Ok(Some(message)) => {
+                closed.undecoded += usize::from(undecoded);
+                closed.rows.push(message);
+            }
+            Ok(None) => {}
+            Err(_) => *failed.entry(logged_word(&row.kind)).or_default() += 1,
+        }
+    }
+    for (kind, count) in failed {
+        tracing::warn!(kind = %kind, count, "open parts could not be closed");
+    }
+    Ok(closed)
+}
+
+/// Closes the row `id`: `part` closed and written back, or, with no part
+/// read, the row closed by SQL alone. `None` when the agent has no such row.
+async fn close_row(
+    store: &Store,
+    agent: AgentId,
+    id: MessageId,
+    part: Option<Part>,
+) -> Result<Option<ChatMessage>, StoreError> {
+    let Some(part) = part else {
+        return store.close_row(agent, id).await;
+    };
+    let part = close(part);
+    let json = part
+        .to_value()
+        .map_err(|e| StoreError::Corrupt(e.to_string()))?
+        .to_string();
+    store
+        .update_part(agent, id, &plain_line(&part), &json, false)
+        .await
 }
 
 /// `text`'s first `count` characters, then `…` when there are more.

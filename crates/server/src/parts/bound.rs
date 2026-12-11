@@ -7,6 +7,11 @@
 //! fits is kept unchanged. A long text's cut is marked by a line
 //! `[… 1.2 MB cut …]` that reports the bytes of text left out; a short
 //! field is cut with an ellipsis instead.
+//!
+//! A to-do entry is found by its task id in the bounded form a stored list
+//! keeps ([`bounded_task_id`]), so a kept limit: two task ids longer than 32
+//! written bytes whose first 29 agree are one task (the cut keeps 29 and an
+//! ellipsis).
 
 use std::io;
 
@@ -191,6 +196,20 @@ fn suffix_start(text: &str, max: usize) -> usize {
     0
 }
 
+/// A to-do entry's task id as a stored list keeps it: at most
+/// [`TASK_ID_MAX`] written bytes, cut with an ellipsis. A bounded id is
+/// bounded again unchanged, so an id a program gives is matched against a
+/// stored list in this form.
+pub fn bounded_task_id(id: &str) -> String {
+    cut_ellipsis(id, TASK_ID_MAX)
+}
+
+/// A to-do list's session id as a stored list keeps it: at most [`ID_MAX`]
+/// written bytes, cut with an ellipsis; bounded again unchanged.
+pub fn bounded_session_id(id: &str) -> String {
+    cut_ellipsis(id, ID_MAX)
+}
+
 /// Cuts `text` with an ellipsis when it is past `max` written bytes.
 fn ellipsize(text: &mut String, max: usize) {
     if written_len(text) > max {
@@ -230,11 +249,11 @@ fn bound_todo(mut list: TodoList) -> TodoList {
             ellipsize(active_form, ACTIVE_FORM_MAX);
         }
         if let Some(task_id) = &mut entry.meta.task_id {
-            ellipsize(task_id, TASK_ID_MAX);
+            *task_id = bounded_task_id(task_id);
         }
     }
     if let Some(session_id) = &mut list.meta.session_id {
-        ellipsize(session_id, ID_MAX);
+        *session_id = bounded_session_id(session_id);
     }
     list.meta.counts = list.counts();
     list
@@ -1247,6 +1266,31 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(bound(once.clone()), Some(once));
+    }
+
+    #[test]
+    fn a_task_id_and_a_session_id_are_bounded_as_a_stored_list_keeps_them() {
+        for (id, bounded) in [
+            ("9".repeat(40), bounded_task_id as fn(&str) -> String),
+            ("s".repeat(300), bounded_session_id),
+        ] {
+            let mut list = todo_of_entries(1, "one");
+            list.entries[0].meta.task_id = Some(id.clone());
+            list.meta.session_id = Some(id.clone());
+            let Some(Part::Todo(stored)) = bound(Part::Todo(list)) else {
+                panic!("a to-do list is always kept");
+            };
+            let kept = if id.len() == 40 {
+                stored.entries[0].meta.task_id.clone()
+            } else {
+                stored.meta.session_id.clone()
+            };
+            assert_eq!(Some(bounded(&id)), kept, "the stored list's form");
+            assert_ne!(bounded(&id), id, "cut");
+            assert_eq!(bounded(&bounded(&id)), bounded(&id), "a fixed point");
+        }
+        assert_eq!(bounded_task_id("1"), "1");
+        assert_eq!(bounded_session_id("s1"), "s1");
     }
 
     #[test]
