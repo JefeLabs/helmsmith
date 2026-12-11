@@ -397,7 +397,7 @@ impl Store {
     }
 
     /// The agent's newest `todo` row whose part's `_meta.sessionId` is
-    /// `session_id`, whole.
+    /// `session_id`, whole. A row whose part is not JSON is passed over.
     ///
     /// # Errors
     ///
@@ -411,7 +411,8 @@ impl Store {
             "SELECT ",
             columns!(),
             " FROM messages WHERE agent_id = ? AND kind = 'todo' \
-             AND json_extract(part, '$._meta.sessionId') = ? ORDER BY seq DESC LIMIT 1"
+             AND CASE WHEN json_valid(part) THEN json_extract(part, '$._meta.sessionId') END = ? \
+             ORDER BY seq DESC LIMIT 1"
         ))
         .bind(agent_id.to_string())
         .bind(session_id)
@@ -520,20 +521,14 @@ mod tests {
     use serde_json::{json, Value};
     use smithagents_core::agent::Role;
     use smithagents_core::parts::{
-        ContentBlock, EntryMeta, EntryStatus, Part, PartKind, PlanEntry, Priority, TodoCounts,
-        TodoList, TodoMeta, ToolCallContent, ToolKind, ToolStatus,
+        EntryMeta, EntryStatus, Part, PartKind, PlanEntry, Priority, TodoCounts, TodoList,
+        TodoMeta, ToolKind, ToolStatus,
     };
 
     use super::super::tests::{repo, seeded};
     use super::*;
-    use crate::parts::fixtures::{call, link};
+    use crate::parts::fixtures::{call, link, text_item};
     use crate::test_log::Log;
-
-    fn text_item(text: &str) -> ToolCallContent {
-        ToolCallContent::Content {
-            content: ContentBlock::Text { text: text.into() },
-        }
-    }
 
     async fn store_with_agents(names: &[&str]) -> (Store, Vec<AgentId>) {
         let store = Store::open_in_memory().await.unwrap();
@@ -554,8 +549,13 @@ mod tests {
 
     /// A to-do list of session `session`: `done` entries completed of `all`.
     fn todo_json(session: &str, done: usize, all: usize) -> String {
+        todo_json_saying(session, done, all, "Write the test")
+    }
+
+    /// As [`todo_json`], each entry saying `content`.
+    fn todo_json_saying(session: &str, done: usize, all: usize, content: &str) -> String {
         let entry = |status| PlanEntry {
-            content: "Write the test".into(),
+            content: content.into(),
             priority: Priority::Medium,
             status,
             meta: EntryMeta {
@@ -686,6 +686,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_taken_id_is_refused() {
+        let (store, agents) = store_with_agents(&["Earth"]).await;
+        let agent = agents[0];
+        let first = call_row(ToolStatus::Completed);
+        let id = first.id;
+        store.insert_message(agent, first).await.unwrap();
+        let mut again = call_row(ToolStatus::InProgress);
+        again.id = id;
+        let refused = store.insert_message(agent, again).await;
+        assert!(matches!(refused, Err(StoreError::Sqlx(_))), "{refused:?}");
+        let listed = store.list_messages(agent, 0, 10).await.unwrap();
+        assert_eq!(
+            listed.iter().map(|m| (m.seq, m.open)).collect::<Vec<_>>(),
+            [(1, false)],
+            "nothing more is stored"
+        );
+    }
+
+    #[tokio::test]
     async fn a_change_raises_rev_by_one_and_keeps_its_seq() {
         let (store, agents) = store_with_agents(&["Earth", "Mars"]).await;
         let (agent, other_agent) = (agents[0], agents[1]);
@@ -802,24 +821,29 @@ mod tests {
 
     #[tokio::test]
     async fn the_newest_to_do_of_a_session_is_read() {
-        // to-do rows: session s1 (seq 2), s2 (seq 4), s1 again (seq 6)
+        // to-do rows: session s1 (seq 2), s2 (seq 4), s1 again (seq 6), the last of 60 entries
+        // of 100 characters, so only a whole read gives it all
         let (store, agents) = store_with_agents(&["Earth"]).await;
         let agent = agents[0];
-        for session in ["s1", "s2", "s1"] {
+        let large = todo_json_saying("s1", 0, 60, &"e".repeat(100));
+        assert!(large.len() > FOLDED_MAX, "{} bytes", large.len());
+        let rows = [
+            todo_row("s1"),
+            todo_row("s2"),
+            part_row(PartKind::Todo, "To-do: 0 of 60 done", large.clone(), true),
+        ];
+        for row in rows {
             store
                 .append_message(agent, Role::User, "go on")
                 .await
                 .unwrap();
-            store
-                .insert_message(agent, todo_row(session))
-                .await
-                .unwrap();
+            store.insert_message(agent, row).await.unwrap();
         }
         let newest = store.newest_todo(agent, "s1").await.unwrap().unwrap();
         assert_eq!(newest.seq, 6);
         assert_eq!(
             newest.part.unwrap(),
-            serde_json::from_str::<Value>(&todo_json("s1", 0, 2)).unwrap(),
+            serde_json::from_str::<Value>(&large).unwrap(),
             "whole"
         );
         assert_eq!(
@@ -827,6 +851,27 @@ mod tests {
             4
         );
         assert_eq!(store.newest_todo(agent, "s3").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_newest_to_do_that_is_not_json_is_passed_over() {
+        // a good to-do of session s1 (seq 2), then a newer to-do row whose part is not JSON (seq 3)
+        let (store, agents) = store_with_agents(&["Earth"]).await;
+        let agent = agents[0];
+        store
+            .append_message(agent, Role::User, "go on")
+            .await
+            .unwrap();
+        store.insert_message(agent, todo_row("s1")).await.unwrap();
+        insert_raw(&store, agent, 3, "todo", "not json", true, "To-do").await;
+        let newest = store
+            .newest_todo(agent, "s1")
+            .await
+            .map(|row| row.map(|row| row.seq));
+        assert!(
+            matches!(newest, Ok(Some(2))),
+            "the next good row is read: {newest:?}"
+        );
     }
 
     #[tokio::test]

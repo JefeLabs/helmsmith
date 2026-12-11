@@ -111,10 +111,11 @@ fn fold_thought(thought: &Thought) -> Thought {
 
 /// The call's head (its id, its title's first characters, its kind, status
 /// and `_meta` counts), then, while it fits: the last lines of each text
-/// output (a failed call's card draws its error), its first locations, and
-/// its files' patches without their texts. Each list stops at its first
-/// item that does not fit, and the next list is still tried. The patches
-/// left out are summed into `_meta.diffsFolded`.
+/// output (its last [`LAST_LINES`], or the most of them that fit, down to
+/// one: a failed call's card draws its error), its first locations, and its
+/// files' patches without their texts. Each list stops at its first item
+/// that does not fit, and the next list is still tried. The patches left
+/// out are summed into `_meta.diffsFolded`.
 fn fold_tool_call(call: &ToolCall) -> ToolCall {
     let mut folded = ToolCall {
         tool_call_id: call.tool_call_id.clone(),
@@ -139,10 +140,14 @@ fn fold_tool_call(call: &ToolCall) -> ToolCall {
     let outputs = call.content.iter().filter_map(|item| match item {
         ToolCallContent::Content {
             content: ContentBlock::Text { text },
-        } => Some(text_item(&last_lines(text))),
+        } => Some(text),
         ToolCallContent::Diff(_) => None,
     });
-    push_while_fits(&mut folded, |folded| &mut folded.content, outputs);
+    for output in outputs {
+        if !push_last_lines(&mut folded, output) {
+            break;
+        }
+    }
     let locations = call
         .locations
         .iter()
@@ -176,12 +181,27 @@ fn with_left_out(had: Option<&DiffsFolded>, left_out: &[FilePatch]) -> Option<Di
     }
 }
 
-/// The last lines of `text`, each cut to its first characters.
-fn last_lines(text: &str) -> String {
+/// Adds a text item of `text`'s last lines to `folded`: its last
+/// [`LAST_LINES`], or the most of them that still fit, down to one. Returns
+/// whether one fit.
+fn push_last_lines(folded: &mut ToolCall, text: &str) -> bool {
+    let most = text.lines().rev().take(LAST_LINES).count().max(1);
+    for count in (1..=most).rev() {
+        folded.content.push(text_item(&last_lines(text, count)));
+        if fits(folded) {
+            return true;
+        }
+        folded.content.pop();
+    }
+    false
+}
+
+/// The last `count` lines of `text`, each cut to its first characters.
+fn last_lines(text: &str, count: usize) -> String {
     let mut last: Vec<String> = text
         .lines()
         .rev()
-        .take(LAST_LINES)
+        .take(count)
         .map(|line| first_chars(line, SHORT_CHARS))
         .collect();
     last.reverse();
@@ -386,10 +406,18 @@ mod tests {
         lines.join("\n")
     }
 
-    /// A Bash call that failed with [`error_output`], given `locations`
-    /// paths of `path_chars` characters each and one patch of a short path.
-    fn failed_bash(locations: u32, path_chars: usize, path_char: char) -> ToolCall {
-        let mut call = bash_with_output(&error_output());
+    /// Five lines of 200 `line_char`, the last beginning with what failed.
+    fn error_output_of(line_char: char) -> String {
+        let line = line_char.to_string();
+        let mut lines = vec![line.repeat(200); 4];
+        lines.push(format!("error: the test failed{}", line.repeat(178)));
+        lines.join("\n")
+    }
+
+    /// A Bash call that failed with `output`, given `locations` paths of
+    /// `path_chars` characters each and one patch of a short path.
+    fn failed_bash(output: &str, locations: u32, path_chars: usize, path_char: char) -> ToolCall {
+        let mut call = bash_with_output(output);
         call.status = ToolStatus::Failed;
         call.locations = (1..=locations)
             .map(|line| Location {
@@ -403,11 +431,10 @@ mod tests {
     }
 
     /// The largest head a stored call can have: an id and a tool name of
-    /// 256 bytes, a title of 1,024 bytes, every count at its largest and the
-    /// call ended with its turn; five locations of 200 "é", and
-    /// [`error_output`].
-    fn worst_head_failed_bash() -> ToolCall {
-        let mut call = failed_bash(5, 200, 'é');
+    /// 256 bytes, a title of 1,023 bytes, every count at its largest and the
+    /// call ended with its turn; five locations of 200 "é", and `output`.
+    fn worst_head_failed_bash(output: &str) -> ToolCall {
+        let mut call = failed_bash(output, 5, 200, 'é');
         call.tool_call_id = "i".repeat(1_000);
         call.meta.tool = "t".repeat(1_000);
         call.title = "🦀".repeat(1_000);
@@ -474,8 +501,8 @@ mod tests {
             .any(|c| c["type"] == "diff"));
     }
 
-    #[test]
     // worst case: the head is at most 1,880 bytes; everything after it is added only while it fits in 4,096
+    #[test]
     fn a_tool_call_with_many_long_paths_folds_under_4_kib_and_keeps_every_count_in_sum() {
         // 20 locations and 50 diffs, each path 1,000 characters, a 1,024-byte title of "é",
         // a 256-byte id and tool name, moreFiles 3, and a diffsFolded {files: 2, added: 7, removed: 1} from the bound
@@ -517,7 +544,8 @@ mod tests {
     #[test]
     fn a_location_that_does_not_fit_stops_only_the_locations() {
         // five locations of 200 control characters, each written as 1,200 bytes, an output and a patch
-        let folded = fold(&Part::ToolCall(failed_bash(5, 200, '\u{1}'))).unwrap();
+        let call = failed_bash(&error_output(), 5, 200, '\u{1}');
+        let folded = fold(&Part::ToolCall(call)).unwrap();
         assert!(serde_json::to_vec(&folded).unwrap().len() <= 4096);
         let locations = folded["locations"].as_array().unwrap().len();
         assert!(locations < 5, "{locations} locations fit");
@@ -529,15 +557,41 @@ mod tests {
         );
     }
 
-    #[test]
     // the head at its largest and five paths of 200 "é" (400 bytes each) would leave no room for the output after them
+    #[test]
     fn a_failed_call_at_the_largest_head_keeps_its_error_s_last_line() {
-        let folded = fold(&Part::ToolCall(worst_head_failed_bash())).unwrap();
+        let folded = fold(&Part::ToolCall(worst_head_failed_bash(&error_output()))).unwrap();
         assert!(serde_json::to_vec(&folded).unwrap().len() <= 4096);
         let texts = folded_texts(&folded);
         assert_eq!(texts.len(), 1, "the output is shown");
         let last = texts[0].lines().last().unwrap();
         assert!(last.starts_with("error: the test failed"), "{last}");
+    }
+
+    #[test]
+    fn a_text_output_keeps_the_most_of_its_last_lines_that_fit() {
+        // five lines of 200 escape characters, each written as 1,200 bytes, the last beginning
+        // with what failed: five or four lines never fit in 4 KiB, three do
+        let output = error_output_of('\u{1b}');
+        let folded = fold(&Part::ToolCall(failed_bash(&output, 0, 0, 'a'))).unwrap();
+        assert!(serde_json::to_vec(&folded).unwrap().len() <= 4096);
+        let texts = folded_texts(&folded);
+        assert_eq!(texts.len(), 1, "the output is shown");
+        let last_three: Vec<&str> = output.lines().skip(2).collect();
+        assert_eq!(texts[0].lines().collect::<Vec<_>>(), last_three);
+    }
+
+    #[test]
+    fn a_failed_call_at_the_largest_head_keeps_its_last_lines_of_3_byte_characters() {
+        // five lines of 200 "中" (600 bytes each), the last beginning with what failed: after
+        // the largest head, five or four lines do not fit, three do
+        let output = error_output_of('中');
+        let folded = fold(&Part::ToolCall(worst_head_failed_bash(&output))).unwrap();
+        assert!(serde_json::to_vec(&folded).unwrap().len() <= 4096);
+        let texts = folded_texts(&folded);
+        assert_eq!(texts.len(), 1, "the output is shown");
+        let last_three: Vec<&str> = output.lines().skip(2).collect();
+        assert_eq!(texts[0].lines().collect::<Vec<_>>(), last_three);
     }
 
     #[test]

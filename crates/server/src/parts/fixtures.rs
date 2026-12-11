@@ -3,8 +3,13 @@
 
 use smithagents_core::parts::{
     FilePatch, LinkMeta, LinkType, Notice, NoticeMeta, NoticeSeverity, ResourceLink, ToolCall,
-    ToolCallMeta, ToolKind, ToolStatus,
+    ToolCallContent, ToolCallMeta, ToolKind, ToolStatus,
 };
+
+/// A text output saying `text`.
+pub(crate) fn text_item(text: &str) -> ToolCallContent {
+    super::bound::text_item(text)
+}
 
 /// A completed call of `tool`, titled with the tool and `/work/a.rs`, with
 /// nothing else.

@@ -347,24 +347,15 @@ async fn query_plans_use_scaling_indexes() {
         "queued_intents",
     );
 
-    // open_part_rows: the partial index or UNIQUE (agent_id, seq)'s, which holds the same columns
-    let open_rows_plan = explain(
-        &mut conn,
-        "SELECT id, kind, part FROM messages WHERE agent_id = 'a' AND open = 1 ORDER BY seq",
-    )
-    .await;
-    let open_rows_index = if open_rows_plan
-        .iter()
-        .any(|s| s.contains("sqlite_autoindex_messages_2"))
-    {
-        "sqlite_autoindex_messages_2"
-    } else {
-        "messages_open"
-    };
+    // open_part_rows
     assert_uses_index(
-        &open_rows_plan,
+        &explain(
+            &mut conn,
+            "SELECT id, kind, part FROM messages WHERE agent_id = 'a' AND open = 1 ORDER BY seq",
+        )
+        .await,
         "messages",
-        open_rows_index,
+        "messages_open",
         "open_part_rows",
     );
 
@@ -384,7 +375,7 @@ async fn query_plans_use_scaling_indexes() {
     assert_uses_index(
         &explain(
             &mut conn,
-            "SELECT id, agent_id, seq, role, text, created_at, kind, part, open, rev, updated_at FROM messages WHERE agent_id = 'a' AND kind = 'todo' AND json_extract(part, '$._meta.sessionId') = 's1' ORDER BY seq DESC LIMIT 1",
+            "SELECT id, agent_id, seq, role, text, created_at, kind, part, open, rev, updated_at FROM messages WHERE agent_id = 'a' AND kind = 'todo' AND CASE WHEN json_valid(part) THEN json_extract(part, '$._meta.sessionId') END = 's1' ORDER BY seq DESC LIMIT 1",
         )
         .await,
         "messages",
