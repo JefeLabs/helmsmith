@@ -76,7 +76,7 @@ Each: what, why, and what it costs if wrong.
 6. **A running thought is stored as it stands** before any text, tool call, to-do, plan or artifact that follows it, before the failure line of a failure, a shutdown or a panic (`abort_turn` stores it first), and at the turn's end. The design keeps partial text on a failure and says nothing of a thought; the same reading keeps more of what the person saw. Cost: a thought cut off mid-sentence is stored.
 7. **A text part's id** is made at the reply's first delta after it was last taken, and its stored row is written under it, on a failure too (`record_failure` takes the reply's id with its text). A result text that never streamed gets a new id. Cost: none; `"t1"` is gone from the stream.
 8. **The tool call's fold works by bytes** (decision 280, item 2). It always keeps the head (`toolCallId`, the title cut to 256 characters, `kind`, `status`, `_meta.tool`, `endedWithTurn`, `subAgent`, `moreFiles`, `diffsFolded`), then adds, while the folded part stays at most 4 KiB: the first 5 locations (paths cut to 200 characters), then each text item's last 5 lines, then, as the last step (the design's order), the `FilePatch`es in order (each without its patch, its path cut to 200 characters). The `FilePatch`es left out are summed into `_meta.diffsFolded: {files, added, removed}` (with any the whole part already had), so every count survives in sum; it is apart from `moreFiles` (files the program did not report). The fold is given stored parts, which `bound` has already cut, so the head is at most 1,880 bytes (Task 3) and the fold ends under 4 KiB for any number of files and any paths. Cost: a call of many files shows the first that fit, and the card says "and N more files, +a −r".
-9. **A whole part still over 128 KiB** drops, in this order and only while over: `rawInput`; `rawOutput`; every `Diff` (its `FilePatch` given `textsOmitted: true`, its path added to `locations`, and one "too large" sentence for the call, however many `Diff`s went); the `FilePatch`es past the first that fit, summed into `_meta.diffsFolded` (decision 280, item 2); the locations past the first. A `Diff` is never cut. The worst case after the last step is 71,701 bytes (Task 2). Cost: such a card shows fewer files and one location.
+9. **A whole part still over 128 KiB** drops, in this order and only while over: `rawInput`; `rawOutput`; every `Diff` (its `FilePatch` given `textsOmitted: true`, its path added to `locations`, and one "too large" sentence for the call, however many `Diff`s went); the `FilePatch`es past the first that fit, summed into `_meta.diffsFolded` (decision 280, item 2); the locations past the first. A `Diff` is never cut. The worst case after the last step is 71,797 bytes (Task 2). Cost: such a card shows fewer files and one location.
 10. **The hunk that crosses a patch's bound** is kept up to the bound, its header's counts rewritten to the lines kept; the hunks after it are dropped, and so is a hunk that would keep no body line (the bound right after its `@@` line). A Write of 3,000 new lines is one hunk, which "hunks after the bound are dropped" would leave empty. Cost: a cut hunk shows fewer lines; `cut: true` says so.
 11. **The size in the mark** is decimal with one decimal place: `999 bytes`, `1.0 KB`, `67.2 KB`, `1.2 MB`, as the design's example spells it. The unit is chosen from the rounded value, so 999,950 bytes read `1.0 MB`, never `1000.0 KB`.
 12. **The notice's sentence is ACP's `title`** (the update's one required text), with `severity: "info"`, no `description`, and `_meta.source: "sandbox"`. Cost if ACP's card wants a short title: the sentence is at most 1 KiB.
@@ -498,7 +498,7 @@ The store's size bounds, as pure functions over a part.
   - a notice: `title` by `cut_ellipsis(NOTICE_MAX)`.
 
   **The worst cases** (written bytes; each test below names its own): a part's fixed JSON, with every number at its largest, is 341 bytes for a tool call's head, 30 per location, 55 per text item, 111 per `FilePatch` beside its path and patch, 121 for a to-do's head and 96 per entry, 76 for a plan, 106 for a thought, 136 for an artifact and 67 for a notice; a mark is at most 24.
-  - A tool call after the last step: 341 + 256 (id) + 1,024 (title) + 256 (tool) + 4,126 (one location) + 2 × 32,849 (two text items) = 71,701, under 131,072; before the locations went, 20 of them could add 78,394 more, which is why they go last. `FilePatch`es are kept only while they fit.
+  - A tool call after the last step: 341 + 256 (id) + 1,024 (title) + 256 (tool) + 4,126 (one location) + 2 × 32,851 (two text items) + 92 (the sentence) = 71,797, under 131,072 (a newline written as 2 bytes; decision 285); before the locations went, 20 of them could add 78,394 more, which is why they go last. `FilePatch`es are kept only while they fit.
   - A to-do: 121 + 256 + 100 × (96 + 1,024 + 128 + 32) = 128,377. A plan: 76 + 256 + 4,096 + 65,536 + 24 = 69,988. A thought: 106 + 65,536 + 24 = 65,666. An artifact: 136 + 3 × 1,024 + 2 × 256 = 3,720. A notice: 67 + 1,024 + 7 = 1,098.
 
 - [ ] **Step 1: Write the failing tests** in `crates/server/src/parts/bound.rs`:
@@ -620,7 +620,7 @@ The store's size bounds, as pure functions over a part.
   }
 
   #[test]
-  // worst case after the last step: 71,701 (the Interfaces' sum)
+  // worst case after the last step: 71,797 (the Interfaces' sum)
   fn a_part_past_128_kib_loses_raw_input_then_raw_output_then_its_diffs() {
       // raw_input 200 KiB of many short strings, raw_output 200 KiB, two Diffs of 15 KiB texts, two patches of 1,500 long lines
       let kept = tool_call_of(bound(Part::ToolCall(huge_call())).unwrap());
@@ -1182,7 +1182,8 @@ A harness can report parts; the turn masks them, and the service stores each as 
       /// Stores a running thought, then closes the agent's open rows.
       /// Never fails: an error is logged by its class, masked for the log.
       pub(super) async fn end_turn_parts(&self, agent: AgentId, parts: &mut TurnParts, masker: &Masker);
-      /// Each open row: decoded, `close`, its plain line again, `open = false`, `rev + 1` (`update_part`);
+      /// Each open row: decoded, `close`, its plain line again, `open = false`, `rev + 1` (`update_part`,
+      /// never `write_part`: a stored part is never bounded again, decision 285);
       /// not decoded, `close_row` (SQL alone). `MessageUpdated` published for each. Logs the rows that did
       /// not decode by kind and count only.
       pub(super) async fn close_open_rows(&self, agent: AgentId) -> Result<usize, ServiceError>;
@@ -1204,7 +1205,7 @@ A harness can report parts; the turn masks them, and the service stores each as 
 - `Todo`: the turn's to-do list. At its first change in the turn, the list starts from the newest `todo` row of the same session (`newest_todo`; empty with no session or none found); the row is inserted at that change and changed after. `Added` puts or replaces the entry with that `taskId` (`content`, `status: pending`, `priority: medium`, `_meta.activeForm`, `_meta.taskId`); `Status` sets an entry's status; `Replaced` replaces the entries; `Resync` replaces them by task id, each entry taking `_meta.activeForm` and `priority` from the current list's entry with the same `taskId` (decision 23). A change that leaves the list as it was writes nothing: no row is started and `rev` does not rise (a `Status` of a `taskId` the list does not hold, a `Resync` of the same list). `_meta.sessionId` is the session; `_meta.counts` are counted again.
 - `Plan`: the turn's plan row is inserted at the first, and changed by each later one (one plan per turn).
 - `Artifact`: the row kept for its `uri` is changed (a later write: its size), or one is inserted.
-- Every write: `bound`; then the row's `text` is `plain_line`, its `open` is `open_while_running` (a plan and a thought: false), its role `Tool`, and the part's JSON (`Part::to_value`) goes to `insert_message` or `update_part`. A write the bound refuses stores nothing. Each write logs at `debug` only `part stored kind={kind} status={status or -} bytes={whole JSON length}`.
+- Every write of a part made in this turn: `bound` (a stored part read back is never bounded again, decision 285: the closes use `update_part` alone; the one exception is the to-do list started from `newest_todo`, whose bound is stable under a second run); then the row's `text` is `plain_line`, its `open` is `open_while_running` (a plan and a thought: false), its role `Tool`, and the part's JSON (`Part::to_value`) goes to `insert_message` or `update_part`. A write the bound refuses stores nothing. Each write logs at `debug` only `part stored kind={kind} status={status or -} bytes={whole JSON length}`.
 - `save_reply` inserts the reply under its `ReplyText::id` (`kind: Text`, role `Assistant`); `record_failure` stores the partial text the same way, then the failure line with `append_message` as today. The result text used when nothing streamed is appended with a new id, as today.
 - `drive_turn` reads the agent's `harness_session_id` into `parts.set_session` before the turn's request, and again at each `SessionStarted`.
 
@@ -1427,7 +1428,8 @@ A harness can report parts; the turn masks them, and the service stores each as 
   ```rust
   // smithagents_server::parts
   pub const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
-  /// Closes every row left open (at the daemon's start: no turn runs): one that decodes by `close`,
+  /// Closes every row left open (at the daemon's start: no turn runs): one that decodes by `close` and
+  /// `update_part` (never bounded again, decision 285),
   /// one that does not by `Store::close_row`. Returns (closed, closed without decoding).
   /// # Errors
   /// A store error only.
