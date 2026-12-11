@@ -5,12 +5,21 @@
 //! ([`Masker::mask_json`]), keys included. A diff's texts are masked line by
 //! line ([`Masker::mask_lines`]), and so is a patch, its markers and its
 //! hunks' counts kept ([`Masker::mask_patch`]): each keeps its number of
-//! lines, and a value of several lines shows none of its lines of
-//! [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or more. Every other
+//! lines. A line rule takes the place of the whole text's: each line of a
+//! value of several lines, of [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES)
+//! or more and not blank, is masked wherever it is in a line, so such a
+//! value written with other text on its first or last line still shows
+//! none of those lines. What it cannot do is the masker's: a line of a value
+//! shorter than [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) shows, and so
+//! does a value printed transformed. Every other
 //! string is masked whole ([`Masker::mask`]). The program's own ids (a tool
 //! call's, a plan's, a to-do entry's and its session's) are left, as a
 //! session id is, and so are the daemon's own words (an artifact's media
 //! type, a notice's source).
+
+// The turn's masking is the caller; until it gives a part here, only the
+// tests do.
+#![allow(dead_code)]
 
 use smithagents_core::parts::{
     ContentBlock, Part, PlanEntry, PlanPart, ResourceLink, ToolCall, ToolCallContent,
@@ -25,9 +34,6 @@ const LINE_MARKERS: [char; 4] = [' ', '+', '-', '\\'];
 /// What begins a hunk's header line, and ends its counts.
 const HUNK: &str = "@@";
 
-// The turn's masking is the caller; until it gives these a part, only the
-// tests do.
-#[allow(dead_code)]
 impl Masker {
     /// Every string of `part` a program wrote, masked as its kind says: a
     /// thought's text; a tool call's as [`Masker::mask_tool_call`] says; a
@@ -129,13 +135,18 @@ impl Masker {
         link.meta.relative_path = self.mask(&link.meta.relative_path);
     }
 
-    /// Each line of `text` (to and with its `\n`) masked on its own; and a
-    /// line that is a whole line, of
+    /// Each line of `text` (to and with its `\n`) masked on its own, by the
+    /// line rule: a line that is a whole line, of
     /// [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or more, of a value of
-    /// several lines (compared without its `\r`) replaced by that value's
-    /// mark, as a failure's stderr tail is read. Of a value of one line and a
-    /// value's line alike, the whole value's mark. The text keeps its number
-    /// of lines.
+    /// several lines (compared without its `\r`) is replaced by that value's
+    /// mark, as a failure's stderr tail is read; else each whole value in
+    /// the line, and each line of a value of several lines of
+    /// [`MIN_MASKED_BYTES`](super::MIN_MASKED_BYTES) or more that is not
+    /// blank, is replaced by its value's mark wherever it is in the line (so a
+    /// value written with text before its first line or after its last is
+    /// masked). Of what starts at one place, the longest; of a value of one
+    /// line and a value's line alike, the whole value's mark. The text keeps
+    /// its number of lines.
     pub(crate) fn mask_lines(&self, text: &str) -> String {
         if self.is_empty() {
             return text.to_owned();
@@ -147,15 +158,18 @@ impl Masker {
         masked
     }
 
-    /// A unified diff, line by line. The lines before its first hunk are
+    /// A unified diff, line by line, each part of a line masked by the line
+    /// rule of [`Masker::mask_lines`]. The lines before its first hunk are
     /// headers: one that begins `--- ` or `+++ ` keeps those four characters
-    /// and the rest (a path) is masked. A line beginning `@@` keeps
-    /// everything through its second `@@` (its counts), and what follows is
+    /// and the rest (a path) is masked. A line beginning `@@` whose text up
+    /// to its second `@@` is a hunk's counts (` -N[,N] +N[,N] `, each `N`
+    /// digits) keeps everything through that `@@`, and what follows is
     /// masked. Any other line of a hunk keeps its first character (` `, `+`,
-    /// `-` or `\`) and the rest is masked as a line of
-    /// [`Masker::mask_lines`]. A line with none of these beginnings is masked
-    /// whole, as a line of [`Masker::mask_lines`], so no value begins in what
-    /// is kept. The patch keeps its lines and its hunks' counts.
+    /// `-` or `\`) and the rest is masked. A line with none of these
+    /// beginnings, and a line where a value or a value's line begins inside
+    /// what would be kept (a value whose first character is the line's `-`),
+    /// is masked whole: no value is kept. The patch keeps its lines and its
+    /// hunks' counts.
     pub(crate) fn mask_patch(&self, patch: &str) -> String {
         if self.is_empty() {
             return patch.to_owned();
@@ -172,30 +186,29 @@ impl Masker {
     /// One line of [`Masker::mask_patch`], put in `masked`: a header before
     /// the first hunk, else a hunk's line.
     fn mask_patch_line(&self, line: &str, in_hunks: bool, masked: &mut String) {
-        if let Some(after) = line.strip_prefix(HUNK) {
-            if let Some((counts, rest)) = after.split_once(HUNK) {
-                masked.push_str(HUNK);
-                masked.push_str(counts);
-                masked.push_str(HUNK);
-                masked.push_str(&self.mask(rest));
-                return;
-            }
+        let kept = if let Some(after) = line.strip_prefix(HUNK) {
+            after
+                .split_once(HUNK)
+                .filter(|(counts, _)| are_counts(counts))
+                .map(|(counts, _)| HUNK.len() + counts.len() + HUNK.len())
         } else if in_hunks {
-            let mut rest = line.chars();
-            if let Some(marker) = rest.next().filter(|c| LINE_MARKERS.contains(c)) {
-                masked.push(marker);
-                self.mask_line(rest.as_str(), masked);
-                return;
+            line.chars()
+                .next()
+                .filter(|c| LINE_MARKERS.contains(c))
+                .map(char::len_utf8)
+        } else {
+            HEADER_MARKERS
+                .iter()
+                .find(|marker| line.starts_with(**marker))
+                .map(|marker| marker.len())
+        };
+        match kept.and_then(|end| line.split_at_checked(end)) {
+            Some((kept, rest)) if !self.begins_within(line, kept.len()) => {
+                masked.push_str(kept);
+                self.mask_line(rest, masked);
             }
-        } else if let Some((marker, rest)) = HEADER_MARKERS
-            .iter()
-            .find_map(|marker| Some((*marker, line.strip_prefix(marker)?)))
-        {
-            masked.push_str(marker);
-            masked.push_str(&self.mask(rest));
-            return;
+            _ => self.mask_line(line, masked),
         }
-        self.mask_line(line, masked);
     }
 
     /// One line of [`Masker::mask_lines`], put in `masked`.
@@ -205,14 +218,112 @@ impl Masker {
                 Mask::Name.put(masked, name);
                 masked.push_str(end);
             }
-            _ => masked.push_str(&self.mask(line)),
+            _ => self.mask_in_line(line, masked),
         }
+    }
+
+    /// `line` into `masked`, each whole value and each of `value_lines` in it
+    /// replaced by its value's mark: of what starts at one place the
+    /// longest, of two alike the whole value.
+    fn mask_in_line(&self, line: &str, masked: &mut String) {
+        if self.value_lines.is_empty() {
+            self.read(line, false, Mask::Name, masked);
+            return;
+        }
+        let Some(ac) = &self.line_rule_ac else {
+            self.mask_in_line_slow(line, masked);
+            return;
+        };
+        let mut pos = 0;
+        for found in ac.find_iter(line) {
+            masked.push_str(&line[pos..found.start()]);
+            let pattern = found.pattern().as_usize();
+            let value = match pattern.checked_sub(self.values.len()) {
+                None => pattern,
+                Some(at) => self.value_lines[at].1,
+            };
+            Mask::Name.put(masked, &self.values[value].0);
+            pos = found.end();
+        }
+        masked.push_str(&line[pos..]);
+    }
+
+    /// [`Masker::mask_in_line`] one character at a time, used only if its
+    /// matcher could not be built.
+    fn mask_in_line_slow(&self, line: &str, masked: &mut String) {
+        let mut rest = line;
+        while let Some(c) = rest.chars().next() {
+            // Every value and value line is at least one byte long.
+            rest = match self.longest_at(rest) {
+                Some((name, len)) => {
+                    Mask::Name.put(masked, name);
+                    &rest[len..]
+                }
+                None => {
+                    masked.push(c);
+                    &rest[c.len_utf8()..]
+                }
+            };
+        }
+    }
+
+    /// Of the whole values and `value_lines` that `text` begins with, the
+    /// longest (of two alike, the whole value): its mark's name and its
+    /// length in bytes.
+    fn longest_at(&self, text: &str) -> Option<(&str, usize)> {
+        let values = self
+            .values
+            .iter()
+            .map(|(name, value)| (name.as_str(), matched(value)));
+        let lines = self
+            .value_lines
+            .iter()
+            .map(|(line, at)| (self.values[*at].0.as_str(), line.as_str()));
+        let mut found: Option<(&str, usize)> = None;
+        for (name, pattern) in values.chain(lines) {
+            if text.starts_with(pattern) && found.is_none_or(|(_, len)| pattern.len() > len) {
+                found = Some((name, pattern.len()));
+            }
+        }
+        found
+    }
+
+    /// Whether a whole value or one of `value_lines` begins in `line` before
+    /// byte `end`, in what a patch line would keep.
+    fn begins_within(&self, line: &str, end: usize) -> bool {
+        line.char_indices()
+            .take_while(|(at, _)| *at < end)
+            .any(|(at, _)| self.longest_at(&line[at..]).is_some())
     }
 
     /// Whether `text` is a whole value, as it is matched.
     fn is_a_value(&self, text: &str) -> bool {
         self.values.iter().any(|(_, value)| matched(value) == text)
     }
+}
+
+/// Whether `counts`, the text between a hunk line's two `@@`, is
+/// ` -N[,N] +N[,N] `, each `N` digits.
+fn are_counts(counts: &str) -> bool {
+    let Some(ranges) = counts
+        .strip_prefix(" -")
+        .and_then(|ranges| ranges.strip_suffix(' '))
+    else {
+        return false;
+    };
+    ranges
+        .split_once(" +")
+        .is_some_and(|(old, new)| is_range(old) && is_range(new))
+}
+
+/// Whether `range` is `N` or `N,N`, each `N` digits.
+fn is_range(range: &str) -> bool {
+    let (start, count) = range.split_once(',').unwrap_or((range, "0"));
+    is_number(start) && is_number(count)
+}
+
+fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -226,6 +337,7 @@ mod tests {
     };
 
     use super::super::tests::env_of;
+    use super::are_counts;
     use crate::secrets::mask::Masker;
     use crate::secrets::AgentEnv;
 
@@ -431,6 +543,91 @@ mod tests {
             masker.mask_lines("BEGIN-KEY-LINE-ONE\r\nSECOND-KEY-LINE-TWO"),
             "[LINE]\r\n[PEM]"
         );
+    }
+
+    #[test]
+    fn a_hunk_line_keeps_only_counts() {
+        // the value between the two @@; counts kept, with and without a function after them;
+        // counts that are not digits, with a value after them; a value that begins in counts
+        let masker = Masker::new(&env_of(&[
+            ("API_KEY", VALUE),
+            ("TAIL", "x @@ fn tail-secret"),
+            ("COUNT", "3 @@ fn count-secret"),
+        ]));
+        let patch = "--- /work/a.rs\n+++ /work/a.rs\n@@ s3cr3t-value-99 @@ x\n@@ -1 +1 @@\n@@ -1,2 +1,3 @@ fn x\n@@ -1,2 +1,3x @@ fn tail-secret\n@@ -1,2 +1,3 @@ fn count-secret\n";
+        let masked = masker.mask_patch(patch);
+        assert_eq!(
+            masked,
+            "--- /work/a.rs\n+++ /work/a.rs\n@@ [API_KEY] @@ x\n@@ -1 +1 @@\n@@ -1,2 +1,3 @@ fn x\n@@ -1,2 +1,3[TAIL]\n@@ -1,2 +1,[COUNT]\n"
+        );
+        assert_eq!(masked.lines().count(), patch.lines().count());
+    }
+
+    #[test]
+    fn a_hunk_s_counts_are_digits_only() {
+        for counts in [" -1 +1 ", " -1,2 +1,3 ", " -0,0 +1,3000 "] {
+            assert!(are_counts(counts), "{counts:?} are counts");
+        }
+        for not in [
+            " -1,2 +1,3x ",
+            " s3cr3t-value-99 ",
+            "-1 +1",
+            " -1 +1",
+            " -1, +1 ",
+            " -1,2 +1,3 +1 ",
+            " - +1 ",
+            "",
+        ] {
+            assert!(!are_counts(not), "{not:?} are not counts");
+        }
+    }
+
+    #[test]
+    fn a_value_of_several_lines_with_text_beside_it_is_masked() {
+        // KEY="…" holds the value: its first line follows text, its last is followed by text
+        let masker = Masker::new(&env_of(&[("MULTI", "line-one-secret\nline-two-secret")]));
+        let text = "KEY=\"line-one-secret\nline-two-secret\"\nz\n";
+        let masked = masker.mask_lines(text);
+        assert_eq!(masked, "KEY=\"[MULTI]\n[MULTI]\"\nz\n");
+        assert_eq!(masked.lines().count(), text.lines().count());
+        let patch = "--- /work/.env\n+++ /work/.env\n@@ -0,0 +1,3 @@\n+KEY=\"line-one-secret\n+line-two-secret\"\n+z\n";
+        let masked = masker.mask_patch(patch);
+        assert_eq!(
+            masked,
+            "--- /work/.env\n+++ /work/.env\n@@ -0,0 +1,3 @@\n+KEY=\"[MULTI]\n+[MULTI]\"\n+z\n"
+        );
+        assert_eq!(masked.lines().count(), patch.lines().count());
+    }
+
+    #[test]
+    fn without_its_matcher_the_line_rule_masks_alike() {
+        let mut masker = Masker::new(&env_of(&[
+            ("API_KEY", VALUE),
+            ("MULTI", "line-one-secret\nline-two-secret"),
+        ]));
+        masker.line_rule_ac = None;
+        let text = "KEY=\"line-one-secret\nline-two-secret\" s3cr3t-value-99\n";
+        assert_eq!(
+            masker.mask_lines(text),
+            "KEY=\"[MULTI]\n[MULTI]\" [API_KEY]\n"
+        );
+    }
+
+    #[test]
+    fn a_value_that_begins_at_a_line_s_marker_masks_the_line_whole() {
+        // FLAG begins with "-": a removed line that is FLAG without its own "-", and one that
+        // holds FLAG whole; DASH begins inside a header's "--- "
+        let masker = Masker::new(&env_of(&[
+            ("FLAG", "-flag-s3cr3t-1"),
+            ("DASH", "- /work/dash-secret"),
+        ]));
+        let patch = "--- /work/dash-secret.rs\n+++ /work/b.rs\n@@ -1,2 +0,0 @@\n-flag-s3cr3t-1\n--flag-s3cr3t-1\n";
+        let masked = masker.mask_patch(patch);
+        assert_eq!(
+            masked,
+            "--[DASH].rs\n+++ /work/b.rs\n@@ -1,2 +0,0 @@\n[FLAG]\n-[FLAG]\n"
+        );
+        assert_eq!(masked.lines().count(), patch.lines().count());
     }
 
     #[test]

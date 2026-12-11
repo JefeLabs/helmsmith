@@ -98,8 +98,8 @@
 //! first byte (and masks each name once), `Masker::next` compares a value
 //! with the text, and the stderr tail's rules (`Masker::line_at`,
 //! `Masker::end_at_cut`) compare a value's lines and ends with the tail; a
-//! part's line rule (`parts`) compares a whole value with a line. Nothing
-//! here logs, and no error carries text.
+//! part's line rule (`parts`) looks for a value and its lines in a line.
+//! Nothing here logs, and no error carries text.
 //!
 //! A reply's parts are masked in `parts`: a diff's texts and a patch line by
 //! line, so each keeps its number of lines and its counts.
@@ -159,6 +159,14 @@ pub(crate) struct Masker {
     multiline_lines: HashMap<String, usize>,
     /// Maximum byte length among `values`, or 0 when empty.
     max_len: usize,
+    /// The lines of `multiline_lines` that are not blank, each with its
+    /// value's index in `values`, in order: what a part's line rule looks
+    /// for inside a line.
+    value_lines: Vec<(String, usize)>,
+    /// Leftmost-longest matcher over `values` in order, then `value_lines`
+    /// in order, so of two alike the whole value is found. `None` when
+    /// `value_lines` is empty, or when it could not be built.
+    line_rule_ac: Option<AhoCorasick>,
 }
 
 fn build_ac<'a, I>(patterns: I) -> Option<AhoCorasick>
@@ -363,6 +371,8 @@ impl Masker {
             prefix_trie,
             multiline_lines: HashMap::new(),
             max_len,
+            value_lines: Vec::new(),
+            line_rule_ac: None,
         };
         let holds: Vec<bool> = masker
             .values
@@ -382,6 +392,18 @@ impl Masker {
                 }
             }
         }
+        let mut value_lines: Vec<(String, usize)> = multiline_lines
+            .iter()
+            .filter(|(line, _)| !line.trim().is_empty())
+            .map(|(line, idx)| (line.clone(), *idx))
+            .collect();
+        value_lines.sort();
+        if !value_lines.is_empty() {
+            let values = masker.values.iter().map(|(_, value)| matched(value));
+            let lines = value_lines.iter().map(|(line, _)| line.as_str());
+            masker.line_rule_ac = build_ac(values.chain(lines));
+        }
+        masker.value_lines = value_lines;
         masker.multiline_lines = multiline_lines;
 
         let mut seen_marks = HashSet::new();
