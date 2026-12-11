@@ -61,17 +61,25 @@ pub const ACTIVE_FORM_MAX: usize = 128;
 pub const TASK_ID_MAX: usize = 32;
 /// An artifact's `title` and `mimeType`.
 pub const LINK_LABEL_MAX: usize = 256;
-/// The text items a tool call keeps: a program gives its output and, at
-/// most, the sentence below.
+/// The text items a tool call keeps of those its program gave: the first
+/// two. The sentence below, when a `Diff` is left out, is a third.
 pub const TEXT_ITEMS_MAX: usize = 2;
 /// The text item that stands for a tool call's `Diff`s left out.
 pub const TOO_LARGE: &str = "The change is too large to show here.";
 
 const ELLIPSIS: &str = "…";
 
+/// What closing a running tool call adds to it: `,"endedWithTurn":true`
+/// (its status, `failed`, is shorter than `pending` or `in_progress`).
+const CLOSING_GROWTH: usize = r#","endedWithTurn":true"#.len();
+
 /// The part as the store keeps it, every field within its bound; `None` for
 /// an artifact whose `uri`, `name` or `_meta.relativePath` is past
 /// [`LINK_FIELD_MAX`], which is not kept.
+///
+/// Give it a fresh part: a part it already cut is cut again (a cut text and
+/// its mark are past the text's bound). A to-do list alone comes out of a
+/// second bound unchanged.
 pub fn bound(part: Part) -> Option<Part> {
     Some(match part {
         Part::Thought(thought) => Part::Thought(bound_thought(thought)),
@@ -87,6 +95,9 @@ pub fn bound(part: Part) -> Option<Part> {
 /// `1.2 MB`. Decimal with one place, and the unit follows the rounded
 /// value, so 999,950 bytes read `1.0 MB`.
 pub fn human_size(bytes: usize) -> String {
+    if bytes == 1 {
+        return "1 byte".to_owned();
+    }
     if bytes < 1_000 {
         return format!("{bytes} bytes");
     }
@@ -395,7 +406,8 @@ fn share_patch_lines(patches: &mut [FilePatch]) {
 /// Cuts `patch` to at most `max` lines and returns the lines it keeps. The
 /// hunk the bound falls in keeps its lines up to the bound, its header
 /// counting the lines kept; a hunk that would keep no body line goes, and
-/// so does every later hunk. `added` and `removed` stay whole.
+/// so does every later hunk. A patch left with no hunk is emptied, its
+/// headers too. `added` and `removed` stay whole.
 fn cut_patch(patch: &mut FilePatch, max: usize) -> usize {
     let lines: Vec<&str> = patch.patch.split_inclusive('\n').collect();
     if lines.len() <= max {
@@ -416,6 +428,13 @@ fn cut_patch(patch: &mut FilePatch, max: usize) -> usize {
             )
         }
         _ => kept.concat(),
+    };
+    // Every hunk kept has a body line, so a patch with no "@@" left holds
+    // none.
+    let text = if text.lines().any(|line| line.starts_with("@@")) {
+        text
+    } else {
+        String::new()
     };
     let count = text.split_inclusive('\n').count();
     patch.patch = text;
@@ -459,7 +478,7 @@ fn hunk_header(header: &str, body: &[&str]) -> String {
     )
 }
 
-/// While the whole call is past [`PART_MAX`] written bytes, in this order:
+/// While the whole call is past its bound ([`whole_max`]), in this order:
 /// its `rawInput` goes, then its `rawOutput`, then every `Diff`, then the
 /// patches past the first that fit, then the locations past the first.
 fn fit_whole(call: &mut ToolCall) {
@@ -484,18 +503,29 @@ fn fit_whole(call: &mut ToolCall) {
     }
 }
 
-fn fits_whole(call: &ToolCall) -> bool {
-    written_size(call) <= PART_MAX
+/// The written bytes a whole call may take: [`PART_MAX`], less what
+/// closing it adds while it runs, so its closed form fits too.
+fn whole_max(call: &ToolCall) -> usize {
+    if call.status.is_running() {
+        PART_MAX - CLOSING_GROWTH
+    } else {
+        PART_MAX
+    }
 }
 
-/// Keeps the patches, in order, while the whole call fits in [`PART_MAX`],
-/// and sums the rest into `_meta.diffsFolded`, added to any sum already
-/// there. Returns whether any was folded.
+fn fits_whole(call: &ToolCall) -> bool {
+    written_size(call) <= whole_max(call)
+}
+
+/// Keeps the patches, in order, while the whole call fits in its bound
+/// ([`whole_max`]), and sums the rest into `_meta.diffsFolded`, added to any
+/// sum already there. Returns whether any was folded.
 fn fold_patches(call: &mut ToolCall) -> bool {
     let mut patches = std::mem::take(&mut call.meta.diffs);
     if patches.is_empty() {
         return false;
     }
+    let max = whole_max(call);
     let had = call.meta.diffs_folded.take();
     // Measured with every patch summed: the sum is then at its largest, so
     // the size counted below is never less than what the call will take.
@@ -504,7 +534,7 @@ fn fold_patches(call: &mut ToolCall) -> bool {
     let mut keep = 0;
     for patch in &patches {
         let more = written_size(patch).saturating_add(usize::from(keep > 0));
-        if size.saturating_add(more) > PART_MAX {
+        if size.saturating_add(more) > max {
             break;
         }
         size += more;
@@ -782,6 +812,31 @@ mod tests {
                 file_patch(&path, patch, added, 1)
             })
             .collect();
+        call
+    }
+
+    /// A Bash call in `status` whose raw output makes it `size` bytes
+    /// written.
+    fn bash_written_as(status: ToolStatus, size: usize) -> ToolCall {
+        let mut call = call("Bash", ToolKind::Execute);
+        call.status = status;
+        call.raw_output = Some(json!(""));
+        let empty = serde_json::to_vec(&call).unwrap().len();
+        call.raw_output = Some(json!("o".repeat(size - empty)));
+        call
+    }
+
+    /// Three files: the first two take all but `share` of the call's 4,000
+    /// patch lines, and the third has 10 (two headers, an "@@" and 7 body
+    /// lines).
+    fn third_file_given(share: usize) -> ToolCall {
+        let mut call = call("MultiEdit", ToolKind::Edit);
+        for (file, lines) in [(1, 2_000), (2, 2_000 - share), (3, 10)] {
+            let path = format!("/work/{file}.txt");
+            let patch = patch_text(&path, &[lines - 3]);
+            let added = u32::try_from(lines - 3).unwrap();
+            call.meta.diffs.push(file_patch(&path, patch, added, 0));
+        }
         call
     }
 
@@ -1193,7 +1248,8 @@ mod tests {
         let item = written_len(&text_of(
             bound(Part::ToolCall(bash_with_output(&"\u{1}".repeat(40_000)))).unwrap(),
         ));
-        assert!(item <= 8 * 1024 + 24 * 1024 + 26, "{item}");
+        // The mark's two newlines are written as two bytes each.
+        assert!(item <= 8 * 1024 + 24 * 1024 + 28, "{item}");
         assert_eq!(written_len("a\"\\\n\u{1}é"), 1 + 2 + 2 + 2 + 6 + 2);
     }
 
@@ -1217,6 +1273,8 @@ mod tests {
 
     #[test]
     fn sizes_read_in_bytes_kb_and_mb() {
+        assert_eq!(human_size(1), "1 byte");
+        assert_eq!(human_size(2), "2 bytes");
         assert_eq!(human_size(999), "999 bytes");
         assert_eq!(human_size(1_000), "1.0 KB");
         assert_eq!(human_size(67_232), "67.2 KB");
@@ -1228,5 +1286,149 @@ mod tests {
             "the unit follows the rounded value"
         );
         assert_eq!(cut_mark(1_200_000), "[… 1.2 MB cut …]");
+    }
+
+    #[test]
+    fn a_to_do_list_bounded_again_is_unchanged() {
+        let once = bound(Part::Todo(todo_of_entries_with(
+            150,
+            &"\u{1}é".repeat(1_000),
+            &"a".repeat(500),
+            &"9".repeat(100),
+        )))
+        .unwrap();
+        assert_eq!(bound(once.clone()), Some(once));
+    }
+
+    #[test]
+    fn a_running_call_is_fitted_so_its_closed_form_still_fits() {
+        // Closing a running call writes `failed` and adds `,"endedWithTurn":true` (21 bytes).
+        for status in [ToolStatus::Pending, ToolStatus::InProgress] {
+            for size in [PART_MAX - 21, PART_MAX - 20, PART_MAX] {
+                let kept = bound(Part::ToolCall(bash_written_as(status, size))).unwrap();
+                let mut closed = tool_call_of(kept);
+                closed.status = ToolStatus::Failed;
+                closed.meta.ended_with_turn = true;
+                let written = serde_json::to_vec(&closed).unwrap().len();
+                assert!(written <= PART_MAX, "{size}: {written}");
+            }
+            let edge = bound(Part::ToolCall(bash_written_as(status, PART_MAX - 21))).unwrap();
+            assert!(
+                tool_call_of(edge).raw_output.is_some(),
+                "a running call at its bound is kept whole"
+            );
+        }
+        let ended = bash_written_as(ToolStatus::Completed, PART_MAX);
+        assert!(
+            tool_call_of(bound(Part::ToolCall(ended)).unwrap())
+                .raw_output
+                .is_some(),
+            "an ended call is fitted to the whole bound"
+        );
+    }
+
+    #[test]
+    fn a_patch_cut_to_no_body_line_is_emptied() {
+        // A share of no line (past the call's budget), or of 1 to 3: the headers and the "@@" at most.
+        for share in 0..=3 {
+            let kept = tool_call_of(bound(Part::ToolCall(third_file_given(share))).unwrap());
+            let third = &kept.meta.diffs[2];
+            assert_eq!(third.patch, "", "a share of {share} lines");
+            assert!(third.cut && (third.added, third.removed) == (7, 0));
+        }
+        let kept = tool_call_of(bound(Part::ToolCall(third_file_given(4))).unwrap());
+        assert_eq!(
+            kept.meta.diffs[2].patch,
+            "--- /work/3.txt\n+++ /work/3.txt\n@@ -1,0 +1,1 @@\n+x\n"
+        );
+    }
+
+    #[test]
+    fn a_cut_hunk_s_header_counts_its_context_removed_and_added_lines() {
+        // Cut at line 2,000, the hunk keeps 1,997 body lines: its first four and 1,993 more (498 rounds and a
+        // context line), so 500 context lines, 997 removed and 499 added; a "\" line counts as neither.
+        let mut body = vec![" c", "-r", "\\ No newline at end of file", "+a"];
+        body.extend([" c", "-r", "-r", "+a"].into_iter().cycle().take(2_400));
+        let patch = format!(
+            "--- /work/a.txt\n+++ /work/a.txt\n@@ -1,1802 +1,1202 @@ fn main\n{}\n",
+            body.join("\n")
+        );
+        let mut call = call("Edit", ToolKind::Edit);
+        call.meta.diffs = vec![file_patch("/work/a.txt", patch, 601, 1_201)];
+        let kept = tool_call_of(bound(Part::ToolCall(call)).unwrap());
+        assert_eq!(
+            kept.meta.diffs[0].patch.lines().nth(2),
+            Some("@@ -1,1497 +1,999 @@ fn main")
+        );
+    }
+
+    #[test]
+    fn a_hunk_that_ends_at_the_bound_is_kept_as_written() {
+        // the headers (2 lines), then hunk A's "@@" and 1,997 body lines end at line 2,000; hunk B follows
+        let patch = patch_text("/work/a.txt", &[1_997, 10]);
+        let mut call = call("Write", ToolKind::Edit);
+        call.meta.diffs = vec![file_patch("/work/a.txt", patch.clone(), 2_007, 0)];
+        let kept = tool_call_of(bound(Part::ToolCall(call)).unwrap());
+        let first_lines: String = patch.split_inclusive('\n').take(2_000).collect();
+        assert!(kept.meta.diffs[0].cut);
+        assert_eq!(kept.meta.diffs[0].patch, first_lines, "hunk A whole");
+    }
+
+    #[test]
+    fn a_call_that_fits_once_its_raw_input_goes_keeps_its_raw_output() {
+        let mut call = call("Bash", ToolKind::Execute);
+        call.raw_input = Some(Value::Array(vec![json!("abcdefgh"); 20_000]));
+        call.raw_output = Some(json!("o".repeat(50_000)));
+        let kept = tool_call_of(bound(Part::ToolCall(call.clone())).unwrap());
+        assert_eq!(kept.raw_input, None);
+        assert_eq!(kept.raw_output, call.raw_output);
+    }
+
+    #[test]
+    fn patches_folded_again_are_added_to_the_sum_already_there() {
+        let mut whole = many_files_call(2_000);
+        whole.meta.diffs_folded = Some(DiffsFolded {
+            files: 2,
+            added: 7,
+            removed: 1,
+        });
+        let kept = tool_call_of(bound(Part::ToolCall(whole.clone())).unwrap());
+        let folded = kept.meta.diffs_folded.unwrap();
+        let shown = u32::try_from(kept.meta.diffs.len()).unwrap();
+        assert_eq!(shown + folded.files, 2_000 + 2);
+        let added = kept.meta.diffs.iter().map(|d| d.added).sum::<u32>() + folded.added;
+        let whole_added = whole.meta.diffs.iter().map(|d| d.added).sum::<u32>();
+        assert_eq!(added, whole_added + 7);
+        let removed = kept.meta.diffs.iter().map(|d| d.removed).sum::<u32>() + folded.removed;
+        assert_eq!(removed, 2_000 + 1);
+    }
+
+    #[test]
+    fn the_sentence_stands_where_the_first_diff_left_out_was() {
+        let diff = |path: &str, old_text: String| {
+            ToolCallContent::Diff(Diff {
+                path: path.into(),
+                old_text: Some(old_text),
+                new_text: "b\n".into(),
+            })
+        };
+        let mut call = call("MultiEdit", ToolKind::Edit);
+        call.content = vec![
+            text_item("before"),
+            diff("/work/a.rs", "a\n".into()),
+            diff("/work/b.rs", "a".repeat(16 * 1024)),
+            text_item("after"),
+            diff("/work/c.rs", "a".repeat(16 * 1024)),
+        ];
+        let kept = tool_call_of(bound(Part::ToolCall(call)).unwrap());
+        assert_eq!(
+            kept.content,
+            [
+                text_item("before"),
+                diff("/work/a.rs", "a\n".into()),
+                text_item(TOO_LARGE),
+                text_item("after"),
+            ]
+        );
     }
 }

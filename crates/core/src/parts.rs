@@ -1080,28 +1080,20 @@ mod tests {
         }
     }
 
+    /// Every variant of a unit enum, in its order: serde's derive reads a
+    /// variant by its index too, and refuses an index past the last.
+    fn every<T: serde::de::DeserializeOwned>() -> Vec<T> {
+        (0_u32..)
+            .map_while(|index| {
+                let at = serde::de::value::U32Deserializer::<serde::de::value::Error>::new(index);
+                T::deserialize(at).ok()
+            })
+            .collect()
+    }
+
     #[test]
-    fn tool_kinds_and_statuses_debug_as_their_wire_words() {
-        // A new kind or status fails to compile here until it is listed.
-        let _every_kind = |kind: ToolKind| match kind {
-            ToolKind::Read
-            | ToolKind::Edit
-            | ToolKind::Delete
-            | ToolKind::Move
-            | ToolKind::Search
-            | ToolKind::Execute
-            | ToolKind::Think
-            | ToolKind::Fetch
-            | ToolKind::SwitchMode
-            | ToolKind::Other => (),
-        };
-        let _every_status = |status: ToolStatus| match status {
-            ToolStatus::Pending
-            | ToolStatus::InProgress
-            | ToolStatus::Completed
-            | ToolStatus::Failed => (),
-        };
-        for kind in [
+    fn a_tool_kind_s_and_a_status_s_word_is_serde_s() {
+        let kinds = [
             ToolKind::Read,
             ToolKind::Edit,
             ToolKind::Delete,
@@ -1112,15 +1104,20 @@ mod tests {
             ToolKind::Fetch,
             ToolKind::SwitchMode,
             ToolKind::Other,
-        ] {
-            assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.word()));
-        }
-        for status in [
+        ];
+        let statuses = [
             ToolStatus::Pending,
             ToolStatus::InProgress,
             ToolStatus::Completed,
             ToolStatus::Failed,
-        ] {
+        ];
+        // A kind or a status added to its enum fails here until it is listed.
+        assert_eq!(kinds.to_vec(), every::<ToolKind>());
+        assert_eq!(statuses.to_vec(), every::<ToolStatus>());
+        for kind in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.word()));
+        }
+        for status in statuses {
             assert_eq!(serde_json::to_value(status).unwrap(), json!(status.word()));
         }
     }
