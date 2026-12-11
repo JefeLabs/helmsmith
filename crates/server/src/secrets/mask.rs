@@ -1403,7 +1403,6 @@ mod tests {
     use smithagents_plugin_host::Secret;
 
     use super::*;
-    use crate::harness::claude_parser::parse_events;
     use crate::harness::run::{keep_line, tail_of, STDERR_TAIL};
     use crate::harness::HarnessEvent;
     use crate::secrets::AgentEnv;
@@ -2045,15 +2044,15 @@ mod tests {
         block_on(masked_events(stream::iter(events).boxed(), m).collect())
     }
 
-    /// The event the parser makes of a `Bash` call of `command`: its summary
-    /// is the parser's own, cut after 80 characters with `…`.
+    /// A tool line's event of a `Bash` call of `command`, its summary cut
+    /// after 80 characters with `…`, as a harness that cuts it gives it.
     fn bash(command: &str) -> HarnessEvent {
-        let line = json!({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"command": command}},
-        ]}});
-        let mut events = parse_events(&line.to_string()).unwrap_or_default();
-        assert_eq!(events.len(), 1, "one tool call");
-        events.remove(0)
+        let mut chars = command.chars();
+        let mut summary: String = chars.by_ref().take(80).collect();
+        if chars.next().is_some() {
+            summary.push('…');
+        }
+        tool("Bash", &summary)
     }
 
     /// A failure's message as the harness makes it, with the tail of `lines`.
@@ -2066,8 +2065,8 @@ mod tests {
 
     #[test]
     fn a_tool_summary_cut_through_a_long_value_shows_nothing_of_it() {
-        // 93 bytes from character 20 of the command: the parser keeps 80
-        // characters, so the summary holds the value's first 60 bytes only.
+        // 93 bytes from character 20 of the command: the summary keeps 80
+        // characters, so it holds the value's first 60 bytes only.
         let long = format!("ghx-long-{}", "5ecret-".repeat(12));
         assert_eq!(long.len(), 93);
         let event = bash(&format!("echo a-token-is-at: {long} --and-more"));

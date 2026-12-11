@@ -8,7 +8,7 @@ use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
+    Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnPlace, TurnRequest,
 };
 use smithagents_server::secrets::AgentEnv;
 
@@ -1405,6 +1405,15 @@ async fn a_turn_gives_the_parser_s_events_of_each_line_in_order() {
         let want = what_the_lines_give(&std::fs::read_to_string(fixture).unwrap());
         assert!(want.len() > 3, "{name}: {want:?}");
         assert_eq!(events, want, "{name}");
+        if fixture == TOOL_USE {
+            // Its call comes as a tool call part, and as no `ToolUse`.
+            assert!(events
+                .iter()
+                .any(|e| matches!(e, HarnessEvent::Part(PartEvent::ToolCall(_)))));
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e, HarnessEvent::ToolUse { .. })));
+        }
     }
 
     // A blank line and one of blanks only, between events, give no event
