@@ -14,6 +14,7 @@ pub mod bottom_pane;
 pub mod center;
 pub mod changes;
 pub mod chat;
+pub mod chat_panel;
 pub mod command_slot;
 pub(crate) mod dock_skin;
 pub mod feedback;

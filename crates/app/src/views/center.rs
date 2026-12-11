@@ -76,9 +76,10 @@ pub struct CenterPanel {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The agent the bar is drawn for and whether it offers a pull request.
+/// The agent the bar is drawn for (the active tab's) and whether it offers a pull request.
 fn offer_drawn(services: &ShellServices, cx: &App) -> Option<(AgentId, bool)> {
-    bar_agent(services, cx).map(|(agent, offered)| (agent.id, offered))
+    let active = services.agents.read(cx).active_tab()?;
+    bar_agent(services, active, cx).map(|(agent, offered)| (agent.id, offered))
 }
 
 impl CenterPanel {

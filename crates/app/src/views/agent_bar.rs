@@ -2,9 +2,10 @@
 //! request is offered, **Deliver changes** for a container agent, and what the last delivery
 //! said.
 //!
-//! The bar is drawn only for the active tab's agent when that agent has a mark
-//! ([`agent_marks`]) or is offered a pull request ([`pull_request_offered`]); the center puts
-//! it between the tab strip and the web engine's rectangle, which starts under it. The offer
+//! The bar is drawn for an agent only when that agent has a mark ([`agent_marks`]) or is
+//! offered a pull request ([`pull_request_offered`]). The center draws it for the active tab's
+//! agent, between the tab strip and the web engine's rectangle, which starts under it; a chat
+//! panel draws it for its own agent ([`AgentBar::element_for`]). The offer
 //! starts and ends with a hosts read or the intents load, so the bar and the center observe
 //! both. `Open pull request…` reads the draft (the shell's command timeout) and opens the
 //! form; while a draft is read, `Deliver changes` of that agent is held, so no push lands
@@ -21,8 +22,8 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, TestSupportExt as _, Window,
+    div, AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::agent::{Agent, DeliverAnswer, Isolation};
 use smithagents_core::hosts::PullRequestDraft;
@@ -73,11 +74,14 @@ fn offer_of(services: &ShellServices, agent: &Agent, cx: &App) -> bool {
     )
 }
 
-/// The active tab's agent when the bar is drawn for it (it has a mark, or a pull request is
-/// offered), with whether one is offered. The bar and the center read it.
-pub(crate) fn bar_agent(services: &ShellServices, cx: &App) -> Option<(Agent, bool)> {
-    let agents = services.agents.read(cx);
-    let agent = agents.agent(agents.active_tab()?)?;
+/// `agent` when the bar is drawn for it (it has a mark, or a pull request is offered), with
+/// whether one is offered. The bar and the center read it.
+pub(crate) fn bar_agent(
+    services: &ShellServices,
+    agent: AgentId,
+    cx: &App,
+) -> Option<(Agent, bool)> {
+    let agent = services.agents.read(cx).agent(agent)?;
     let offered = offer_of(services, agent, cx);
     (offered || !agent_marks(agent).is_empty()).then(|| (agent.clone(), offered))
 }
@@ -126,12 +130,6 @@ impl AgentBar {
             answers: HashMap::new(),
             _subscriptions: subscriptions,
         }
-    }
-
-    /// The active tab's agent when the bar is drawn for it, with whether a pull request is
-    /// offered.
-    fn shown_agent(&self, cx: &App) -> Option<(Agent, bool)> {
-        bar_agent(&self.services, cx)
     }
 
     /// Why a press of `Open pull request…` for `id` sends nothing, as a fixed word. The offer
@@ -424,15 +422,19 @@ impl AgentBar {
                 )
             })
     }
-}
 
-impl Render for AgentBar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((agent, offered)) = self.shown_agent(cx) else {
-            return div().into_any_element();
-        };
+    /// The bar for `agent`, or `None` when it is not drawn for that agent (no mark and no pull
+    /// request offered, or an agent the agents domain does not hold). It only builds the
+    /// element.
+    pub fn element_for(
+        &mut self,
+        agent: AgentId,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (agent, offered) = bar_agent(&self.services, agent, cx)?;
         let delivery = delivery_vm(&agent, self.answers.get(&agent.id));
-        v_flex()
+        let bar = v_flex()
             .id(AGENT_BAR_ID)
             .test_support()
             .flex_none()
@@ -443,7 +445,17 @@ impl Render for AgentBar {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.top_row(&agent, offered, cx))
-            .when_some(delivery, |this, vm| this.child(self.delivery_lines(vm, cx)))
-            .into_any_element()
+            .when_some(delivery, |this, vm| this.child(self.delivery_lines(vm, cx)));
+        Some(bar.into_any_element())
+    }
+}
+
+impl Render for AgentBar {
+    /// The bar for the active tab's agent.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.services.agents.read(cx).active_tab();
+        active
+            .and_then(|agent| self.element_for(agent, window, cx))
+            .unwrap_or_else(|| div().into_any_element())
     }
 }
