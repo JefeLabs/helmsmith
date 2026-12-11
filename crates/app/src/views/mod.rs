@@ -35,6 +35,7 @@ pub mod run_sheet;
 pub mod settings;
 pub mod sign_ins;
 pub mod status_bar;
+pub mod tab_strip;
 pub mod tabs;
 pub mod title_bar;
 pub mod tool_table;

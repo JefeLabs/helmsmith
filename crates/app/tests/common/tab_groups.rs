@@ -1,7 +1,10 @@
 //! Helpers for the tests of the tabs' area: an area of chat panels in a test window beside an
-//! offline shell, and a short text of its groups that does not depend on the toolkit's tree.
+//! offline shell, the same area wearing the app's strip, and a short text of its groups that
+//! does not depend on the toolkit's tree.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::{
@@ -16,6 +19,7 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::Shell;
 use smithagents_app::views::agent_bar::AgentBar;
 use smithagents_app::views::chat_panel::ChatPanel;
+use smithagents_app::views::tab_strip::{TabStrip, TabStripActions, TabsAreaSkin};
 use smithagents_core::agent::Agent;
 use smithagents_core::ids::AgentId;
 
@@ -119,10 +123,57 @@ fn connected(agents: Vec<Agent>) -> ShellModel {
 /// Opens an offline shell holding the agents of `groups`, connected. Then, in a second test
 /// window of `size`, an unlocked dock area with the shell's services: one group per slice of
 /// `groups`, side by side, each showing its first tab, every panel sharing one agent bar.
-pub fn area_scene(
+pub fn area_scene(cx: &mut TestAppContext, groups: &[&[&Agent]], size: (f32, f32)) -> AreaScene {
+    open_scene(cx, groups, size, None)
+}
+
+/// A call the strip made to one of its actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    Select(AgentId),
+    Close(AgentId),
+    Split(AgentId),
+    Toggle,
+    Drag(AgentId),
+}
+
+/// An [`AreaScene`] whose area wears the app's skin, so each group draws the app's strip. The
+/// strip's actions only record their calls, in order.
+pub struct StripScene {
+    pub scene: AreaScene,
+    pub recorded: Rc<RefCell<Vec<Recorded>>>,
+}
+
+/// [`area_scene`] with [`TabsAreaSkin`] installed on the area.
+pub fn strip_scene(cx: &mut TestAppContext, groups: &[&[&Agent]], size: (f32, f32)) -> StripScene {
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let scene = open_scene(cx, groups, size, Some(recording(&recorded)));
+    StripScene { scene, recorded }
+}
+
+/// Strip actions that push each call onto `recorded` and do nothing else.
+fn recording(recorded: &Rc<RefCell<Vec<Recorded>>>) -> TabStripActions {
+    let push = |recorded: &Rc<RefCell<Vec<Recorded>>>| {
+        let recorded = recorded.clone();
+        move |entry: Recorded| recorded.borrow_mut().push(entry)
+    };
+    let (select, close, split) = (push(recorded), push(recorded), push(recorded));
+    let (toggle, drag) = (push(recorded), push(recorded));
+    TabStripActions {
+        select: Rc::new(move |agent, _, _| select(Recorded::Select(agent))),
+        close: Rc::new(move |agent, _, _| close(Recorded::Close(agent))),
+        split: Rc::new(move |agent, _, _, _| split(Recorded::Split(agent))),
+        toggle_agents: Rc::new(move |_, _| toggle(Recorded::Toggle)),
+        drag_started: Rc::new(move |agent, _| drag(Recorded::Drag(agent))),
+    }
+}
+
+/// The scene of [`area_scene`]; with `actions`, the area wears [`TabsAreaSkin`] with them.
+fn open_scene(
     cx: &mut TestAppContext,
     groups: &[&[&Agent]],
     (width, height): (f32, f32),
+    actions: Option<TabStripActions>,
 ) -> AreaScene {
     let agents = groups
         .iter()
@@ -153,7 +204,14 @@ pub fn area_scene(
                 }
                 layout = layout.child(tabs.active_index(0), None);
             }
-            let area = cx.new(|cx| DockArea::new("tabs", Some(1), window, cx));
+            let area = cx.new(|cx| {
+                let area = DockArea::new("tabs", Some(1), window, cx);
+                let Some(actions) = actions else {
+                    return area;
+                };
+                let strip = TabStrip::new(cx.weak_entity(), services.clone(), actions);
+                area.with_renderer(Rc::new(TabsAreaSkin::new(strip, cx)))
+            });
             area.update(cx, |area, cx| area.set_center(layout, window, cx));
             area
         })
