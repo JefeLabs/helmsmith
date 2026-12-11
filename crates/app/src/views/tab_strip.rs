@@ -21,12 +21,12 @@ use gpui_kit::component::dock::{
 };
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
-    h_flex, ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
+    h_flex, ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, relative, AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, ScrollHandle,
+    div, px, relative, AnyElement, App, AppContext as _, Axis, Bounds, Context, Div, ElementId,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity, Window,
 };
@@ -137,11 +137,13 @@ struct TabItem {
     accent: Option<Hsla>,
 }
 
-/// A group's sideways scroll, and the place of the tab it last brought into view.
+/// A group's sideways scroll, the place in the row of the tab it last brought into view, and
+/// whether the group's tabs overflowed its row when the strip was last drawn.
 #[derive(Default)]
 struct GroupScroll {
     handle: ScrollHandle,
     shown: Option<usize>,
+    overflow: bool,
 }
 
 /// The `(surface, foreground)` pairs the strip paints with: the strip's own, and the shown
@@ -192,20 +194,24 @@ impl TabStrip {
         found
     }
 
-    /// The scroll of `group`, which brings the group's shown tab into view whenever that tab
-    /// changed (a group seen for the first time included). The scrolls of groups no longer in
-    /// `live` are dropped.
-    fn scroll(&self, group: &TabGroupContext, live: &[NodeId]) -> ScrollHandle {
+    /// The scroll of the group `node`, and whether its tabs overflow its row, as the last frame
+    /// laid the row out. The shown tab, at `shown` in the row, is brought into view whenever it
+    /// changed (a group seen for the first time included) and whenever the overflow did: the
+    /// list button comes or goes with it, which narrows or widens the row. The scrolls of
+    /// groups no longer in `live` are dropped.
+    fn scroll(&self, node: NodeId, shown: Option<usize>, live: &[NodeId]) -> (ScrollHandle, bool) {
         let mut scrolls = self.scrolls.borrow_mut();
-        scrolls.retain(|node, _| live.iter().any(|live| live.as_u64() == *node));
-        let scroll = scrolls.entry(group.node().as_u64()).or_default();
-        let shown = group.active_ix();
-        if scroll.shown != Some(shown) {
-            scroll.shown = Some(shown);
-            // The tabs are the row's first children, in the group's order.
-            scroll.handle.scroll_to_item(shown);
+        scrolls.retain(|kept, _| live.iter().any(|live| live.as_u64() == *kept));
+        let scroll = scrolls.entry(node.as_u64()).or_default();
+        let overflow = overflows(&scroll.handle);
+        if scroll.shown != shown || scroll.overflow != overflow {
+            scroll.shown = shown;
+            scroll.overflow = overflow;
+            if let Some(shown) = shown {
+                scroll.handle.scroll_to_item(shown);
+            }
         }
-        scroll.handle.clone()
+        (scroll.handle.clone(), overflow)
     }
 
     /// The colours of the strip and of its shown tab, from the app's appearance.
@@ -321,7 +327,8 @@ impl TabStrip {
             .test_support()
     }
 
-    /// The close button of `agent`'s tab, with today's hover text and label.
+    /// The close button of `agent`'s tab. Its hover text and its label are `Close` and the
+    /// tab's title; a click closes the tab and selects nothing.
     fn close_button(&self, agent: AgentId, title: &SharedString, foreground: Hsla) -> Button {
         let label: SharedString = format!("Close {title}").into();
         let close = self.actions.close.clone();
@@ -393,7 +400,7 @@ impl TabStrip {
                 })
                 .accessibility_label(SPLIT_RIGHT)
                 .on_click(move |_, window, cx| {
-                    if let Some(agent) = shown.filter(|_| can_split) {
+                    if let Some(agent) = shown {
                         split(agent, node, window, cx);
                     }
                 }),
@@ -461,6 +468,26 @@ fn accent_border(agent: AgentId, accent: Hsla) -> impl IntoElement {
         .bg(accent)
 }
 
+/// Whether the tabs overflow the row `scroll` tracks, as the last layout measured them.
+fn overflows(scroll: &ScrollHandle) -> bool {
+    scroll.max_offset().x > px(0.)
+}
+
+/// Asks for one more frame when the row `scroll` tracks, as this frame laid it out, overflows
+/// and the strip was `drawn` without (or the other way round): the next frame shows or hides
+/// the list button and brings the shown tab into view in the row's new width.
+fn redraw_on_overflow_change(
+    scroll: ScrollHandle,
+    drawn: bool,
+) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) {
+    move |_, window, cx| {
+        if overflows(&scroll) != drawn {
+            // A window asked to redraw while it draws ignores it, so ask once this frame ends.
+            window.defer(cx, |window, _| window.refresh());
+        }
+    }
+}
+
 /// The empty end of `group`'s strip. A tab dropped there goes last in the group and shows.
 fn strip_end(group: &TabGroupContext) -> impl IntoElement {
     let (node, count, target) = (group.node(), group.panels().len(), group.clone());
@@ -492,16 +519,13 @@ impl TabGroupRenderer for TabStrip {
     fn render_tab_bar(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> AnyElement {
         let node = group.node();
         let live = self.groups(cx);
-        let scroll = self.scroll(group, &live);
         let paint = self.paint(cx);
         let items = self.items(group, cx);
-        let shown = items
-            .iter()
-            .find(|item| item.ix == group.active_ix())
-            .map(|item| item.agent);
-        // Measured as the last frame laid the row out.
-        let list =
-            (scroll.max_offset().x > px(0.)).then(|| self.list_button(node, &items, paint.strip.1));
+        // The tabs are the row's first children, in the order of `items`.
+        let shown_at = items.iter().position(|item| item.ix == group.active_ix());
+        let shown = shown_at.and_then(|at| items.get(at)).map(|item| item.agent);
+        let (scroll, overflow) = self.scroll(node, shown_at, &live);
+        let list = overflow.then(|| self.list_button(node, &items, paint.strip.1));
         let tabs: Vec<_> = items
             .into_iter()
             .map(|item| self.tab(group, item, paint, cx))
@@ -522,16 +546,20 @@ impl TabGroupRenderer for TabStrip {
                 // never lies over a neighbouring group's strip.
                 h_flex()
                     .id(("tab-row", node.as_u64()))
+                    .role(Role::TabList)
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .overflow_x_scroll()
                     .track_scroll(&scroll)
                     .children(tabs)
-                    .child(strip_end(group)),
+                    .child(strip_end(group))
+                    .test_support(),
             )
             .children(list)
             .child(self.split_button(group, shown, paint.strip.1))
+            // Last, so the row has been laid out when it runs.
+            .on_prepaint(redraw_on_overflow_change(scroll, overflow))
             .into_any_element()
     }
 

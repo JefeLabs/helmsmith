@@ -11,9 +11,9 @@ mod common;
 use common::steps::{click, disabled, frame, name_of, with_window};
 use common::tab_groups::{describe, groups, panel_id, strip_scene, Recorded, StripScene};
 use common::ui::{agent, painted_at};
-use gpui_kit::component::dock::NodeId;
+use gpui_kit::component::dock::{InsertTarget, NodeId};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Hsla, MouseButton, Pixels, Point,
     Role, TestAppContext,
@@ -214,6 +214,10 @@ fn each_group_draws_its_strip_with_the_split_button_pinned_right(cx: &mut TestAp
         inside(toggles[0], first_strip),
         "the toggle sits in the left-most group's strip"
     );
+    let lists = with_window(cx, strip.scene.window, |window, _| {
+        window.find_all_by_role(Role::TabList).len()
+    });
+    assert_eq!(lists, 2, "each group's tabs are one tab list");
 }
 
 #[gpui_kit::test]
@@ -420,9 +424,13 @@ fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx: &mut TestAppContext) {
     let window = strip.scene.window;
 
     // Shown from its first tab, the narrow group's tabs run on past its edge, under the next
-    // group's tab: a press there reaches that tab alone.
+    // group's tab: the group clips what it draws, so a press there reaches that tab alone.
     click(cx, window, tab_id(mars.id));
-    assert_eq!(recorded(&strip), [Recorded::Select(mars.id)]);
+    assert_eq!(
+        recorded(&strip),
+        [Recorded::Select(mars.id)],
+        "the narrow group's clip keeps the press off its own hidden tab"
+    );
 
     show(cx, &strip, &narrow[5]);
     strip.recorded.borrow_mut().clear();
@@ -446,9 +454,18 @@ fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx: &mut TestAppContext) {
         inside(shown, row),
         "the shown tab is scrolled into view: {shown:?} in {row:?}"
     );
+    let split = bounds(cx, &strip, split_button_id(g0));
+    assert!(
+        inside(split, row),
+        "the split button stays in its strip while the tabs overflow: {split:?} in {row:?}"
+    );
 
     click(cx, window, tab_id(mars.id));
-    assert_eq!(recorded(&strip), [Recorded::Select(mars.id)]);
+    assert_eq!(
+        recorded(&strip),
+        [Recorded::Select(mars.id)],
+        "the narrow group's clip keeps the press off its own scrolled tabs"
+    );
 
     assert_eq!(
         description(cx, &strip, list_button_id(g0)).as_deref(),
@@ -479,4 +496,56 @@ fn a_narrow_group_clips_scrolls_and_lists_its_tabs(cx: &mut TestAppContext) {
         recorded(&strip),
         [Recorded::Select(mars.id), Recorded::Select(narrow[1].id)]
     );
+}
+
+#[gpui_kit::test]
+fn a_group_whose_tabs_first_overflow_keeps_its_shown_tab_in_view(cx: &mut TestAppContext) {
+    let [mercury, venus, earth, jupiter, mars] =
+        ["Mercury", "Venus", "Earth", "Jupiter", "Mars"].map(agent);
+    let groups: [&[&Agent]; 3] = [&[&mercury, &venus], &[&earth, &jupiter], &[&mars]];
+    let strip = strip_scene(cx, &groups, SIZE);
+    let g0 = group(cx, &strip, 0);
+    assert_eq!(
+        bounds_of(cx, &strip, list_button_id(g0)),
+        None,
+        "Mercury's group fits"
+    );
+
+    // Earth joins Mercury's group and shows there: its row overflows for the first time.
+    move_into(cx, &strip, &earth, g0);
+    assert_eq!(
+        text(cx, &strip),
+        "H([Mercury,Venus,Earth*] | [Jupiter*] | [Mars*])"
+    );
+    let (shown, list) = with_window(cx, strip.scene.window, |window, _| {
+        let list = window
+            .try_find(list_button_id(g0))
+            .map(|found| found.bounds());
+        (window.find(tab_id(earth.id)).bounds(), list)
+    });
+    let Some(list) = list else {
+        panic!("the list button shows once the tabs overflow");
+    };
+    assert!(
+        shown.right() <= list.left() + px(0.5),
+        "the shown tab lies in the row, left of the list button: {shown:?}, list at {list:?}"
+    );
+}
+
+/// Moves `agent`'s tab to the end of `group`, shown there, as an edit of the area.
+fn move_into(cx: &mut TestAppContext, strip: &StripScene, agent: &Agent, group: NodeId) {
+    let Some(panel) = strip.scene.panels.get(&agent.id) else {
+        panic!("the scene has no panel of {}", agent.name);
+    };
+    let (area, panel) = (strip.scene.area.clone(), panel_id(panel));
+    let into = InsertTarget::Tabs {
+        node: group,
+        ix: None,
+        activate: true,
+    };
+    cx.update_window(strip.scene.window.into(), |_, window, cx| {
+        area.update(cx, |area, cx| area.move_panel(panel, into, window, cx));
+    })
+    .unwrap_or_else(|e| panic!("the area's window: {e}"));
+    frame(cx, strip.scene.window);
 }
