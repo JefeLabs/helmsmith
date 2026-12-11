@@ -1307,6 +1307,40 @@ async fn a_thought_past_its_bound_streams_as_it_is_stored() {
 }
 
 #[tokio::test]
+async fn a_thought_of_escaped_characters_past_its_bound_streams_as_it_is_stored() {
+    // JSON writes a newline in 2 bytes and U+0001 in 6: the first piece's 20,000 newlines
+    // take 40,000 of the 65,536 bytes a stored thought keeps, which leaves room for 4,256 of
+    // the second piece's 5,000. Counted by their own bytes, all 5,000 would fit.
+    let fx = fixture(vec![vec![
+        started("s1"),
+        thought_start(),
+        thought_text(&"\n".repeat(20_000)),
+        thought_text(&"\u{1}".repeat(5_000)),
+        thought_end(Some(2_000)),
+        completed("s1", None),
+    ]])
+    .await;
+    let (agent, items) = first_turn_on_the_hub(&fx).await;
+    let streamed: String = items
+        .iter()
+        .filter_map(|item| match item {
+            DeltaItem::Thought { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let stored = whole_parts(&fx, agent, PartKind::Thought).await;
+    let stored = stored[0]["text"].as_str().unwrap_or_default();
+    assert!(stored.ends_with(" cut …]"), "the stored thought is not cut");
+    assert_eq!(streamed.matches('\u{1}').count(), 4_256);
+    assert!(
+        streamed == stored,
+        "the streamed thought is {} bytes, the stored one {}",
+        streamed.len(),
+        stored.len()
+    );
+}
+
+#[tokio::test]
 async fn a_text_of_white_space_alone_streams_under_no_id() {
     let fx = fixture(vec![vec![
         started("s1"),

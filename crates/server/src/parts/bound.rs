@@ -233,9 +233,15 @@ pub fn thought_kept(written: usize, piece: &str) -> usize {
     prefix_end(piece, THOUGHT_MAX.saturating_sub(written))
 }
 
+/// A thought's text as its stored row keeps it: its first [`THOUGHT_MAX`]
+/// written bytes, then the cut's mark when it is cut.
+pub fn bounded_thought_text(text: &str) -> String {
+    cut_head(text, THOUGHT_MAX)
+}
+
 fn bound_thought(mut thought: Thought) -> Thought {
     if let Some(text) = &mut thought.text {
-        *text = cut_head(text, THOUGHT_MAX);
+        *text = bounded_thought_text(text);
     }
     thought
 }

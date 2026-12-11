@@ -31,7 +31,9 @@ use tokio::time::Instant;
 use super::*;
 use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
-use crate::parts::bound::{bound, bounded_session_id, bounded_task_id, thought_kept, written_len};
+use crate::parts::bound::{
+    bound, bounded_session_id, bounded_task_id, bounded_thought_text, thought_kept, written_len,
+};
 use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
 use crate::store::NewMessage;
 
@@ -479,28 +481,20 @@ impl AgentService {
         let duration_ms = duration_ms.unwrap_or_else(|| {
             u64::try_from(thought.started.elapsed().as_millis()).unwrap_or(u64::MAX)
         });
+        // A thought's text is all its bound cuts, so the part is bounded.
+        let stored = bounded_thought_text(&thought.text);
+        let rest = stored.get(thought.sent..).unwrap_or_default().to_owned();
         let part = Part::Thought(Thought {
-            text: Some(thought.text),
+            text: Some(stored),
             duration_ms,
             estimated_tokens: thought.tokens,
             meta: FoldMeta { more: false },
         });
-        // A thought is always kept.
-        let Some(part) = bound(part) else {
-            return Ok(());
-        };
         self.insert_bounded(agent, fence, thought.id, &part).await?;
-        let stored = match &part {
-            Part::Thought(Thought {
-                text: Some(text), ..
-            }) => text.as_str(),
-            _ => "",
-        };
-        let rest = stored.get(thought.sent..).unwrap_or_default();
         if !rest.is_empty() {
             let item = DeltaItem::Thought {
                 id: thought.id,
-                text: rest.to_owned(),
+                text: rest,
             };
             self.inner.deltas.publish(agent, fence, item);
         }

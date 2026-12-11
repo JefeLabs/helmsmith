@@ -4212,6 +4212,41 @@ async fn a_message_that_is_not_there_is_not_found_and_one_that_is_not_a_number_i
     assert_error(&body, "agent_not_found");
 }
 
+#[tokio::test]
+async fn another_agent_s_message_is_not_found_by_its_seq() {
+    // A's turn keeps three rows (the prompt, the reply and the call), B's two.
+    let harness = FakeHarness::scripted(vec![
+        vec![
+            text("Let me run it."),
+            bash_call("completed", Some("ok")),
+            completed(),
+        ],
+        vec![text("Done."), completed()],
+    ]);
+    let fx = fixture(harness, 1024).await;
+    let repo = fx.add_repo().await;
+    let (a, b) = (fx.create_agent(&repo).await, fx.create_agent(&repo).await);
+    for agent in [&a, &b] {
+        chat_body(post_chat(&fx, agent.id, json!({ "text": "hi" })).await).await;
+    }
+    let highest = |rows: Vec<ChatMessage>| rows.iter().map(|m| m.seq).max().unwrap_or_default();
+    let (a_seq, b_seq) = (
+        highest(list(&fx, a.id).await),
+        highest(list(&fx, b.id).await),
+    );
+    assert!(a_seq > b_seq, "A's rows reach {a_seq}, B's {b_seq}");
+    let fx = &fx;
+    let read = |agent: AgentId| {
+        let uri = format!("/v1/agents/{agent}/messages/{a_seq}");
+        async move { fx.call(Method::GET, &uri, None).await }
+    };
+    let (status, body) = read(a.id).await;
+    assert_eq!(status, StatusCode::OK, "A's own row: {body}");
+    let (status, body) = read(b.id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_error(&body, "not_found");
+}
+
 /// A thought, then the reply `reply`, as a turn's first events.
 fn a_thought_and(reply: &str) -> Vec<HarnessEvent> {
     vec![
@@ -4269,13 +4304,21 @@ fn deltas_of(events: &[Value], kind: &str, id: MessageId) -> String {
         .collect()
 }
 
-/// For every part row of `rows`: its `data-part` chunks carry every `rev`
-/// from 0 to the row's, one up per change, and the last carries the row's
-/// `seq` and part.
+/// Every `data-part` chunk names a part row of `rows`, and for every part
+/// row: its `data-part` chunks carry every `rev` from 0 to the row's, one up
+/// per change, and the last carries the row's `seq` and part.
 fn assert_part_rows_as_streamed(rows: &[ChatMessage], events: &[Value]) {
-    let part_rows = rows
+    let part_rows: Vec<&ChatMessage> = rows
         .iter()
-        .filter(|m| !matches!(m.kind, Some(PartKind::Text | PartKind::Thought) | None));
+        .filter(|m| !matches!(m.kind, Some(PartKind::Text | PartKind::Thought) | None))
+        .collect();
+    let ids: Vec<Value> = part_rows.iter().map(|m| json!(m.id.to_string())).collect();
+    for chunk in events.iter().filter(|e| e["type"] == "data-part") {
+        assert!(
+            ids.contains(&chunk["id"]),
+            "a data-part streamed under an id no part row has"
+        );
+    }
     for row in part_rows {
         let kind = row.kind.map(PartKind::as_str).unwrap_or_default();
         let chunks: Vec<&Value> = events
