@@ -1061,15 +1061,15 @@ fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContex
     dispatch(cx, &h, Action::CloseTab(venus.id));
     assert_eq!(area_text(cx, &h), "H([Mercury*] | [Ceres*])");
     assert_eq!(
-        h.state.read_with(cx, |state, _| state.model().active_tab()),
-        Some(mercury.id)
-    );
-    assert_eq!(
         h.calls_since(before),
         vec![
             HostCall::Close(v_id),
             HostCall::Show(c_id),
             HostCall::Show(m_id)
         ]
+    );
+    assert_eq!(
+        h.state.read_with(cx, |state, _| state.model().active_tab()),
+        Some(mercury.id)
     );
 }

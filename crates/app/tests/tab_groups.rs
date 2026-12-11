@@ -13,9 +13,10 @@
 mod common;
 
 use common::steps::{click, frame, with_window};
-use common::tab_groups::{at, drag, open_tabs_shell, open_tabs_shell_with, TabsShell};
+use common::tab_groups::{at, drag, open_tabs_shell, open_tabs_shell_with, panel_id, TabsShell};
 use common::ui::agent;
 use gpui_kit::base::Placement;
+use gpui_kit::component::dock::InsertTarget;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{ElementId, Focusable as _, Pixels, Point, TestAppContext, Window};
 use smithagents_app::model::Action;
@@ -227,7 +228,8 @@ fn a_renamed_agent_redraws_its_tab(cx: &mut TestAppContext) {
             latest_seq: 2,
         },
     );
-    // A tab's title is its accessibility label.
+    // A tab's title is its accessibility label. The title drawn as plain text leaves no record
+    // a test can read; only the kit's text components record theirs.
     let title = with_window(cx, shell.window, |window, _| {
         window.find(tab_id(mercury.id)).label().map(str::to_owned)
     });
@@ -425,4 +427,120 @@ fn closing_the_focused_tab_never_makes_the_tab_after_it_active(cx: &mut TestAppC
     frame(cx, shell.window);
     frame(cx, shell.window);
     assert_eq!(shell.active(cx), Some(mercury.id));
+}
+
+/// Moves `agent`'s tab last into the group at `ix`, showing it, as a drop would; the model is
+/// not told.
+fn move_into(cx: &mut TestAppContext, shell: &TabsShell, agent: &Agent, ix: usize) {
+    let (moved, node) = (panel_id(&shell.panel(cx, agent)), shell.group(cx, ix));
+    shell.edit(cx, |area, window, cx| {
+        let last = InsertTarget::Tabs {
+            node,
+            ix: None,
+            activate: true,
+        };
+        area.move_panel(moved, last, window, cx);
+    });
+}
+
+/// Whether the keyboard is in `agent`'s chat.
+fn holds_keyboard(cx: &mut TestAppContext, shell: &TabsShell, agent: &Agent) -> bool {
+    let panel = shell.panel(cx, agent);
+    with_window(cx, shell.window, |window, cx| {
+        panel.read(cx).focus_handle(cx).contains_focused(window, cx)
+    })
+}
+
+#[gpui_kit::test]
+fn a_model_change_that_moves_no_tab_leaves_the_keyboard_where_it_is(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, _] = planets();
+    let three = [&mercury, &venus, &mars];
+    let shell = open_tabs_shell(cx, &three, &[&mercury, &venus]);
+    shell.split(cx, &venus, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
+    assert_eq!(shell.active(cx), Some(venus.id));
+
+    // The keyboard reaches Mercury's box without a press, so Venus stays the active agent.
+    let composer = shell.shell.read_with(cx, |shell, cx| {
+        let chat = shell.center_panel().read(cx).chat(mercury.id, cx);
+        chat.map(|chat| chat.read(cx).composer().clone())
+    });
+    let Some(composer) = composer else {
+        panic!("Mercury's tab has a chat");
+    };
+    with_window(cx, shell.window, |window, cx| {
+        composer.update(cx, |state, cx| state.focus(window, cx));
+    });
+    frame(cx, shell.window);
+    assert_eq!(shell.active(cx), Some(venus.id));
+
+    // The daemon's next snapshot holds the same agents.
+    let agents = three.map(Agent::clone).to_vec();
+    let snapshot = Action::Snapshot {
+        agents,
+        repos: Vec::new(),
+        latest_seq: 2,
+    };
+    shell.dispatch(cx, snapshot);
+    let typing = with_window(cx, shell.window, |window, cx| {
+        composer.read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(typing, "the keyboard stays in Mercury's box");
+}
+
+#[gpui_kit::test]
+fn closing_the_active_tab_of_a_later_group_activates_the_tab_it_shows_next(
+    cx: &mut TestAppContext,
+) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &all);
+    shell.split(cx, &mars, 0, Placement::Right);
+    move_into(cx, &shell, &venus, 1);
+    assert_eq!(shell.text(cx), "H([Mercury,Ceres*] | [Mars,Venus*])");
+    shell.dispatch(cx, Action::OpenTab(venus.id));
+
+    // The model alone would make Mercury, the tab opened before Venus, the active one.
+    shell.dispatch(cx, Action::CloseTab(venus.id));
+    assert_eq!(shell.text(cx), "H([Mercury,Ceres*] | [Mars*])");
+    assert_eq!(shell.active(cx), Some(mars.id));
+}
+
+#[gpui_kit::test]
+fn closing_the_last_tab_of_a_later_group_activates_the_first_groups_shown_tab(
+    cx: &mut TestAppContext,
+) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &all);
+    shell.split(cx, &venus, 0, Placement::Right);
+    shell.dispatch(cx, Action::OpenTab(ceres.id));
+    shell.dispatch(cx, Action::OpenTab(venus.id));
+    assert_eq!(shell.text(cx), "H([Mercury,Mars,Ceres*] | [Venus*])");
+
+    // The model alone would make Mercury, the tab opened before Venus, the active one.
+    shell.dispatch(cx, Action::CloseTab(venus.id));
+    assert_eq!(shell.text(cx), "[Mercury,Mars,Ceres*]");
+    assert_eq!(shell.active(cx), Some(ceres.id));
+}
+
+#[gpui_kit::test]
+fn the_keyboard_goes_to_the_tab_its_group_shows_after_a_close(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &ceres, &venus, &mars]);
+    shell.split(cx, &ceres, 0, Placement::Right);
+    shell.dispatch(cx, Action::OpenTab(venus.id));
+    assert_eq!(shell.text(cx), "H([Mercury,Venus*,Mars] | [Ceres*])");
+
+    // The model makes Ceres, opened before Venus, the active one; Venus's group shows
+    // Mercury, and the toolkit hands the keyboard to Mars, the tab after Venus.
+    click_composer(cx, &shell, &venus);
+    press(cx, &shell, "cmd-w");
+    assert_eq!(shell.text(cx), "H([Mercury*,Mars] | [Ceres*])");
+    assert_eq!(shell.active(cx), Some(mercury.id));
+    assert!(
+        holds_keyboard(cx, &shell, &mercury),
+        "the keyboard is in Mercury's chat"
+    );
 }

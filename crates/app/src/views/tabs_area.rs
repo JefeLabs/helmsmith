@@ -167,8 +167,11 @@ impl TabsArea {
             (agents.tabs().to_vec(), agents.active_agent())
         };
         // Read before any change: the focus is judged by the frame last drawn.
-        let ours = std::mem::take(&mut self.owes_focus) || self.holds_focus(window, cx);
+        let owed = std::mem::take(&mut self.owes_focus);
+        let ours = owed || self.holds_focus(window, cx);
+        let open = self.panels.len();
         let left = self.close_gone(services, &tabs, window, cx);
+        let closed = self.panels.len() < open;
         let wanted = left.and_then(|node| self.successor(node, cx));
         if let Some(wanted) = wanted.filter(|wanted| Some(*wanted) != active) {
             self.owes_focus = ours;
@@ -181,7 +184,10 @@ impl TabsArea {
             self.area
                 .update(cx, |area, cx| area.select_panel(active, window, cx));
         }
-        if ours {
+        // The keyboard moves only with a change seen here: a tab closed, another agent made
+        // active, or a hand-off the follow before left owed. Else it stays where it is, as in
+        // a box of a group not last used while the person types.
+        if ours && (owed || closed || active != self.followed) {
             self.hand_focus(active, window, cx);
         }
         self.followed = active;
