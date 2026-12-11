@@ -281,8 +281,9 @@ pub struct AgentToolButton {
 /// agent's colour while the tool is bright and transparent otherwise, so the
 /// icons keep their places. Bright: the icon in `foreground`, the tool's name
 /// as its tooltip, drawn selected while `active`, a click calling
-/// `on_select`. Muted: the icon in `muted`, disabled, its sentence as its
-/// tooltip, no click.
+/// `on_select`. Muted: the icon in `muted` and its sentence as its tooltip;
+/// it never opens its panel, so it is disabled, except while `active`: then
+/// its click calls `on_select`, which closes the dock its panel is shown in.
 fn agent_tool_button(
     tool: AgentToolButton,
     active: bool,
@@ -296,16 +297,20 @@ fn agent_tool_button(
                 .on_click(move |_, window, cx| on_select(entry, window, cx)),
             tool.accent.unwrap_or_else(transparent_black),
         ),
-        ToolLight::Muted(sentence) => (
-            Button::new(entry.element_id())
+        ToolLight::Muted(sentence) => {
+            let button = Button::new(entry.element_id())
                 .icon(Icon::new(entry.icon()).text_color(muted))
                 .ghost()
                 .small()
-                .disabled(true)
                 .tooltip(sentence)
-                .accessibility_label(entry.label()),
-            transparent_black(),
-        ),
+                .accessibility_label(entry.label());
+            let button = if active {
+                button.on_click(move |_, window, cx| on_select(entry, window, cx))
+            } else {
+                button.disabled(true)
+            };
+            (button, transparent_black())
+        }
     };
     div()
         .flex_none()
@@ -333,7 +338,8 @@ fn divider(color: Hsla) -> AnyElement {
 /// click; the Alerts button follows it, and `on_alerts` is called by its
 /// click. The agent's tools follow, between two dividers, in
 /// `agent_tools`' order: a bright one calls `on_select` with its entry, a
-/// muted one is dimmed and answers no click. `tools` follow, each drawn
+/// muted one is dimmed and answers no click unless it is `active`, when its
+/// click calls `on_select` too (closing its dock). `tools` follow, each drawn
 /// selected while its pane is on screen; clicking one calls `on_tool` with
 /// its full id.
 #[allow(clippy::too_many_arguments)]

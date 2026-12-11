@@ -425,6 +425,60 @@ fn a_shown_tool_stays_and_says_why_when_the_agent_changes(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_muted_tool_s_button_still_closes_its_own_shown_panel(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = (
+        RailEntry::Agent(AgentTool::Files),
+        RailEntry::Agent(AgentTool::ChangedFiles),
+    );
+
+    // Muted for the agent now shown.
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, changed.element_id());
+    w.open_tab(cx, w.mars.id);
+    assert_eq!(w.rail_active(cx), Some(changed), "the panel stays");
+    assert_eq!(
+        w.tooltip(cx, changed.element_id()).as_deref(),
+        Some(NO_SOURCE_CONTROL)
+    );
+    w.click(cx, changed.element_id());
+    assert!(!w.dock_open(cx), "its button closed the dock");
+
+    // Muted with no agent at all.
+    w.click(cx, files.element_id());
+    w.dispatch(cx, Action::CloseTab(w.mars.id));
+    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    assert_eq!(w.rail_active(cx), Some(files), "the panel stays");
+    assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
+    w.click(cx, files.element_id());
+    assert!(!w.dock_open(cx), "its button closed the dock");
+}
+
+#[gpui_kit::test]
+fn a_muted_tool_whose_panel_is_not_shown_ignores_a_click(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = (
+        RailEntry::Agent(AgentTool::Files),
+        RailEntry::Agent(AgentTool::ChangedFiles),
+    );
+    w.open_tab(cx, w.mars.id);
+
+    // Another tool's panel is shown: it stays.
+    w.click(cx, files.element_id());
+    assert_eq!(w.disabled(cx, changed.element_id()), Some(true));
+    w.click(cx, changed.element_id());
+    assert_eq!(w.rail_active(cx), Some(files), "Files is still shown");
+    assert!(w.dock_open(cx));
+
+    // The dock is closed: it stays closed.
+    w.click(cx, files.element_id());
+    assert!(!w.dock_open(cx));
+    w.click(cx, changed.element_id());
+    assert!(!w.dock_open(cx), "a muted tool never opens");
+    assert!(!w.shown(cx, AgentTool::ChangedFiles));
+}
+
+#[gpui_kit::test]
 fn a_panel_s_header_carries_the_agent_s_colour_and_name(cx: &mut TestAppContext) {
     let w = World::open(cx);
     w.open_tab(cx, w.mercury.id);
