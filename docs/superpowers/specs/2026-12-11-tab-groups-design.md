@@ -2,7 +2,7 @@
 
 The owner's requests, answers and the coordinator's calls are decisions 304 and 305 (with their additions) in
 `.superpowers/roadmap/decisions.md`. The trial behind this design is `.superpowers/roadmap/tab-groups-spike.md`
-(branch `spike/tab-groups`, throwaway; its 14 headless tests are the evidence cited below).
+(branch `spike/tab-groups`, throwaway; its 17 headless tests are the evidence cited below).
 
 ## Why
 
@@ -43,7 +43,8 @@ any tab can be placed side by side with another set of tabs"; "this icon button 
   Opening a new one puts it in the group the person last used, as its shown tab, and leaves the other groups' shown
   tabs as they were.
 - **After a tab leaves a group** (by the split button, a drag or a close), the group shows the tab that was before it,
-  as today's strip does after a close.
+  as today's strip does after a close. (The toolkit itself leaves the tab after it shown, so every departure is
+  followed by the app selecting the tab before.)
 - **The group the person last used** is the one whose strip they last acted on (a tab click, an open, a drop, a
   split) or whose chat they last clicked into (its transcript or its composer). New tabs open there and ⌘W closes its
   shown tab, so ⌘W closes the chat being typed in.
@@ -85,9 +86,10 @@ The trial's shape, proven:
   a group's own `close` (it refuses the last tab). Every way a tab closes, by button, shortcut or the agent closing,
   goes through the model first. All of an agent's tabs close when the agent closes.
 - **Saving.** On the tabs' area's `LayoutChanged` (every edit, a tab click included), the shell saves after the same
-  delay its own layout uses. The tabs' area's dump, with agent ids only, goes into the Workspace's `app-state.json`
-  under the shown runtime (`runtimes.<runtime id>.tab_layout`), and the agents list's order beside it
-  (`runtimes.<runtime id>.agent_order`, agent ids). One layout per runtime: a shell shows one runtime at a time, and
+  delay its own layout uses. The tabs' area's dump (agent ids, sizes, axes, shown indexes and panel names; never a panel id or a node id) goes
+  into the Workspace's `app-state.json` as the shown runtime's `tab_layout`, and the agents list's order beside it as
+  its `agent_order` (agent ids), where the file keeps that runtime's other keys: at the top for the Workspace's own
+  runtime, under `runtimes.<runtime id>` for the others (`app_state.rs`'s `for_runtime`). One layout per runtime: a shell shows one runtime at a time, and
   a Workspace-level layout would be overwritten by saving another runtime's. Never a panel id or a node id: both
   change from run to run.
 - **Restoring** happens at the shell's first snapshot from the daemon, and nothing is saved before it. It walks the saved tree into a `DockLayout` with the app's own code (about 40 lines in the trial),
@@ -95,7 +97,9 @@ The trial's shape, proven:
   later), for each saved tab, and leaving out a tab whose agent is gone or whose kind has no builder. Not through the
   toolkit's panel registry: a registered builder cannot decline a gone agent, and the registry is global.
 - **What moves out of `CenterPanel`:** the strip (now the renderer, once per group), the agent bar and the focus (now
-  each panel's own, with a focus subscription so a click into a chat marks its group last used), the shown chat (each
+  each panel's own; a press inside a chat, in its transcript or its composer, marks its group last used. A press, not
+  a focus subscription: the toolkit moves focus by itself when a focused panel is removed, which would make the wrong
+  tab active), the shown chat (each
   group's own).
 - **The center rectangle** (the one the web engine's host is given) stays one per shell: the shown tab of the
   last-used group, or the whole tabs' area with no tab open. `TabManager` and the center host are unchanged; the host
