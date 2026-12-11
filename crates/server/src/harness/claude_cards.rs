@@ -10,7 +10,8 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use smithagents_core::parts::{
-    ContentBlock, Location, SubAgent, ToolCall, ToolCallContent, ToolCallMeta, ToolKind, ToolStatus,
+    ContentBlock, Diff, FilePatch, Location, SubAgent, ToolCall, ToolCallContent, ToolCallMeta,
+    ToolKind, ToolStatus,
 };
 
 use super::{HarnessEvent, PartEvent};
@@ -284,6 +285,11 @@ impl Cards {
             output_of(result, tool_use_result)
         };
         call.content = output.map(text_item).into_iter().collect();
+        // Only a call that did not fail has diffs: a failed edit shows its
+        // error alone.
+        if let Some(result) = tool_use_result.filter(|_| call.status == ToolStatus::Completed) {
+            add_diffs(&mut call, result);
+        }
         call.raw_output = raw_output_of(&call.meta.tool, tool_use_result);
         if sub_agent {
             call.meta.sub_agent = sub_agent_of(tool_use_result);
@@ -486,13 +492,201 @@ fn without(object: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
         .collect()
 }
 
+/// The diffs of a call that ended well, read from its result object: a
+/// file tool's patch and the file's whole text before and after; a
+/// command's patch of each file it edited.
+fn add_diffs(call: &mut ToolCall, result: &Value) {
+    match call.meta.tool.as_str() {
+        "Edit" | "MultiEdit" | "Write" => add_file_diff(call, result),
+        "Bash" => add_shell_diffs(call, result),
+        _ => {}
+    }
+}
+
+/// A file tool's patch, in `_meta.diffs`, and its `Diff` after the output
+/// when the file's text after can be told: a new file's is its content; an
+/// edit's is its file's text before with its replacements made, and there
+/// is no `Diff` when one finds nothing.
+fn add_file_diff(call: &mut ToolCall, result: &Value) {
+    let Some(path) = str_at(result, "filePath") else {
+        return;
+    };
+    let before = str_at(result, "originalFile");
+    let hunks = || {
+        result
+            .get("structuredPatch")
+            .and_then(Value::as_array)
+            .map(|hunks| patch_of_hunks(path, hunks, false))
+    };
+    let (patch, texts) = match (call.meta.tool.as_str(), str_at(result, "type")) {
+        ("Write", Some("create")) => {
+            let Some(content) = str_at(result, "content") else {
+                return;
+            };
+            (
+                Some(patch_of_new_file(path, content)),
+                Some((None, content.to_owned())),
+            )
+        }
+        ("Write", Some("update")) => (
+            hunks(),
+            before
+                .zip(str_at(result, "content"))
+                .map(|(before, after)| (Some(before), after.to_owned())),
+        ),
+        ("Edit", _) => (
+            hunks(),
+            before.and_then(|before| Some((Some(before), edit_after(before, result)?))),
+        ),
+        ("MultiEdit", _) => (
+            hunks(),
+            before.and_then(|before| {
+                Some((Some(before), edits_after(before, call.raw_input.as_ref())?))
+            }),
+        ),
+        _ => return,
+    };
+    call.meta.diffs.extend(patch);
+    call.content.extend(texts.map(|(old_text, new_text)| {
+        ToolCallContent::Diff(Diff {
+            path: path.to_owned(),
+            old_text: old_text.map(str::to_owned),
+            new_text,
+        })
+    }));
+}
+
+/// An Edit's file after it: its text before with its string replaced, the
+/// first match or every one.
+fn edit_after(before: &str, result: &Value) -> Option<String> {
+    let all = result.get("replaceAll").and_then(Value::as_bool);
+    edited(
+        before,
+        str_at(result, "oldString")?,
+        str_at(result, "newString")?,
+        all.unwrap_or(false),
+    )
+}
+
+/// A MultiEdit's file after it: its text before with each of its input's
+/// edits made in turn, `None` when one finds nothing.
+fn edits_after(before: &str, input: Option<&Value>) -> Option<String> {
+    let edits = input?.get("edits")?.as_array()?;
+    edits.iter().try_fold(before.to_owned(), |text, edit| {
+        let all = edit.get("replace_all").and_then(Value::as_bool);
+        edited(
+            &text,
+            str_at(edit, "old_string")?,
+            str_at(edit, "new_string")?,
+            all.unwrap_or(false),
+        )
+    })
+}
+
+/// A command's patch of each file it edited, in order, and how many more
+/// files it edited than it gives; never the files' texts.
+fn add_shell_diffs(call: &mut ToolCall, result: &Value) {
+    let Some(edits) = result.get("bashEditDiff") else {
+        return;
+    };
+    let files = edits.get("files").and_then(Value::as_array);
+    call.meta
+        .diffs
+        .extend(files.into_iter().flatten().filter_map(|file| {
+            let hunks = file.get("hunks")?.as_array()?;
+            let created = file.get("created").and_then(Value::as_bool);
+            Some(patch_of_hunks(
+                str_at(file, "filePath")?,
+                hunks,
+                created.unwrap_or(false),
+            ))
+        }));
+    call.meta.more_files = edits
+        .get("moreFiles")
+        .and_then(Value::as_u64)
+        .filter(|&more| more > 0)
+        .map(|more| u32::try_from(more).unwrap_or(u32::MAX));
+}
+
+/// The unified diff of one file from the program's hunks: `--- <path>`
+/// (`--- /dev/null` for a file `created`), `+++ <path>`, then each hunk's
+/// `@@` line and its lines; the lines added and removed counted from
+/// them.
+fn patch_of_hunks(path: &str, hunks: &[Value], created: bool) -> FilePatch {
+    let before = if created { "/dev/null" } else { path };
+    let mut patch = format!("--- {before}\n+++ {path}\n");
+    let (mut added, mut removed) = (0_u32, 0_u32);
+    for hunk in hunks {
+        let at = |key: &str| hunk.get(key).and_then(Value::as_u64).unwrap_or(0);
+        patch.push_str(&format!(
+            "@@ -{},{} +{},{} @@\n",
+            at("oldStart"),
+            at("oldLines"),
+            at("newStart"),
+            at("newLines")
+        ));
+        let lines = hunk.get("lines").and_then(Value::as_array);
+        for line in lines.into_iter().flatten().filter_map(Value::as_str) {
+            match line.as_bytes().first() {
+                Some(b'+') => added = added.saturating_add(1),
+                Some(b'-') => removed = removed.saturating_add(1),
+                _ => {}
+            }
+            patch.push_str(line);
+            patch.push('\n');
+        }
+    }
+    file_patch(path, patch, added, removed)
+}
+
+/// A new file's unified diff: one hunk adding each of `content`'s lines
+/// (a last line end begins no line).
+fn patch_of_new_file(path: &str, content: &str) -> FilePatch {
+    let lines: Vec<&str> = content.split_terminator('\n').collect();
+    let mut patch = format!("--- /dev/null\n+++ {path}\n@@ -0,0 +1,{} @@\n", lines.len());
+    for line in &lines {
+        patch.push('+');
+        patch.push_str(line);
+        patch.push('\n');
+    }
+    let added = u32::try_from(lines.len()).unwrap_or(u32::MAX);
+    file_patch(path, patch, added, 0)
+}
+
+/// A file's patch as the program gave it: whole, its hunks at the file's
+/// own line numbers.
+fn file_patch(path: &str, patch: String, added: u32, removed: u32) -> FilePatch {
+    FilePatch {
+        path: path.to_owned(),
+        patch,
+        added,
+        removed,
+        cut: false,
+        positions: true,
+        texts_omitted: false,
+    }
+}
+
+/// `original` with `old` replaced by `new`: its first match, or every
+/// match when `all`; `None` when it holds no match.
+fn edited(original: &str, old: &str, new: &str, all: bool) -> Option<String> {
+    if !original.contains(old) {
+        return None;
+    }
+    Some(if all {
+        original.replace(old, new)
+    } else {
+        original.replacen(old, new, 1)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
     use smithagents_core::parts::ToolKind::{Edit, Execute, Read};
     use smithagents_core::parts::ToolStatus::{Completed, Failed, InProgress, Pending};
     use smithagents_core::parts::{
-        ContentBlock, Location, SubAgent, ToolCall, ToolCallContent, ToolStatus,
+        ContentBlock, Diff, Location, SubAgent, ToolCall, ToolCallContent, ToolStatus,
     };
 
     use super::*;
@@ -662,6 +856,81 @@ mod tests {
                 line
             })
             .collect()
+    }
+
+    /// The call's `Diff`.
+    fn diff_of(call: &ToolCall) -> &Diff {
+        call.content
+            .iter()
+            .find_map(|item| match item {
+                ToolCallContent::Diff(diff) => Some(diff),
+                ToolCallContent::Content { .. } => None,
+            })
+            .unwrap_or_else(|| panic!("the {} call has no diff", call.meta.tool))
+    }
+
+    /// The call whose result is the fixture `name`'s first `tool_use_result`
+    /// holding `key`, that result's line changed by `change` first.
+    fn call_with(name: &str, key: &str, change: impl FnOnce(&mut Value)) -> ToolCall {
+        let mut lines = lines_of(name);
+        let line = lines
+            .iter_mut()
+            .find(|line| line["tool_use_result"].get(key).is_some())
+            .unwrap_or_else(|| panic!("{name} has no result with {key}"));
+        change(line);
+        let id = line["message"]["content"][0]["tool_use_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        last_call_by_id(&cards_of_lines(&lines))
+            .into_iter()
+            .find(|call| call.tool_call_id == id)
+            .unwrap_or_else(|| panic!("{name} has no call {id}"))
+    }
+
+    /// The edits turn's first Edit, its result's line changed by `change`.
+    fn first_edit_with(change: impl FnOnce(&mut Value)) -> ToolCall {
+        call_with("claude_cards_edits.jsonl", "oldString", change)
+    }
+
+    /// The recorded Edit's result, whole, its block marked an error: a
+    /// result that would give a diff were it not one.
+    fn failed_edit() -> ToolCall {
+        first_edit_with(|line| line["message"]["content"][0]["is_error"] = json!(true))
+    }
+
+    /// The shell edit's call, its result saying `n` more files were edited.
+    fn shell_with_more_files(n: u64) -> ToolCall {
+        call_with("claude_cards_shell_edits.jsonl", "bashEditDiff", |line| {
+            line["tool_use_result"]["bashEditDiff"]["moreFiles"] = json!(n);
+        })
+    }
+
+    /// A MultiEdit of one file, written here in the recorded Edit result's
+    /// shape: two edits, the second finding `second`, which only the first
+    /// writes.
+    fn multi_edit_with(second: &str) -> ToolCall {
+        let edits = json!([
+            {"old_string": "a = 0\nb = 0", "new_string": "a = 1\nb = 3", "replace_all": false},
+            {"old_string": second, "new_string": "a = 2", "replace_all": false},
+        ]);
+        let lines = [
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
+                {"type": "tool_use", "id": "toolu_fx_94", "name": "MultiEdit",
+                    "input": {"file_path": "/work/app/m.py", "edits": edits}},
+            ]}}),
+            json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "toolu_fx_94", "content": "Applied 2 edits"},
+            ]}, "tool_use_result": {"filePath": "/work/app/m.py", "edits": edits,
+                "originalFile": "a = 0\nb = 0\n", "structuredPatch": [{"oldStart": 1, "oldLines": 2,
+                    "newStart": 1, "newLines": 2, "lines": ["-a = 0", "-b = 0", "+a = 2", "+b = 3"]}],
+                "userModified": false}}),
+        ];
+        last_call_by_id(&cards_of_lines(&lines)).remove(0)
+    }
+
+    fn multi_edit() -> ToolCall {
+        multi_edit_with("a = 1")
     }
 
     #[test]
@@ -954,5 +1223,151 @@ mod tests {
             calls.iter().all(|c| c.raw_output.is_none()),
             "a line of two results gives neither its tool_use_result"
         );
+    }
+
+    #[test]
+    fn an_edit_carries_its_patch_and_the_whole_file_before_and_after() {
+        let calls = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        let edit = &calls[2];
+        assert_eq!(edit.meta.diffs.len(), 1);
+        let patch = &edit.meta.diffs[0];
+        assert!(patch
+            .patch
+            .starts_with("--- /work/app/a.txt\n+++ /work/app/a.txt\n@@ -2,7 +2,7 @@\n"));
+        assert_eq!((patch.added, patch.removed, patch.positions), (1, 1, true));
+        let diff = diff_of(edit);
+        assert_eq!(diff.path, "/work/app/a.txt");
+        assert_eq!(
+            diff.old_text.as_deref().map(str::len),
+            Some(71),
+            "originalFile, whole"
+        );
+        assert_ne!(Some(diff.new_text.as_str()), diff.old_text.as_deref());
+    }
+
+    #[test]
+    fn each_edit_s_text_after_is_the_text_the_next_edit_found() {
+        // The two Edits of a.txt, one after the other: the file the program read before the
+        // second is the text the daemon worked out after the first.
+        let calls = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        assert_eq!(
+            Some(diff_of(&calls[2]).new_text.as_str()),
+            diff_of(&calls[3]).old_text.as_deref()
+        );
+    }
+
+    #[test]
+    fn a_new_file_s_diff_has_no_old_text_and_one_hunk_of_every_line() {
+        let calls = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        let create = &calls[4];
+        let patch = &create.meta.diffs[0];
+        assert!(patch
+            .patch
+            .starts_with("--- /dev/null\n+++ /work/app/notes.md\n@@ -0,0 +1,"));
+        assert_eq!(patch.removed, 0);
+        assert_eq!(diff_of(create).old_text, None);
+        let update = &calls[5];
+        assert_eq!(diff_of(update).old_text.as_deref().map(str::len), Some(4));
+    }
+
+    #[test]
+    fn a_new_file_s_patch_adds_each_of_its_lines_once() {
+        let calls = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        let patch = &calls[4].meta.diffs[0];
+        assert_eq!(
+            patch.patch,
+            "--- /dev/null\n+++ /work/app/notes.md\n@@ -0,0 +1,4 @@\n\
+             +# Notes\n+\n+- First point\n+- Second point\n"
+        );
+        assert_eq!(
+            (patch.added, patch.removed, patch.positions, patch.cut),
+            (4, 0, true, false)
+        );
+        assert_eq!(
+            diff_of(&calls[4]).new_text,
+            "# Notes\n\n- First point\n- Second point\n"
+        );
+    }
+
+    #[test]
+    fn a_shell_edit_carries_one_patch_per_file_and_no_acp_diff() {
+        let calls = last_call_by_id(&cards_of("claude_cards_shell_edits.jsonl"));
+        let shell = calls.iter().find(|c| !c.meta.diffs.is_empty()).unwrap();
+        assert_eq!(shell.kind, ToolKind::Execute);
+        assert_eq!(
+            shell
+                .meta
+                .diffs
+                .iter()
+                .map(|d| d.path.as_str())
+                .collect::<Vec<_>>(),
+            ["/work/app/calc.py", "/work/app/test_calc.py"]
+        );
+        assert!(shell.meta.diffs[1].patch.starts_with("--- /dev/null\n"));
+        assert_eq!(shell.meta.diffs[1].added, 33);
+        assert!(!shell
+            .content
+            .iter()
+            .any(|c| matches!(c, ToolCallContent::Diff(_))));
+        assert_eq!(shell.meta.more_files, None, "moreFiles 0 is not kept");
+        assert!(shell
+            .raw_output
+            .as_ref()
+            .unwrap()
+            .get("bashEditDiff")
+            .is_none());
+        assert_eq!(
+            calls.iter().filter(|c| c.meta.diffs.is_empty()).count(),
+            calls.len() - 1,
+            "the other Bash has no diff"
+        );
+    }
+
+    #[test]
+    fn unrecorded_more_files_is_kept_and_a_failed_edit_has_no_diff() {
+        // written here: the shell edit's result with "moreFiles": 2; an Edit result with
+        // is_error true
+        assert_eq!(shell_with_more_files(2).meta.more_files, Some(2));
+        let failed = failed_edit();
+        assert!(
+            failed.meta.diffs.is_empty()
+                && !failed
+                    .content
+                    .iter()
+                    .any(|c| matches!(c, ToolCallContent::Diff(_)))
+        );
+    }
+
+    #[test]
+    fn unrecorded_a_multi_edit_applies_its_edits_in_order() {
+        // written here, in a MultiEdit result's recorded Edit shape: two edits of one file
+        assert_eq!(diff_of(&multi_edit()).new_text, "a = 2\nb = 3\n");
+    }
+
+    #[test]
+    fn unrecorded_an_edit_not_found_keeps_its_patch_alone() {
+        // written here: the recorded Edit's result with an oldString its file does not hold,
+        // and the MultiEdit above with a second edit that finds nothing
+        let edit = first_edit_with(|line| {
+            line["tool_use_result"]["oldString"] = json!("line 11\n");
+        });
+        for call in [edit, multi_edit_with("a = 9")] {
+            assert_eq!(call.meta.diffs.len(), 1, "{}", call.meta.tool);
+            assert!(
+                !call
+                    .content
+                    .iter()
+                    .any(|c| matches!(c, ToolCallContent::Diff(_))),
+                "{}",
+                call.meta.tool
+            );
+        }
+    }
+
+    #[test]
+    fn edited_replaces_the_first_or_every_match_and_says_when_none() {
+        assert_eq!(edited("x x", "x", "y", false), Some("y x".into()));
+        assert_eq!(edited("x x", "x", "y", true), Some("y y".into()));
+        assert_eq!(edited("x x", "z", "y", false), None);
     }
 }
