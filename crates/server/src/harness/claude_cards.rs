@@ -674,6 +674,14 @@ mod tests {
             232,
             "the deltas once, not the assistant line's copy too"
         );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, HarnessEvent::Part(PartEvent::ThoughtText { .. })))
+                .count(),
+            18,
+            "one for each delta that holds text, as it streams"
+        );
         assert!(
             events
                 .iter()

@@ -1389,7 +1389,7 @@ fn what_the_lines_give(text: &str) -> Vec<HarnessEvent> {
     text.lines()
         .filter(|line| !line.trim().is_empty())
         .flat_map(|line| {
-            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}"));
             let mut events = parse_value(&v);
             events.extend(cards.line(&v));
             events
