@@ -8,7 +8,8 @@ the owner named (text, tool call, diff, thinking, plan, to-do and artifact) and 
 
 The coordinator's rulings are decision 275 and the owner's answers decision 276; section 9 sums them up. The two
 recordings (Claude Code 2.1.341 and agy 1.5.25, `.superpowers/roadmap/recordings/cards/FINDINGS.md`) are folded in, as
-decision 277 rules. No cards plan is written until the owner approves this design (decision 275, item 5).
+decision 277 rules, with its amendment after two fields the first summary missed (in decision 278). The owner
+approved the design (decision 278); cards plan 1 is planned in two parts (decision 279).
 
 **Changed since the owner's answers, from the recordings:**
 - **agy shows no diff cards.** Its stream names only the file it edits, never the text, so its edits are tool cards.
@@ -16,8 +17,9 @@ decision 277 rules. No cards plan is written until the owner approves this desig
   `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` for the turn.
 - **The plan comes from the plan file.** In Plan mode Claude Code writes its plan to a file in its own configuration
   folder; that write becomes the plan card. There is no plan-approval tool in this mode.
-- **Edits made through shell commands show no diff.** When the agent changes a file with a shell command (`cat >>
-  file`) instead of its edit tools, the card is a command card with no diff.
+- **Edits made through shell commands show a diff too, when Claude Code reports one.** When the agent changes a file
+  with a shell command (`cat >> file`) instead of its edit tools, Claude Code's result can carry the change, and the
+  command card then shows it as a diff. When it does not, the card is a command card with no diff.
 
 It builds on the native chat design (`docs/superpowers/specs/2026-12-10-native-chat-design.md`, on `feat/chat-native`)
 and its first plan, which a builder is carrying out. It replaces that design's minimal tool rows (its section 6),
@@ -108,31 +110,41 @@ A `tool_use` keeps only its name and a summary: the first of `command`, `file_pa
 - The daemon builds each turn's environment (`child_env.rs`), with `CLAUDE_CONFIG_DIR` when the runtime's sign-in
   names a configuration folder, so it knows the folder Claude Code writes its plan files into.
 
-**What the recordings showed** (`.superpowers/roadmap/recordings/cards/FINDINGS.md`; Claude Code 2.1.341 on Opus, 17
-runs; agy 1.5.25, one run; decision 277). The runs left out user settings and MCP servers, which the daemon's own
-turn line loads, so "not offered" below holds for those runs; a person's settings may change it.
+**What the recordings showed** (`.superpowers/roadmap/recordings/cards/FINDINGS.md`, with its correction at the end;
+Claude Code 2.1.341 on Opus, 17 runs; agy 1.5.25, one run; decision 277 and its amendment). The runs left out user
+settings and MCP servers, which the daemon's own turn line loads, so "not offered" below holds for those runs; a
+person's settings may change it.
 - **Thinking:** with `--thinking-display summarized`, `thinking_delta` carries text; without it the block is empty
   (only its signature). The cost is the same, and it works with `--resume` and `--effort high`. A
   `{"type":"system","subtype":"thinking_tokens","estimated_tokens":N,"estimated_tokens_delta":n}` event streams while
-  the model thinks, text or not. Which older version first takes the option was not tested.
+  the model thinks, text or not. An `assistant` line with a thinking block carries `thinking_duration_ms`. Which older
+  version first takes the option was not tested.
 - **Edits:** `Edit`'s result carries `structuredPatch` (3 lines of context) and `originalFile`, the whole file before.
   `Write`'s result is `{type: "create" | "update", filePath, content, structuredPatch, originalFile}`, with
   `originalFile: null` and no hunks for a create. 2.1.341 offers no `MultiEdit`.
 - **Bash:** a success's result is `{stdout, stderr, interrupted, isImage, noOutputExpected}`; a failure's
   `tool_result` has `is_error: true` and its `tool_use_result` is a string (`"Error: Exit code 1\n…"`). Two calls in
-  one message returned their results out of order.
+  one message returned their results out of order. One `tool_use_result` was `null` (a sub-agent's call seen from the
+  parent), so none may be assumed an object.
+- **A Bash call that changed files** carries `bashEditDiff`: `{files: [{filePath, hunks: [{oldStart, oldLines,
+  newStart, newLines, lines}]}], moreFiles, changedFiles, screened}`. The hunks have `structuredPatch`'s shape, with no
+  whole texts. The program's strings say these come only when a `bashEditDiffEnabled` user setting is on, yet these
+  runs got them with user settings left out, so they may come or not. `moreFiles` above 0 and `screened: true` were
+  never recorded.
 - **Read:** `{type: "text", file: {filePath, content, numLines, startLine, totalLines}}`; a 3,000-line file came back
   whole.
 - **The tool list** had no Glob, Grep, TodoWrite, ExitPlanMode or WebFetch; `ToolSearch` loads deferred tools.
 - **To-do:** no to-do tool exists by default. `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` adds `TaskCreate`, `TaskGet`,
   `TaskList` and `TaskUpdate` as deferred tools. `CLAUDE_CODE_ENABLE_TASKS=1` adds nothing visible. TodoWrite was not
   offered. Unasked, the model used no to-do tool even with the switch on (T3), so the switch costs nothing unused.
+  `TaskList`'s `tool_use_result` is structured, `{tasks: [{id, subject, status, blockedBy}]}`; only its
+  `tool_result` content is text.
 - **Plan mode:** no ExitPlanMode. The model writes its plan with `Write` into `<configuration folder>/plans/<slug>.md`
   (a `create`, the whole Markdown in `content`), changes nothing in the agent's folder, and ends with a summary.
 - **Sub-agents:** the tool is `Agent`; the sub-agent's calls carry `parent_tool_use_id`; `system` events
   `task_started`, `task_progress`, `task_updated` and `task_notification` tell its progress.
 - **Shell edits:** asked for code and a test, the model wrote the files with Bash heredocs (`cat >> calc.py`), not
-  `Edit` or `Write` (T3).
+  `Edit` or `Write` (T3), and each such result carried `bashEditDiff`.
 - **agy:** the step lines name the tools `read_file`, `edit_file` and `write_file` (not the init list's names);
   `tool_info.parameters` holds only `{"Path": "<absolute path>"}` on every edit and write; `tool_info.output` exists
   only for `read_file` (`"10 lines, 71 bytes"`); a failed edit is `state: "ERROR"` with `tool_info.error {type,
@@ -171,8 +183,9 @@ reader that wants a plan or a thought reads the kinds: the native chat's modes p
 Markdown, until that reader is taught the `plan` kind (a later choice, not this design's).
 
 **The diff is drawn from a tool call, not stored apart.** ACP puts a diff inside the tool call that made it, so a
-`tool_call` that changed a file with known text (it has `_meta.diffs`) is drawn as a diff card; any other is drawn as
-a tool card. The owner's "diffs as separate cards" is met in the drawing, and the store keeps ACP's nesting.
+`tool_call` with `_meta.diffs` (it changed a file and its change is known) is drawn as a diff card; any other is drawn
+as a tool card. `_meta.diffs` may be on any tool call, an execute one too (a shell edit, section 3; decision 279). The
+owner's "diffs as separate cards" is met in the drawing, and the store keeps ACP's nesting.
 
 **The user's messages** stay `kind: text`, `role: user`.
 
@@ -189,7 +202,8 @@ ToolCall {
            | Diff ],                                       // one per changed file whose texts both fit (below)
   locations: [ { path, line? } ],                          // at most 20
   _meta: { tool: "Bash", endedWithTurn?: true, more: bool,
-           diffs?: [ FilePatch ] }                         // one per changed file with known text; what the card draws
+           diffs?: [ FilePatch ],                          // one per changed file whose change is known; what the card draws
+           moreFiles? }                                    // files the program changed but did not report (a shell edit)
 }
 Diff {                         // ACP's own shape, with nothing of ours in it (decisions 275 and 277)
   type: "diff",
@@ -222,9 +236,11 @@ ResourceLink { type: "resource_link", uri, name, mimeType?, title?, size?, _meta
 - **The card draws from `_meta.diffs` in both cases,** so the folded card looks the same, with its counts.
 - A new file has `oldText: null`.
 - What the texts hold for each program is in section 3.
-- A program that reports a changed file with neither text (Codex's `file_change`, agy's `edit_file` and `write_file`)
-  gets neither a `Diff` nor a `FilePatch`: its tool call carries the paths in `locations` (and, for Codex, the change
-  kinds in `_meta.changes`).
+- A program that reports a change as hunks with no whole texts (Claude Code's `bashEditDiff`, section 3) gets a
+  `FilePatch` per file and no `Diff`, since ACP's `Diff` needs the whole texts.
+- A program that reports a changed file with neither texts nor hunks (Codex's `file_change`, agy's `edit_file` and
+  `write_file`) gets neither a `Diff` nor a `FilePatch`: its tool call carries the paths in `locations` (and, for
+  Codex, the change kinds in `_meta.changes`).
 - When a program gives two texts and no patch (an ACP program), the daemon makes the patch and the counts from the
   texts, whatever their size, before it decides whether to keep the `Diff`, with `similar` (already in the lock, as a
   direct dependency).
@@ -317,7 +333,8 @@ Each chunk stays far under the client's 1 MiB event bound: the folded form is at
   the first native chat draws text as before until the cards plan teaches it the new chunks. The React page and its
   contract test keep their framing.
   - Unverified: whether `ai` 7.0.181's reader keeps a `data-*` chunk it was not told about, and replaces one by id.
-    Its node modules are not installed here, so the plan's pre-flight checks it.
+    It is not a merge gate (decision 279): nothing in the app serves `web/`'s build, the shipped reader is the native
+    client, and the web contract test stays outside the full check.
   - The native reader replaces by id because this design defines it so.
 - **ACP's envelope does not fit a daemon route.** ACP is JSON-RPC between a client and an agent over a pipe: a turn
   is a `session/prompt` request whose response carries the `stopReason`, and its updates are notifications in
@@ -348,22 +365,24 @@ readers on the same day.
 |---|---|
 | `stream_event` `content_block_start` of a `thinking` block | a thought begins (its id made) |
 | `thinking_delta` | the thought's text, streamed as `reasoning-delta` |
-| `content_block_stop` of that block | the thought is stored (`kind: thought`), with its duration and its last token count |
+| `content_block_stop` of that block | the thought is stored (`kind: thought`), with its duration and its last token count; the duration is the `assistant` line's `thinking_duration_ms` when present, else the time between the block's start and stop |
 | `system` `thinking_tokens` (`estimated_tokens`) | the running thought's counter ("Thinking… ~240 tokens"), sent as a transient chunk (section 2); it comes whether or not text does |
 | `assistant` `thinking` block with text, when no deltas came | the thought, stored whole |
 | a thinking block with empty text (display omitted, only a signature) | a thought with no text: the card says "Thought for 4 s · ~240 tokens" and cannot open |
 | `content_block_start` of a `tool_use` block (main agent only) | a tool call, `pending`, titled with the tool's name, stored at once [designer's call: a long Write streams its input for a minute, and the card shows it]. Not for a `Write` in a Plan turn, which waits for its input (the plan, below) |
 | `assistant` `tool_use { id, name, input }` | that tool call gets its `title`, `kind`, `locations` and `rawInput`, `in_progress` (the turn skips permissions, so it runs at once) |
-| `user` `tool_result { tool_use_id, content, is_error }` with `tool_use_result` | `completed` or `failed`, matched by `tool_use_id` (results come out of order); `content` and `rawOutput` from them. A failed Bash's `tool_use_result` is a string, kept as the output text |
+| `user` `tool_result { tool_use_id, content, is_error }` with `tool_use_result` | `completed` or `failed`, matched by `tool_use_id` (results come out of order); `content` and `rawOutput` from them. A `tool_use_result` is never assumed an object: a failed Bash's is a string, kept as the output text, and one may be `null` |
 | `Edit`/`Write` result (`filePath`, `originalFile`, `structuredPatch` with hunks `oldStart`, `oldLines`, `newStart`, `newLines`, `lines`) | one `FilePatch` for `filePath`, and its `Diff` when both texts are under 16 KiB (below) |
-| `Bash` whose command writes a file (a heredoc, `cat >> file`, `sed -i`) | an execute tool card with the command and its output, and no diff: the daemon does not read commands for edits |
+| `Bash` result with `bashEditDiff` (a heredoc, `cat >> file`, `sed -i` that changed files) | an execute tool card with the command and its output, and one `FilePatch` per reported file in its `_meta.diffs`, so it is drawn as a diff card (below). No ACP `Diff` |
+| `Bash` result without `bashEditDiff` | an execute tool card with no diff: the daemon does not read commands for edits |
 | `TaskCreate`, `TaskUpdate` (2.1.341 with the to-do switch) | the to-do part, one entry added or changed (below). No tool card |
-| `TaskGet`, `TaskList`, `ToolSearch` | nothing: they read or load tools and change nothing [designer's call]. `TaskList`'s text result is not parsed |
+| `TaskList` | the to-do part resynced from its structured result (below). No tool card |
+| `TaskGet`, `ToolSearch` | nothing: they read or load tools and change nothing [designer's call] |
 | `TodoWrite` (a version that offers it) | the to-do part, the whole list replaced: `content`, `status` as given, `priority: medium`, `activeForm` in `_meta`. No tool card |
 | a Plan turn's `Write` of its plan file (below) | the plan part. No tool card, no diff, no artifact |
 | `ExitPlanMode` (a version that offers it in `-p`; 2.1.341 does not) | the plan part from its plan text. No tool card |
 | `Agent` (the sub-agent tool) | a tool card, kind think, titled with its `description`; its result's `content` (the sub-agent's report) is its output, and `totalToolUseCount` and `totalDurationMs` its folded detail |
-| a `tool_use` or `tool_result` with `parent_tool_use_id` set | nothing: a sub-agent's steps are not this agent's cards |
+| a `tool_use` or `tool_result` with `parent_tool_use_id` set | nothing: a sub-agent's steps are not this agent's cards. Its nested results carry no `tool_use_result`, so a sub-agent's edits give no diff |
 | `system` `task_started`, `task_progress`, `task_updated`, `task_notification` | nothing in cards plan 1: the `Agent` card's own call and result say when it starts and ends [designer's call]. `task_notification`'s `output_file` is never stored |
 | `system` `status` (`requesting`) | nothing |
 | text, `result`, failures | as today |
@@ -392,14 +411,28 @@ readers on the same day.
   text item instead.
 - The `FilePatch`'s `patch` is `structuredPatch` written as a unified diff (3 lines of context), with `---` and `+++`
   headers for `filePath`. `positions` is true. It is made whatever the texts' size.
-- **An edit made through Bash has no diff** (decision 277, item 6). Asked for code and a test, the model wrote both
-  with heredocs. That call is an execute card showing the command, so some edits in a turn have a diff card and some
-  do not.
+**The diff of a shell edit** (decision 277, item 6, as amended in decision 278). Asked for code and a test, the model
+wrote both with Bash heredocs, and each such result carried `bashEditDiff`.
+- **Each file in `files`** becomes one `FilePatch` in the Bash call's `_meta.diffs`: its `hunks` written as a unified
+  diff with `---` and `+++` headers for `filePath`, the counts from the hunks' lines, masked and bounded as any patch
+  (section 4). `positions` is true.
+- **No ACP `Diff`:** no whole texts come, so the call carries none, and no "too large" text item either.
+- **`moreFiles` above 0** is kept as `_meta.moreFiles`, and the card adds "and N more files". `screened: true` draws
+  nothing special. Neither was recorded.
+- **Read only when present.** The program's strings tie these diffs to a `bashEditDiffEnabled` user setting, yet the
+  runs got them with user settings left out; a Bash result without the field is an execute card with no diff. So shell
+  edits show a diff when Claude Code reports one.
+- **The card** is still the command's: its line says Run and the command, with the counts at the right; opened, it
+  shows the command and its output, then the patches.
+- A file a shell command creates is still no artifact (decision 276).
 
-**The to-do list** (decision 277, item 2, amending 275).
+**The to-do list** (decision 277, item 2, amending 275, and its amendment in decision 278).
 - **The switch.** Claude Code 2.1.341 offers no to-do tool by default. The daemon sets `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`
   in the environment of Agent and Plan turns for Claude Code 2.1.341 or later, never for an older or unknown version.
   Unused, it costs nothing. Ask turns name their tools (`--tools Read,Grep,Glob`), so they get none.
+- **One version rule for both switches** (decision 279): the thinking option and the to-do switch go together where
+  the daemon has read the version at 2.1.341 or later and can set the turn's environment. Where it cannot set the
+  environment (a box), the thinking option alone, and that turn has no to-do card.
 - **`TaskCreate`** (`{subject, description, activeForm}`, result `{task: {id, subject, description}}`; ids are strings
   counted from "1") adds an entry: `content` is `subject`, `status` is `pending`, `priority` is `medium`, and `_meta`
   holds `taskId` and `activeForm`. The `description` is not kept [designer's call].
@@ -412,8 +445,12 @@ readers on the same day.
   starts the row from the entries of the agent's newest `todo` row of the same session (read from the store), so a list
   kept across turns is drawn whole, and one turn's row is never changed by a later turn. A new session starts empty.
   The rules of section 4 (one to-do row per turn, closed at its end) and section 5 (the newest to-do card open) hold.
-- **`TaskList`'s result is text** (`#1 [completed] …`), not a list, and is not parsed: the list is built from creates
-  and updates only.
+- **`TaskList` resyncs the whole list.** Its `tool_use_result` is structured, `{tasks: [{id, subject, status,
+  blockedBy}]}` (only its `tool_result` content is text, and that text is not parsed). The daemon replaces the
+  session's list with it: each task an entry keyed by its id, `content` its `subject`, `status` its `status`, an entry
+  keeping the `activeForm` an earlier `TaskCreate` gave the same id. `blockedBy` is not kept [designer's call]. When
+  the resync changes the list, the turn's to-do row takes it (starting the row if the turn has none); when it changes
+  nothing, nothing is stored [designer's call]. The call draws no card.
 - **`TodoWrite`** stays mapped for versions that offer it: each call replaces the turn's to-do part.
 
 **The plan** (decision 277, item 3, amending 275; cards plan 1 owns this parser change, and the native chat's modes
@@ -428,9 +465,11 @@ of it: its sections 6, 8 and 10's row for plan 2.)
   agent's folder [designer's call]: Plan mode lets the model write nothing else.
 - **The part:** `plan_update` with `type: "markdown"`, `planId` the tool use id, `content` the `Write`'s `content`.
   `path` is null.
-- **The path is a home path: it is never stored, shown or logged** (decision 277). The call makes no tool card, no
-  diff, no artifact, no `rawInput` and no `locations`; its result is read for success only. A second plan write in the
-  same turn replaces the plan part's content (one plan per turn) [designer's call].
+- **The path is a home path: it is never stored, shown or logged** (decision 277). That covers the daemon's own
+  fields (a part's `path`, `locations`, `rawInput`, `_meta`) and its log: the call makes no tool card, no diff, no
+  artifact, no `rawInput` and no `locations`, and its result is read for success only. **The model's own reply text is
+  never rewritten,** even when it names the plan file (decisions 278 and 279). A second plan write in the same turn
+  replaces the plan part's content (one plan per turn) [designer's call].
 - **`plansDirectory` is not used:** it must lie inside the project, so it would add files to the agent's folder.
 - **ExitPlanMode stays mapped** for versions that offer it in `-p`: its plan text becomes the plan part the same way.
 - The reply's summary stays the turn's text part.
@@ -444,12 +483,13 @@ of it: its sections 6, 8 and 10's row for plan 2.)
   There is no probe by refusal.
 - **The counter:** the `system` `thinking_tokens` event drives the card's "~240 tokens" whether or not text comes, so
   a version or a turn with no thinking text still shows that the model thought, and how much.
+- **The duration:** "Thought for N s" comes from the `assistant` line's `thinking_duration_ms` when present, else from
+  the time between the block's start and stop.
 
-**Still owed to recordings** (the rest of section 3's questions were answered by decision 276's runs):
-1. A sub-agent that uses `Edit`: whether its result arrives whole under `parent_tool_use_id`, for a later choice to
-   draw a sub-agent's diffs. Until then a sub-agent's edits show no diff card.
-2. The version floors of older Claude Code: which version first takes `--thinking-display` and first has the to-do
-   switch. Until recorded, both stay at 2.1.341.
+**Still owed to recordings** (the rest of section 3's questions were answered by decision 276's runs): the version
+floors of older Claude Code, that is which version first takes `--thinking-display` and first has the to-do switch.
+Until recorded, both stay at 2.1.341. (A sub-agent's edits are settled: its nested results carry no
+`tool_use_result`, so they give no diff.)
 
 The fixtures made from the recordings are scrubbed of names, paths and ids before they are committed; the plan
 file's path is replaced in them too.
@@ -722,6 +762,7 @@ Diff, folded, open, and a Codex file change (no `Diff`, section 3):
    │ 42 + let days = days_in(month, year);                          │
    └────────────────────────────────────────────────────────── (kit Diff, at most 400 px, scrolls)
 ✓  Edit  src/a.rs  updated · src/b.rs  added                           (nothing to open)
+✓  Run   cat >> calc.py <<'EOF' …                            +24 −0  ▸   (a shell edit Claude Code reported)
 ```
 
 - The open card draws `_meta.diffs`' patches, never the two texts, so a change too large for ACP's `Diff` looks the
@@ -908,15 +949,19 @@ parser for ExitPlanMode.
     `locations`, the "too large" text item, and a `FilePatch` with its patch, counts and `textsOmitted: true`; no
     `newText` ever cut or empty for a file that was not emptied; `oldText: null` for a new file;
   - `TaskCreate` then `TaskUpdate` merged into one entry; a resumed turn's row starting from the same session's entries
-    and a new session's row starting empty; `TaskList`'s text ignored; `TodoWrite` replacing the list;
+    and a new session's row starting empty; `TaskList`'s structured result resyncing the list (and storing nothing
+    when it changes nothing), its text ignored; `TodoWrite` replacing the list;
   - `--thinking-display` on the line and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the environment only for 2.1.341 or
     later (the switch only on Agent and Plan turns), and neither for an older version or a container binding
-    (`version: None`);
-  - the `thinking_tokens` counter kept on a thought with no text;
+    (`version: None`); a box gets the thinking option alone;
+  - the `thinking_tokens` counter kept on a thought with no text; the duration from `thinking_duration_ms`;
   - a Plan turn's `Write` into the configuration folder's `plans/` stored as a `plan` part with `path: null`, and the
-    folder's path in no row, no chunk, no event and no log line;
-  - a failed Bash whose `tool_use_result` is a string; two results out of order matched by id;
-  - a Bash heredoc that writes a file stored as an execute card with no diff;
+    folder's path in none of the daemon's fields (no row field, chunk field, event field or log line), with the
+    reply's text left as the model wrote it; the fixture's configuration folder is invented and outside the work
+    folder (decision 279);
+  - a failed Bash whose `tool_use_result` is a string, one whose is `null`; two results out of order matched by id;
+  - a Bash result with `bashEditDiff` stored as an execute card with one masked, bounded `FilePatch` per file and no
+    `Diff`, `moreFiles` kept; a Bash result without it stored with no diff;
   - the sandbox's sentence stored as a `notice`;
   - a reload (`messages` read) that equals what the stream sent, part by part.
 - **App:**
@@ -939,7 +984,7 @@ The existing rules hold: no real program, no window, no screen.
 6. An artifact's "Reveal in Finder".
 7. A sandbox's notice after a turn.
 
-## 9. Rulings and answers (decisions 275, 276 and 277)
+## 9. Rulings and answers (decisions 275 to 279)
 
 The coordinator ruled (decision 275):
 1. **The wire:** ACP-shaped payloads as typed data parts inside today's `/chat` stream, the designer's pick
@@ -962,13 +1007,20 @@ What the recordings settle (decision 277, amending 275 item 4):
 1. **Thinking:** `--thinking-display summarized` for Claude Code 2.1.341 or later only; the `thinking_tokens` event is
    the counter when no text comes.
 2. **To-do:** the daemon sets `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` on Agent and Plan turns for 2.1.341 or later; the list
-   is folded from `TaskCreate`/`TaskUpdate`, keyed by the session and the task id; `TaskList`'s text is not parsed;
-   TodoWrite stays for versions that offer it.
+   is folded from `TaskCreate`/`TaskUpdate`, keyed by the session and the task id; TodoWrite stays for versions that
+   offer it. **Amended (decision 278):** `TaskList`'s structured result resyncs the session's whole list.
 3. **Plan:** a Plan turn's `Write` into the configuration folder's `plans/` is the plan part; its home path is never
-   stored, shown or logged; ExitPlanMode stays for versions that offer it; `plansDirectory` is not used.
+   stored, shown or logged; ExitPlanMode stays for versions that offer it; `plansDirectory` is not used. **Amended
+   (decision 278):** that covers the daemon's own fields and log; the model's reply text is never rewritten.
 4. **Ask's command line** is the modes plan's (the native chat design), not this one's.
 5. **agy:** edits are tool cards with the path and no diff; the step names are `read_file`, `edit_file`, `write_file`.
-6. **An edit made through a shell command** is an execute card with no diff.
+6. **Reversed (decision 278):** a Bash result carrying `bashEditDiff` gives its tool call a `FilePatch` per file and
+   no ACP `Diff`; without it, a shell edit has no diff. A sub-agent's edits give no diff.
+7. **Also amended (decision 278):** a thought's duration comes from `thinking_duration_ms` when present.
+
+The owner approved the design (decision 278). Cards plan 1's draft was ruled (decision 279): the reply text is never
+rewritten; `_meta.diffs` may be on any tool call; `TaskList` resyncs; the React page is not a merge gate; one version
+rule for both switches, and a box gets the thinking option alone; cards plan 1 is built in two parts.
 
 The owner answered (decision 276):
 - **Artifacts:** new documents only. An edit is a diff card; a file made by a command is no artifact.
@@ -996,7 +1048,8 @@ Each is marked **[designer's call]** where it stands, for the owner to check:
 8. Events for turns the chat did not start: `message_updated` beside `message_appended` (section 2).
 9. A tool card stored as soon as the program starts writing its input, except a Plan turn's `Write` (section 3).
 10. Kinds by tool name for Claude Code, and by step name for agy, with agy's unrecorded step names as `other`
-    (section 3); `TaskGet`, `TaskList` and `ToolSearch` draw nothing.
+    (section 3); `TaskGet`, `TaskList` and `ToolSearch` draw nothing; a `TaskList` resync keeps an entry's earlier
+    `activeForm`, drops `blockedBy`, and stores nothing when it changes nothing.
 11. A to-do list kept across turns gets one row per turn, starting from the same session's newest row; the part holds
     `_meta.sessionId`; a task's `description` is not kept (section 3).
 12. The thinking token counter sent as a transient chunk, at most every 500 ms, and its last count kept on the thought
