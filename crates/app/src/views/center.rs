@@ -1,35 +1,35 @@
-//! The center dock panel: the connection banner, the tab strip, and the
-//! content area that reserves the web engine's rectangle and draws the
-//! shown tab's chat.
+//! The center dock panel: the connection banner over the tabs' area, whose groups hold the
+//! open chats ([`TabsArea`]). With no tab open the center draws the agents toggle and a hint
+//! in the tabs' area's place, and that place is the web engine's rectangle.
 
-use std::collections::HashMap;
-
-use gpui_kit::component::dock::{BasePanel, Panel, PanelControl, PanelEvent};
+use gpui_kit::component::dock::{BasePanel, DockArea, Panel, PanelControl, PanelEvent};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{v_flex, ActiveTheme as _, ElementExt as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    div, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
+    Window,
 };
 
 use smithagents_core::ids::AgentId;
 
-use crate::model::Action;
-use crate::shell_state::{report_agents_center_bounds, ShellDispatcher, ShellServices};
-use crate::theme_adapter::{agent_accent, region_paint, srgb_to_hsla, Region};
-use crate::view_models::{center_rect, tab_title, LeftPaneMode, OPEN_CHAT_FAILED};
-use crate::views::agent_bar::{bar_agent, AgentBar};
+use crate::shell_state::{report_agents_center_bounds, ShellServices, WorkspaceAgentsState};
+use crate::theme_adapter::{region_paint, Region};
+use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
 use crate::views::banner::banner;
 use crate::views::chat::ChatView;
-use crate::views::tabs::{tab_strip, TabItem, TabStripActions};
+use crate::views::chat_panel::ChatPanel;
+use crate::views::tab_strip::empty_strip;
+use crate::views::tabs_area::{toggle_agents, TabsArea};
 
 /// Element id of the center panel's root.
 pub const CENTER_PANEL_ID: &str = "center-panel";
-/// Element id of the content area whose bounds go to the web engine.
-pub const CONTENT_ID: &str = "center-content";
+/// Element id of the tabs' area's place under the banner. With no tab open it holds the
+/// agents toggle and the hint, and its bounds go to the web engine.
+pub const TABS_AREA_ID: &str = "tabs-area";
 /// Element id of the hint shown when no tab is open.
 pub const EMPTY_HINT_ID: &str = "no-chat-hint";
 /// What the center says when no tab is open.
@@ -62,24 +62,28 @@ pub(crate) fn notify_tab_failure(text: String, window: &mut Window, cx: &mut App
     );
 }
 
+/// Gives the web engine `bounds`, laid out in `window`, as the center's rectangle.
+pub(crate) fn report_center_bounds(
+    agents: &WeakEntity<WorkspaceAgentsState>,
+    bounds: Bounds<Pixels>,
+    window: &Window,
+    cx: &mut App,
+) {
+    let rect = center_rect(
+        bounds.origin.x.into(),
+        bounds.origin.y.into(),
+        bounds.size.width.into(),
+        bounds.size.height.into(),
+        window.scale_factor(),
+    );
+    report_agents_center_bounds(agents, rect, cx);
+}
+
 pub struct CenterPanel {
     services: ShellServices,
     focus: FocusHandle,
-    /// The chat of each open tab.
-    chats: HashMap<AgentId, Entity<ChatView>>,
-    /// The bar above an agent's chat; it draws nothing for an agent with no mark and no pull
-    /// request offered.
-    agent_bar: Entity<AgentBar>,
-    /// The bar's agent and offer as the panel last drew them, to tell whether a hosts or
-    /// intents change moves the bar.
-    drawn_offer: Option<(AgentId, bool)>,
+    tabs: TabsArea,
     _subscriptions: Vec<Subscription>,
-}
-
-/// The agent the bar is drawn for (the active tab's) and whether it offers a pull request.
-fn offer_drawn(services: &ShellServices, cx: &App) -> Option<(AgentId, bool)> {
-    let active = services.agents.read(cx).active_tab()?;
-    bar_agent(services, active, cx).map(|(agent, offered)| (agent.id, offered))
 }
 
 impl CenterPanel {
@@ -88,109 +92,75 @@ impl CenterPanel {
 
     pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
+            // The tabs' area follows every change of the open tabs and the active agent.
             cx.observe_in(&services.agents, window, |this, _, window, cx| {
-                this.follow_tabs(window, cx);
+                this.tabs.follow(&this.services, window, cx);
                 cx.notify();
             }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
-            // A hosts read or the intents load can start or end the bar's offer with no change
-            // of the agents. The intents state also holds the limits, the programs and the
-            // settings: lay the center out again only when the shown agent's offer changed.
-            cx.observe(&services.hosts, |this, _, cx| {
-                this.offer_may_have_changed(cx)
-            }),
-            cx.observe(&services.intents, |this, _, cx| {
-                this.offer_may_have_changed(cx);
-            }),
         ];
-        let agent_bar = cx.new(|cx| AgentBar::new(services.clone(), cx));
+        let focus = cx.focus_handle();
+        let tabs = TabsArea::new(&services, focus.clone(), window, cx);
         let mut this = Self {
             services,
-            focus: cx.focus_handle(),
-            chats: HashMap::new(),
-            agent_bar,
-            drawn_offer: None,
+            focus,
+            tabs,
             _subscriptions: subscriptions,
         };
-        this.follow_tabs(window, cx);
+        this.tabs.follow(&this.services, window, cx);
         this
     }
 
+    /// The dock area whose groups hold the open tabs.
+    pub fn tabs_area(&self) -> &Entity<DockArea> {
+        self.tabs.area()
+    }
+
+    /// The panel of `agent`'s open tab.
+    pub fn chat_panel(&self, agent: AgentId) -> Option<Entity<ChatPanel>> {
+        self.tabs.panel(agent).cloned()
+    }
+
     /// The chat of `agent`'s open tab.
-    pub fn chat(&self, agent: AgentId) -> Option<&Entity<ChatView>> {
-        self.chats.get(&agent)
+    pub fn chat(&self, agent: AgentId, cx: &App) -> Option<Entity<ChatView>> {
+        self.tabs
+            .panel(agent)
+            .map(|panel| panel.read(cx).chat().clone())
     }
 
-    /// Keeps one chat for each open tab: a tab opened gets one, and a tab
-    /// closed drops its own. A closed tab's box text goes to the chats
-    /// domain, which keeps it after the session's unsettled text. This runs
-    /// once the tab has left `tabs()`, outside any update of the agents
-    /// domain, which the chats domain reads.
-    fn follow_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tabs = self.services.agents.read(cx).tabs().to_vec();
-        let closed: Vec<(AgentId, String)> = self
-            .chats
-            .iter()
-            .filter(|(agent, _)| !tabs.contains(agent))
-            .map(|(agent, chat)| {
-                let text = chat.read(cx).composer().read(cx).value();
-                (*agent, text.to_string())
+    /// The tabs' area's place with no tab open: the agents toggle where a strip would be and
+    /// the hint under it. Its bounds are reported on every prepaint that lays it out.
+    fn empty_center(&self, cx: &App) -> impl IntoElement {
+        let agents = self.services.agents.downgrade();
+        v_flex()
+            .id(TABS_AREA_ID)
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .on_prepaint(move |bounds, window, cx| {
+                report_center_bounds(&agents, bounds, window, cx);
             })
-            .collect();
-        self.chats.retain(|agent, _| tabs.contains(agent));
-        for (agent, text) in closed {
-            self.services
-                .chats
-                .update(cx, |chats, cx| chats.close_tab(agent, text, cx));
-        }
-        for agent in tabs {
-            if !self.chats.contains_key(&agent) {
-                let services = self.services.clone();
-                let chat = cx.new(|cx| ChatView::new(agent, services, window, cx));
-                self.chats.insert(agent, chat);
-            }
-        }
-    }
-
-    fn offer_may_have_changed(&mut self, cx: &mut Context<Self>) {
-        if offer_drawn(&self.services, cx) != self.drawn_offer {
-            cx.notify();
-        }
-    }
-
-    fn tab_items(&self, cx: &App) -> Vec<TabItem> {
-        let agents_state = self.services.agents.read(cx);
-        let native = self.services.appearance.read(cx).native_theme();
-        agents_state
-            .tabs()
-            .iter()
-            .filter_map(|id| agents_state.agent(*id))
-            .map(|agent| TabItem {
-                agent: agent.id,
-                title: tab_title(agent).into(),
-                accent: native.map(|native| srgb_to_hsla(agent_accent(native, agent.color.h))),
-            })
-            .collect()
-    }
-
-    fn strip_actions(&self) -> TabStripActions {
-        let services_open = self.services.clone();
-        let services_close = self.services.clone();
-        let toggle = self.services.chrome.downgrade();
-        TabStripActions {
-            activate: Box::new(move |agent, _, cx| {
-                ShellDispatcher::dispatch(&services_open, Action::OpenTab(agent), cx);
-            }),
-            close: Box::new(move |agent, _, cx| {
-                ShellDispatcher::dispatch(&services_close, Action::CloseTab(agent), cx);
-            }),
-            toggle_left_pane: Box::new(move |_, cx| {
-                tracing::debug!(source = "strip", "left pane toggle");
-                let _ = toggle.update(cx, |chrome, cx| chrome.toggle_left_pane(cx));
-            }),
-        }
+            .child(empty_strip(
+                &self.services,
+                toggle_agents(&self.services),
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .id(EMPTY_HINT_ID)
+                    .test_support()
+                    .aria_label(EMPTY_HINT)
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(EMPTY_HINT),
+            )
     }
 }
 
@@ -221,7 +191,7 @@ impl Panel for CenterPanel {
         false
     }
 
-    /// The panel draws its own chrome (the tab strip).
+    /// The panel draws its own chrome (each group's strip).
     fn title_bar(&self, _: &App) -> bool {
         false
     }
@@ -237,30 +207,10 @@ impl Focusable for CenterPanel {
 
 impl Render for CenterPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.drawn_offer = offer_drawn(&self.services, cx);
-        let items = self.tab_items(cx);
-        let no_tabs = items.is_empty();
         let banner_vm = self.services.connection.read(cx).banner(cx);
-        let active = self.services.agents.read(cx).active_tab();
-        let chat = active.and_then(|agent| self.chats.get(&agent)).cloned();
-        let left_expanded =
-            self.services.chrome.read(cx).left_pane_mode() == LeftPaneMode::Expanded;
-        let report = {
-            let agents = self.services.agents.downgrade();
-            move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-                let rect = center_rect(
-                    bounds.origin.x.into(),
-                    bounds.origin.y.into(),
-                    bounds.size.width.into(),
-                    bounds.size.height.into(),
-                    window.scale_factor(),
-                );
-                report_agents_center_bounds(&agents, rect, cx);
-            }
-        };
         let native = self.services.appearance.read(cx).native_theme();
         let (surface, foreground) = region_paint(native, Region::Center, cx);
-        let theme = cx.theme();
+        let area = (!self.tabs.is_empty()).then(|| self.tabs.area().clone());
 
         v_flex()
             .id(CENTER_PANEL_ID)
@@ -270,43 +220,17 @@ impl Render for CenterPanel {
             .bg(surface)
             .text_color(foreground)
             .when_some(banner_vm, |this, vm| this.child(banner(&vm, cx)))
-            .child(tab_strip(
-                items,
-                active,
-                left_expanded,
-                self.strip_actions(),
-                native,
-                cx,
-            ))
-            // Between the strip and the page: the page's rectangle starts under it.
-            .child(self.agent_bar.clone())
-            .child(
-                // Reserved for the web engine, which draws over this rectangle;
-                // its bounds are reported on every prepaint that lays it out.
-                // The shown tab's chat is drawn in it.
-                div()
-                    .id(CONTENT_ID)
-                    .test_support()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .on_prepaint(report)
-                    .when_some(chat, |this, chat| this.child(chat))
-                    .when(no_tabs, |this| {
-                        this.child(
-                            v_flex()
-                                .id(EMPTY_HINT_ID)
-                                .test_support()
-                                .aria_label(EMPTY_HINT)
-                                .size_full()
-                                .items_center()
-                                .justify_center()
-                                .text_sm()
-                                .text_color(theme.muted_foreground)
-                                .child(EMPTY_HINT),
-                        )
-                    }),
-            )
+            .map(|this| match area {
+                Some(area) => this.child(
+                    div()
+                        .id(TABS_AREA_ID)
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(area),
+                ),
+                None => this.child(self.empty_center(cx)),
+            })
     }
 }

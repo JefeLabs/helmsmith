@@ -1,29 +1,32 @@
 //! Helpers for the tests of the tabs' area: an area of chat panels in a test window beside an
-//! offline shell, the same area wearing the app's strip, and a short text of its groups that
-//! does not depend on the toolkit's tree.
+//! offline shell, the same area wearing the app's strip, a short text of its groups that does
+//! not depend on the toolkit's tree, and the shell opened with tabs in its own tabs' area.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::base::Root;
+use gpui_kit::base::{Placement, Root};
 use gpui_kit::component::dock::{
-    panel_handle, DockArea, DockLayout, DockPlacement, NodeId, PaneNode, PaneRef, PanelHandle,
-    PanelId,
+    panel_handle, DockArea, DockLayout, DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef,
+    PanelHandle, PanelId,
 };
 use gpui_kit::{
-    px, size, App, AppContext as _, Axis, Bounds, Entity, Point, TestAppContext, WindowBounds,
-    WindowHandle, WindowOptions,
+    px, size, App, AppContext as _, Axis, Bounds, Context, Entity, Point, TestAppContext, Window,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::Shell;
+use smithagents_app::shell::{Shell, ShellOptions};
+use smithagents_app::shell_state::ShellState;
 use smithagents_app::views::agent_bar::AgentBar;
 use smithagents_app::views::chat_panel::ChatPanel;
 use smithagents_app::views::tab_strip::{TabStrip, TabStripActions, TabsAreaSkin};
+use smithagents_center_host::PixelRect;
 use smithagents_core::agent::Agent;
 use smithagents_core::ids::AgentId;
 
-use super::ui::open_shell;
+use super::steps::frame;
+use super::ui::{fake_connection, open_shell, open_shell_options};
 
 /// The center of `area` as text. A group is `[Mercury,Venus*]`: its tabs in order, named as
 /// their panels name them (a chat by its agent's name), the shown one starred. A horizontal
@@ -228,5 +231,133 @@ fn open_scene(
         shell,
         area,
         panels,
+    }
+}
+
+/// The shell as the tests of its tabs open it: its window, the shell and its state.
+pub struct TabsShell {
+    pub window: WindowHandle<Root>,
+    pub shell: Entity<Shell>,
+    pub state: Entity<ShellState>,
+}
+
+/// Opens the shell with the fake connection seam, then hands it a snapshot of `agents`, the
+/// connection, and an `OpenTab` for each agent of `open`, in order.
+pub fn open_tabs_shell(cx: &mut TestAppContext, agents: &[&Agent], open: &[&Agent]) -> TabsShell {
+    let options = ShellOptions {
+        connection_info: Some(fake_connection()),
+        ..Default::default()
+    };
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let opened = TabsShell {
+        window,
+        shell,
+        state,
+    };
+    let agents = agents.iter().map(|agent| (*agent).clone()).collect();
+    opened.dispatch(
+        cx,
+        Action::Snapshot {
+            agents,
+            repos: Vec::new(),
+            latest_seq: 1,
+        },
+    );
+    opened.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    for agent in open {
+        opened.dispatch(cx, Action::OpenTab(agent.id));
+    }
+    opened
+}
+
+impl TabsShell {
+    /// Hands the shell `action`, then draws a frame and lets what it started run.
+    pub fn dispatch(&self, cx: &mut TestAppContext, action: Action) {
+        self.state
+            .update(cx, |state, cx| state.dispatch(action, cx));
+        frame(cx, self.window);
+    }
+
+    /// The center's tabs' area.
+    pub fn area(&self, cx: &TestAppContext) -> Entity<DockArea> {
+        cx.read(|cx| {
+            let center = self.shell.read(cx).center_panel().read(cx);
+            center.tabs_area().clone()
+        })
+    }
+
+    /// The tabs' area as [`describe`] writes it.
+    pub fn text(&self, cx: &TestAppContext) -> String {
+        let area = self.area(cx);
+        cx.read(|cx| describe(&area, cx))
+    }
+
+    /// The model's active agent.
+    pub fn active(&self, cx: &TestAppContext) -> Option<AgentId> {
+        cx.read(|cx| self.state.read(cx).model().active_tab())
+    }
+
+    /// The rectangle the center last reported for the web engine.
+    pub fn center_rect(&self, cx: &TestAppContext) -> Option<PixelRect> {
+        cx.read(|cx| self.state.read(cx).center_rect())
+    }
+
+    /// The tabs' area's group number `ix`, the left-most first.
+    pub fn group(&self, cx: &TestAppContext, ix: usize) -> NodeId {
+        let area = self.area(cx);
+        let found = cx.read(|cx| groups(&area, cx));
+        let Some(node) = found.get(ix).copied() else {
+            panic!("the tabs' area has {} groups, not {}", found.len(), ix + 1);
+        };
+        node
+    }
+
+    /// The panel of `agent`'s open tab.
+    pub fn panel(&self, cx: &TestAppContext, agent: &Agent) -> Entity<ChatPanel> {
+        let found = cx.read(|cx| {
+            let center = self.shell.read(cx).center_panel().read(cx);
+            center.chat_panel(agent.id)
+        });
+        let Some(panel) = found else {
+            panic!("{} has no open tab", agent.name);
+        };
+        panel
+    }
+
+    /// Runs `edit` on the tabs' area in the shell's window, as a drop would, then draws a frame.
+    pub fn edit(
+        &self,
+        cx: &mut TestAppContext,
+        edit: impl FnOnce(&mut DockArea, &mut Window, &mut Context<DockArea>),
+    ) {
+        let area = self.area(cx);
+        let edited = cx.update_window(self.window.into(), |_, window, cx| {
+            area.update(cx, |area, cx| edit(area, window, cx));
+        });
+        if let Err(e) = edited {
+            panic!("the shell's window: {e}");
+        }
+        frame(cx, self.window);
+    }
+
+    /// Moves `agent`'s tab into a new group on the `placement` side of group number `group`, as
+    /// a drop on that edge of its content does.
+    pub fn split(
+        &self,
+        cx: &mut TestAppContext,
+        agent: &Agent,
+        group: usize,
+        placement: Placement,
+    ) {
+        let moved = panel_id(&self.panel(cx, agent));
+        let target = InsertTarget::Split {
+            node: self.group(cx, group),
+            placement,
+            size: None,
+        };
+        self.edit(cx, |area, window, cx| {
+            area.move_panel(moved, target, window, cx);
+        });
     }
 }

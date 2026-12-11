@@ -137,7 +137,7 @@ impl Chat {
             .read_with(cx, |shell, cx| {
                 let center = shell.center_panel().read(cx);
                 center
-                    .chat(agent)
+                    .chat(agent, cx)
                     .map(|chat| chat.read(cx).composer().clone())
             })
             .unwrap_or_else(|| panic!("the open tab has no chat view"));

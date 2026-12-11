@@ -230,7 +230,7 @@ impl ChatsState {
         ];
         let (tabs, shown) = {
             let agents = agents.read(cx);
-            (agents.tabs().to_vec(), agents.active_tab())
+            (agents.tabs().to_vec(), agents.active_agent())
         };
         // The shell hands the connection its commands after the domains are
         // made, so the tabs it opens with read once that is done.
@@ -353,7 +353,7 @@ impl ChatsState {
         let (tabs, shown) = {
             let agents = agents.read(cx);
             self.drafts.retain(|id, _| agents.has_agent(*id));
-            (agents.tabs().to_vec(), agents.active_tab())
+            (agents.tabs().to_vec(), agents.active_agent())
         };
         let closed: Vec<AgentId> = self
             .sessions

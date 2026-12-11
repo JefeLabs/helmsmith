@@ -1128,7 +1128,9 @@ impl WorkspaceAgentsState {
         &self.tabs_list
     }
 
-    pub fn active_tab(&self) -> Option<AgentId> {
+    /// The active agent: the shown tab of the group of tabs the person last used. The agent
+    /// bar's actions, ⌘W and the tab cycling act on it.
+    pub fn active_agent(&self) -> Option<AgentId> {
         self.active_tab
     }
 

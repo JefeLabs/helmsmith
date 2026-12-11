@@ -1739,7 +1739,7 @@ impl Shell {
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.agents.read(cx).active_tab() else {
+        let Some(active) = self.services.agents.read(cx).active_agent() else {
             return;
         };
         tracing::debug!(source = "shortcut", agent = %active, "close tab");
@@ -1761,7 +1761,7 @@ impl Shell {
             let agents = self.services.agents.read(cx);
             let tabs = agents.tabs();
             let at = agents
-                .active_tab()
+                .active_agent()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
                 (0, _) => None,
@@ -1987,7 +1987,7 @@ impl Render for Shell {
                 chrome.update_state().clone(),
             )
         };
-        let has_active_tab = self.services.agents.read(cx).active_tab().is_some();
+        let has_active_tab = self.services.agents.read(cx).active_agent().is_some();
         let annotating = self.annotator.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();

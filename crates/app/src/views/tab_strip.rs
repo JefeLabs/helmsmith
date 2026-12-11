@@ -25,7 +25,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Hsla,
+    div, px, relative, AnyElement, App, AppContext as _, Axis, Context, Div, ElementId, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Role, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity, Window,
@@ -38,7 +38,12 @@ use crate::view_models::{tab_title, LeftPaneMode};
 use crate::views::chat_panel::ChatPanel;
 use crate::views::overlay::dropdown_menu;
 
-pub use super::tabs::{TAB_MAX_WIDTH, TOGGLE_AGENTS_ID};
+/// The widest a tab is drawn; a longer title is cut short with an ellipsis,
+/// so one long agent name never pushes the other tabs off the strip.
+pub const TAB_MAX_WIDTH: Pixels = px(240.);
+
+/// Element id of the button that compacts or expands the agents pane.
+pub const TOGGLE_AGENTS_ID: &str = "toggle-agents-pane";
 
 /// How tall a strip, and each of its tabs, is.
 const STRIP_HEIGHT: Pixels = px(32.);
@@ -237,29 +242,10 @@ impl TabStrip {
             .collect()
     }
 
-    /// The control that compacts or expands the agents pane, as today's strip draws it.
+    /// The control that compacts or expands the agents pane.
     fn toggle(&self, foreground: Hsla, cx: &App) -> impl IntoElement {
-        let expanded = self.services.chrome.read(cx).left_pane_mode() == LeftPaneMode::Expanded;
-        let icon = if expanded {
-            IconName::PanelLeft
-        } else {
-            IconName::PanelLeftOpen
-        };
         let toggle = self.actions.toggle_agents.clone();
-        h_flex().flex_none().h_full().items_center().px_2().child(
-            Button::new(TOGGLE_AGENTS_ID)
-                .icon(Icon::new(icon).text_color(foreground))
-                .ghost()
-                .xsmall()
-                .tab_stop(false)
-                .tooltip(if expanded {
-                    "Compact the agents pane"
-                } else {
-                    "Expand the agents pane"
-                })
-                .accessibility_label("Compact or expand the agents pane")
-                .on_click(move |_, window, cx| toggle(window, cx)),
-        )
+        agents_toggle(&self.services, toggle, foreground, cx)
     }
 
     /// One tab: the agent's colour along its top (full when its group shows it, faded
@@ -312,6 +298,9 @@ impl TabStrip {
                     .id(tab_title_id(agent))
                     .test_support()
                     .min_w_0()
+                    // The toolkit's tab sets its text's line this tight, so a title fits
+                    // the strip at the largest text.
+                    .line_height(relative(1.25))
                     .truncate()
                     .child(title.clone()),
             )
@@ -410,6 +399,53 @@ impl TabStrip {
                 }),
         )
     }
+}
+
+/// The control that compacts or expands the agents pane, with the icon of the pane's mode in
+/// `foreground`; a click calls `toggle`.
+fn agents_toggle(
+    services: &ShellServices,
+    toggle: WindowAction,
+    foreground: Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    let expanded = services.chrome.read(cx).left_pane_mode() == LeftPaneMode::Expanded;
+    let icon = if expanded {
+        IconName::PanelLeft
+    } else {
+        IconName::PanelLeftOpen
+    };
+    h_flex().flex_none().h_full().items_center().px_2().child(
+        Button::new(TOGGLE_AGENTS_ID)
+            .icon(Icon::new(icon).text_color(foreground))
+            .ghost()
+            .xsmall()
+            .tab_stop(false)
+            .tooltip(if expanded {
+                "Compact the agents pane"
+            } else {
+                "Expand the agents pane"
+            })
+            .accessibility_label("Compact or expand the agents pane")
+            .on_click(move |_, window, cx| toggle(window, cx)),
+    )
+}
+
+/// The strip of a center with no tab open: the agents toggle alone, painted as a group's strip.
+pub(crate) fn empty_strip(
+    services: &ShellServices,
+    toggle: WindowAction,
+    cx: &App,
+) -> impl IntoElement {
+    let native = services.appearance.read(cx).native_theme();
+    let (surface, foreground) = region_paint(native, Region::TabStrip, cx);
+    h_flex()
+        .flex_none()
+        .w_full()
+        .h(STRIP_HEIGHT)
+        .bg(surface)
+        .text_color(foreground)
+        .child(agents_toggle(services, toggle, foreground, cx))
 }
 
 /// The agent's colour, `accent`, along the top of `agent`'s tab.

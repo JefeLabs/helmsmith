@@ -1,9 +1,11 @@
 //! One open chat tab as a dock panel: the agent's chat with the agent bar above it, its own
 //! focus, and what it saves (`{"agent": "<uuid>"}` under the panel name `Chat`). It never
-//! zooms.
+//! zooms. While its agent is the active one, the chat's bounds are the web engine's
+//! rectangle.
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{v_flex, ElementExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -15,6 +17,7 @@ use smithagents_core::ids::AgentId;
 use crate::shell_state::ShellServices;
 use crate::view_models::tab_title;
 use crate::views::agent_bar::AgentBar;
+use crate::views::center::report_center_bounds;
 use crate::views::chat::ChatView;
 
 /// Element id of `agent`'s chat panel.
@@ -133,6 +136,9 @@ impl Render for ChatPanel {
         let bar = self
             .bar
             .update(cx, |bar, cx| bar.element_for(agent, window, cx));
+        // Only the active agent's chat gives the web engine its rectangle.
+        let agents = &self.services.agents;
+        let report = (agents.read(cx).active_agent() == Some(agent)).then(|| agents.downgrade());
         v_flex()
             .id(chat_panel_id(agent))
             .test_support()
@@ -147,6 +153,11 @@ impl Render for ChatPanel {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .when_some(report, |this, agents| {
+                        this.on_prepaint(move |bounds, window, cx| {
+                            report_center_bounds(&agents, bounds, window, cx);
+                        })
+                    })
                     .child(self.chat.clone()),
             )
     }

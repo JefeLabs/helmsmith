@@ -3,11 +3,11 @@
 //! said.
 //!
 //! The bar is drawn for an agent only when that agent has a mark ([`agent_marks`]) or is
-//! offered a pull request ([`pull_request_offered`]). The center draws it for the active tab's
-//! agent, between the tab strip and the web engine's rectangle, which starts under it; a chat
-//! panel draws it for its own agent ([`AgentBar::element_for`]). The offer
-//! starts and ends with a hosts read or the intents load, so the bar and the center observe
-//! both. `Open pull request…` reads the draft (the shell's command timeout) and opens the
+//! offered a pull request ([`pull_request_offered`]). The shell has one bar, and each chat
+//! panel draws it for its own agent ([`AgentBar::element_for`]) above its chat, whose
+//! rectangle starts under it. The offer starts and ends with a hosts read or the intents load,
+//! so the bar observes both, and the panels redraw when it changes. `Open pull request…` reads
+//! the draft (the shell's command timeout) and opens the
 //! form; while a draft is read, `Deliver changes` of that agent is held, so no push lands
 //! after the form has named the delivery. `Deliver changes` pushes the agent's branch and waits as long
 //! as a push may take (`CONTAINER_COMMAND_TIMEOUT`). The answer is kept for this session by
@@ -23,7 +23,7 @@ use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Si
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, TestSupportExt as _, Window,
+    ParentElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::agent::{Agent, DeliverAnswer, Isolation};
 use smithagents_core::hosts::PullRequestDraft;
@@ -75,7 +75,7 @@ fn offer_of(services: &ShellServices, agent: &Agent, cx: &App) -> bool {
 }
 
 /// `agent` when the bar is drawn for it (it has a mark, or a pull request is offered), with
-/// whether one is offered. The bar and the center read it.
+/// whether one is offered.
 pub(crate) fn bar_agent(
     services: &ShellServices,
     agent: AgentId,
@@ -447,15 +447,5 @@ impl AgentBar {
             .child(self.top_row(&agent, offered, cx))
             .when_some(delivery, |this, vm| this.child(self.delivery_lines(vm, cx)));
         Some(bar.into_any_element())
-    }
-}
-
-impl Render for AgentBar {
-    /// The bar for the active tab's agent.
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active = self.services.agents.read(cx).active_tab();
-        active
-            .and_then(|agent| self.element_for(agent, window, cx))
-            .unwrap_or_else(|| div().into_any_element())
     }
 }

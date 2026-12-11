@@ -49,7 +49,7 @@ use smithagents_app::views::agents::{
     NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::tabs::TOGGLE_AGENTS_ID;
+use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
 use smithagents_app::workspace_vm::THIS_COMPUTER;
 use smithagents_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
 use smithagents_client::ClientError;

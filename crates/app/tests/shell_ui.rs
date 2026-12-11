@@ -41,7 +41,7 @@ use smithagents_app::views::banner::BANNER_ID;
 use smithagents_app::views::center::{CENTER_PANEL_ID, EMPTY_HINT_ID};
 use smithagents_app::views::rail::{RailEntry, RAIL_ID, RAIL_WIDTH};
 use smithagents_app::views::status_bar::STATUS_BAR_ID;
-use smithagents_app::views::tabs::{close_button_id, TOGGLE_AGENTS_ID};
+use smithagents_app::views::tab_strip::{close_button_id, tab_id, TOGGLE_AGENTS_ID};
 use smithagents_app::views::title_bar::TITLE_BAR_ID;
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{Agent, AgentState};
@@ -99,7 +99,7 @@ fn the_close_button_closes_the_tab(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find(BANNER_ID).is_none(), "connected: no banner");
         assert!(window.try_find(EMPTY_HINT_ID).is_none(), "a tab is open");
-        window.click(close_button_id(0), cx);
+        window.click(close_button_id(mercury.id), cx);
     })
     .unwrap();
 
@@ -244,7 +244,7 @@ fn clicking_a_tab_activates_it(cx: &mut TestAppContext) {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.within("center-tabs").click(0usize, cx);
+        window.click(tab_id(mercury.id), cx);
     })
     .unwrap();
 
@@ -1303,7 +1303,7 @@ struct Painted {
     active_tab: Background,
 }
 
-fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Painted {
+fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>, agent: &Agent) -> Painted {
     let mut painted = None;
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -1314,7 +1314,7 @@ fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Paint
         let right = bounds(SETTINGS_PANEL, window);
         let rail = bounds(RAIL_ID, window);
         let center = bounds(CENTER_PANEL_ID, window);
-        let tab = window.within("center-tabs").find(0usize).bounds();
+        let tab = window.find(tab_id(agent.id)).bounds();
         painted = Some(Painted {
             title_bar: painted_at(window, near_bottom_left(title, 3.)),
             left_pane: painted_at(window, near_bottom_left(left, 20.)),
@@ -1364,7 +1364,7 @@ fn the_shell_regions_draw_no_divider(cx: &mut TestAppContext) {
         let right = window.find(SETTINGS_PANEL.to_string()).bounds();
         let center = window.find(CENTER_PANEL_ID.to_string()).bounds();
         let status = window.find(STATUS_BAR_ID.to_string()).bounds();
-        let tab = window.within("center-tabs").find(0usize).bounds();
+        let tab = window.find(tab_id(mercury.id)).bounds();
         let toggle = window.find(TOGGLE_AGENTS_ID.to_string()).bounds();
         let edges = [
             (
@@ -1391,18 +1391,26 @@ fn the_shell_regions_draw_no_divider(cx: &mut TestAppContext) {
                 Region::TitleBar,
             ),
             (
-                // The framework draws its line on the bar's own last row;
-                // the bar is clipped there, so the center shows instead.
-                "tab strip, the framework line's row, empty end",
+                // A tab is as tall as its strip, so the strip's own last
+                // row is the tab's last row: it shows the strip's surface,
+                // not a line along the strip's bottom.
+                "tab strip, last row, empty end",
                 point(center.right() - px(6.), tab.bottom() - half),
-                Region::Center,
+                Region::TabStrip,
             ),
             (
-                "tab strip, the framework line's row, under the toggle",
+                "tab strip, last row, under the toggle",
                 point(
                     toggle.origin.x + toggle.size.width / 2.,
                     tab.bottom() - half,
                 ),
+                Region::TabStrip,
+            ),
+            (
+                // And the row under the strip is the center's, so no line
+                // lies between the strip and the center either.
+                "center, first row under the strip",
+                point(center.right() - px(6.), tab.bottom() + half),
                 Region::Center,
             ),
             (
@@ -1434,7 +1442,7 @@ fn every_region_paints_its_token_color(cx: &mut TestAppContext) {
         .native(&theme_state(Appearance::Dark).theme)
         .unwrap()
         .unwrap();
-    let painted = painted_regions(cx, window);
+    let painted = painted_regions(cx, window, &mercury);
 
     for (region, got) in [
         (Region::TitleBar, painted.title_bar),
@@ -1466,7 +1474,7 @@ fn switching_the_theme_repaints_the_regions(cx: &mut TestAppContext) {
     let (window, shell) = open_shell(cx, connected_with_tab(&mercury));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let set = ThemeSet::embedded();
-    let dark = painted_regions(cx, window);
+    let dark = painted_regions(cx, window, &mercury);
 
     let light_state = theme_state(Appearance::Light);
     // The user's choice, through the state's ThemeController.
@@ -1479,7 +1487,7 @@ fn switching_the_theme_repaints_the_regions(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let light = painted_regions(cx, window);
+    let light = painted_regions(cx, window, &mercury);
 
     let native = set.native(&light_state.theme).unwrap().unwrap();
     for (region, got) in [
@@ -1562,7 +1570,7 @@ fn the_center_pane_paints_its_own_token_not_the_background(cx: &mut TestAppConte
         .native(&theme_state(Appearance::Dark).theme)
         .unwrap()
         .unwrap();
-    let painted = painted_regions(cx, window);
+    let painted = painted_regions(cx, window, &mercury);
     assert_eq!(painted.center, token_background(&native, "selection"));
     assert_ne!(painted.center, token_background(&native, "background"));
 }

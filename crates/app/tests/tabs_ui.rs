@@ -12,24 +12,26 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use chrono::Utc;
+use common::tab_groups::{describe, groups, panel_id};
 use common::ui::{agent, open_shell_options, FakeAppearance};
-use gpui_kit::base::Root;
+use gpui_kit::base::{Placement, Root};
+use gpui_kit::component::dock::InsertTarget;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
+use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, WindowHandle};
 use raw_window_handle::HasWindowHandle;
 use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::ShellOptions;
+use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ConnectionInfoSource, ShellState};
 use smithagents_app::tabs::SharedHost;
 use smithagents_app::view_models::{StatusKind, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED};
 use smithagents_app::views::agents::agent_row_id;
 use smithagents_app::views::center::CENTER_PANEL_ID;
-use smithagents_app::views::center::{CHAT_NOTICE_ID, EMPTY_HINT_ID};
+use smithagents_app::views::center::{CHAT_NOTICE_ID, EMPTY_HINT_ID, TABS_AREA_ID};
 use smithagents_app::views::settings::THEME_OPTIONS_ID;
-use smithagents_app::views::tabs::{
-    close_button_id, tab_title_id, TAB_MAX_WIDTH, TOGGLE_AGENTS_ID,
+use smithagents_app::views::tab_strip::{
+    close_button_id, tab_id, tab_title_id, TAB_MAX_WIDTH, TOGGLE_AGENTS_ID,
 };
 use smithagents_center_host::{
     CenterTabHost, ExternalUrl, HostCall, HostError, PageBoot, PixelRect, RecordingHost, TabId,
@@ -50,6 +52,7 @@ type Conn = Rc<RefCell<Option<(u16, DaemonToken)>>>;
 
 struct Harness {
     window: WindowHandle<Root>,
+    shell: Entity<Shell>,
     state: Entity<ShellState>,
     host: Rc<RefCell<RecordingHost>>,
     /// What the fake connection seam answers.
@@ -115,6 +118,7 @@ fn open_with(
     frame(cx, window);
     Harness {
         window,
+        shell,
         state,
         host: handle,
         conn,
@@ -231,9 +235,10 @@ fn strip_shows(cx: &mut TestAppContext, h: &Harness, label: &str) -> bool {
     cx.update_window(h.window.into(), |_, window, cx| {
         window.render_frame(cx);
         found = window
-            .within("center-tabs")
-            .try_find_by_label(label)
-            .is_some();
+            .within(TABS_AREA_ID)
+            .find_all_by_role(Role::Tab)
+            .iter()
+            .any(|tab| tab.label() == Some(label));
     })
     .unwrap();
     found
@@ -320,7 +325,7 @@ fn closing_a_tab_from_the_strip_closes_it_on_the_host(cx: &mut TestAppContext) {
     let before = h.count();
 
     cx.update_window(h.window.into(), |_, window, cx| {
-        window.click(close_button_id(0), cx);
+        window.click(close_button_id(mercury.id), cx);
     })
     .unwrap();
     frame(cx, h.window);
@@ -346,7 +351,7 @@ fn switching_tabs_shows_the_chosen_one_and_closing_the_active_shows_its_neighbou
 
     cx.update_window(h.window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.within("center-tabs").click(0usize, cx);
+        window.click(tab_id(mercury.id), cx);
     })
     .unwrap();
     assert_eq!(h.calls_since(before), vec![HostCall::Show(m_id)]);
@@ -775,16 +780,15 @@ fn a_long_name_is_cut_short_and_never_pushes_the_other_tabs_off(cx: &mut TestApp
         window.render_frame(cx);
         window.render_frame(cx);
         let center = window.find(CENTER_PANEL_ID).bounds();
-        let tab = |ix: usize, window: &mut gpui_kit::Window| {
-            window.within("center-tabs").find(ix).bounds()
-        };
-        let (first, second) = (tab(0, window), tab(1, window));
+        let tab =
+            |agent: &Agent, window: &mut gpui_kit::Window| window.find(tab_id(agent.id)).bounds();
+        let (first, second) = (tab(&long, window), tab(&venus, window));
         assert!(first.size.width <= TAB_MAX_WIDTH, "{first:?}");
-        let title = window.find(tab_title_id(0)).bounds();
+        let title = window.find(tab_title_id(long.id)).bounds();
         assert!(title.right() <= first.right(), "{title:?} in {first:?}");
         assert!(second.left() >= first.right(), "{first:?} then {second:?}");
         assert!(second.right() <= center.right(), "{second:?} in {center:?}");
-        let close = window.find(close_button_id(1));
+        let close = window.find(close_button_id(venus.id));
         assert!(close.visible());
         assert!(close.bounds().right() <= center.right());
     })
@@ -800,10 +804,13 @@ fn each_close_button_names_its_tab(cx: &mut TestAppContext) {
     cx.update_window(h.window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find(close_button_id(0)).label(),
+            window.find(close_button_id(mercury.id)).label(),
             Some("Close Mercury")
         );
-        assert_eq!(window.find(close_button_id(1)).label(), Some("Close Venus"));
+        assert_eq!(
+            window.find(close_button_id(venus.id)).label(),
+            Some("Close Venus")
+        );
         assert!(window.find_all_by_label("Close tab").is_empty());
     })
     .unwrap();
@@ -998,6 +1005,71 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
                 id: m_tab,
                 event: smithagents_center_host::TabEvent::MessageAppended(msg_m),
             },
+        ]
+    );
+}
+
+/// The center's tabs' area, as `describe` writes it.
+fn area_text(cx: &mut TestAppContext, h: &Harness) -> String {
+    h.shell.read_with(cx, |shell, cx| {
+        describe(shell.center_panel().read(cx).tabs_area(), cx)
+    })
+}
+
+#[gpui_kit::test]
+fn a_close_after_a_move_shows_the_tab_before_in_its_group(cx: &mut TestAppContext) {
+    let (mercury, ceres, venus) = (agent("Mercury"), agent("Ceres"), agent("Venus"));
+    let agents = vec![mercury.clone(), ceres.clone(), venus.clone()];
+    let h = open(cx, connected(agents));
+    for agent in [&mercury, &ceres, &venus] {
+        dispatch(cx, &h, Action::OpenTab(agent.id));
+    }
+    let ids = [&mercury, &ceres, &venus].map(|agent| last_opened_id(&h, agent));
+    let [m_id, c_id, v_id] = ids;
+
+    // Ceres is dropped on the right edge of its own group.
+    let area = h.shell.read_with(cx, |shell, cx| {
+        shell.center_panel().read(cx).tabs_area().clone()
+    });
+    let moved = h.shell.read_with(cx, |shell, cx| {
+        let center = shell.center_panel().read(cx);
+        center.chat_panel(ceres.id).map(|panel| panel_id(&panel))
+    });
+    let Some(moved) = moved else {
+        panic!("Ceres's tab is open");
+    };
+    let Some(first) = cx.read(|cx| groups(&area, cx)).first().copied() else {
+        panic!("the area has a group");
+    };
+    let target = InsertTarget::Split {
+        node: first,
+        placement: Placement::Right,
+        size: None,
+    };
+    let moving = cx.update_window(h.window.into(), |_, window, cx| {
+        area.update(cx, |area, cx| area.move_panel(moved, target, window, cx));
+    });
+    if moving.is_err() {
+        panic!("the window is open");
+    }
+    frame(cx, h.window);
+    assert_eq!(area_text(cx, &h), "H([Mercury,Venus*] | [Ceres*])");
+    let before = h.count();
+
+    // The model would show Ceres, opened before Venus; Venus's group shows Mercury, the tab
+    // before it there, and one more show makes Mercury active.
+    dispatch(cx, &h, Action::CloseTab(venus.id));
+    assert_eq!(area_text(cx, &h), "H([Mercury*] | [Ceres*])");
+    assert_eq!(
+        h.state.read_with(cx, |state, _| state.model().active_tab()),
+        Some(mercury.id)
+    );
+    assert_eq!(
+        h.calls_since(before),
+        vec![
+            HostCall::Close(v_id),
+            HostCall::Show(c_id),
+            HostCall::Show(m_id)
         ]
     );
 }
