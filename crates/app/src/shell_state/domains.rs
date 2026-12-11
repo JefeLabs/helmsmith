@@ -1132,6 +1132,13 @@ impl WorkspaceAgentsState {
         self.active_tab
     }
 
+    /// The active agent: the agent of the shown tab, or `None` with no tab
+    /// open or when that agent is gone. The one place that decides it: the
+    /// rail's agent tools and their panels ask it and nothing else.
+    pub fn active_agent(&self) -> Option<&Agent> {
+        self.active_tab.and_then(|id| self.agent(id))
+    }
+
     pub fn tab_id(&self, agent: AgentId) -> Option<TabId> {
         self.tabs.tab_id(agent)
     }

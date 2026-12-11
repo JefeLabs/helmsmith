@@ -5,25 +5,31 @@
 //! own ([`HoldButton`](crate::views::feedback::HoldButton)): holding it
 //! captures.
 //!
-//! Below the built-in entries, after a divider, the plugins' tools in the
-//! daemon's order ([`RailToolVm`]), in a group that scrolls when it does not
-//! fit. A tool whose plugin is not ready carries a dot in its mark's token
-//! at its top right. `Shell::select_tool` opens a tool in the bottom pane or
+//! Below the built-in entries, after a divider, the active agent's tools
+//! ([`AgentTool`], [`AgentToolButton`]): bright with a left border in the
+//! agent's colour, or muted, never hidden. After another divider, the
+//! plugins' tools in the daemon's order ([`RailToolVm`]), in a group that
+//! scrolls when it does not fit. A tool whose plugin is not ready carries a
+//! dot in its mark's token at its top right. `Shell::select_tool` opens a tool in the bottom pane or
 //! the right dock.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::component::{v_flex, ActiveTheme as _, Icon, Selectable as _, Sizable as _};
+use gpui_kit::component::{
+    v_flex, ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, App, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    div, px, transparent_black, AnyElement, App, ClickEvent, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 use smithagents_core::monitor::AlertLevel;
 use smithagents_theme::native::NativeTheme;
 
 use crate::action_runs_vm::changes_button_label;
+use crate::agent_tools_vm::{AgentTool, ToolLight};
 use crate::alerts_vm::{alerts_button_label, level_token};
 use crate::theme_adapter::{region_paint, token_paint, Region};
 use crate::tool_icons::icon_element;
@@ -49,10 +55,13 @@ pub enum RailEntry {
     Settings,
     Feedback,
     Intents,
+    /// One of the active agent's tools, in their own group.
+    Agent(AgentTool),
 }
 
 impl RailEntry {
-    /// Every entry, top to bottom.
+    /// Every built-in entry, top to bottom; the agent's tools follow in
+    /// [`AgentTool::ALL`]'s order.
     pub const ALL: &'static [RailEntry] =
         &[RailEntry::Settings, RailEntry::Feedback, RailEntry::Intents];
 
@@ -62,6 +71,7 @@ impl RailEntry {
             RailEntry::Settings => "Settings",
             RailEntry::Feedback => "Feedback",
             RailEntry::Intents => "Intents",
+            RailEntry::Agent(tool) => tool.label(),
         }
     }
 
@@ -71,6 +81,9 @@ impl RailEntry {
             RailEntry::Settings => "rail-settings".into(),
             RailEntry::Feedback => "rail-feedback".into(),
             RailEntry::Intents => "rail-intents".into(),
+            RailEntry::Agent(AgentTool::Intent) => "rail-agent-intent".into(),
+            RailEntry::Agent(AgentTool::Files) => "rail-files".into(),
+            RailEntry::Agent(AgentTool::ChangedFiles) => "rail-changed-files".into(),
         }
     }
 
@@ -81,13 +94,19 @@ impl RailEntry {
             RailEntry::Settings => IconName::Settings,
             RailEntry::Feedback => IconName::MessageSquarePlus,
             RailEntry::Intents => IconName::Lightbulb,
+            RailEntry::Agent(AgentTool::Intent) => IconName::Target,
+            RailEntry::Agent(AgentTool::Files) => IconName::FolderTree,
+            RailEntry::Agent(AgentTool::ChangedFiles) => IconName::FileDiff,
         }
     }
 
     /// The dock the entry's view lives in.
     pub fn placement(self) -> DockPlacement {
         match self {
-            RailEntry::Settings | RailEntry::Feedback | RailEntry::Intents => DockPlacement::Right,
+            RailEntry::Settings
+            | RailEntry::Feedback
+            | RailEntry::Intents
+            | RailEntry::Agent(_) => DockPlacement::Right,
         }
     }
 
@@ -97,6 +116,9 @@ impl RailEntry {
             RailEntry::Settings => "settings",
             RailEntry::Feedback => "feedback",
             RailEntry::Intents => "intents",
+            RailEntry::Agent(AgentTool::Intent) => "agent_intent",
+            RailEntry::Agent(AgentTool::Files) => "files",
+            RailEntry::Agent(AgentTool::ChangedFiles) => "changed_files",
         }
     }
 
@@ -105,6 +127,7 @@ impl RailEntry {
         Self::ALL
             .iter()
             .copied()
+            .chain(AgentTool::ALL.map(RailEntry::Agent))
             .find(|entry| entry.as_str() == text)
     }
 }
@@ -243,13 +266,76 @@ fn alerts_button(
     with_dot(button, dot, Some(RAIL_ALERTS_DOT_ID.into()))
 }
 
+/// What one of the agent's tools draws on the rail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AgentToolButton {
+    /// The tool's entry, [`RailEntry::Agent`].
+    pub entry: RailEntry,
+    /// Bright, or muted and why.
+    pub light: ToolLight,
+    /// The active agent's colour, for a bright tool's left border.
+    pub accent: Option<Hsla>,
+}
+
+/// One of the agent's tools in its frame, whose 2 px left border is the
+/// agent's colour while the tool is bright and transparent otherwise, so the
+/// icons keep their places. Bright: the icon in `foreground`, the tool's name
+/// as its tooltip, drawn selected while `active`, a click calling
+/// `on_select`. Muted: the icon in `muted`, disabled, its sentence as its
+/// tooltip, no click.
+fn agent_tool_button(
+    tool: AgentToolButton,
+    active: bool,
+    (foreground, muted): (Hsla, Hsla),
+    on_select: impl Fn(RailEntry, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let entry = tool.entry;
+    let (button, border) = match tool.light {
+        ToolLight::Bright => (
+            rail_button(entry, active, foreground)
+                .on_click(move |_, window, cx| on_select(entry, window, cx)),
+            tool.accent.unwrap_or_else(transparent_black),
+        ),
+        ToolLight::Muted(sentence) => (
+            Button::new(entry.element_id())
+                .icon(Icon::new(entry.icon()).text_color(muted))
+                .ghost()
+                .small()
+                .disabled(true)
+                .tooltip(sentence)
+                .accessibility_label(entry.label()),
+            transparent_black(),
+        ),
+    };
+    div()
+        .flex_none()
+        .border_l_2()
+        .border_color(border)
+        .child(button)
+        .into_any_element()
+}
+
+/// The thin line between two groups of the rail.
+fn divider(color: Hsla) -> AnyElement {
+    div()
+        .flex_none()
+        .my_1()
+        .w(px(RAIL_WIDTH / 2.))
+        .h(px(1.))
+        .bg(color)
+        .into_any_element()
+}
+
 /// Draws the rail. `active` is the entry whose view is on screen (it draws
 /// selected); clicking an entry calls `on_select` with it. `feedback` is
 /// drawn in place of the plain button for [`RailEntry::Feedback`]. The
 /// Changes button follows the entries, and `on_changes` is called by its
 /// click; the Alerts button follows it, and `on_alerts` is called by its
-/// click. `tools` follow, after a divider, each drawn selected while its
-/// pane is on screen; clicking one calls `on_tool` with its full id.
+/// click. The agent's tools follow, between two dividers, in
+/// `agent_tools`' order: a bright one calls `on_select` with its entry, a
+/// muted one is dimmed and answers no click. `tools` follow, each drawn
+/// selected while its pane is on screen; clicking one calls `on_tool` with
+/// its full id.
 #[allow(clippy::too_many_arguments)]
 pub fn rail(
     active: Option<RailEntry>,
@@ -259,6 +345,7 @@ pub fn rail(
     on_changes: impl Fn(&mut Window, &mut App) + 'static,
     alerts: AlertsButton,
     on_alerts: impl Fn(&mut Window, &mut App) + 'static,
+    agent_tools: Vec<AgentToolButton>,
     tools: Vec<RailToolVm>,
     on_tool: impl Fn(&str, &mut Window, &mut App) + Clone + 'static,
     native: Option<&NativeTheme>,
@@ -266,6 +353,14 @@ pub fn rail(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let (surface, foreground) = region_paint(native, Region::Rail, cx);
+    let muted = token_paint(native, "muted-foreground", cx);
+    let agent_buttons: Vec<AnyElement> = agent_tools
+        .into_iter()
+        .map(|tool| {
+            let selected = active == Some(tool.entry);
+            agent_tool_button(tool, selected, (foreground, muted), on_select.clone())
+        })
+        .collect();
     let mut feedback = Some(feedback);
     let has_tools = !tools.is_empty();
     let tool_buttons: Vec<AnyElement> = tools
@@ -306,16 +401,10 @@ pub fn rail(
             on_changes,
         ))
         .child(alerts_button(alerts, foreground, native, cx, on_alerts))
+        .child(divider(theme.border))
+        .children(agent_buttons)
         .when(has_tools, |this| {
-            this.child(
-                div()
-                    .flex_none()
-                    .my_1()
-                    .w(px(RAIL_WIDTH / 2.))
-                    .h(px(1.))
-                    .bg(theme.border),
-            )
-            .child(
+            this.child(divider(theme.border)).child(
                 div()
                     .id(RAIL_TOOLS_ID)
                     .test_support()
