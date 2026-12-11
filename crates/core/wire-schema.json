@@ -59,6 +59,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/agents/{id}/messages/{seq}"
+    },
+    {
+      "method": "GET",
       "path": "/v1/agents/{id}/pull-request"
     },
     {

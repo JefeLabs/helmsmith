@@ -159,6 +159,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
             "/v1/agents/{id}/messages",
             post(send_message).get(list_messages),
         )
+        .route("/v1/agents/{id}/messages/{seq}", get(get_message))
         .route("/v1/agents/{id}/sandbox-records", get(list_sandbox_records))
         .route(
             "/v1/agents/{id}/sandbox-records/{record}",

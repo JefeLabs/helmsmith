@@ -664,3 +664,31 @@ pub(super) async fn list_messages(
     let limit = q.limit.clamp(1, MAX_MESSAGE_LIMIT);
     Ok(Json(s.store.list_messages(id, q.after, limit).await?))
 }
+
+/// The refusal of a message's number that is not digits alone.
+const MESSAGE_NOT_A_NUMBER: &str = "a message's number is a whole number";
+
+/// `GET /v1/agents/{id}/messages/{seq}`: one message of the agent with its
+/// part whole, where a listing folds it. A number that names no message of
+/// the agent (0, or one too large for any) is a 404.
+pub(super) async fn get_message(
+    State(s): State<AppState>,
+    ApiPath((id, seq)): ApiPath<(String, String)>,
+) -> Result<Json<ChatMessage>, ApiError> {
+    let id = agent_id(&id)?;
+    if seq.is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ApiError::bad_request(MESSAGE_NOT_A_NUMBER));
+    }
+    s.store
+        .get_agent(id)
+        .await?
+        .ok_or(ServiceError::AgentNotFound)?;
+    // Digits alone fail to parse only when they are too many.
+    let Ok(seq) = seq.parse::<u64>() else {
+        return Err(not_found().await);
+    };
+    match s.store.get_message(id, seq).await? {
+        Some(message) => Ok(Json(message)),
+        None => Err(not_found().await),
+    }
+}
