@@ -1,7 +1,8 @@
 # The agent's own tools, part 1: the rail's agent tools, Files, Changed files and Intent
 
 Owner's requests and answers: decision 305 and its additions in `.superpowers/roadmap/decisions.md` (and 304 for
-the tab groups). This is part 1 of four (1 Files, Changed files and Intent; 2 Terminal; 3 Context; 4 Browser).
+the tab groups). This is part 1 of five (1 Files, Changed files and Intent; 2 Terminal; 3 Run and Logs; 4 Browser;
+5 Context).
 
 ## Why
 
@@ -29,8 +30,11 @@ intent tool whichshows active intent if agent is actively working on a intent".
 
 **The agent's tools on the rail.** A group of their own on the right rail, between the built-in entries (Settings,
 Feedback, Intents, and the action runs' Changes and the alerts) and the plugins' tools, each group set off by a
-divider. In part 1: `Files`, `Changed files` and `Intent`; Terminal, Context and Browser join the group in parts 2
-to 4.
+divider. The whole group, top to bottom: `Files`, `Changed files`, `Intent` (part 1), `Terminal` (part 2), `Run` and
+`Logs` (part 3), `Browser` (part 4), `Context` (part 5). Terminal, Run's output, Logs and Browser open center tabs;
+the others are right-dock panels. Each tool joins the rail when its part is built: no button shows before its tool
+works. The group is one ordered list of tools, each with its own rule for when it applies and its hover sentence, so
+a later part adds a tool and its rule and nothing else.
 - **The active agent** is the agent of the shown tab in the group of tabs the person last used (decision 304); with
   no tab open, there is none. Clicking an agent in the list opens or shows its chat tab, so it becomes the active
   agent. A click does not open or switch the right dock.
@@ -181,7 +185,8 @@ How the folder is read:
 ## Non-goals
 
 Editing files, staging or committing, opening a file in another program, searching file contents, syntax colours,
-container and sandbox agents (Strands Box included: its folder is on the host, but git's filters and diff drivers
+Run and Logs (part 3: a repository's named commands the daemon starts and stops in the agent's folder, their output
+in a center tab, and following a log file in the folder), container and sandbox agents (Strands Box included: its folder is on the host, but git's filters and diff drivers
 would need turning off first), Terminal, Context and Browser (parts 2 to 4), a second `Changes` meaning (the rail's
 existing `Changes` stays the action runs' and is not renamed; the new tool is `Changed files`).
 
