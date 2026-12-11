@@ -58,7 +58,6 @@ use smithagents_core::intent::{
 };
 use smithagents_core::limits::LimitsStatus;
 use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
-use smithagents_core::parts::PartKind;
 use smithagents_core::plugin::{
     Catalog, ItemsPage, ItemsQuery, PluginState, PluginStatus, RecordLinks, RecordLinksQuery,
     RecordRef, ToolInfo, ValuesPage, ValuesQuery,

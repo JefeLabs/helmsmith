@@ -483,25 +483,27 @@ impl ChatStream {
         }
     }
 
-    /// A part row, after what is open is ended: a `text` or `thought` row,
-    /// or one with no part, sends nothing.
+    /// A part row; one with no kind or no part sends nothing. A new card
+    /// (`rev` 0) ends what is open first; a change of one written while a
+    /// text or a thought is open leaves it open, so its next delta goes on
+    /// under the same id.
     fn part(&mut self, row: ChatMessage) {
-        self.end_open();
-        let kind = row
-            .kind
-            .filter(|kind| !matches!(kind, PartKind::Text | PartKind::Thought));
-        if let (Some(kind), Some(part)) = (kind, row.part) {
-            let data = PartData {
-                seq: row.seq,
-                rev: row.rev,
-                kind,
-                part,
-            };
-            self.push(&Chunk::DataPart {
-                id: row.id.to_string(),
-                data,
-            });
+        let (Some(kind), Some(part)) = (row.kind, row.part) else {
+            return;
+        };
+        if row.rev == 0 {
+            self.end_open();
         }
+        let data = PartData {
+            seq: row.seq,
+            rev: row.rev,
+            kind,
+            part,
+        };
+        self.push(&Chunk::DataPart {
+            id: row.id.to_string(),
+            data,
+        });
     }
 
     fn on_delta(&mut self, delta: TurnDelta) {

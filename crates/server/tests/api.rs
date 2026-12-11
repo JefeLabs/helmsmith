@@ -3971,6 +3971,32 @@ fn joined_text_deltas(events: &[Value]) -> String {
         .collect()
 }
 
+/// Each text and thought of `events` is started once and ended once.
+fn assert_each_item_starts_and_ends_once(events: &[Value]) {
+    for (start, end) in [
+        ("text-start", "text-end"),
+        ("reasoning-start", "reasoning-end"),
+    ] {
+        for id in events
+            .iter()
+            .filter(|e| e["type"] == start)
+            .map(|e| &e["id"])
+        {
+            let count = |kind: &str| {
+                events
+                    .iter()
+                    .filter(|e| e["type"] == kind && &e["id"] == id)
+                    .count()
+            };
+            assert_eq!(
+                (count(start), count(end)),
+                (1, 1),
+                "{start} and {end} of {id}"
+            );
+        }
+    }
+}
+
 /// A `Bash` call of `cargo test` in `status`, with `output` as its text.
 fn bash_call(status: &str, output: Option<&str>) -> HarnessEvent {
     let content: Vec<Value> = output
@@ -4066,6 +4092,7 @@ async fn chat_streams_a_turn_s_cards() {
         ]
     );
     assert!(!raw.contains("\"t1\""), "a chunk names the old text id");
+    assert_each_item_starts_and_ends_once(&events);
     let rows = list(&fx, agent.id).await;
     let row_of = |kind: PartKind| rows.iter().find(|m| m.kind == Some(kind)).unwrap();
     let thought = row_of(PartKind::Thought);

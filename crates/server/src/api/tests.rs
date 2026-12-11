@@ -812,13 +812,8 @@ async fn chat_stream_sends_a_thought_then_text_each_under_its_id() {
 async fn chat_stream_sends_a_part_as_one_data_chunk_with_its_seq_rev_and_kind() {
     let (id, fence) = (AgentId::new(), MessageId::new());
     let r = MessageId::new();
-    let mut row = message(id, MessageId::new());
-    row.seq = 7;
-    row.rev = 1;
-    row.role = smithagents_core::agent::Role::Tool;
-    row.text = "Bash: cargo test".into();
-    row.kind = Some(smithagents_core::parts::PartKind::ToolCall);
-    row.part = Some(json!({"toolCallId": "toolu_01", "status": "completed"}));
+    // A new card: it ends the open text.
+    let row = call_row(id, 0);
     let items = vec![text_item(r, "Hi"), DeltaItem::Part(Box::new(row.clone()))];
     let out = streamed(id, fence, items).await;
     let events = sse_json(&out);
@@ -829,8 +824,128 @@ async fn chat_stream_sends_a_part_as_one_data_chunk_with_its_seq_rev_and_kind() 
     assert_eq!(
         events[5],
         json!({"type": "data-part", "id": row.id.to_string(),
-            "data": {"seq": 7, "rev": 1, "kind": "tool_call", "part": row.part}})
+            "data": {"seq": 7, "rev": 0, "kind": "tool_call", "part": row.part}})
     );
+}
+
+/// A `Bash` call's row of agent `agent`, seq 7, at `rev`.
+fn call_row(agent: AgentId, rev: u64) -> ChatMessage {
+    let mut row = message(agent, MessageId::new());
+    row.seq = 7;
+    row.rev = rev;
+    row.role = smithagents_core::agent::Role::Tool;
+    row.text = "Bash: cargo test".into();
+    row.kind = Some(smithagents_core::parts::PartKind::ToolCall);
+    row.part = Some(json!({"toolCallId": "toolu_01", "status": "completed"}));
+    row
+}
+
+#[tokio::test]
+async fn a_change_written_during_a_text_or_a_thought_starts_neither_again() {
+    let (id, fence) = (AgentId::new(), MessageId::new());
+    let (r, t) = (MessageId::new(), MessageId::new());
+    let call = call_row(id, 1);
+    let change = |rev: u64| {
+        let mut row = call.clone();
+        row.rev = rev;
+        DeltaItem::Part(Box::new(row))
+    };
+    let items = vec![
+        text_item(r, "a"),
+        change(1),
+        text_item(r, "b"),
+        DeltaItem::Ended { id: r },
+        DeltaItem::ThoughtStarted { id: t },
+        DeltaItem::Thought {
+            id: t,
+            text: "x".into(),
+        },
+        change(2),
+        DeltaItem::Thought {
+            id: t,
+            text: "y".into(),
+        },
+        DeltaItem::Ended { id: t },
+    ];
+    let out = streamed(id, fence, items).await;
+    let events = sse_json(&out);
+    let count = |kind: &str, of: MessageId| {
+        events
+            .iter()
+            .filter(|e| e["type"] == kind && e["id"] == json!(of.to_string()))
+            .count()
+    };
+    for (kind, of) in [
+        ("text-start", r),
+        ("text-end", r),
+        ("reasoning-start", t),
+        ("reasoning-end", t),
+    ] {
+        assert_eq!(count(kind, of), 1, "{kind}: {out}");
+    }
+    assert_eq!(
+        types(&events)[2..12],
+        [
+            "text-start",
+            "text-delta",
+            "data-part",
+            "text-delta",
+            "text-end",
+            "reasoning-start",
+            "reasoning-delta",
+            "data-part",
+            "reasoning-delta",
+            "reasoning-end"
+        ]
+    );
+    let joined = |kind: &str| -> String {
+        events
+            .iter()
+            .filter(|e| e["type"] == kind)
+            .map(|e| e["delta"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        (joined("text-delta"), joined("reasoning-delta")),
+        ("ab".to_owned(), "xy".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_item_ends_on_the_stream_as_soon_as_it_is_stored() {
+    use futures::StreamExt;
+    let (t, r) = (MessageId::new(), MessageId::new());
+    let thought = vec![
+        DeltaItem::ThoughtStarted { id: t },
+        DeltaItem::Thought {
+            id: t,
+            text: "x".into(),
+        },
+        DeltaItem::Ended { id: t },
+    ];
+    let text = vec![text_item(r, "Hi"), DeltaItem::Ended { id: r }];
+    let thought_end = Chunk::ReasoningEnd { id: t.to_string() };
+    let text_end = Chunk::TextEnd { id: r.to_string() };
+    for (items, end) in [(thought, thought_end), (text, text_end)] {
+        let (id, fence) = (AgentId::new(), MessageId::new());
+        // The turn runs on: the bus stays open and no end state comes, so
+        // nothing but `Ended` ends the item before the keep-alive.
+        let (tx, rx) = broadcast::channel(16);
+        let hub = DeltaHub::new();
+        let deltas = hub.subscribe(id);
+        tx.send(appended(id, fence)).unwrap();
+        for item in items {
+            hub.publish(id, fence, item);
+        }
+        let mut s = Box::pin(stream_of(id, fence, rx, deltas, true));
+        let mut fifth = None;
+        for _ in 0..5 {
+            fifth = s.next().await;
+        }
+        let fifth = String::from_utf8(fifth.unwrap().unwrap().to_vec()).unwrap();
+        assert_eq!(fifth, end.to_sse());
+        drop(tx);
+    }
 }
 
 #[tokio::test]

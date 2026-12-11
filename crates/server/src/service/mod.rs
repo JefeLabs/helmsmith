@@ -334,8 +334,9 @@ impl TurnRecorder {
 /// transcript keeps the order in which things happened. Separate text blocks
 /// within one saved message are joined by a blank line.
 ///
-/// The text has its row's id from its first text after the last take, so
-/// what streams of it and the row it is saved as share one id.
+/// The text has its row's id from the first text after the last take that
+/// holds more than white space, so what streams of it and the row it is
+/// saved as share one id.
 #[derive(Default)]
 pub(super) struct Reply {
     pub(super) pending: String,
@@ -345,6 +346,8 @@ pub(super) struct Reply {
     pub(super) taken_any: bool,
     /// The id of the pending text's row.
     id: Option<MessageId>,
+    /// The bytes of the pending text [`Reply::push`] has given.
+    given: usize,
 }
 
 /// A reply's text taken for saving, with the id of its row.
@@ -364,17 +367,23 @@ impl Reply {
         self.new_block = !self.pending.is_empty();
     }
 
-    /// Appends `text`: the text's id and what was appended, the blank line
-    /// before a new block included; `None` for an empty `text`.
+    /// Appends `text`: the text's id and what of it was not given yet, the
+    /// blank line before a new block included. `None` for an empty `text`,
+    /// and while the pending text is white space alone, which [`Reply::take`]
+    /// drops: it is given with the first text that holds more, so no id is
+    /// given that no row will have.
     pub(super) fn push(&mut self, text: &str) -> Option<Pushed> {
         if text.is_empty() {
             return None;
         }
-        let start = self.pending.len();
         if std::mem::take(&mut self.new_block) {
             self.pending.push_str("\n\n");
         }
         self.pending.push_str(text);
+        if self.pending.trim().is_empty() {
+            return None;
+        }
+        let start = std::mem::replace(&mut self.given, self.pending.len());
         Some(Pushed {
             id: *self.id.get_or_insert_with(MessageId::new),
             text: self.pending[start..].to_owned(),
@@ -385,6 +394,7 @@ impl Reply {
     /// the buffer, and the next text has an id of its own.
     pub(super) fn take(&mut self) -> Option<ReplyText> {
         self.new_block = false;
+        self.given = 0;
         let text = std::mem::take(&mut self.pending);
         let id = self.id.take();
         if text.trim().is_empty() {

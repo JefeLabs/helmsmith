@@ -3,9 +3,11 @@
 //! turn leaves open are closed at its end.
 //!
 //! The turn's delta hub carries them too, under the turn's fence: a
-//! thought as it begins, each of its texts, its count at most once in
-//! [`UPDATE_EVERY`] (the first at once) and its end once stored; each part
-//! row as it is inserted, changed or closed, its part folded.
+//! thought as it begins, its texts up to where its stored row is cut, its
+//! count at most once in [`UPDATE_EVERY`] (the first at once), and once
+//! stored the cut's mark (when it was cut) and its end, so what streamed of
+//! it joins to its row; each part row as it is inserted, changed or closed,
+//! its part folded.
 //!
 //! A row is written at most once in [`UPDATE_EVERY`]: a change that comes
 //! sooner is held, a newer one taking its place, and written when that time
@@ -29,7 +31,7 @@ use tokio::time::Instant;
 use super::*;
 use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
-use crate::parts::bound::{bound, bounded_session_id, bounded_task_id};
+use crate::parts::bound::{bound, bounded_session_id, bounded_task_id, thought_kept, written_len};
 use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
 use crate::store::NewMessage;
 
@@ -110,6 +112,14 @@ struct RunningThought {
     /// Made when it began.
     id: MessageId,
     text: String,
+    /// The bytes of `text` on the stream: all of it until it passes the
+    /// bound its stored row is cut at. The stored text's mark follows once
+    /// it is stored.
+    sent: usize,
+    /// The bytes JSON writes of what is on the stream.
+    sent_written: usize,
+    /// The text passed that bound: no more of it streams.
+    cut: bool,
     started: Instant,
     /// The program's last estimate.
     tokens: Option<u64>,
@@ -118,6 +128,21 @@ struct RunningThought {
 }
 
 impl RunningThought {
+    /// Adds `piece` to the text: the bytes of it that go on the stream, all
+    /// of them until the text passes the bound its stored row is cut at.
+    fn push(&mut self, piece: &str) -> usize {
+        self.text.push_str(piece);
+        if self.cut {
+            return 0;
+        }
+        let kept = thought_kept(self.sent_written, piece);
+        let streamed = &piece[..kept];
+        self.sent += streamed.len();
+        self.sent_written += written_len(streamed);
+        self.cut = kept < piece.len();
+        kept
+    }
+
     /// Whether an estimate taken at `now` goes on the stream: the first at
     /// once, then at most one in [`UPDATE_EVERY`].
     fn send_tokens(&mut self, now: Instant) -> bool {
@@ -160,6 +185,9 @@ impl TurnParts {
         self.thought = Some(RunningThought {
             id,
             text: String::new(),
+            sent: 0,
+            sent_written: 0,
+            cut: false,
             started: Instant::now(),
             tokens: None,
             tokens_sent: None,
@@ -189,13 +217,13 @@ impl AgentService {
                 self.save_reply(agent, fence, reply).await?;
                 self.begin_thought(agent, fence, parts);
             }
-            PartEvent::ThoughtText { text } => {
+            PartEvent::ThoughtText { mut text } => {
                 if parts.thought.is_none() {
                     self.save_reply(agent, fence, reply).await?;
                     self.begin_thought(agent, fence, parts);
                 }
                 if let Some(thought) = &mut parts.thought {
-                    thought.text.push_str(&text);
+                    text.truncate(thought.push(&text));
                     if !text.is_empty() {
                         let item = DeltaItem::Thought {
                             id: thought.id,
@@ -392,21 +420,6 @@ impl AgentService {
         }
     }
 
-    /// Bounds `part` and inserts it as the row `id`, publishing
-    /// `MessageAppended`. `Ok(None)`: the bound refused it.
-    async fn insert_part(
-        &self,
-        agent: AgentId,
-        fence: MessageId,
-        id: MessageId,
-        part: Part,
-    ) -> Result<Option<ChatMessage>, ServiceError> {
-        match bound(part) {
-            Some(part) => Ok(Some(self.insert_bounded(agent, fence, id, &part).await?)),
-            None => Ok(None),
-        }
-    }
-
     /// Inserts `part`, bounded already, as the row `id`, publishing
     /// `MessageAppended`, and the row on the turn's stream.
     async fn insert_bounded(
@@ -453,8 +466,9 @@ impl AgentService {
     }
 
     /// Stores `thought` under the id it was given when it began, done: its
-    /// length the program's (`duration_ms`) or else the clock's. Its end
-    /// then goes on the stream.
+    /// length the program's (`duration_ms`) or else the clock's. The stored
+    /// text past what streamed of it (the cut's mark, when it was cut) then
+    /// goes on the stream, and its end, so its deltas join to its row.
     async fn write_thought(
         &self,
         agent: AgentId,
@@ -471,7 +485,25 @@ impl AgentService {
             estimated_tokens: thought.tokens,
             meta: FoldMeta { more: false },
         });
-        self.insert_part(agent, fence, thought.id, part).await?;
+        // A thought is always kept.
+        let Some(part) = bound(part) else {
+            return Ok(());
+        };
+        self.insert_bounded(agent, fence, thought.id, &part).await?;
+        let stored = match &part {
+            Part::Thought(Thought {
+                text: Some(text), ..
+            }) => text.as_str(),
+            _ => "",
+        };
+        let rest = stored.get(thought.sent..).unwrap_or_default();
+        if !rest.is_empty() {
+            let item = DeltaItem::Thought {
+                id: thought.id,
+                text: rest.to_owned(),
+            };
+            self.inner.deltas.publish(agent, fence, item);
+        }
         self.inner
             .deltas
             .publish(agent, fence, DeltaItem::Ended { id: thought.id });

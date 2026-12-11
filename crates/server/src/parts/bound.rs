@@ -225,6 +225,14 @@ pub(super) fn text_item(text: &str) -> ToolCallContent {
     }
 }
 
+/// The bytes of `piece` a stored thought keeps, when `piece` follows text
+/// that JSON writes in `written` bytes: the stored text keeps its first
+/// [`THOUGHT_MAX`] written bytes, cut as [`cut_head`] cuts it, then its mark.
+/// Fewer than `piece` has once the text passes that bound.
+pub fn thought_kept(written: usize, piece: &str) -> usize {
+    prefix_end(piece, THOUGHT_MAX.saturating_sub(written))
+}
+
 fn bound_thought(mut thought: Thought) -> Thought {
     if let Some(text) = &mut thought.text {
         *text = cut_head(text, THOUGHT_MAX);

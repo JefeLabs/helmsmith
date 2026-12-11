@@ -1201,3 +1201,142 @@ async fn the_thinking_count_reaches_the_stream_at_most_every_500_ms() {
         "the stored thought keeps the last"
     );
 }
+
+/// A new agent of `fx`, sent `hi`: its id, and what the delta hub carried of
+/// its turn.
+async fn first_turn_on_the_hub(fx: &Fx) -> (AgentId, Vec<DeltaItem>) {
+    let Ok(agent) = fx.svc.create_agent(fx.repo.id).await else {
+        panic!("the agent was not made");
+    };
+    let mut drx = fx.deltas(agent.id);
+    next_turn(fx, agent.id).await;
+    let mut items = Vec::new();
+    while let Ok(delta) = drx.try_recv() {
+        items.push(delta.item);
+    }
+    (agent.id, items)
+}
+
+/// The id of the first of `rows` of `kind` written by the program.
+fn id_of(rows: &[ChatMessage], kind: PartKind) -> MessageId {
+    let row = rows
+        .iter()
+        .find(|m| m.kind == Some(kind) && m.role != Role::User);
+    row.map(|m| m.id)
+        .unwrap_or_else(|| panic!("no {} row", kind.as_str()))
+}
+
+#[tokio::test]
+async fn a_thought_and_a_text_are_ended_on_the_stream_as_each_is_stored() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        thought_start(),
+        thought_text("Why"),
+        tokens(240),
+        thought_end(Some(2_000)),
+        text("Let me look."),
+        call("toolu_1", ToolStatus::Completed),
+        completed("s1", None),
+    ]])
+    .await;
+    let (agent, items) = first_turn_on_the_hub(&fx).await;
+    let rows = rows(&fx, agent).await;
+    let (t, r) = (
+        id_of(&rows, PartKind::Thought),
+        id_of(&rows, PartKind::Text),
+    );
+    let c = id_of(&rows, PartKind::ToolCall);
+    let seen: Vec<(String, MessageId)> = items
+        .iter()
+        .map(|item| match item {
+            DeltaItem::ThoughtStarted { id } => ("thought started".to_owned(), *id),
+            DeltaItem::Thought { id, text } => (format!("thought {text}"), *id),
+            DeltaItem::ThoughtTokens { id, estimated } => (format!("tokens {estimated}"), *id),
+            DeltaItem::Ended { id } => ("ended".to_owned(), *id),
+            DeltaItem::Text { id, text } => (format!("text {text}"), *id),
+            DeltaItem::Part(row) => (format!("part rev {}", row.rev), row.id),
+        })
+        .collect();
+    let want = [
+        ("thought started", t),
+        ("thought Why", t),
+        ("tokens 240", t),
+        ("ended", t),
+        ("text Let me look.", r),
+        ("ended", r),
+        ("part rev 0", c),
+    ];
+    let want: Vec<(String, MessageId)> = want
+        .iter()
+        .map(|(what, id)| ((*what).to_owned(), *id))
+        .collect();
+    assert_eq!(seen, want);
+}
+
+#[tokio::test]
+async fn a_thought_past_its_bound_streams_as_it_is_stored() {
+    // Two pieces of 40,002 bytes of a 3-byte character: the second crosses the 64 KiB a
+    // stored thought keeps, and a cut there by bytes alone would fall inside a character.
+    let piece = "€".repeat(13_334);
+    let fx = fixture(vec![vec![
+        started("s1"),
+        thought_start(),
+        thought_text(&piece),
+        thought_text(&piece),
+        thought_end(Some(2_000)),
+        completed("s1", None),
+    ]])
+    .await;
+    let (agent, items) = first_turn_on_the_hub(&fx).await;
+    let streamed: String = items
+        .iter()
+        .filter_map(|item| match item {
+            DeltaItem::Thought { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let stored = whole_parts(&fx, agent, PartKind::Thought).await;
+    let stored = stored[0]["text"].as_str().unwrap_or_default();
+    assert!(stored.ends_with(" cut …]"), "the stored thought is not cut");
+    assert!(
+        streamed == stored,
+        "the streamed thought is {} bytes, the stored one {}",
+        streamed.len(),
+        stored.len()
+    );
+}
+
+#[tokio::test]
+async fn a_text_of_white_space_alone_streams_under_no_id() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        text("\n"),
+        call("toolu_1", ToolStatus::Completed),
+        text(" "),
+        text("Done."),
+        completed("s1", None),
+    ]])
+    .await;
+    let (agent, items) = first_turn_on_the_hub(&fx).await;
+    let texts: Vec<(MessageId, &str)> = items
+        .iter()
+        .filter_map(|item| match item {
+            DeltaItem::Text { id, text } => Some((*id, text.as_str())),
+            _ => None,
+        })
+        .collect();
+    let reply = id_of(&rows(&fx, agent).await, PartKind::Text);
+    assert_eq!(
+        texts,
+        [(reply, " Done.")],
+        "the white space before the call is no row's; the space after it streams with its text"
+    );
+    assert_eq!(
+        fx.messages(agent).await,
+        said(&[
+            (Role::User, "hi"),
+            (Role::Tool, "Bash: cargo test"),
+            (Role::Assistant, " Done."),
+        ])
+    );
+}
