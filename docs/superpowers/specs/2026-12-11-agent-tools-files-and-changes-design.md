@@ -35,6 +35,17 @@ divider. The whole group, top to bottom: `Files`, `Changed files`, `Intent` (par
 the others are right-dock panels. Each tool joins the rail when its part is built: no button shows before its tool
 works. The group is one ordered list of tools, each with its own rule for when it applies and its hover sentence, so
 a later part adds a tool and its rule and nothing else.
+- **When each tool is bright** (the owner's list; a tool that does not apply is muted, never hidden, so the icons keep
+  their places as the person moves between agents):
+
+  | Tool | Bright when |
+  |---|---|
+  | Files | always (part 1: not yet for an agent in a container or a sandbox) |
+  | Terminal | always (the same note until its part reaches containers) |
+  | Context | the agent has context: files, links or artifacts given to it or made in its session |
+  | Intent | the agent works on an intent |
+  | Changed files | the repository is under source control |
+  | Run, Logs, Browser | the repository has a runbook: its definition of how to start its server or servers (part 3 designs it) |
 - **The active agent** is the agent of the shown tab in the group of tabs the person last used (decision 304); with
   no tab open, there is none. Clicking an agent in the list opens or shows its chat tab, so it becomes the active
   agent. A click does not open or switch the right dock.
