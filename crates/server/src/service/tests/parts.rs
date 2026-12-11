@@ -292,9 +292,11 @@ async fn a_turn_s_parts_are_tool_rows_with_plain_lines_in_order() {
 async fn each_change_of_a_row_is_published_with_rev_one_higher() {
     let fx = fixture(vec![a_turn_of_every_part()]).await;
     let (_, events) = first_turn(&fx).await;
+    // Its three changes come at once: the first is written, the third waits in the second's
+    // place and is written at the turn's end.
     assert_eq!(
         revs_of(&events, PartKind::ToolCall),
-        [("appended", 0), ("updated", 1), ("updated", 2)]
+        [("appended", 0), ("updated", 1)]
     );
     let last = events.iter().rev().find_map(|event| match event {
         EventKind::MessageUpdated(m) if m.kind == Some(PartKind::ToolCall) => m.part.clone(),
@@ -1041,5 +1043,108 @@ async fn a_value_in_a_tool_call_s_output_is_in_no_row_or_event() {
     assert!(
         marked,
         "the stored part does not carry the value's mark twice"
+    );
+}
+
+/// The events of `agent`'s turn until it ends, each with the time the test
+/// took it from the hub.
+async fn stamped_until_turn_ends(
+    rx: &mut broadcast::Receiver<Event>,
+    agent: AgentId,
+) -> Vec<(tokio::time::Instant, EventKind)> {
+    let taken = tokio::time::timeout(TURN_TIMEOUT, async {
+        let mut seen = Vec::new();
+        loop {
+            let Ok(event) = rx.recv().await else {
+                panic!("the hub closed or lagged");
+            };
+            let ended = matches!(&event.kind, EventKind::AgentUpdated(a)
+                if a.id == agent && matches!(a.state, AgentState::Done | AgentState::Dead));
+            seen.push((tokio::time::Instant::now(), event.kind));
+            if ended {
+                return seen;
+            }
+        }
+    })
+    .await;
+    taken.unwrap_or_else(|_| panic!("the turn did not end in time"))
+}
+
+/// Where the first of `events` that `found` matches is.
+fn position(
+    events: &[(tokio::time::Instant, EventKind)],
+    found: impl Fn(&EventKind) -> bool,
+) -> usize {
+    let at = events.iter().position(|(_, event)| found(event));
+    at.unwrap_or_else(|| panic!("no such event"))
+}
+
+#[tokio::test]
+async fn a_held_change_is_written_while_the_program_is_silent() {
+    // An event every 300 ms: the session at 300, the call pending at 600, in progress at
+    // 900 (held until 1,100), then texts from 1,200 to 2,700 and the completion. The held
+    // write comes from the timer, so its MessageUpdated is published before the reply's
+    // row is appended.
+    let mut script = vec![
+        started("s1"),
+        call("toolu_1", ToolStatus::Pending),
+        call("toolu_1", ToolStatus::InProgress),
+    ];
+    script.extend((0..6).map(|n| text(&format!("{n} "))));
+    script.push(completed("s1", None));
+    let harness = FakeHarness::scripted(vec![script]).with_delay(Duration::from_millis(300));
+    let fx = fixture_with(harness, NEVER_QUIET).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "hi".into()).await.unwrap();
+    let events = stamped_until_turn_ends(&mut rx, agent.id).await;
+    let appended = position(
+        &events,
+        |e| matches!(e, EventKind::MessageAppended(m) if m.kind == Some(PartKind::ToolCall)),
+    );
+    let updated = position(
+        &events,
+        |e| matches!(e, EventKind::MessageUpdated(m) if m.kind == Some(PartKind::ToolCall) && m.rev == 1),
+    );
+    let reply = position(
+        &events,
+        |e| matches!(e, EventKind::MessageAppended(m) if m.role == Role::Assistant),
+    );
+    assert!(updated < reply, "the held change waited for the turn's end");
+    // Holding and a busy machine can only lengthen the gap; without holding it is about
+    // 300 ms.
+    let gap = events[updated].0 - events[appended].0;
+    assert!(gap >= Duration::from_millis(450), "written {gap:?} after");
+}
+
+#[tokio::test]
+async fn changes_held_at_the_turn_s_end_are_written() {
+    let fx = fixture(vec![vec![
+        started("s1"),
+        call("toolu_1", ToolStatus::Pending),
+        call("toolu_1", ToolStatus::InProgress),
+        call("toolu_1", ToolStatus::Completed),
+        completed("s1", None),
+    ]])
+    .await;
+    let (agent, events) = first_turn(&fx).await;
+    assert_eq!(
+        revs_of(&events, PartKind::ToolCall),
+        [("appended", 0), ("updated", 1)],
+        "inserted, then the last change once"
+    );
+    let calls = rows_of(&fx, agent, PartKind::ToolCall).await;
+    assert_eq!(
+        calls.iter().map(|m| (m.rev, m.open)).collect::<Vec<_>>(),
+        [(1, false)]
+    );
+    assert_eq!(
+        whole_parts(&fx, agent, PartKind::ToolCall)
+            .await
+            .iter()
+            .map(how_it_ended)
+            .collect::<Vec<_>>(),
+        [(json!("completed"), Value::Null)],
+        "never closed as failed"
     );
 }

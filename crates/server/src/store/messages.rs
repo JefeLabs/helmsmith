@@ -306,9 +306,10 @@ impl Store {
             .transpose()
     }
 
-    /// Closes a row by SQL alone: `open = 0`, `rev = rev + 1`,
+    /// Closes an open row by SQL alone: `open = 0`, `rev = rev + 1`,
     /// `updated_at = now`; `text` and `part` as stored. For a row whose part
-    /// does not decode. `None` when the agent has no such row.
+    /// does not decode. `None` when the agent has no such row open: a row
+    /// closed already is left as it is.
     ///
     /// # Errors
     ///
@@ -320,7 +321,7 @@ impl Store {
     ) -> Result<Option<ChatMessage>, StoreError> {
         let row = sqlx::query(concat!(
             "UPDATE messages SET open = 0, rev = rev + 1, updated_at = ? \
-             WHERE agent_id = ? AND id = ? RETURNING ",
+             WHERE agent_id = ? AND id = ? AND open = 1 RETURNING ",
             columns!()
         ))
         .bind(ts(Utc::now()))
@@ -532,6 +533,15 @@ impl Store {
              BEGIN SELECT RAISE(ABORT, 'refused for a test'); END"
         ));
         sqlx::query(sql).execute(self.state.writer()).await.unwrap();
+    }
+
+    /// The part the message `id` holds, as stored.
+    pub(crate) async fn stored_part_of(&self, id: MessageId) -> Option<String> {
+        sqlx::query_scalar("SELECT part FROM messages WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_one(self.state.reader())
+            .await
+            .unwrap()
     }
 }
 
@@ -950,6 +960,35 @@ mod tests {
         assert!(log.lines("s3cr3t").is_empty());
         assert!(!log.lines("kind=tool_call count=1").is_empty());
         assert!(!log.lines("kind=widget count=1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn closing_a_closed_row_changes_nothing() {
+        let (store, agents) = store_with_agents(&["Earth"]).await;
+        let agent = agents[0];
+        let running = call_row(ToolStatus::InProgress);
+        let running_id = running.id;
+        store.insert_message(agent, running).await.unwrap();
+        let done = call_row(ToolStatus::Completed);
+        let done_id = done.id;
+        store.insert_message(agent, done).await.unwrap();
+        let closed = store.close_row(agent, running_id).await.unwrap().unwrap();
+        assert_eq!((closed.open, closed.rev), (false, 1));
+        assert_eq!(
+            store.close_row(agent, running_id).await.unwrap(),
+            None,
+            "closed already"
+        );
+        assert_eq!(
+            store.close_row(agent, done_id).await.unwrap(),
+            None,
+            "never open"
+        );
+        let listed = store.list_messages(agent, 0, 10).await.unwrap();
+        assert_eq!(
+            listed.iter().map(|m| (m.open, m.rev)).collect::<Vec<_>>(),
+            [(false, 1), (false, 0)]
+        );
     }
 
     #[tokio::test]

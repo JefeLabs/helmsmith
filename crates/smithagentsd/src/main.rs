@@ -40,6 +40,7 @@ use smithagents_server::lifecycle::{
 };
 use smithagents_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
 use smithagents_server::monitors::{MonitorEngine, MonitorService};
+use smithagents_server::parts::close_all_open;
 use smithagents_server::paths::{ensure_private_real_dir, Paths};
 use smithagents_server::plugins::{
     builtin_plugins_dir, discover, embedded_first, guard_command_plugin_lookup,
@@ -349,6 +350,13 @@ async fn run(
     tracing::info!(
         count = stale,
         "marked agents left working or quiet by a previous daemon as dead"
+    );
+    // Their turns' open parts too: each is closed as a turn's end closes it.
+    let (closed, undecoded) = close_all_open(&store).await?;
+    tracing::info!(
+        closed,
+        undecoded,
+        "closed the parts a previous daemon left open"
     );
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();

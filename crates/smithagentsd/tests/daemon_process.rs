@@ -15,7 +15,7 @@ use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use serde_json::{json, Value};
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl,
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, SourceControl,
 };
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
@@ -27,9 +27,10 @@ use smithagents_core::intent::{
 };
 use smithagents_core::limits::{PlanStatus, PlanWindow};
 use smithagents_core::palette::palette;
+use smithagents_core::parts::PartKind;
 use smithagents_core::plugin::{PluginState, PluginStatus};
 use smithagents_server::paths::Paths;
-use smithagents_server::store::{RunKind, Store};
+use smithagents_server::store::{NewMessage, RunKind, Store};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -1502,15 +1503,12 @@ async fn a_home_that_is_not_utf8_is_refused_at_startup() {
     assert!(!home.exists(), "nothing is created");
 }
 
-#[tokio::test]
-async fn agents_left_running_by_a_previous_daemon_start_dead() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    let paths = Paths { home: home.clone() };
-    paths.ensure_dirs().unwrap();
+/// A repository under `tmp`, and an agent of it left `Working`, as a
+/// daemon that stopped in a turn leaves one.
+fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
     let repo = Repo {
         id: RepoId::new(),
-        path: tmp.path().join("repo"),
+        path: tmp.join("repo"),
         source_control: Some(SourceControl::Git {
             default_branch: "main".into(),
         }),
@@ -1521,7 +1519,7 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
         name: "Mercury".into(),
         color: palette()[0],
         repo_id: repo.id,
-        worktree_path: tmp.path().join("wt"),
+        worktree_path: tmp.join("wt"),
         branch: Some("agent/mercury-00000000".into()),
         harness_session_id: Some("s1".into()),
         state: AgentState::Working,
@@ -1533,6 +1531,16 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
         delivery: None,
         sandbox: None,
     };
+    (repo, agent)
+}
+
+#[tokio::test]
+async fn agents_left_running_by_a_previous_daemon_start_dead() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let paths = Paths { home: home.clone() };
+    paths.ensure_dirs().unwrap();
+    let (repo, agent) = a_working_agent(tmp.path());
     {
         let store = Store::open(&paths.db_path()).await.unwrap();
         store.insert_repo(&repo).await.unwrap();
@@ -1548,6 +1556,91 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
     assert_eq!(agents[0].id, agent.id);
     assert_eq!(agents[0].state, AgentState::Dead);
     assert_eq!(agents[0].harness_session_id.as_deref(), Some("s1"));
+}
+
+/// An open `tool_call` row of `agent` holding `part` as given.
+async fn plant_open_call(store: &Store, agent: AgentId, part: &str) -> MessageId {
+    let id = MessageId::new();
+    let new = NewMessage {
+        id,
+        role: Role::Tool,
+        text: "Bash: cargo test".into(),
+        kind: PartKind::ToolCall,
+        part: Some(part.into()),
+        open: true,
+    };
+    let planted = store.insert_message(agent, new).await;
+    planted.unwrap_or_else(|e| panic!("the row was not planted: {e}"));
+    id
+}
+
+#[tokio::test]
+async fn parts_left_open_by_a_previous_daemon_are_closed_at_its_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let paths = Paths { home: home.clone() };
+    paths.ensure_dirs().unwrap();
+    let (repo, agent) = a_working_agent(tmp.path());
+    let pending = json!({
+        "toolCallId": "toolu_01",
+        "title": "cargo test",
+        "kind": "execute",
+        "status": "pending",
+        "content": [],
+        "locations": [],
+        "_meta": {"tool": "Bash", "more": false}
+    });
+    let (call, nonsense) = {
+        let store = Store::open(&paths.db_path()).await.unwrap();
+        store.insert_repo(&repo).await.unwrap();
+        store.insert_agent(&agent).await.unwrap();
+        // Stored as given: the second as a newer build might have written it.
+        (
+            plant_open_call(&store, agent.id, &pending.to_string()).await,
+            plant_open_call(&store, agent.id, r#"{"nonsense":1}"#).await,
+        )
+    };
+
+    let (no_agy, no_codex) = (tmp.path().join("no-agy"), tmp.path().join("no-codex"));
+    let mut daemon = Daemon::spawn(
+        tmp.path(),
+        "daemon",
+        &home,
+        &[
+            "--agy-bin",
+            no_agy.to_str().unwrap(),
+            "--codex-bin",
+            no_codex.to_str().unwrap(),
+        ],
+        None,
+    );
+    let info = daemon.wait_for_lockfile(&home).await;
+    let path = format!("/v1/agents/{}/messages", agent.id);
+    let (status, body) = http_get(info.port, &path, Some(info.token.expose())).await;
+    assert_eq!(status, 200, "{body}");
+    let rows: Vec<Value> = serde_json::from_str(&body).unwrap();
+    let row_of = |id: MessageId| {
+        let row = rows.iter().find(|row| row["id"] == json!(id.to_string()));
+        row.cloned().unwrap_or_else(|| panic!("a row is missing"))
+    };
+    let (row, other) = (row_of(call), row_of(nonsense));
+    assert_eq!(
+        (row["open"].clone(), row["rev"].clone()),
+        (json!(false), json!(1))
+    );
+    assert_eq!(row["part"]["status"], json!("failed"));
+    assert_eq!(row["part"]["_meta"]["endedWithTurn"], json!(true));
+    assert_eq!(
+        (
+            other["open"].clone(),
+            other["rev"].clone(),
+            other["part"].clone()
+        ),
+        (json!(false), json!(1), json!(null))
+    );
+    assert!(daemon
+        .log_text()
+        .contains("closed the parts a previous daemon left open"));
 }
 
 /// The code a refused client call was answered with.

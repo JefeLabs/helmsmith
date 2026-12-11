@@ -1,7 +1,7 @@
 //! A reply's parts as the daemon keeps them: the bounds every part is cut to
 //! before it is stored, the folded form a list or an event carries, the
-//! plain line a part's row holds, and what a turn's end does to a part it
-//! leaves open.
+//! plain line a part's row holds, and what a turn's end, or the daemon's
+//! start, does to a part left open.
 
 pub mod bound;
 #[cfg(test)]
@@ -19,6 +19,28 @@ use crate::store::{logged_word, Store, StoreError};
 
 /// The characters of a tool call's title its plain line shows.
 const SUMMARY_CHARS: usize = 80;
+
+/// A row that changes often is written at most once in this time: a change
+/// that comes sooner waits, a newer one taking its place.
+pub const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Closes every row left open, of every agent, as [`close_open`] closes an
+/// agent's: at the daemon's start, when no turn runs. One whose part reads
+/// is closed by [`close`] and `update_part` (a stored part is never bounded
+/// again), one whose part does not by `Store::close_row`. Returns the
+/// number of each: (closed by [`close`], closed without decoding).
+///
+/// # Errors
+/// A store error only.
+pub async fn close_all_open(store: &Store) -> Result<(usize, usize), StoreError> {
+    let (mut closed, mut undecoded) = (0, 0);
+    for agent in store.agents_with_open_parts().await? {
+        let done = close_open(store, agent).await?;
+        closed += done.rows.len() - done.undecoded;
+        undecoded += done.undecoded;
+    }
+    Ok((closed, undecoded))
+}
 
 /// The line a part's row holds as its `text`, read where a part cannot be
 /// drawn: `Bash: cargo test`, `Thought for 6 s`, `To-do: 3 of 7 done`,
@@ -154,9 +176,14 @@ mod tests {
         Priority, SubAgent, Thought, TodoCounts, TodoList, TodoMeta, ToolKind, ToolStatus,
     };
 
-    use super::bound::text_item;
+    use smithagents_core::agent::Role;
+    use smithagents_core::parts::PartKind;
+
+    use super::bound::{bound, text_item};
     use super::fixtures::{call, file_patch, link, notice};
     use super::*;
+    use crate::store::tests::seeded;
+    use crate::store::NewMessage;
 
     fn bash_with_status(status: ToolStatus) -> ToolCall {
         let mut call = call("Bash", ToolKind::Execute);
@@ -314,5 +341,89 @@ mod tests {
                 && !open_while_running(&Part::Notice(notice()))
         );
         assert!(!open_while_running(&thought_lasting(1)));
+    }
+
+    /// A `tool_call` row of `agent` holding `part` as given.
+    async fn plant(store: &Store, agent: AgentId, part: String, open: bool) -> MessageId {
+        let id = MessageId::new();
+        let new = NewMessage {
+            id,
+            role: Role::Tool,
+            text: "Bash: ls".into(),
+            kind: PartKind::ToolCall,
+            part: Some(part),
+            open,
+        };
+        store.insert_message(agent, new).await.unwrap();
+        id
+    }
+
+    /// The row `id` of `agent`, its part whole.
+    async fn whole_row(store: &Store, agent: AgentId, id: MessageId) -> ChatMessage {
+        let listed = store.list_messages(agent, 0, 100).await.unwrap();
+        let seq = listed.iter().find(|m| m.id == id).unwrap().seq;
+        store.get_message(agent, seq).await.unwrap().unwrap()
+    }
+
+    fn stored(call: ToolCall) -> String {
+        Part::ToolCall(call).to_value().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn close_all_open_closes_every_agent_s_open_rows() {
+        let store = Store::open_in_memory().await.unwrap();
+        let agents: Vec<AgentId> = seeded(&store, &["Earth", "Mars"])
+            .await
+            .iter()
+            .map(|a| a.id)
+            .collect();
+        let mut running = Vec::new();
+        for &agent in &agents {
+            let part = stored(bash_with_status(ToolStatus::InProgress));
+            running.push((agent, plant(&store, agent, part, true).await));
+        }
+        let done = stored(bash_with_status(ToolStatus::Completed));
+        let done = plant(&store, agents[0], done, false).await;
+        let nonsense = plant(&store, agents[1], r#"{"nonsense":1}"#.into(), true).await;
+        assert_eq!(close_all_open(&store).await.unwrap(), (2, 1));
+        for (agent, id) in running {
+            let row = whole_row(&store, agent, id).await;
+            assert_eq!((row.open, row.rev), (false, 1));
+            let part = row.part.unwrap();
+            assert_eq!(part["status"], json!("failed"));
+            assert_eq!(part["_meta"]["endedWithTurn"], json!(true));
+        }
+        let row = whole_row(&store, agents[1], nonsense).await;
+        assert_eq!((row.open, row.rev, row.part), (false, 1, None));
+        assert_eq!(
+            store.stored_part_of(nonsense).await.as_deref(),
+            Some(r#"{"nonsense":1}"#),
+            "its part as stored"
+        );
+        let row = whole_row(&store, agents[0], done).await;
+        assert_eq!((row.open, row.rev), (false, 0), "a closed row is left");
+        assert_eq!(close_all_open(&store).await.unwrap(), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_running_call_s_long_input_is_kept_byte_for_byte_when_closed_at_the_start() {
+        let store = Store::open_in_memory().await.unwrap();
+        let agent = seeded(&store, &["Earth"]).await[0].id;
+        let mut running = bash_with_status(ToolStatus::InProgress);
+        running.raw_input = Some(json!({"command": format!("echo {}", "x".repeat(9_000))}));
+        let Some(Part::ToolCall(bounded)) = bound(Part::ToolCall(running.clone())) else {
+            panic!("the bound refused the call");
+        };
+        assert_ne!(
+            bounded.raw_input, running.raw_input,
+            "the bound cut the command"
+        );
+        let id = plant(&store, agent, stored(bounded.clone()), true).await;
+        assert_eq!(close_all_open(&store).await.unwrap(), (1, 0));
+        assert_eq!(
+            whole_row(&store, agent, id).await.part,
+            Some(close(Part::ToolCall(bounded)).to_value().unwrap()),
+            "closed as stored, never cut again"
+        );
     }
 }

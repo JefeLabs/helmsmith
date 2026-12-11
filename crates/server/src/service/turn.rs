@@ -512,8 +512,13 @@ impl AgentService {
         let mut quiet = false;
         let cancel = self.inner.tasks.token();
         loop {
-            let next = match self.next_event(&mut stream, quiet, cancel).await {
+            let due = parts.next_due();
+            let next = match self.next_event(&mut stream, quiet, cancel, due).await {
                 Next::Event(next) => next,
+                Next::WriteDue => {
+                    self.flush_due(id, parts).await?;
+                    continue;
+                }
                 Next::ShuttingDown => {
                     drop(stream);
                     return self
@@ -607,13 +612,15 @@ impl AgentService {
     }
 
     /// Waits for what comes next in a turn: the daemon's stop first, then
-    /// the stream's next event, which, unless the turn is `quiet` already,
-    /// is waited for `quiet_after` at most.
+    /// the time `due` of a part's held change, then the stream's next event,
+    /// which, unless the turn is `quiet` already, is waited for
+    /// `quiet_after` at most.
     async fn next_event(
         &self,
         stream: &mut BoxStream<'static, HarnessEvent>,
         quiet: bool,
         cancel: &tokio_util::sync::CancellationToken,
+        due: Option<tokio::time::Instant>,
     ) -> Next {
         let read = async {
             if quiet {
@@ -627,6 +634,7 @@ impl AgentService {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Next::ShuttingDown,
+            () = sleep_until_due(due), if due.is_some() => Next::WriteDue,
             read = read => match read {
                 Some(next) => Next::Event(next),
                 None => Next::WentQuiet,
@@ -750,6 +758,16 @@ enum Next {
     ShuttingDown,
     /// Nothing came for `quiet_after`.
     WentQuiet,
+    /// A part's held change is due ([`AgentService::flush_due`]).
+    WriteDue,
+}
+
+/// Sleeps until `due`; with none, never wakes.
+async fn sleep_until_due(due: Option<tokio::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Whether a message to `agent` may be kept as far as its program goes. A

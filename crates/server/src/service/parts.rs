@@ -2,12 +2,18 @@
 //! stored as a `tool` row with its plain line and published; the rows the
 //! turn leaves open are closed at its end.
 //!
+//! A row is written at most once in [`UPDATE_EVERY`]: a change that comes
+//! sooner is held, a newer one taking its place, and written when that time
+//! has passed (the turn's timer, [`AgentService::flush_due`]) or at the
+//! turn's end, before its rows are closed. Its first write is never held.
+//!
 //! Every part made in the turn is bounded once, when it is written; a row
 //! read back from the store is never bounded again (its closing changes it
-//! by `update_part` alone). The to-do list a turn starts from, read from the
-//! store, is the one part bounded a second time: its bound leaves a bounded
-//! list as it is. A row's text and part are never logged: a write logs at
-//! `debug` its kind, its status and its length.
+//! by `update_part` alone), and a change held is bounded before it is held.
+//! The to-do list a turn starts from, read from the store, is the one part
+//! bounded a second time: its bound leaves a bounded list as it is. A row's
+//! text and part are never logged: a write logs at `debug` its kind, its
+//! status and its length.
 
 use smithagents_core::parts::{
     EntryMeta, EntryStatus, FoldMeta, Part, PlanEntry, PlanPart, Priority, ResourceLink, Thought,
@@ -18,7 +24,7 @@ use tokio::time::Instant;
 use super::*;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::{bound, bounded_session_id, bounded_task_id};
-use crate::parts::{close_open, open_while_running, plain_line};
+use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
 use crate::store::NewMessage;
 
 /// What a turn has written of its parts, so a later change of a part
@@ -37,6 +43,60 @@ pub(super) struct TurnParts {
     plan: Option<MessageId>,
     /// Each artifact's row, by its `uri`.
     artifacts: HashMap<String, MessageId>,
+    /// The writes of each row a change can come to, by its id.
+    writes: HashMap<MessageId, RowWrites>,
+}
+
+/// A row's writes in a turn: when it was last written, and the newest change
+/// that waits for [`UPDATE_EVERY`] to pass since then. The part held is
+/// bounded already.
+#[derive(Default)]
+struct RowWrites {
+    last_write: Option<Instant>,
+    held: Option<Part>,
+}
+
+impl RowWrites {
+    /// `part` to write now (the row's first write, or a change
+    /// [`UPDATE_EVERY`] or more after its last), or `None`: it is held, in
+    /// place of any change held before it.
+    fn offer(&mut self, part: Part, now: Instant) -> Option<Part> {
+        match self.last_write {
+            Some(last) if now < last + UPDATE_EVERY => {
+                self.held = Some(part);
+                None
+            }
+            _ => {
+                self.held = None;
+                Some(part)
+            }
+        }
+    }
+
+    /// When the held change is due: [`UPDATE_EVERY`] after the last write.
+    fn due(&self) -> Option<Instant> {
+        let last = self.held.as_ref().and(self.last_write)?;
+        Some(last + UPDATE_EVERY)
+    }
+
+    /// The held change, once `now` is its time.
+    fn take_due(&mut self, now: Instant) -> Option<Part> {
+        if self.due().is_some_and(|due| due <= now) {
+            self.held.take()
+        } else {
+            None
+        }
+    }
+
+    /// The held change, whatever the time: at the turn's end.
+    fn take_held(&mut self) -> Option<Part> {
+        self.held.take()
+    }
+
+    /// The row was written at `now`.
+    fn wrote(&mut self, now: Instant) {
+        self.last_write = Some(now);
+    }
 }
 
 /// A thought that has begun and not yet been stored.
@@ -65,6 +125,11 @@ impl TurnParts {
 
     pub(super) fn set_session(&mut self, session: Option<String>) {
         self.session = session;
+    }
+
+    /// When the first change held is due, if one is held.
+    pub(super) fn next_due(&self) -> Option<Instant> {
+        self.writes.values().filter_map(RowWrites::due).min()
     }
 
     fn begin_thought(&mut self) {
@@ -149,37 +214,105 @@ impl AgentService {
     }
 
     /// Bounds `part`, then inserts it (`row` `None`, a new id) or changes
-    /// that row, and publishes `MessageAppended` or `MessageUpdated` with
-    /// the row returned. `Ok(None)`: the bound refused it, or the agent has
-    /// no such row.
+    /// that row, through the row's [`RowWrites`] in `writes`: a change that
+    /// comes sooner than [`UPDATE_EVERY`] after the row's last write is held
+    /// instead. The row written; `Ok(None)`: the bound refused the part, the
+    /// change is held, or the agent has no such row.
     ///
     /// # Errors
     /// A store error.
-    pub(super) async fn write_part(
+    async fn write_part(
         &self,
         agent: AgentId,
+        writes: &mut HashMap<MessageId, RowWrites>,
         row: Option<MessageId>,
         part: Part,
     ) -> Result<Option<ChatMessage>, ServiceError> {
-        let Some(row) = row else {
-            return self.insert_part(agent, MessageId::new(), part).await;
-        };
         let Some(part) = bound(part) else {
             return Ok(None);
         };
-        let (text, json) = row_of(&part)?;
+        let now = Instant::now();
+        // With no row, a new id (a `MessageId`'s default).
+        let id = row.unwrap_or_default();
+        let row_writes = writes.entry(id).or_default();
+        let Some(part) = row_writes.offer(part, now) else {
+            return Ok(None);
+        };
+        let written = match row {
+            Some(_) => self.put_part(agent, id, &part).await?,
+            None => Some(self.insert_bounded(agent, id, &part).await?),
+        };
+        row_writes.wrote(now);
+        Ok(written)
+    }
+
+    /// Writes `part`, bounded already, to the row `row` as it is (a stored
+    /// part is never bounded again), and publishes `MessageUpdated` with the
+    /// row returned. `Ok(None)`: the agent has no such row.
+    async fn put_part(
+        &self,
+        agent: AgentId,
+        row: MessageId,
+        part: &Part,
+    ) -> Result<Option<ChatMessage>, ServiceError> {
+        let (text, json) = row_of(part)?;
         let changed = self
             .inner
             .store
-            .update_part(agent, row, &text, &json, open_while_running(&part))
+            .update_part(agent, row, &text, &json, open_while_running(part))
             .await?;
         if let Some(message) = &changed {
-            log_stored(agent, &part, json.len());
+            log_stored(agent, part, json.len());
             self.inner
                 .bus
                 .publish(EventKind::MessageUpdated(message.clone()));
         }
         Ok(changed)
+    }
+
+    /// Writes every held change whose time has come.
+    ///
+    /// # Errors
+    /// A store error.
+    pub(super) async fn flush_due(
+        &self,
+        agent: AgentId,
+        parts: &mut TurnParts,
+    ) -> Result<(), ServiceError> {
+        let now = Instant::now();
+        for (&row, writes) in &mut parts.writes {
+            if let Some(part) = writes.take_due(now) {
+                self.put_part(agent, row, &part).await?;
+                writes.wrote(now);
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes every change still held, whatever its time: at the turn's
+    /// end, before its rows are closed. A change whose write fails is left
+    /// out and the rest are still written; the failures are logged as one
+    /// line, by their count and the last error's class, masked for the log.
+    async fn write_held(&self, agent: AgentId, parts: &mut TurnParts, masker: &Masker) {
+        let mut failed = 0_usize;
+        let mut last_error = None;
+        for (&row, writes) in &mut parts.writes {
+            let Some(part) = writes.take_held() else {
+                continue;
+            };
+            if let Err(e) = self.put_part(agent, row, &part).await {
+                failed += 1;
+                last_error = Some(e);
+            }
+        }
+        if let Some(e) = last_error {
+            tracing::error!(
+                agent_id = %agent,
+                count = failed,
+                "could not store a turn's held changes: {}",
+                masker.mask_for_log(&e.logged())
+            );
+        }
     }
 
     /// Bounds `part` and inserts it as the row `id`, publishing
@@ -190,10 +323,21 @@ impl AgentService {
         id: MessageId,
         part: Part,
     ) -> Result<Option<ChatMessage>, ServiceError> {
-        let Some(part) = bound(part) else {
-            return Ok(None);
-        };
-        let (text, json) = row_of(&part)?;
+        match bound(part) {
+            Some(part) => Ok(Some(self.insert_bounded(agent, id, &part).await?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Inserts `part`, bounded already, as the row `id`, publishing
+    /// `MessageAppended`.
+    async fn insert_bounded(
+        &self,
+        agent: AgentId,
+        id: MessageId,
+        part: &Part,
+    ) -> Result<ChatMessage, ServiceError> {
+        let (text, json) = row_of(part)?;
         let len = json.len();
         let new = NewMessage {
             id,
@@ -201,14 +345,14 @@ impl AgentService {
             text,
             kind: part.kind(),
             part: Some(json),
-            open: open_while_running(&part),
+            open: open_while_running(part),
         };
         let message = self.inner.store.insert_message(agent, new).await?;
-        log_stored(agent, &part, len);
+        log_stored(agent, part, len);
         self.inner
             .bus
             .publish(EventKind::MessageAppended(message.clone()));
-        Ok(Some(message))
+        Ok(message)
     }
 
     /// Stores the running thought, if any, as it stands, its length read
@@ -257,7 +401,8 @@ impl AgentService {
     ) -> Result<(), ServiceError> {
         let call_id = call.tool_call_id.clone();
         let row = parts.calls.get(&call_id).copied();
-        if let Some(written) = self.write_part(agent, row, Part::ToolCall(call)).await? {
+        let part = Part::ToolCall(call);
+        if let Some(written) = self.write_part(agent, &mut parts.writes, row, part).await? {
             parts.calls.insert(call_id, written.id);
         }
         Ok(())
@@ -271,7 +416,11 @@ impl AgentService {
         parts: &mut TurnParts,
         plan: PlanPart,
     ) -> Result<(), ServiceError> {
-        if let Some(written) = self.write_part(agent, parts.plan, Part::Plan(plan)).await? {
+        let part = Part::Plan(plan);
+        if let Some(written) = self
+            .write_part(agent, &mut parts.writes, parts.plan, part)
+            .await?
+        {
             parts.plan = Some(written.id);
         }
         Ok(())
@@ -287,7 +436,8 @@ impl AgentService {
     ) -> Result<(), ServiceError> {
         let uri = link.uri.clone();
         let row = parts.artifacts.get(&uri).copied();
-        if let Some(written) = self.write_part(agent, row, Part::Artifact(link)).await? {
+        let part = Part::Artifact(link);
+        if let Some(written) = self.write_part(agent, &mut parts.writes, row, part).await? {
             parts.artifacts.insert(uri, written.id);
         }
         Ok(())
@@ -318,12 +468,14 @@ impl AgentService {
         if list == todo.list {
             return Ok(());
         }
+        let part = Part::Todo(list.clone());
         if let Some(written) = self
-            .write_part(agent, todo.row, Part::Todo(list.clone()))
+            .write_part(agent, &mut parts.writes, todo.row, part)
             .await?
         {
             todo.row = Some(written.id);
         }
+        // The list as last written or held: the next change starts from it.
         todo.list = list;
         Ok(())
     }
@@ -361,8 +513,9 @@ impl AgentService {
         Ok(bounded_todo(list.clone()).unwrap_or(list))
     }
 
-    /// Stores a running thought, then closes the agent's open rows. Never
-    /// fails: an error is logged by its class, masked for the log.
+    /// Stores a running thought and every change still held, then closes
+    /// the agent's open rows. Never fails: an error is logged by its class,
+    /// masked for the log.
     pub(super) async fn end_turn_parts(
         &self,
         agent: AgentId,
@@ -370,6 +523,7 @@ impl AgentService {
         masker: &Masker,
     ) {
         self.keep_thought(agent, parts, masker).await;
+        self.write_held(agent, parts, masker).await;
         if let Err(e) = self.close_open_rows(agent).await {
             tracing::error!(
                 agent_id = %agent,
@@ -529,6 +683,42 @@ mod tests {
 
     use super::*;
     use crate::parts::fixtures;
+
+    fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    /// A `Bash` call in `status`.
+    fn call(status: ToolStatus) -> Part {
+        let mut call = fixtures::call("Bash", ToolKind::Execute);
+        call.status = status;
+        Part::ToolCall(call)
+    }
+
+    #[test]
+    fn a_change_within_500_ms_of_the_last_write_waits_and_the_newest_is_written() {
+        use ToolStatus::{Completed, Failed, InProgress, Pending};
+        let t0 = Instant::now();
+        let mut row = RowWrites::default();
+        assert_eq!(row.offer(call(Pending), t0), Some(call(Pending)));
+        row.wrote(t0);
+        assert_eq!(row.offer(call(InProgress), t0 + ms(100)), None);
+        assert_eq!(row.offer(call(Completed), t0 + ms(200)), None);
+        assert_eq!(row.due(), Some(t0 + ms(500)));
+        assert_eq!(row.take_due(t0 + ms(499)), None);
+        assert_eq!(row.take_due(t0 + ms(500)), Some(call(Completed)));
+        row.wrote(t0 + ms(500));
+        assert_eq!(row.due(), None, "nothing is held after the write");
+        assert_eq!(
+            row.offer(call(Failed), t0 + ms(1_000)),
+            Some(call(Failed)),
+            "500 ms after: at once"
+        );
+        row.wrote(t0 + ms(1_000));
+        assert_eq!(row.offer(call(Completed), t0 + ms(1_100)), None);
+        assert_eq!(row.take_held(), Some(call(Completed)), "at the turn's end");
+        assert_eq!(row.take_held(), None);
+    }
 
     /// One part of each kind a turn writes, every string of it `s3cr3t-…`.
     fn parts_of_secrets() -> Vec<Part> {
