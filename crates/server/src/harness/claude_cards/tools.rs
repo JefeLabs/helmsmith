@@ -271,18 +271,16 @@ fn add_diffs(call: &mut ToolCall, result: &Value) {
 /// A file tool's patch, in `_meta.diffs`, and its `Diff` after the output
 /// when the file's text after can be told: a new file's is its content; an
 /// edit's is its file's text before with its replacements made, and there
-/// is no `Diff` when one finds nothing.
+/// is no `Diff` when one finds nothing. A text after that the program's own
+/// hunks do not show ([`agrees`]) is not the program's, and gives no `Diff`:
+/// the patch alone tells the change.
 fn add_file_diff(call: &mut ToolCall, result: &Value) {
     let Some(path) = str_at(result, "filePath") else {
         return;
     };
     let before = str_at(result, "originalFile");
-    let hunks = || {
-        result
-            .get("structuredPatch")
-            .and_then(Value::as_array)
-            .map(|hunks| patch_of_hunks(path, hunks, false))
-    };
+    let shown = result.get("structuredPatch").and_then(Value::as_array);
+    let hunks = || shown.map(|hunks| patch_of_hunks(path, hunks, false));
     let (patch, texts) = match (call.meta.tool.as_str(), str_at(result, "type")) {
         ("Write", Some("create")) => {
             let Some(content) = str_at(result, "content") else {
@@ -311,6 +309,7 @@ fn add_file_diff(call: &mut ToolCall, result: &Value) {
         ),
         _ => return,
     };
+    let texts = texts.filter(|(_, new_text)| shown.is_none_or(|hunks| agrees(hunks, new_text)));
     call.meta.diffs.extend(patch);
     call.content.extend(texts.map(|(old_text, new_text)| {
         ToolCallContent::Diff(Diff {
@@ -319,6 +318,44 @@ fn add_file_diff(call: &mut ToolCall, result: &Value) {
             new_text,
         })
     }));
+}
+
+/// Whether `new_text` is the file the program's `hunks` show after the
+/// change: each hunk's context and added lines, their markers taken off and
+/// its `\` lines skipped, are `new_text`'s lines from the hunk's `newStart`
+/// (counted from 1; an empty side may start at 0) for its `newLines`. A hunk
+/// that does not read so, or a line of another marker, disagrees.
+fn agrees(hunks: &[Value], new_text: &str) -> bool {
+    let lines: Vec<&str> = new_text.split_terminator('\n').collect();
+    hunks.iter().all(|hunk| hunk_agrees(hunk, &lines))
+}
+
+/// Whether one hunk of [`agrees`] shows `lines`, the file after the change.
+fn hunk_agrees(hunk: &Value, lines: &[&str]) -> bool {
+    let at = |key: &str| {
+        hunk.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+    };
+    let (Some(start), Some(count)) = (at("newStart"), at("newLines")) else {
+        return false;
+    };
+    let Some(body) = hunk.get("lines").and_then(Value::as_array) else {
+        return false;
+    };
+    let mut shown = Vec::with_capacity(body.len());
+    for line in body {
+        let Some(line) = line.as_str() else {
+            return false;
+        };
+        if let Some(text) = line.strip_prefix([' ', '+']) {
+            shown.push(text);
+        } else if !line.starts_with(['-', '\\']) {
+            return false;
+        }
+    }
+    let from = start.saturating_sub(1);
+    shown.len() == count && lines.get(from..from.saturating_add(count)) == Some(shown.as_slice())
 }
 
 /// An Edit's file after it: its text before with its string replaced, the
@@ -405,10 +442,14 @@ fn patch_of_hunks(path: &str, hunks: &[Value], created: bool) -> FilePatch {
 }
 
 /// A new file's unified diff: one hunk adding each of `content`'s lines
-/// (a last line end begins no line).
+/// (a last line end begins no line); an empty file's has its two headers
+/// alone, no hunk.
 fn patch_of_new_file(path: &str, content: &str) -> FilePatch {
     let lines: Vec<&str> = content.split_terminator('\n').collect();
-    let mut patch = format!("--- /dev/null\n+++ {path}\n@@ -0,0 +1,{} @@\n", lines.len());
+    let mut patch = format!("--- /dev/null\n+++ {path}\n");
+    if !lines.is_empty() {
+        patch.push_str(&format!("@@ -0,0 +1,{} @@\n", lines.len()));
+    }
     for line in &lines {
         patch.push('+');
         patch.push_str(line);
@@ -552,6 +593,14 @@ mod tests {
         })
     }
 
+    /// A hunk of the program's `structuredPatch`, written here: its sides
+    /// start at `start` and its counts are counted from `lines`' markers.
+    fn hunk(start: u64, lines: &[&str]) -> Value {
+        let count = |side: char| lines.iter().filter(|l| l.starts_with([' ', side])).count();
+        json!({"oldStart": start, "oldLines": count('-'), "newStart": start,
+            "newLines": count('+'), "lines": lines})
+    }
+
     /// A MultiEdit of one file, written here in the recorded Edit result's
     /// shape: two edits, the second finding `second`, which only the first
     /// writes.
@@ -560,12 +609,14 @@ mod tests {
             {"old_string": "a = 0\nb = 0", "new_string": "a = 1\nb = 3", "replace_all": false},
             {"old_string": second, "new_string": "a = 2", "replace_all": false},
         ]);
-        multi_edit_of(&edits, "a = 0\nb = 0\n")
+        let shown = hunk(1, &["-a = 0", "-b = 0", "+a = 2", "+b = 3"]);
+        multi_edit_of(&edits, "a = 0\nb = 0\n", &shown)
     }
 
     /// A MultiEdit of `edits` over a file whose text before is `original`,
-    /// written here in the recorded Edit result's shape.
-    fn multi_edit_of(edits: &Value, original: &str) -> ToolCall {
+    /// the program's patch the one hunk `shown`, written here in the
+    /// recorded Edit result's shape.
+    fn multi_edit_of(edits: &Value, original: &str, shown: &Value) -> ToolCall {
         let lines = [
             json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
                 {"type": "tool_use", "id": "toolu_fx_94", "name": "MultiEdit",
@@ -574,11 +625,16 @@ mod tests {
             json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
                 {"type": "tool_result", "tool_use_id": "toolu_fx_94", "content": "Applied 2 edits"},
             ]}, "tool_use_result": {"filePath": "/work/app/m.py", "edits": edits,
-                "originalFile": original, "structuredPatch": [{"oldStart": 1, "oldLines": 2,
-                    "newStart": 1, "newLines": 2, "lines": ["-a = 0", "-b = 0", "+a = 2", "+b = 3"]}],
-                "userModified": false}}),
+                "originalFile": original, "structuredPatch": [shown], "userModified": false}}),
         ];
         last_call_by_id(&cards_of_lines(&lines)).remove(0)
+    }
+
+    /// Whether `call` holds a `Diff`.
+    fn has_diff(call: &ToolCall) -> bool {
+        call.content
+            .iter()
+            .any(|c| matches!(c, ToolCallContent::Diff(_)))
     }
 
     fn multi_edit() -> ToolCall {
@@ -866,7 +922,11 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["/work/app/calc.py", "/work/app/test_calc.py"]
         );
+        // the created file's patch starts at no file, the changed one's at its own path
         assert!(shell.meta.diffs[1].patch.starts_with("--- /dev/null\n"));
+        assert!(shell.meta.diffs[0]
+            .patch
+            .starts_with("--- /work/app/calc.py\n"));
         assert_eq!(shell.meta.diffs[1].added, 33);
         assert!(!shell
             .content
@@ -961,20 +1021,74 @@ mod tests {
 
     #[test]
     fn unrecorded_replace_all_is_read_from_an_edit_s_result_and_a_multi_edit_s_input() {
-        // written here: the recorded Edit's result over a file holding its oldString twice
-        let edit = |all: bool| {
+        // written here: the recorded Edit's result over a file holding its oldString twice,
+        // with the hunk the program would give
+        let edit = |all: bool, shown: &[&str]| {
             first_edit_with(|line| {
                 line["tool_use_result"]["originalFile"] = json!("line 5\nline 5\n");
                 line["tool_use_result"]["replaceAll"] = json!(all);
+                line["tool_use_result"]["structuredPatch"] = json!([hunk(1, shown)]);
             })
         };
-        assert_eq!(diff_of(&edit(true)).new_text, "LINE FIVE\nLINE FIVE\n");
-        assert_eq!(diff_of(&edit(false)).new_text, "LINE FIVE\nline 5\n");
+        let every = ["-line 5", "-line 5", "+LINE FIVE", "+LINE FIVE"];
+        assert_eq!(
+            diff_of(&edit(true, &every)).new_text,
+            "LINE FIVE\nLINE FIVE\n"
+        );
+        let first = ["-line 5", "+LINE FIVE", " line 5"];
+        assert_eq!(
+            diff_of(&edit(false, &first)).new_text,
+            "LINE FIVE\nline 5\n"
+        );
         // and a MultiEdit whose one edit replaces every match
         let edits = json!([{"old_string": "a = 0", "new_string": "a = 1", "replace_all": true}]);
+        let shown = hunk(1, &["-a = 0", "-a = 0", "+a = 1", "+a = 1"]);
         assert_eq!(
-            diff_of(&multi_edit_of(&edits, "a = 0\na = 0\n")).new_text,
+            diff_of(&multi_edit_of(&edits, "a = 0\na = 0\n", &shown)).new_text,
             "a = 1\na = 1\n"
+        );
+    }
+
+    #[test]
+    fn unrecorded_a_text_after_the_program_s_hunks_do_not_show_is_left_out() {
+        // written here: a deletion whose empty newString took its line end too, so the file
+        // the program shows has two lines where a plain replacement leaves three
+        let took_the_line_end = hunk(1, &[" a", "-b", " c"]);
+        let edit = first_edit_with(|line| {
+            let result = &mut line["tool_use_result"];
+            result["originalFile"] = json!("a\nb\nc\n");
+            result["oldString"] = json!("b");
+            result["newString"] = json!("");
+            result["structuredPatch"] = json!([took_the_line_end]);
+        });
+        let edits = json!([{"old_string": "b", "new_string": "", "replace_all": false}]);
+        let multi = multi_edit_of(&edits, "a\nb\nc\n", &took_the_line_end);
+        for call in [&edit, &multi] {
+            assert_eq!(
+                call.meta.diffs.len(),
+                1,
+                "{}: the patch stays",
+                call.meta.tool
+            );
+            assert!(!has_diff(call), "{}: no Diff", call.meta.tool);
+        }
+        // the control: the same deletion of the line with its end agrees, and keeps its Diff
+        let whole_line = json!([{"old_string": "b\n", "new_string": "", "replace_all": false}]);
+        let kept = multi_edit_of(&whole_line, "a\nb\nc\n", &took_the_line_end);
+        assert_eq!(diff_of(&kept).new_text, "a\nc\n");
+    }
+
+    #[test]
+    fn an_empty_new_file_s_patch_has_no_hunk() {
+        let patch = patch_of_new_file("/work/app/pkg/__init__.py", "");
+        assert_eq!(
+            (patch.patch.as_str(), patch.added, patch.removed),
+            ("--- /dev/null\n+++ /work/app/pkg/__init__.py\n", 0, 0)
+        );
+        // one empty line is a line
+        assert_eq!(
+            patch_of_new_file("/work/app/e.txt", "\n").patch,
+            "--- /dev/null\n+++ /work/app/e.txt\n@@ -0,0 +1,1 @@\n+\n"
         );
     }
 
@@ -1000,5 +1114,48 @@ mod tests {
                 call.meta.tool
             );
         }
+    }
+
+    #[test]
+    fn a_mapper_made_patch_keeps_its_lines_and_counts_when_masked() {
+        use smithagents_plugin_host::Secret;
+
+        use crate::secrets::{AgentEnv, Masker};
+
+        // made-up values that the recorded patches hold: a folder in each path, a hunk's line
+        let masker = Masker::new(&AgentEnv::new(vec![
+            ("A_FOLDER".into(), Secret::new("/work/app")),
+            ("A_LINE".into(), Secret::new("LINE FIVE")),
+            ("A_BODY".into(), Secret::new("return a")),
+        ]));
+        let edits = last_call_by_id(&cards_of("claude_cards_edits.jsonl"));
+        let shell = last_call_by_id(&cards_of("claude_cards_shell_edits.jsonl"));
+        let mut patches: Vec<String> = [&edits[2], &edits[4]]
+            .into_iter()
+            .chain(shell.iter().filter(|c| !c.meta.diffs.is_empty()))
+            .flat_map(|call| call.meta.diffs.iter().map(|d| d.patch.clone()))
+            .collect();
+        patches.push(patch_of_new_file("/work/app/pkg/__init__.py", "").patch);
+        assert_eq!(patches.len(), 5);
+        for patch in &patches {
+            let masked = masker.mask_patch(patch);
+            assert!(masked.contains("[A_FOLDER]"), "a path was masked");
+            for value in ["/work/app", "LINE FIVE", "return a"] {
+                assert!(!masked.contains(value), "a value shows");
+            }
+            assert_eq!(masked.lines().count(), patch.lines().count());
+            for (masked, line) in masked.lines().zip(patch.lines()) {
+                assert_eq!(masked.get(..1), line.get(..1), "each line keeps its marker");
+                if line.starts_with("@@") {
+                    assert_eq!(masked, line, "a hunk's counts are kept");
+                }
+            }
+        }
+        // the hunk's own line and a context line were masked
+        let masked = masker.mask_patch(&patches[0]);
+        assert!(masked.contains("\n+[A_LINE]\n"));
+        assert!(masker
+            .mask_patch(&patches[2])
+            .contains("\n     [A_BODY] + b\n"));
     }
 }
