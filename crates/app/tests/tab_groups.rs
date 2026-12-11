@@ -17,8 +17,9 @@ use common::tab_groups::{at, drag, open_tabs_shell, open_tabs_shell_with, panel_
 use common::ui::agent;
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::InsertTarget;
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Focusable as _, Pixels, Point, TestAppContext, Window};
+use gpui_kit::{ElementId, Entity, Focusable as _, Pixels, Point, TestAppContext, Window};
 use smithagents_app::model::Action;
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::view_models::center_rect;
@@ -337,9 +338,14 @@ fn the_split_button_moves_the_shown_tab_right_and_its_group_shows_the_tab_before
     let shell = open_tabs_shell(cx, &three, &three);
     assert_eq!(shell.text(cx), "[Mercury,Venus,Mars*]");
 
+    click_composer(cx, &shell, &mars);
     click(cx, shell.window, split_button_id(shell.group(cx, 0)));
     assert_eq!(shell.text(cx), "H([Mercury,Venus*] | [Mars*])");
     assert_eq!(shell.active(cx), Some(mars.id));
+    assert!(
+        holds_keyboard(cx, &shell, &mars),
+        "the keyboard is in Mars's chat"
+    );
     let center = shell.bounds(cx, TABS_AREA_ID).size.width;
     for ix in 0..2 {
         let width = shell
@@ -352,6 +358,29 @@ fn the_split_button_moves_the_shown_tab_right_and_its_group_shows_the_tab_before
             "group {ix} takes half the center: {width:?} of {center:?}"
         );
     }
+}
+
+#[gpui_kit::test]
+fn the_split_button_hands_the_keyboard_in_the_area_to_the_chat_it_moved(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, _] = planets();
+    let three = [&mercury, &venus, &mars];
+    let shell = open_tabs_shell(cx, &three, &three);
+    shell.split(cx, &mercury, 0, Placement::Right);
+    shell.dispatch(cx, Action::OpenTab(mars.id));
+    assert_eq!(shell.text(cx), "H([Venus,Mars*] | [Mercury*])");
+    assert_eq!(shell.active(cx), Some(mars.id));
+
+    // The keyboard is in Mercury's box, reached without a press; Mars, already the active
+    // agent, is split off, so no change of the active agent moves the keyboard.
+    focus_composer(cx, &shell, &mercury);
+    assert_eq!(shell.active(cx), Some(mars.id));
+    click(cx, shell.window, split_button_id(shell.group(cx, 0)));
+    assert_eq!(shell.text(cx), "H([Venus*] | [Mars*] | [Mercury*])");
+    assert_eq!(shell.active(cx), Some(mars.id));
+    assert!(
+        holds_keyboard(cx, &shell, &mars),
+        "the keyboard is in Mars's chat"
+    );
 }
 
 #[gpui_kit::test]
@@ -421,8 +450,10 @@ fn closing_the_focused_tab_never_makes_the_tab_after_it_active(cx: &mut TestAppC
     click_composer(cx, &shell, &venus);
     press(cx, &shell, "cmd-w");
     assert_eq!(shell.text(cx), "H([Mercury*,Mars] | [Ceres*])");
-    // The toolkit hands the keyboard to the tab after the closed one; that alone never
-    // makes its agent the active one.
+    // The toolkit hands the keyboard to Mars, the tab after the closed one, but Mars is hidden
+    // in the same pass and the model picks Mercury by itself: here this last check holds by
+    // construction. That a focus change alone never makes an agent active is shown where the
+    // keyboard reaches a drawn chat without a press (`a_model_change_that_moves_no_tab..`).
     cx.run_until_parked();
     frame(cx, shell.window);
     frame(cx, shell.window);
@@ -451,27 +482,47 @@ fn holds_keyboard(cx: &mut TestAppContext, shell: &TabsShell, agent: &Agent) -> 
     })
 }
 
-#[gpui_kit::test]
-fn a_model_change_that_moves_no_tab_leaves_the_keyboard_where_it_is(cx: &mut TestAppContext) {
-    let [mercury, venus, mars, _] = planets();
-    let three = [&mercury, &venus, &mars];
-    let shell = open_tabs_shell(cx, &three, &[&mercury, &venus]);
-    shell.split(cx, &venus, 0, Placement::Right);
-    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
-    assert_eq!(shell.active(cx), Some(venus.id));
-
-    // The keyboard reaches Mercury's box without a press, so Venus stays the active agent.
+/// Puts the keyboard in the box of `agent`'s chat without a press, and draws; the box.
+fn focus_composer(
+    cx: &mut TestAppContext,
+    shell: &TabsShell,
+    agent: &Agent,
+) -> Entity<TextareaState> {
     let composer = shell.shell.read_with(cx, |shell, cx| {
-        let chat = shell.center_panel().read(cx).chat(mercury.id, cx);
+        let chat = shell.center_panel().read(cx).chat(agent.id, cx);
         chat.map(|chat| chat.read(cx).composer().clone())
     });
     let Some(composer) = composer else {
-        panic!("Mercury's tab has a chat");
+        panic!("{}'s tab has a chat", agent.name);
     };
     with_window(cx, shell.window, |window, cx| {
         composer.update(cx, |state, cx| state.focus(window, cx));
     });
     frame(cx, shell.window);
+    composer
+}
+
+/// Whether the keyboard is in `composer`.
+fn typing_in(cx: &mut TestAppContext, shell: &TabsShell, composer: &Entity<TextareaState>) -> bool {
+    with_window(cx, shell.window, |window, cx| {
+        composer.read(cx).focus_handle(cx).is_focused(window)
+    })
+}
+
+#[gpui_kit::test]
+fn a_model_change_that_moves_no_tab_leaves_the_keyboard_where_it_is(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, _] = planets();
+    let three = [&mercury, &venus, &mars];
+    let shell = open_tabs_shell(cx, &three, &[&mercury, &venus]);
+    // An active window, so a move of the keyboard is told to those who listen for it.
+    with_window(cx, shell.window, |window, _| window.activate_window());
+    cx.run_until_parked();
+    shell.split(cx, &venus, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
+    assert_eq!(shell.active(cx), Some(venus.id));
+
+    // The keyboard reaches Mercury's box without a press, so Venus stays the active agent.
+    let composer = focus_composer(cx, &shell, &mercury);
     assert_eq!(shell.active(cx), Some(venus.id));
 
     // The daemon's next snapshot holds the same agents.
@@ -482,10 +533,38 @@ fn a_model_change_that_moves_no_tab_leaves_the_keyboard_where_it_is(cx: &mut Tes
         latest_seq: 2,
     };
     shell.dispatch(cx, snapshot);
-    let typing = with_window(cx, shell.window, |window, cx| {
-        composer.read(cx).focus_handle(cx).is_focused(window)
-    });
-    assert!(typing, "the keyboard stays in Mercury's box");
+    assert!(
+        typing_in(cx, &shell, &composer),
+        "the keyboard stays in Mercury's box"
+    );
+}
+
+#[gpui_kit::test]
+fn a_hidden_tab_closed_by_the_daemon_leaves_the_keyboard_where_it_is(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &all);
+    shell.split(cx, &ceres, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury,Venus,Mars*] | [Ceres*])");
+    assert_eq!(shell.active(cx), Some(ceres.id));
+
+    // The keyboard reaches Mars's box, in the group not last used, without a press.
+    let composer = focus_composer(cx, &shell, &mars);
+    assert_eq!(shell.active(cx), Some(ceres.id));
+
+    // The daemon's next snapshot no longer holds Venus, a hidden tab of Mars's group.
+    let snapshot = Action::Snapshot {
+        agents: vec![mercury.clone(), mars.clone(), ceres.clone()],
+        repos: Vec::new(),
+        latest_seq: 2,
+    };
+    shell.dispatch(cx, snapshot);
+    assert_eq!(shell.text(cx), "H([Mercury,Mars*] | [Ceres*])");
+    assert_eq!(shell.active(cx), Some(ceres.id));
+    assert!(
+        typing_in(cx, &shell, &composer),
+        "the keyboard stays in Mars's box"
+    );
 }
 
 #[gpui_kit::test]

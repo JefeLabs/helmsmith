@@ -10,7 +10,7 @@ mod common;
 
 use common::steps::{click, disabled, frame, name_of, with_window};
 use common::tab_groups::{
-    at, describe, drag, groups, panel_id, press_and_move, release, strip_scene, Recorded,
+    at, describe, drag, groups, inside, panel_id, press_and_move, release, strip_scene, Recorded,
     StripScene,
 };
 use common::ui::{agent, painted_at};
@@ -77,15 +77,6 @@ fn bounds(cx: &mut TestAppContext, strip: &StripScene, id: impl Into<ElementId>)
         panic!("an element the test reads is not drawn");
     };
     found
-}
-
-/// Whether `inner` lies within `outer`, to half a pixel.
-fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
-    let slack = px(0.5);
-    inner.left() >= outer.left() - slack
-        && inner.right() <= outer.right() + slack
-        && inner.top() >= outer.top() - slack
-        && inner.bottom() <= outer.bottom() + slack
 }
 
 /// The accessible description of `id`, which for a button is its hover text.

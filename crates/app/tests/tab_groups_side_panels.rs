@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use common::steps::{click, frame, with_window};
 use common::tab_groups::{
-    at, drag, groups, move_held, open_tabs_shell_with, press_and_move, release, TabsShell,
+    at, drag, groups, inside, move_held, open_tabs_shell_with, press_and_move, release, TabsShell,
 };
 use common::ui::agent;
 use gpui_kit::base::{Placement, Root};
@@ -155,15 +155,6 @@ fn count_layout_changes(cx: &mut TestAppContext, dock: &Entity<DockArea>) -> Rc<
         .detach();
     });
     count
-}
-
-/// Whether `inner` lies within `outer`, to half a pixel.
-fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
-    let slack = px(0.5);
-    inner.left() >= outer.left() - slack
-        && inner.right() <= outer.right() + slack
-        && inner.top() >= outer.top() - slack
-        && inner.bottom() <= outer.bottom() + slack
 }
 
 /// Whether the last frame painted `colour` anywhere over `area`.
@@ -388,11 +379,29 @@ fn drops_on_the_side_panels(cx: &mut TestAppContext, guard: &Guard) {
     }
 }
 
-/// Part 5: a drag started in each side panel and the rail, let go over a group's edge: nothing
-/// moves.
+/// Part 5: a press-move started in each side panel and the rail, let go over a group's edge:
+/// no drop mark, and nothing moves. Its positive control: the same press-move from a tab's
+/// title does start a drag, with the drop mark over that edge (carried off to the rail and let
+/// go there, it moves nothing).
 fn drags_from_the_side_panels(cx: &mut TestAppContext, guard: &Guard) {
-    let venus = &guard.planets[1];
+    let [_, venus, _, ceres] = &guard.planets;
     let window = guard.shell.window;
+    let into = at(guard.shell.bounds(cx, chat_panel_id(venus.id)), 0.9, 0.5);
+    let from = guard.title(cx, ceres);
+    press_and_move(cx, window, from, into);
+    assert!(
+        guard.drop_mark(cx),
+        "a drag from Ceres's tab shows the mark"
+    );
+    let rail = guard.before.rail.center();
+    move_held(cx, window, rail);
+    release(cx, window, rail);
+    assert_eq!(
+        guard.shell.text(cx),
+        THREE_GROUPS,
+        "the control moved nothing"
+    );
+
     for (name, pane) in guard.panes() {
         let into = at(guard.shell.bounds(cx, chat_panel_id(venus.id)), 0.9, 0.5);
         press_and_move(cx, window, pane.center(), into);

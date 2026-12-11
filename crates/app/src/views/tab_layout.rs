@@ -411,6 +411,19 @@ mod tests {
     }
 
     #[test]
+    fn a_source_already_showing_the_tab_before_is_left_as_it_is() {
+        let [m, v, c] = [(); 3].map(|()| AgentId::new());
+        let before = [group(1, &[m, v], v), group(2, &[c], c)];
+        // The toolkit showed Mercury, the tab before Venus, by itself.
+        let after = [group(1, &[m], m), group(2, &[c, v], v)];
+        let settled = DropSettle {
+            show: None,
+            active: v,
+        };
+        assert_eq!(settle_drop(&before, &after, v), Some(settled));
+    }
+
+    #[test]
     fn the_first_tab_leaving_shows_the_new_first() {
         let [m, v, a] = [(); 3].map(|()| AgentId::new());
         let before = [group(1, &[m, v, a], m)];

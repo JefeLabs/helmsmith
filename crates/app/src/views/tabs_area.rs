@@ -285,38 +285,32 @@ impl TabsArea {
     /// Makes the area agree with the model's open tabs and active agent. When the active
     /// agent's tab closed and its group now shows another tab than the model made active, that
     /// tab is opened instead, which makes it active, and the next follow finishes the work.
-    pub(crate) fn follow(
-        &mut self,
-        services: &ShellServices,
-        window: &mut Window,
-        cx: &mut Context<CenterPanel>,
-    ) {
+    pub(crate) fn follow(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
         let (tabs, active) = {
-            let agents = services.agents.read(cx);
+            let agents = self.services.agents.read(cx);
             (agents.tabs().to_vec(), agents.active_agent())
         };
         // Read before any change: the focus is judged by the frame last drawn.
         let owed = std::mem::take(&mut self.owes_focus);
         let ours = owed || self.holds_focus(window, cx);
-        let open = self.panels.len();
-        let left = self.close_gone(services, &tabs, window, cx);
-        let closed = self.panels.len() < open;
+        let (left, closed_held_keyboard) = self.close_gone(&tabs, window, cx);
         let wanted = left.and_then(|node| self.successor(node, cx));
         if let Some(wanted) = wanted.filter(|wanted| Some(*wanted) != active) {
             self.owes_focus = ours;
             self.arranged = self.arrangement(cx);
-            ShellDispatcher::dispatch(services, Action::OpenTab(wanted), cx);
+            ShellDispatcher::dispatch(&self.services, Action::OpenTab(wanted), cx);
             return;
         }
-        self.open_new(services, &tabs, window, cx);
+        self.open_new(&tabs, window, cx);
         if let Some(active) = active.and_then(|agent| self.panel_id(agent)) {
             self.area
                 .update(cx, |area, cx| area.select_panel(active, window, cx));
         }
-        // The keyboard moves only with a change seen here: a tab closed, another agent made
-        // active, or a hand-off the follow before left owed. Else it stays where it is, as in
-        // a box of a group not last used while the person types.
-        if ours && (owed || closed || active != self.followed) {
+        // The keyboard moves only with a change seen here: the tab that held it closed (the
+        // toolkit then moves it by itself), another agent made active, or a hand-off the follow
+        // before left owed. Else it stays where it is, as in a box of a group not last used
+        // while the person types, when another tab closes.
+        if ours && (owed || closed_held_keyboard || active != self.followed) {
             self.hand_focus(active, window, cx);
         }
         self.followed = active;
@@ -362,14 +356,13 @@ impl TabsArea {
     /// Closes the tab of each agent the model no longer holds open, giving the chats domain
     /// what its box held. A group that showed a closed tab shows the nearest tab before it
     /// that stays, else its first. Returns the group the followed agent's tab was in, when
-    /// that tab closed.
+    /// that tab closed, and whether a tab it closed held the keyboard.
     fn close_gone(
         &mut self,
-        services: &ShellServices,
         tabs: &[AgentId],
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
-    ) -> Option<u64> {
+    ) -> (Option<u64>, bool) {
         let gone: Vec<AgentId> = self
             .panels
             .keys()
@@ -381,13 +374,14 @@ impl TabsArea {
         } else {
             self.arrangement(cx)
         };
-        let mut left = None;
+        let (mut left, mut held_keyboard) = (None, false);
         for agent in gone {
             let Some(panel) = self.panels.remove(&agent) else {
                 continue;
             };
+            held_keyboard |= panel.read(cx).focus_handle(cx).contains_focused(window, cx);
             let text = panel.read(cx).composer_text(cx);
-            services
+            self.services
                 .chats
                 .update(cx, |chats, cx| chats.close_tab(agent, text, cx));
             let group = before.iter().find(|group| group.tabs.contains(&agent));
@@ -406,7 +400,7 @@ impl TabsArea {
                 self.show_before(group, agent, &still, window, cx);
             }
         }
-        left
+        (left, held_keyboard)
     }
 
     /// Shows in `group`, which `left` was in, the nearest tab before `left` of those `still`
@@ -513,18 +507,12 @@ impl TabsArea {
     }
 
     /// Opens a tab for each agent of `tabs` that has none, in order.
-    fn open_new(
-        &mut self,
-        services: &ShellServices,
-        tabs: &[AgentId],
-        window: &mut Window,
-        cx: &mut Context<CenterPanel>,
-    ) {
+    fn open_new(&mut self, tabs: &[AgentId], window: &mut Window, cx: &mut Context<CenterPanel>) {
         for &agent in tabs {
             if self.panels.contains_key(&agent) {
                 continue;
             }
-            let (services, bar) = (services.clone(), self.bar.clone());
+            let (services, bar) = (self.services.clone(), self.bar.clone());
             let panel = cx.new(|cx| ChatPanel::new(agent, services, bar, window, cx));
             self.place(&panel, window, cx);
             self.panels.insert(agent, panel);

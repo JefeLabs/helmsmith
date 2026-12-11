@@ -97,7 +97,7 @@ impl CenterPanel {
         let subscriptions = vec![
             // The tabs' area follows every change of the open tabs and the active agent.
             cx.observe_in(&services.agents, window, |this, _, window, cx| {
-                this.tabs.follow(&this.services, window, cx);
+                this.tabs.follow(window, cx);
                 cx.notify();
             }),
             // The saved arrangement comes back after the first snapshot, once connected.
@@ -127,7 +127,7 @@ impl CenterPanel {
             tabs,
             _subscriptions: subscriptions,
         };
-        this.tabs.follow(&this.services, window, cx);
+        this.tabs.follow(window, cx);
         this
     }
 

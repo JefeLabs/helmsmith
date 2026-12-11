@@ -38,6 +38,15 @@ pub fn at(bounds: Bounds<Pixels>, fx: f32, fy: f32) -> Point<Pixels> {
     )
 }
 
+/// Whether `inner` lies within `outer`, to half a pixel.
+pub fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    let slack = px(0.5);
+    inner.left() >= outer.left() - slack
+        && inner.right() <= outer.right() + slack
+        && inner.top() >= outer.top() - slack
+        && inner.bottom() <= outer.bottom() + slack
+}
+
 /// Presses at `from` in `window` and moves to `to` in eight steps, holding the button.
 pub fn press_and_move(
     cx: &mut TestAppContext,
