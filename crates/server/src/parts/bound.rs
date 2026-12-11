@@ -290,7 +290,9 @@ fn bound_link(mut link: ResourceLink) -> Option<ResourceLink> {
     Some(link)
 }
 
-fn bound_notice(mut notice: Notice) -> Notice {
+/// A notice as the store keeps it: its sentence in at most [`NOTICE_MAX`]
+/// written bytes, cut with an ellipsis. A notice is always kept.
+pub fn bound_notice(mut notice: Notice) -> Notice {
     ellipsize(&mut notice.title, NOTICE_MAX);
     notice
 }

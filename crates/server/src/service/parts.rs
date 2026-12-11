@@ -23,8 +23,8 @@
 //! status and its length.
 
 use smithagents_core::parts::{
-    EntryMeta, EntryStatus, FoldMeta, Part, PartKind, PlanEntry, PlanPart, Priority, ResourceLink,
-    Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
+    EntryMeta, EntryStatus, FoldMeta, Notice, NoticeMeta, NoticeSeverity, Part, PartKind,
+    PlanEntry, PlanPart, Priority, ResourceLink, Thought, TodoCounts, TodoList, TodoMeta, ToolCall,
 };
 use tokio::time::Instant;
 
@@ -32,7 +32,8 @@ use super::*;
 use crate::events::DeltaItem;
 use crate::harness::{PartEvent, TodoChange};
 use crate::parts::bound::{
-    bound, bounded_session_id, bounded_task_id, bounded_thought_text, thought_kept, written_len,
+    bound, bound_notice, bounded_session_id, bounded_task_id, bounded_thought_text, thought_kept,
+    written_len,
 };
 use crate::parts::{close_open, open_while_running, plain_line, UPDATE_EVERY};
 use crate::store::NewMessage;
@@ -422,9 +423,35 @@ impl AgentService {
         }
     }
 
+    /// The daemon's own sentence, masked already, as a `notice` row: a
+    /// [`Notice`] of `sentence`, `info`, from the `sandbox`, bounded and
+    /// never open. Published as `MessageAppended`, and on the stream of the
+    /// turn fenced by `fence`.
+    ///
+    /// # Errors
+    /// A store error.
+    pub(super) async fn append_notice(
+        &self,
+        agent: AgentId,
+        fence: MessageId,
+        sentence: &str,
+    ) -> Result<ChatMessage, ServiceError> {
+        let notice = bound_notice(Notice {
+            title: sentence.to_owned(),
+            severity: NoticeSeverity::Info,
+            meta: NoticeMeta {
+                source: "sandbox".to_owned(),
+                more: false,
+            },
+        });
+        let part = Part::Notice(notice);
+        self.insert_bounded(agent, fence, MessageId::new(), &part)
+            .await
+    }
+
     /// Inserts `part`, bounded already, as the row `id`, publishing
     /// `MessageAppended`, and the row on the turn's stream.
-    async fn insert_bounded(
+    pub(super) async fn insert_bounded(
         &self,
         agent: AgentId,
         fence: MessageId,
