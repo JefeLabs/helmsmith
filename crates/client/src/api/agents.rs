@@ -7,6 +7,7 @@ use smithagents_core::agent::{
     CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
     SetSourceControlRequest, SwitchSourceControl,
 };
+use smithagents_core::agent_files::FolderListing;
 use smithagents_core::ids::{AgentId, RepoId};
 
 use super::chat::{keep_last, MAX_TAIL_PAGES, TAIL_PAGE};
@@ -174,6 +175,23 @@ impl Client {
     pub async fn deliver_agent(&self, id: AgentId) -> Result<DeliverAnswer, ClientError> {
         let url = self.url(&format!("/v1/agents/{id}/deliver"));
         self.fetch_long_op(self.http.post(url)).await
+    }
+
+    /// One folder of the agent's folder: `path` is relative to it, separated by `/`; empty
+    /// for the folder itself.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
+    /// `invalid_path`, `agent_files_timeout`), or the transport's.
+    pub async fn agent_files(&self, id: AgentId, path: &str) -> Result<FolderListing, ClientError> {
+        let params: &[(&str, &str)] = if path.is_empty() {
+            &[]
+        } else {
+            &[("path", path)]
+        };
+        let url = self.segments_url(&format!("/v1/agents/{id}/files"), &[], params)?;
+        self.fetch_read(self.http.get(url)).await
     }
 
     /// Queues `text` for the agent and returns the stored user message; the

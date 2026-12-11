@@ -184,6 +184,13 @@ impl Agent {
             Isolation::Folder => true,
         }
     }
+
+    /// Whether the daemon reads the agent's folder for its tools: false for a `container`
+    /// agent and for an agent in any sandbox, a Strands Box one included (its folder is on
+    /// this computer, [`Agent::works_on_host`]), true for every other.
+    pub fn folder_is_readable(&self) -> bool {
+        self.isolation != Isolation::Container && self.sandbox.is_none()
+    }
 }
 
 /// An agent program: what an agent runs as.
@@ -615,6 +622,38 @@ mod tests {
                 ..agent(Some("agent/earth"))
             };
             assert_eq!(agent.works_on_host(), on_host, "{isolation:?} {sandbox:?}");
+        }
+    }
+
+    #[test]
+    fn folder_is_readable_is_false_in_a_container_and_in_any_sandbox() {
+        let ds = Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        });
+        let sb = Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Scoped),
+        });
+        for (isolation, sandbox, readable) in [
+            (Isolation::Folder, None, true),
+            (Isolation::Worktree, None, true),
+            (Isolation::Container, None, false),
+            (Isolation::Worktree, ds, false),
+            (Isolation::Folder, ds, false),
+            (Isolation::Worktree, sb, false),
+            (Isolation::Folder, sb, false),
+        ] {
+            let agent = Agent {
+                isolation,
+                sandbox,
+                ..agent(Some("agent/earth"))
+            };
+            assert_eq!(
+                agent.folder_is_readable(),
+                readable,
+                "{isolation:?} {sandbox:?}"
+            );
         }
     }
 

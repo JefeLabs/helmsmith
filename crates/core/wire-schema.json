@@ -51,6 +51,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/agents/{id}/files"
+    },
+    {
+      "method": "GET",
       "path": "/v1/agents/{id}/messages"
     },
     {
@@ -4545,6 +4549,17 @@
         }
       ],
       "title": "EngineState"
+    },
+    "EntryKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an entry of a folder is. A link is never followed: it is listed as a link, whatever\nit points at.",
+      "enum": [
+        "file",
+        "folder",
+        "link"
+      ],
+      "title": "EntryKind",
+      "type": "string"
     },
     "ErrorBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -12195,6 +12210,101 @@
         "agent_browser"
       ],
       "title": "FeedbackTargets",
+      "type": "object"
+    },
+    "FolderEntry": {
+      "$defs": {
+        "EntryKind": {
+          "description": "What an entry of a folder is. A link is never followed: it is listed as a link, whatever\nit points at.",
+          "enum": [
+            "file",
+            "folder",
+            "link"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One entry of a folder: its name exactly as on disk, its kind, and for a file its size in\nbytes.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EntryKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "description": "A file's size in bytes; left out for a folder and a link.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "title": "FolderEntry",
+      "type": "object"
+    },
+    "FolderListing": {
+      "$defs": {
+        "EntryKind": {
+          "description": "What an entry of a folder is. A link is never followed: it is listed as a link, whatever\nit points at.",
+          "enum": [
+            "file",
+            "folder",
+            "link"
+          ],
+          "type": "string"
+        },
+        "FolderEntry": {
+          "description": "One entry of a folder: its name exactly as on disk, its kind, and for a file its size in\nbytes.",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/EntryKind"
+            },
+            "name": {
+              "type": "string"
+            },
+            "size": {
+              "description": "A file's size in bytes; left out for a folder and a link.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One folder of an agent's folder: its folders first, then its files and links, each by its\nname in lower case, then exactly. `truncated`: there were more than\n[`MAX_FOLDER_ENTRIES`], and only the first are here.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/FolderEntry"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "truncated"
+      ],
+      "title": "FolderListing",
       "type": "object"
     },
     "Health": {

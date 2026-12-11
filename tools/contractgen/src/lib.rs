@@ -16,6 +16,7 @@ use smithagents_core::agent::{
     ListMessagesQuery, Repo, RepoMatch, RepoMatchQuery, Role, SendMessageRequest,
     SetSourceControlRequest,
 };
+use smithagents_core::agent_files::{EntryKind, FolderEntry, FolderListing};
 use smithagents_core::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
 };
@@ -259,6 +260,7 @@ macro_rules! wire_types {
             EditItemRequest,
             Effort,
             EngineState,
+            EntryKind,
             ErrorBody,
             Event,
             EventKind,
@@ -268,6 +270,8 @@ macro_rules! wire_types {
             FeedbackRequest,
             FeedbackSettings,
             FeedbackTargets,
+            FolderEntry,
+            FolderListing,
             Health,
             HostInfo,
             IdeaActionRequest,

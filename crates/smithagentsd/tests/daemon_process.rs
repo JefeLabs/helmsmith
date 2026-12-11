@@ -17,6 +17,7 @@ use smithagents_client::ClientError;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl,
 };
+use smithagents_core::agent_files::EntryKind;
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
 };
@@ -1673,6 +1674,21 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
     let ended = send_turn(&client, &daemon, agent.id, "hello").await;
     assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
     assert_eq!(client.health().await.unwrap().git, None);
+    // Nor does a listing of its folder, which leaves git's own folder out.
+    std::fs::write(folder.join("notes.txt"), "notes").unwrap();
+    let listing = client.agent_files(agent.id, "").await.unwrap();
+    let notes = listing.entries.iter().find(|e| e.name == "notes.txt");
+    assert_eq!(notes.map(|e| e.kind), Some(EntryKind::File), "{listing:?}");
+    assert!(
+        listing.entries.iter().all(|e| e.name != ".git"),
+        "{listing:?}"
+    );
+    match client.agent_files(agent.id, "..").await {
+        Err(ClientError::Api { status, code, .. }) => {
+            assert_eq!((status, code.as_str()), (400, "invalid_path"));
+        }
+        other => panic!("a path out of the folder was answered: {other:?}"),
+    }
     assert!(
         !calls.exists(),
         "git ran: {:?}; log:\n{}",

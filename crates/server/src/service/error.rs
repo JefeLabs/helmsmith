@@ -2,6 +2,7 @@ use smithagents_core::program::HoldReason;
 
 use super::containers::ContainerRefusal;
 use super::*;
+use crate::agent_files::FilesRefusal;
 use crate::hosts::{CloneRefusal, HostRefusal};
 use crate::program_hold::hold_sentence;
 use crate::programs::NotAdmitted;
@@ -115,6 +116,10 @@ pub enum ServiceError {
     /// only ([`ServiceError::logged`]) since it may name a file.
     #[error("{}", .0.sentence)]
     Sandbox(SandboxRefusal),
+    /// The agent's folder is not read: a fixed sentence, logged by its code only
+    /// ([`ServiceError::logged`]), as the request's path is the person's own.
+    #[error("{0}")]
+    AgentFiles(FilesRefusal),
 }
 
 /// What the log says of a refusal for a program that is not usable: never
@@ -152,6 +157,7 @@ impl ServiceError {
             Self::Sandbox(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::Host(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::Clone(r) => Cow::Owned(format!("refused: {}", r.code.code())),
+            Self::AgentFiles(r) => Cow::Owned(format!("refused: {}", r.code())),
             Self::PushCredentialUnresolved(_) => Cow::Borrowed(PUSH_CREDENTIAL_COULD_NOT),
             Self::Git(_) => Cow::Owned(format!("git failed: {}", self.status_and_code().1)),
             // Every other variant by name, so that a new one is logged only
@@ -201,6 +207,14 @@ impl ServiceError {
             Self::Sandbox(r) => (r.code.status(), r.code.code()),
             Self::Host(r) => (r.code.status(), r.code.code()),
             Self::Clone(r) => (r.code.status(), r.code.code()),
+            Self::AgentFiles(r) => {
+                let status = match r {
+                    FilesRefusal::InvalidPath => S::BAD_REQUEST,
+                    FilesRefusal::Unavailable => S::CONFLICT,
+                    FilesRefusal::TimedOut => S::GATEWAY_TIMEOUT,
+                };
+                (status, r.code())
+            }
             Self::Git(GitError::NotInstalled) => (S::BAD_REQUEST, "git_not_installed"),
             Self::Git(GitError::IdentityMissing) => (S::BAD_REQUEST, "git_identity_missing"),
             Self::Git(GitError::FolderNotEmpty(_)) => (S::CONFLICT, "folder_not_empty"),

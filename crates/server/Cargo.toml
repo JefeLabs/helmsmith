@@ -141,3 +141,8 @@ required-features = ["test-util"]
 name = "plugin_actions"
 path = "tests/plugin_actions.rs"
 required-features = ["test-util"]
+
+[[test]]
+name = "agent_files"
+path = "tests/agent_files.rs"
+required-features = ["test-util"]

@@ -164,6 +164,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
             "/v1/agents/{id}/sandbox-records/{record}",
             get(get_sandbox_record),
         )
+        .route("/v1/agents/{id}/files", get(agent_files))
         .route(
             "/v1/agents/{id}/pull-request",
             get(agent_pull_request_draft).post(open_agent_pull_request),
@@ -540,6 +541,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
 }
 
 mod actions;
+mod agent_files;
 mod auth;
 mod container_image;
 mod error;
@@ -559,6 +561,8 @@ mod tests;
 
 #[allow(unused_imports)]
 use actions::*;
+#[allow(unused_imports)]
+use agent_files::*;
 #[allow(unused_imports)]
 use auth::*;
 #[allow(unused_imports)]
