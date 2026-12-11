@@ -30,6 +30,7 @@ pub use action_runs::{PlanToSend, RunRecord};
 pub use agents::ContainerAgentIds;
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
+pub use messages::{NewMessage, OpenPart};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use sandbox_records::NewSandboxRecord;
@@ -370,9 +371,10 @@ pub(super) mod tests {
     use super::repos::source_control_json;
     use super::*;
     use smithagents_core::agent::{
-        Agent, AgentProgram, AgentState, Delivery, Isolation, Repo, SourceControl,
+        Agent, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
+        SourceControl,
     };
-    use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+    use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
     use smithagents_core::intent::{
         AgentDefaults, Answer, Content, Intent, IntentKind, IntentState, IntentVersion,
         IsolationSettings, Item, ItemStatus, Phase, Question, QuestionOption, Seed, SeedSource,
@@ -899,6 +901,97 @@ pub(super) mod tests {
         for kind in SandboxKind::ALL {
             assert!(!store.has_open_sandboxed_agent(kind).await.unwrap());
         }
+    }
+
+    /// A message's row as a build before migration 0021 wrote it.
+    async fn insert_message_as_before(
+        pool: &SqlitePool,
+        agent: AgentId,
+        seq: i64,
+        role: &str,
+        text: &str,
+    ) {
+        sqlx::query(
+            "INSERT INTO messages (id, agent_id, seq, role, text, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(MessageId::new().to_string())
+        .bind(agent.to_string())
+        .bind(seq)
+        .bind(role)
+        .bind(text)
+        .bind(ts(Utc::now()))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0021_reads_its_messages_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0021.db");
+        let r = repo("/repos/before-parts");
+        let agent = agent(r.id, "Before parts");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 21)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &agent).await;
+            for (seq, role, text) in [
+                (1, "user", "hi"),
+                (2, "assistant", "hello"),
+                (3, "tool", "Bash: ls"),
+            ] {
+                insert_message_as_before(&pool, agent.id, seq, role, text).await;
+            }
+            // The filter held: this migration's columns are not there yet.
+            assert!(sqlx::query("SELECT kind FROM messages")
+                .fetch_all(&pool)
+                .await
+                .is_err());
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        let messages = store.list_messages(agent.id, 0, 10).await.unwrap();
+        let texts = |messages: &[ChatMessage]| {
+            messages
+                .iter()
+                .map(|m| (m.role, m.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            texts(&messages),
+            [
+                (Role::User, "hi".to_owned()),
+                (Role::Assistant, "hello".to_owned()),
+                (Role::Tool, "Bash: ls".to_owned())
+            ]
+        );
+        assert!(messages.iter().all(
+            |m| (m.kind, &m.part, m.open, m.rev, m.updated_at) == (None, &None, false, 0, None)
+        ));
+        // The columns are there now, every row at its defaults.
+        let at_defaults: Result<i64, _> = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM messages WHERE kind IS NULL AND part IS NULL \
+             AND open = 0 AND rev = 0 AND updated_at IS NULL",
+        )
+        .fetch_one(store.state.reader())
+        .await;
+        assert!(at_defaults.is_ok(), "the columns are there");
+        assert_eq!(at_defaults.unwrap(), 3);
     }
 
     #[tokio::test]
