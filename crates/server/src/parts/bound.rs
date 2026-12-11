@@ -168,7 +168,7 @@ fn written_char_len(c: char) -> usize {
 }
 
 /// Where the longest start of `text` of at most `max` written bytes ends.
-fn prefix_end(text: &str, max: usize) -> usize {
+pub(super) fn prefix_end(text: &str, max: usize) -> usize {
     let mut written = 0;
     for (at, c) in text.char_indices() {
         written += written_char_len(c);
@@ -198,7 +198,7 @@ fn ellipsize(text: &mut String, max: usize) {
     }
 }
 
-fn text_item(text: &str) -> ToolCallContent {
+pub(super) fn text_item(text: &str) -> ToolCallContent {
     ToolCallContent::Content {
         content: ContentBlock::Text {
             text: text.to_owned(),
@@ -550,7 +550,8 @@ fn fold_patches(call: &mut ToolCall) -> bool {
     !folded.is_empty()
 }
 
-fn summed(sum: Option<DiffsFolded>, patches: &[FilePatch]) -> DiffsFolded {
+/// `sum` (none is zero) with `patches` added to it.
+pub(super) fn summed(sum: Option<DiffsFolded>, patches: &[FilePatch]) -> DiffsFolded {
     let none = DiffsFolded {
         files: 0,
         added: 0,
@@ -567,7 +568,7 @@ fn summed(sum: Option<DiffsFolded>, patches: &[FilePatch]) -> DiffsFolded {
 
 /// The bytes `value` takes written as JSON; `usize::MAX`, which never fits,
 /// when it cannot be written.
-fn written_size(value: &impl Serialize) -> usize {
+pub(super) fn written_size(value: &impl Serialize) -> usize {
     let mut count = ByteCount(0);
     match serde_json::to_writer(&mut count, value) {
         Ok(()) => count.0,
@@ -1306,9 +1307,8 @@ mod tests {
         for status in [ToolStatus::Pending, ToolStatus::InProgress] {
             for size in [PART_MAX - 21, PART_MAX - 20, PART_MAX] {
                 let kept = bound(Part::ToolCall(bash_written_as(status, size))).unwrap();
-                let mut closed = tool_call_of(kept);
-                closed.status = ToolStatus::Failed;
-                closed.meta.ended_with_turn = true;
+                let closed = tool_call_of(crate::parts::close(kept));
+                assert_eq!(closed.status, ToolStatus::Failed);
                 let written = serde_json::to_vec(&closed).unwrap().len();
                 assert!(written <= PART_MAX, "{size}: {written}");
             }
