@@ -27,7 +27,7 @@ use crate::service::ServiceError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilesRefusal {
     /// The path is not relative, plain and inside the agent's folder, or names no folder
-    /// there (HTTP 400).
+    /// there that the daemon may read (HTTP 400).
     InvalidPath,
     /// The agent is in a container or a sandbox (HTTP 409).
     Unavailable,
@@ -210,8 +210,9 @@ async fn adds_of(root: &Arc<OwnedFd>, path: &str, limit: u64) -> (Adds, u64) {
 }
 
 /// Opens `path` in `root`: each folder on the way from the one before it, never through a
-/// link; the file itself without following a link and without waiting (a pipe in its place
-/// answers at once), then checked through its own handle to be a file.
+/// link; the file itself without following a link, without waiting (a pipe in its place
+/// answers at once) and never as a controlling terminal, then checked through its own
+/// handle to be a file.
 fn open_untracked(root: &OwnedFd, path: &str) -> Found {
     let mut parts: Vec<&str> = path.split('/').collect();
     let Some(name) = parts.pop() else {
@@ -240,7 +241,8 @@ fn open_untracked(root: &OwnedFd, path: &str) -> Found {
         Ok(_) => {}
         Err(_) => return Found::Other,
     }
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
     let Ok(file) = rustix::fs::openat(folder, name, flags, Mode::empty()) else {
         return Found::Other;
     };
@@ -409,19 +411,24 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| ServiceError::Git(GitError::Io(io::Error::other(e))))
 }
 
-/// A path that names nothing, or passes through a file, is refused as the path; any other
-/// failure is the system's.
+/// A path that names nothing, passes through a file, or is swapped for a link and back while
+/// it is resolved (the link, read as one, is a folder again: `EINVAL`), is refused as the
+/// path; any other failure is the system's.
 fn not_a_folder(e: io::Error) -> ServiceError {
     match e.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => invalid_path(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory | io::ErrorKind::InvalidInput => {
+            invalid_path()
+        }
         _ => ServiceError::Git(GitError::Io(e)),
     }
 }
 
-/// [`not_a_folder`] for an open from a handle, where a link is refused as well.
+/// [`not_a_folder`] for an open from a handle, where a link is refused as well, and a folder
+/// that may be passed through but not read (its mode lets the daemon search it, not list it):
+/// that path, too, names no folder the daemon can list.
 fn refused(e: Errno) -> ServiceError {
     match e {
-        Errno::NOENT | Errno::NOTDIR | Errno::LOOP => invalid_path(),
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::ACCESS => invalid_path(),
         e => ServiceError::Git(GitError::Io(io::Error::from(e))),
     }
 }
@@ -524,5 +531,20 @@ mod tests {
         let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Docs", "src", "A.txt", "a.txt", "b.txt", "l.txt"]);
         assert!(!listing.truncated);
+    }
+
+    #[test]
+    fn an_empty_segment_is_refused_and_the_empty_path_is_the_folder_itself() {
+        // Opening an empty name fails too, so only this test shows the rule refusing them.
+        for path in ["src//y", "/etc", "src/"] {
+            assert!(
+                matches!(
+                    segments(path),
+                    Err(ServiceError::AgentFiles(FilesRefusal::InvalidPath))
+                ),
+                "{path} was not refused"
+            );
+        }
+        assert!(matches!(segments(""), Ok(found) if found.is_empty()));
     }
 }

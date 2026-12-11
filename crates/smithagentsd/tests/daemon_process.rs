@@ -2988,7 +2988,7 @@ async fn the_first_pass_starts_a_queued_intent_under_the_assigned_sign_in() {
 #[cfg(unix)]
 impl Daemon {
     /// Starts `smithagentsd --home <home> --claude-bin <fake-claude> <extra>`
-    /// with `env` as its whole environment, and the three switches, logging to
+    /// with `env` as its whole environment, and the four switches, logging to
     /// `<dir>/<name>.log`.
     fn spawn_in_env(
         dir: &Path,
@@ -3818,7 +3818,7 @@ const KEPT: [(&str, &str); 8] = [
 ];
 
 #[test]
-fn every_cleared_environment_keeps_both_switches() {
+fn every_cleared_environment_keeps_the_four_switches() {
     fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -3874,7 +3874,7 @@ fn every_cleared_environment_keeps_both_switches() {
     assert!(
         unlisted.is_empty(),
         "these files clear an environment, so cargo's [env] does not reach what they start: \
-         give a daemon they start the three switches, then name each here with how: {unlisted:?}"
+         give a daemon they start the four switches, then name each here with how: {unlisted:?}"
     );
     // A listed file that clears no environment any more (or is gone) is a
     // stale entry: its note would exempt the next file of that name.

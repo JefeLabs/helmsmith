@@ -65,13 +65,14 @@ async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
 
 /// The commit (or tree) the changes of `folder` are counted from: where its `HEAD` left
 /// `base` (`git merge-base`); when `base` names no branch or commit there, or shares no
-/// commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` has no commit yet (a branch
-/// begun with `--orphan`), the empty tree, so every file is added.
+/// commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` names a branch with no commit
+/// yet (one begun with `--orphan`), the empty tree, so every file is added.
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
-/// when git fails (what it printed is not kept); `Io` when it cannot be run.
+/// when git fails (what it printed is not kept), and when `HEAD` names a commit that is not
+/// there; `Io` when it cannot be run.
 pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
@@ -80,15 +81,32 @@ pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
             return Ok(ran.stdout_text());
         }
     }
-    let ran = read_only(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
-    if ran.status.success() {
-        return Ok(ran.stdout_text());
+    let head = read_only(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    if head.status.success() {
+        return Ok(head.stdout_text());
+    }
+    if !head_is_unborn(folder).await? {
+        return Err(GitError::Failed {
+            status: head.status.code(),
+        });
     }
     // The empty tree's id, from nothing on stdin and written nowhere: the repository's own
     // hash names it.
     let ran = read_only(folder, &["hash-object", "-t", "tree", "--stdin"]).await?;
     ran.ok()?;
     Ok(ran.stdout_text())
+}
+
+/// Whether `folder`'s `HEAD` names a branch with no commit yet: it names a branch
+/// (`symbolic-ref -q`), and that branch names nothing (`rev-parse --verify -q`). A `HEAD`
+/// naming a commit that is not there resolves, and is not one.
+async fn head_is_unborn(folder: &Path) -> Result<bool, GitError> {
+    let branch = read_only(folder, &["symbolic-ref", "-q", "HEAD"]).await?;
+    if !branch.status.success() {
+        return Ok(false);
+    }
+    let resolved = read_only(folder, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
+    Ok(!resolved.status.success())
 }
 
 /// What changed in `folder`'s tracked files since commit `start`, the folder as it is now:

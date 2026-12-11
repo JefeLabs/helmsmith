@@ -686,12 +686,13 @@ async fn a_folder_swapped_for_a_link_is_never_listed() {
     let agent = w.agent(&dir, false).await;
     let flipper = Flipper::start(&dir, &outside);
 
-    let (mut listed, mut wrong, mut other) = (0, Vec::new(), Vec::new());
+    let (mut listed, mut met, mut wrong, mut other) = (0, 0, Vec::new(), Vec::new());
     for _ in 0..2000 {
         match w.get(&files(agent.id, "d")).await {
             (200, listing) if names(&listing) == ["inside.txt"] => listed += 1,
             (200, listing) => wrong.push(names(&listing)),
-            (400, _) => {}
+            // `d` is never missing: a read refused met the link.
+            (400, _) => met += 1,
             (status, body) => other.push(format!("{status} {body}")),
         }
     }
@@ -705,6 +706,7 @@ async fn a_folder_swapped_for_a_link_is_never_listed() {
     assert!(other.is_empty(), "answered otherwise: {other:?}");
     assert!(flips > 0, "the folder was never flipped");
     assert!(listed > 0, "the folder was never listed while it flipped");
+    assert!(met > 0, "no read met the link");
 }
 
 #[tokio::test]
@@ -951,6 +953,10 @@ async fn a_file_named_as_the_start_commit_is_listed_as_added() {
 #[tokio::test]
 async fn an_untracked_file_that_cannot_be_read_is_added_with_no_counts() {
     use std::os::unix::fs::PermissionsExt;
+    // Skipped when run as root, which opens a file whatever its mode.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
     let w = World::new().await;
     let dir = w.folder("work");
     write(&dir, "keep.rs", "");
@@ -1035,4 +1041,64 @@ async fn a_branch_with_no_commit_counts_every_file_as_added() {
             ])
         )
     );
+}
+
+#[tokio::test]
+async fn a_head_naming_a_missing_commit_is_an_error_not_every_file_added() {
+    // A made-up id: no object of the repository has it.
+    const MISSING: &str = "1111111111111111111111111111111111111111\n";
+    let w = World::new().await;
+    for detached in [false, true] {
+        let dir = w.folder(if detached { "detached" } else { "branch" });
+        write(&dir, "keep.rs", "k\n");
+        w.commit_all(&dir);
+        // `HEAD` names `main`, which names the missing id; or `HEAD` names it itself.
+        if detached {
+            write(&dir.join(".git"), "HEAD", MISSING);
+        } else {
+            write(&dir.join(".git/refs/heads"), "main", MISSING);
+        }
+        let agent = w.agent(&dir, true).await;
+
+        assert_eq!(
+            refusal(w.get(&changes(agent.id)).await),
+            (500, "git_error".to_owned()),
+            "detached: {detached}"
+        );
+    }
+}
+
+/// Gives a folder its mode back when dropped, so the scratch folder can be removed.
+struct Unlock(PathBuf);
+
+impl Drop for Unlock {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[tokio::test]
+async fn a_folder_that_can_be_passed_through_but_not_read_is_refused_as_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    // Skipped when run as root, which reads a folder whatever its mode.
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let w = World::new().await;
+    let dir = w.folder("work");
+    let a = mkdir(&dir, "a");
+    write(&mkdir(&a, "b"), "x.txt", "");
+    let agent = w.agent(&dir, false).await;
+    std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o311))
+        .unwrap_or_else(|e| panic!("not locked: {e}"));
+    let _unlock = Unlock(a.clone());
+
+    for path in ["a", "a%2Fb"] {
+        assert_eq!(
+            refusal(w.get(&files(agent.id, path)).await),
+            (400, "invalid_path".to_owned()),
+            "{path}"
+        );
+    }
 }
