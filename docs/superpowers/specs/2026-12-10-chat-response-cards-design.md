@@ -439,8 +439,12 @@ wrote both with Bash heredocs, and each such result carried `bashEditDiff`.
   in the environment of Agent and Plan turns for Claude Code 2.1.341 or later, never for an older or unknown version.
   Unused, it costs nothing. Ask turns name their tools (`--tools Read,Grep,Glob`), so they get none.
 - **One version rule for both switches** (decision 279): the thinking option and the to-do switch go together where
-  the daemon has read the version at 2.1.341 or later and can set the turn's environment. Where it cannot set the
-  environment (a box), the thinking option alone, and that turn has no to-do card.
+  the daemon has read the version at 2.1.341 or later and can set the turn's environment.
+- **A Strands Box turn gets neither** (decision 282, amending 279 item 5 and 281 item 1): no box turn knows the version
+  its program runs at. `sandbox_place` builds the turn's run with `made_with: None`, and the box's profile pins the
+  version it was made with, which the host's version does not follow. So a box turn has no thinking text and no to-do
+  card. Small-fixes item 103 carries the fix: keep the version an agent was made with, and give a box turn that
+  version, so both switches can follow it.
 - **`TaskCreate`** (`{subject, description, activeForm}`, result `{task: {id, subject, description}}`; ids are strings
   counted from "1") adds an entry: `content` is `subject`, `status` is `pending`, `priority` is `medium`, and `_meta`
   holds `taskId` and `activeForm`. The `description` is not kept [designer's call].
@@ -974,7 +978,7 @@ parser for ExitPlanMode.
     when it changes nothing), its text ignored; `TodoWrite` replacing the list;
   - `--thinking-display` on the line and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the environment only for 2.1.341 or
     later (the switch only on Agent and Plan turns), and neither for an older version or a container binding
-    (`version: None`); a box gets the thinking option alone;
+    (`version: None`); a box turn, its run built as `sandbox_place` builds it, gets neither;
   - the `thinking_tokens` counter kept on a thought with no text; the duration from `thinking_duration_ms`;
   - a Plan turn's `Write` into the configuration folder's `plans/` stored as a `plan` part with `path: null`, and the
     folder's path in none of the daemon's fields (no row field, chunk field, event field or log line), with the
@@ -1005,7 +1009,7 @@ The existing rules hold: no real program, no window, no screen.
 6. An artifact's "Reveal in Finder".
 7. A sandbox's notice after a turn.
 
-## 9. Rulings and answers (decisions 275 to 280)
+## 9. Rulings and answers (decisions 275 to 280, and 282)
 
 The coordinator ruled (decision 275):
 1. **The wire:** ACP-shaped payloads as typed data parts inside today's `/chat` stream, the designer's pick
@@ -1041,7 +1045,8 @@ What the recordings settle (decision 277, amending 275 item 4):
 
 The owner approved the design (decision 278). Cards plan 1's draft was ruled (decision 279): the reply text is never
 rewritten; `_meta.diffs` may be on any tool call; `TaskList` resyncs; the React page is not a merge gate; one version
-rule for both switches, and a box gets the thinking option alone; cards plan 1 is built in two parts. Its part 1's
+rule for both switches; cards plan 1 is built in two parts. (Its "a box gets the thinking option alone" is replaced by
+decision 282: a box turn gets neither option until small-fixes item 103 gives it its version.) Its part 1's
 pre-flight was ruled (decision 280): diffs that do not fit a bound are summed into `_meta.diffsFolded`, and a stored
 part that does not decode is served as its row's plain line, never written over (sections 1 and 4).
 
