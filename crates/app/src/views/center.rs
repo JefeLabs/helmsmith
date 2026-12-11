@@ -118,6 +118,11 @@ impl CenterPanel {
         self.tabs.area()
     }
 
+    /// The tabs' area and its edits, for its strip's buttons and its own events.
+    pub(crate) fn tabs_mut(&mut self) -> &mut TabsArea {
+        &mut self.tabs
+    }
+
     /// The panel of `agent`'s open tab.
     pub fn chat_panel(&self, agent: AgentId) -> Option<Entity<ChatPanel>> {
         self.tabs.panel(agent).cloned()

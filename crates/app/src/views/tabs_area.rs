@@ -3,14 +3,22 @@
 //! are arranged. [`TabsArea::follow`] makes the area agree with the model after every change of
 //! the agents domain: a new tab opens in the group last used, a closed shown tab gives way to
 //! the tab before it in its group, and the active agent is the shown tab of the group last used.
+//! The other way, the model follows the area when the person drops a tab or splits a group:
+//! the tab moved becomes the active one, so its group is the one last used.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    panel_handle, DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PaneTree, PanelId,
+    panel_handle, DockArea, DockEvent, DockPlacement, InsertTarget, NodeId, PaneRef, PaneTree,
+    PanelId,
 };
-use gpui_kit::{App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Subscription, WeakEntity,
+    Window,
+};
 use smithagents_core::ids::AgentId;
 
 use crate::model::Action;
@@ -18,7 +26,7 @@ use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::views::agent_bar::AgentBar;
 use crate::views::center::CenterPanel;
 use crate::views::chat_panel::ChatPanel;
-use crate::views::tab_layout::{arrangement_of, nearest_before, GroupTabs};
+use crate::views::tab_layout::{arrangement_of, nearest_before, settle_drop, GroupTabs};
 use crate::views::tab_strip::{TabStrip, TabStripActions, TabsAreaSkin, WindowAction};
 
 /// The name the toolkit knows the tabs' area by.
@@ -35,9 +43,14 @@ pub(crate) fn toggle_agents(services: &ShellServices) -> WindowAction {
     })
 }
 
-/// What the strip's buttons ask of the model: a tab's click opens its agent's tab, which shows
-/// it, and its close button closes it. A split or a drag changes nothing yet.
-fn strip_actions(services: &ShellServices) -> TabStripActions {
+/// What the strip's buttons ask: a tab's click opens its agent's tab, which shows it, and its
+/// close button closes it; a split button splits its group in `center`'s tabs' area; and a tab
+/// that starts to be dragged is noted in `dragged`.
+fn strip_actions(
+    services: &ShellServices,
+    center: WeakEntity<CenterPanel>,
+    dragged: Rc<Cell<Option<AgentId>>>,
+) -> TabStripActions {
     let (open, close) = (services.clone(), services.clone());
     TabStripActions {
         select: Rc::new(move |agent, _, cx| {
@@ -46,9 +59,13 @@ fn strip_actions(services: &ShellServices) -> TabStripActions {
         close: Rc::new(move |agent, _, cx| {
             ShellDispatcher::dispatch(&close, Action::CloseTab(agent), cx);
         }),
-        split: Rc::new(|_, _, _, _| {}),
+        split: Rc::new(move |agent, group, window, cx| {
+            let _ = center.update(cx, |center, cx| {
+                center.tabs_mut().split(agent, group, window, cx);
+            });
+        }),
         toggle_agents: toggle_agents(services),
-        drag_started: Rc::new(|_, _| {}),
+        drag_started: Rc::new(move |agent, _| dragged.set(Some(agent))),
     }
 }
 
@@ -65,6 +82,7 @@ fn first_group(tree: &PaneTree) -> Option<(NodeId, Option<PanelId>)> {
 
 pub(crate) struct TabsArea {
     area: Entity<DockArea>,
+    services: ShellServices,
     /// The panel of each open tab, by its agent.
     panels: HashMap<AgentId, Entity<ChatPanel>>,
     /// The one agent bar every panel draws for its own agent.
@@ -76,6 +94,12 @@ pub(crate) struct TabsArea {
     /// The keyboard was in the tabs' area when a close made another tab the active one, so
     /// the next follow puts it in that tab.
     owes_focus: bool,
+    /// The groups as the app last left them. A change of the area that is not in them was
+    /// made by the person: a tab dropped.
+    arranged: Vec<GroupTabs>,
+    /// The agent whose tab the person last started to drag, until a drop settles it.
+    dragged: Rc<Cell<Option<AgentId>>>,
+    _layout_changed: Subscription,
 }
 
 impl TabsArea {
@@ -87,21 +111,31 @@ impl TabsArea {
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) -> Self {
-        let actions = strip_actions(services);
+        let dragged = Rc::new(Cell::new(None));
+        let actions = strip_actions(services, cx.weak_entity(), dragged.clone());
         let strip_services = services.clone();
         let area = cx.new(|cx| {
             let strip = TabStrip::new(cx.weak_entity(), strip_services, actions);
             DockArea::new(AREA_NAME, Some(AREA_VERSION), window, cx)
                 .with_renderer(Rc::new(TabsAreaSkin::new(strip, cx)))
         });
+        let layout_changed = cx.subscribe_in(&area, window, |center, _, event, window, cx| {
+            if matches!(event, DockEvent::LayoutChanged) {
+                center.tabs_mut().settle(window, cx);
+            }
+        });
         let bar = cx.new(|cx| AgentBar::new(services.clone(), cx));
         Self {
             area,
+            services: services.clone(),
             panels: HashMap::new(),
             bar,
             center_focus,
             followed: None,
             owes_focus: false,
+            arranged: Vec::new(),
+            dragged,
+            _layout_changed: layout_changed,
         }
     }
 
@@ -138,6 +172,7 @@ impl TabsArea {
         let wanted = left.and_then(|node| self.successor(node, cx));
         if let Some(wanted) = wanted.filter(|wanted| Some(*wanted) != active) {
             self.owes_focus = ours;
+            self.arranged = self.arrangement(cx);
             ShellDispatcher::dispatch(services, Action::OpenTab(wanted), cx);
             return;
         }
@@ -150,6 +185,7 @@ impl TabsArea {
             self.hand_focus(active, window, cx);
         }
         self.followed = active;
+        self.arranged = self.arrangement(cx);
         self.area.update(cx, |_, cx| cx.notify());
         for panel in self.panels.values() {
             panel.update(cx, |_, cx| cx.notify());
@@ -226,32 +262,108 @@ impl TabsArea {
             self.area
                 .update(cx, |area, cx| area.remove_panel(panel, window, cx));
             if let Some(group) = group.filter(|group| group.shown == Some(agent)) {
-                self.show_before(group, agent, tabs, window, cx);
+                let still: Vec<AgentId> = group
+                    .tabs
+                    .iter()
+                    .filter(|tab| tabs.contains(tab))
+                    .copied()
+                    .collect();
+                self.show_before(group, agent, &still, window, cx);
             }
         }
         left
     }
 
-    /// Shows in `group` the nearest tab before `left` that is still open, else the group's
-    /// first one still open.
+    /// Shows in `group`, which `left` was in, the nearest tab before `left` of those `still`
+    /// there, else the first of them.
     fn show_before(
         &self,
         group: &GroupTabs,
         left: AgentId,
-        tabs: &[AgentId],
+        still: &[AgentId],
         window: &mut Window,
         cx: &mut Context<CenterPanel>,
     ) {
-        let still: Vec<AgentId> = group
-            .tabs
-            .iter()
-            .filter(|tab| tabs.contains(tab))
-            .copied()
-            .collect();
-        let shown = nearest_before(&group.tabs, left, &still).or_else(|| still.first().copied());
+        let shown = nearest_before(&group.tabs, left, still).or_else(|| still.first().copied());
         if let Some(shown) = shown.and_then(|agent| self.panel_id(agent)) {
             self.area
                 .update(cx, |area, cx| area.select_panel(shown, window, cx));
+        }
+    }
+
+    /// Moves `agent`'s tab, the tab `group` shows, into a new group to its right, which takes
+    /// half the group's width. The group it left shows the tab before it, and the new group is
+    /// the one last used.
+    pub(crate) fn split(
+        &mut self,
+        agent: AgentId,
+        group: NodeId,
+        window: &mut Window,
+        cx: &mut Context<CenterPanel>,
+    ) {
+        let Some(moved) = self.panel_id(agent) else {
+            return;
+        };
+        let ours = self.holds_focus(window, cx);
+        let before = self.arrangement(cx);
+        let into = InsertTarget::Split {
+            node: group,
+            placement: Placement::Right,
+            size: None,
+        };
+        self.area
+            .update(cx, |area, cx| area.move_panel(moved, into, window, cx));
+        let source = before.iter().find(|source| source.shown == Some(agent));
+        if let Some(source) = source {
+            let still: Vec<AgentId> = source
+                .tabs
+                .iter()
+                .filter(|tab| **tab != agent)
+                .copied()
+                .collect();
+            self.show_before(source, agent, &still, window, cx);
+        }
+        self.arranged = self.arrangement(cx);
+        self.make_active(agent, ours, window, cx);
+    }
+
+    /// Settles a change of the area the app did not make, which is a tab the person dropped:
+    /// the group the tab left shows the tab before it, and the tab's agent becomes the active
+    /// one, so its group is the one last used. The app's own changes are already in
+    /// `arranged`, so they settle nothing.
+    fn settle(&mut self, window: &mut Window, cx: &mut Context<CenterPanel>) {
+        let now = self.arrangement(cx);
+        if now == self.arranged {
+            return;
+        }
+        let ours = self.holds_focus(window, cx);
+        let dropped = self.dragged.take();
+        let settled = dropped.and_then(|moved| settle_drop(&self.arranged, &now, moved));
+        if let Some(settled) = settled {
+            if let Some(shown) = settled.show.and_then(|agent| self.panel_id(agent)) {
+                self.area
+                    .update(cx, |area, cx| area.select_panel(shown, window, cx));
+            }
+            self.make_active(settled.active, ours, window, cx);
+        }
+        self.arranged = self.arrangement(cx);
+    }
+
+    /// Makes `agent` the active agent, unless it is already. When the keyboard was in the tabs'
+    /// area (`ours`), it goes to the active agent's tab.
+    fn make_active(
+        &mut self,
+        agent: AgentId,
+        ours: bool,
+        window: &mut Window,
+        cx: &mut Context<CenterPanel>,
+    ) {
+        if self.services.agents.read(cx).active_agent() != Some(agent) {
+            ShellDispatcher::dispatch(&self.services, Action::OpenTab(agent), cx);
+        }
+        if ours {
+            let active = self.services.agents.read(cx).active_agent();
+            self.hand_focus(active, window, cx);
         }
     }
 

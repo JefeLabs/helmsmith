@@ -1,9 +1,11 @@
 //! The tabs' area in the real shell, driven by the model's open tabs: a tab opens in the group
 //! last used and leaves the others' shown tabs alone, a close shows the tab before it in its
 //! group, the active agent stays the shown tab of the group last used, the keyboard stays in a
-//! drawn chat, and the center's rectangle is the active chat's. Groups are arranged with the
-//! area's own moves, as a drop makes them. Headless, with the fake connection seam and no
-//! daemon.
+//! drawn chat, and the center's rectangle is the active chat's. The other way, a tab dropped
+//! with the pointer, a group's split button and a press in a chat make their agent the active
+//! one, so its group is the one last used, and the group a shown tab left shows the tab before
+//! it. Some groups are arranged with the area's own moves, as a drop makes them. Headless, with
+//! the fake connection seam and no daemon.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import would bring in
 //! GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -11,17 +13,21 @@
 mod common;
 
 use common::steps::{click, frame, with_window};
-use common::tab_groups::{open_tabs_shell, TabsShell};
+use common::tab_groups::{at, drag, open_tabs_shell, open_tabs_shell_with, TabsShell};
 use common::ui::agent;
 use gpui_kit::base::Placement;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Focusable as _, TestAppContext, Window};
+use gpui_kit::{ElementId, Focusable as _, Pixels, Point, TestAppContext, Window};
 use smithagents_app::model::Action;
+use smithagents_app::shell::ShellOptions;
 use smithagents_app::view_models::center_rect;
 use smithagents_app::views::center::{EMPTY_HINT_ID, TABS_AREA_ID};
 use smithagents_app::views::chat::COMPOSER_INPUT_ID;
-use smithagents_app::views::chat_panel::chat_content_id;
-use smithagents_app::views::tab_strip::{group_strip_id, tab_id, tab_title_id, TOGGLE_AGENTS_ID};
+use smithagents_app::views::chat_panel::{chat_content_id, chat_panel_id};
+use smithagents_app::views::tab_strip::{
+    group_strip_id, list_button_id, split_button_id, strip_end_id, tab_id, tab_title_id,
+    TOGGLE_AGENTS_ID,
+};
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::Agent;
 
@@ -268,4 +274,155 @@ fn cmd_w_twice_from_inside_a_chat_closes_two_tabs(cx: &mut TestAppContext) {
     assert_eq!(shell.text(cx), "[Mercury,Venus*]");
     press(cx, &shell, "cmd-w");
     assert_eq!(shell.text(cx), "[Mercury*]");
+}
+
+/// Clicks the box of `agent`'s chat, as the person does to type in it.
+fn click_composer(cx: &mut TestAppContext, shell: &TabsShell, agent: &Agent) {
+    with_window(cx, shell.window, |window, cx| {
+        window
+            .within(chat_content_id(agent.id))
+            .click(COMPOSER_INPUT_ID, cx);
+    });
+    frame(cx, shell.window);
+}
+
+/// Drags `agent`'s tab by its title to `to`, and lets the drop land.
+fn drag_tab(cx: &mut TestAppContext, shell: &TabsShell, agent: &Agent, to: Point<Pixels>) {
+    let from = shell.bounds(cx, tab_title_id(agent.id)).center();
+    drag(cx, shell.window, from, to);
+}
+
+#[gpui_kit::test]
+fn a_tab_dropped_on_another_strip_is_shown_there_and_its_group_is_last_used(
+    cx: &mut TestAppContext,
+) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus, &mars]);
+    shell.split(cx, &mars, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury,Venus*] | [Mars*])");
+    assert_eq!(shell.active(cx), Some(mars.id));
+
+    let end = shell.bounds(cx, strip_end_id(shell.group(cx, 1))).center();
+    drag_tab(cx, &shell, &venus, end);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Mars,Venus*])");
+    assert_eq!(shell.active(cx), Some(venus.id), "the dropped tab's agent");
+
+    shell.dispatch(cx, Action::OpenTab(ceres.id));
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Mars,Venus,Ceres*])");
+}
+
+#[gpui_kit::test]
+fn a_drop_on_a_content_edge_starts_a_group_and_stacking_is_allowed(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, _] = planets();
+    let three = [&mercury, &venus, &mars];
+    let shell = open_tabs_shell(cx, &three, &three);
+    shell.dispatch(cx, Action::OpenTab(venus.id));
+    assert_eq!(shell.text(cx), "[Mercury,Venus*,Mars]");
+
+    let low = at(shell.bounds(cx, chat_panel_id(venus.id)), 0.5, 0.9);
+    drag_tab(cx, &shell, &mars, low);
+    assert_eq!(shell.text(cx), "V([Mercury,Venus*] / [Mars*])");
+    assert_eq!(shell.active(cx), Some(mars.id), "the dropped tab's agent");
+}
+
+#[gpui_kit::test]
+fn the_split_button_moves_the_shown_tab_right_and_its_group_shows_the_tab_before(
+    cx: &mut TestAppContext,
+) {
+    let [mercury, venus, mars, _] = planets();
+    let three = [&mercury, &venus, &mars];
+    let shell = open_tabs_shell(cx, &three, &three);
+    assert_eq!(shell.text(cx), "[Mercury,Venus,Mars*]");
+
+    click(cx, shell.window, split_button_id(shell.group(cx, 0)));
+    assert_eq!(shell.text(cx), "H([Mercury,Venus*] | [Mars*])");
+    assert_eq!(shell.active(cx), Some(mars.id));
+    let center = shell.bounds(cx, TABS_AREA_ID).size.width;
+    for ix in 0..2 {
+        let width = shell
+            .bounds(cx, group_strip_id(shell.group(cx, ix)))
+            .size
+            .width;
+        let off = (f32::from(width) - f32::from(center) / 2.).abs();
+        assert!(
+            off <= 1.,
+            "group {ix} takes half the center: {width:?} of {center:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_tab_leaving_the_middle_of_its_group_leaves_the_tab_before_shown(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    // Wide enough for the first group's two tabs once it is split twice.
+    let shell = open_tabs_shell_with(cx, ShellOptions::default(), (1800., 800.), &all, &all);
+    shell.split(cx, &ceres, 0, Placement::Right);
+    shell.show(cx, &venus);
+    assert_eq!(shell.text(cx), "H([Mercury,Venus*,Mars] | [Ceres*])");
+    assert_eq!(shell.active(cx), Some(ceres.id));
+
+    // The split button of a group not last used: the new group is the last used.
+    click(cx, shell.window, split_button_id(shell.group(cx, 0)));
+    assert_eq!(shell.text(cx), "H([Mercury*,Mars] | [Venus*] | [Ceres*])");
+    assert_eq!(shell.active(cx), Some(venus.id));
+
+    // Venus back between Mercury and Mars, dropped on Mars's tab; then Ceres's group used again.
+    let first = shell.group(cx, 0);
+    let fits = shell.try_bounds(cx, list_button_id(first)).is_none();
+    assert!(fits, "the first group's tabs all show");
+    let onto = shell.bounds(cx, tab_id(mars.id)).center();
+    drag_tab(cx, &shell, &venus, onto);
+    assert_eq!(shell.text(cx), "H([Mercury,Venus*,Mars] | [Ceres*])");
+    shell.dispatch(cx, Action::OpenTab(ceres.id));
+
+    // A drop from a group not last used.
+    let end = shell.bounds(cx, strip_end_id(shell.group(cx, 1))).center();
+    drag_tab(cx, &shell, &venus, end);
+    assert_eq!(shell.text(cx), "H([Mercury*,Mars] | [Ceres,Venus*])");
+    assert_eq!(shell.active(cx), Some(venus.id));
+}
+
+#[gpui_kit::test]
+fn a_click_into_a_chat_marks_its_group_last_used(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, _] = planets();
+    let shell = open_tabs_shell(cx, &[&mercury, &venus, &mars], &[&mercury, &venus]);
+    shell.split(cx, &venus, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
+    assert_eq!(shell.active(cx), Some(venus.id));
+
+    click(cx, shell.window, chat_content_id(mercury.id));
+    assert_eq!(
+        shell.active(cx),
+        Some(mercury.id),
+        "a press in Mercury's chat"
+    );
+
+    shell.dispatch(cx, Action::OpenTab(mars.id));
+    assert_eq!(shell.text(cx), "H([Mercury,Mars*] | [Venus*])");
+}
+
+#[gpui_kit::test]
+fn closing_the_focused_tab_never_makes_the_tab_after_it_active(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &all);
+    // An active window, so a move of the keyboard is told to those who listen for it.
+    with_window(cx, shell.window, |window, _| window.activate_window());
+    cx.run_until_parked();
+    shell.split(cx, &ceres, 0, Placement::Right);
+    shell.show(cx, &venus);
+    assert_eq!(shell.text(cx), "H([Mercury,Venus*,Mars] | [Ceres*])");
+    assert_eq!(shell.active(cx), Some(ceres.id));
+
+    click_composer(cx, &shell, &venus);
+    press(cx, &shell, "cmd-w");
+    assert_eq!(shell.text(cx), "H([Mercury*,Mars] | [Ceres*])");
+    // The toolkit hands the keyboard to the tab after the closed one; that alone never
+    // makes its agent the active one.
+    cx.run_until_parked();
+    frame(cx, shell.window);
+    frame(cx, shell.window);
+    assert_eq!(shell.active(cx), Some(mercury.id));
 }

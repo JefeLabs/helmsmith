@@ -1,7 +1,7 @@
 //! One open chat tab as a dock panel: the agent's chat with the agent bar above it, its own
 //! focus, and what it saves (`{"agent": "<uuid>"}` under the panel name `Chat`). It never
 //! zooms. While its agent is the active one, the chat's bounds are the web engine's
-//! rectangle.
+//! rectangle; a press in it makes its agent the active one.
 
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent, PanelInfo, PanelState};
 use gpui_kit::component::{v_flex, ElementExt as _};
@@ -14,7 +14,8 @@ use gpui_kit::{
 use serde_json::json;
 use smithagents_core::ids::AgentId;
 
-use crate::shell_state::ShellServices;
+use crate::model::Action;
+use crate::shell_state::{ShellDispatcher, ShellServices};
 use crate::view_models::tab_title;
 use crate::views::agent_bar::AgentBar;
 use crate::views::center::report_center_bounds;
@@ -139,10 +140,19 @@ impl Render for ChatPanel {
         // Only the active agent's chat gives the web engine its rectangle.
         let agents = &self.services.agents;
         let report = (agents.read(cx).active_agent() == Some(agent)).then(|| agents.downgrade());
+        let services = self.services.clone();
         v_flex()
             .id(chat_panel_id(agent))
             .test_support()
             .track_focus(&self.focus)
+            // A press anywhere in the chat, its transcript or its box, makes its agent the
+            // active one, so its group is the one last used. A focus change alone does not:
+            // the toolkit moves the keyboard to another tab by itself when one closes.
+            .capture_any_mouse_down(move |_, _, cx| {
+                if services.agents.read(cx).active_agent() != Some(agent) {
+                    ShellDispatcher::dispatch(&services, Action::OpenTab(agent), cx);
+                }
+            })
             .size_full()
             .children(bar)
             .child(

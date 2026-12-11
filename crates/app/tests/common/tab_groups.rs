@@ -1,6 +1,7 @@
 //! Helpers for the tests of the tabs' area: an area of chat panels in a test window beside an
 //! offline shell, the same area wearing the app's strip, a short text of its groups that does
-//! not depend on the toolkit's tree, and the shell opened with tabs in its own tabs' area.
+//! not depend on the toolkit's tree, the shell opened with tabs in its own tabs' area, and a
+//! held pointer for drags.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -11,9 +12,10 @@ use gpui_kit::component::dock::{
     panel_handle, DockArea, DockLayout, DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef,
     PanelHandle, PanelId,
 };
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
-    px, size, App, AppContext as _, Axis, Bounds, Context, Entity, Point, TestAppContext, Window,
-    WindowBounds, WindowHandle, WindowOptions,
+    point, px, size, App, AppContext as _, Axis, Bounds, Context, ElementId, Entity, MouseButton,
+    Pixels, Point, TestAppContext, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
@@ -25,8 +27,63 @@ use smithagents_center_host::PixelRect;
 use smithagents_core::agent::Agent;
 use smithagents_core::ids::AgentId;
 
-use super::steps::frame;
+use super::steps::{frame, with_window};
 use super::ui::{fake_connection, open_shell, open_shell_options};
+
+/// A point `fx`, `fy` of the way across `bounds`.
+pub fn at(bounds: Bounds<Pixels>, fx: f32, fy: f32) -> Point<Pixels> {
+    point(
+        bounds.origin.x + bounds.size.width * fx,
+        bounds.origin.y + bounds.size.height * fy,
+    )
+}
+
+/// Presses at `from` in `window` and moves to `to` in eight steps, holding the button.
+pub fn press_and_move(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    with_window(cx, window, |window, cx| {
+        window.pointer_move(from, None, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        for step in 1..=8u8 {
+            let fraction = f32::from(step) / 8.;
+            let position = point(
+                from.x + (to.x - from.x) * fraction,
+                from.y + (to.y - from.y) * fraction,
+            );
+            window.pointer_move(position, Some(MouseButton::Left), cx);
+        }
+    });
+}
+
+/// Moves the held button on to `to`.
+pub fn move_held(cx: &mut TestAppContext, window: WindowHandle<Root>, to: Point<Pixels>) {
+    with_window(cx, window, |window, cx| {
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+    });
+}
+
+/// Lets go of the held button at `at`, and lets the drop land.
+pub fn release(cx: &mut TestAppContext, window: WindowHandle<Root>, at: Point<Pixels>) {
+    with_window(cx, window, |window, cx| {
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+    frame(cx, window);
+}
+
+/// Drags from `from` to `to` in `window`, and lets the drop land.
+pub fn drag(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    press_and_move(cx, window, from, to);
+    release(cx, window, to);
+}
 
 /// The center of `area` as text. A group is `[Mercury,Venus*]`: its tabs in order, named as
 /// their panels name them (a chat by its agent's name), the shown one starred. A horizontal
@@ -244,11 +301,23 @@ pub struct TabsShell {
 /// Opens the shell with the fake connection seam, then hands it a snapshot of `agents`, the
 /// connection, and an `OpenTab` for each agent of `open`, in order.
 pub fn open_tabs_shell(cx: &mut TestAppContext, agents: &[&Agent], open: &[&Agent]) -> TabsShell {
+    open_tabs_shell_with(cx, ShellOptions::default(), (1200., 800.), agents, open)
+}
+
+/// [`open_tabs_shell`] with the shell's `options` (the fake connection seam put in them), in a
+/// window of `size`.
+pub fn open_tabs_shell_with(
+    cx: &mut TestAppContext,
+    options: ShellOptions,
+    size: (f32, f32),
+    agents: &[&Agent],
+    open: &[&Agent],
+) -> TabsShell {
     let options = ShellOptions {
         connection_info: Some(fake_connection()),
-        ..Default::default()
+        ..options
     };
-    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let opened = TabsShell {
         window,
@@ -339,6 +408,32 @@ impl TabsShell {
             panic!("the shell's window: {e}");
         }
         frame(cx, self.window);
+    }
+
+    /// Shows `agent`'s tab in its group, as an edit of the area: the model is not told.
+    pub fn show(&self, cx: &mut TestAppContext, agent: &Agent) {
+        let shown = panel_id(&self.panel(cx, agent));
+        self.edit(cx, |area, window, cx| area.select_panel(shown, window, cx));
+    }
+
+    /// The bounds of `id` in a fresh frame, when it is drawn.
+    pub fn try_bounds(
+        &self,
+        cx: &mut TestAppContext,
+        id: impl Into<ElementId>,
+    ) -> Option<Bounds<Pixels>> {
+        let id = id.into();
+        with_window(cx, self.window, |window, _| {
+            window.try_find(id).map(|found| found.bounds())
+        })
+    }
+
+    /// The bounds of `id` in a fresh frame; it is drawn.
+    pub fn bounds(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) -> Bounds<Pixels> {
+        let Some(found) = self.try_bounds(cx, id) else {
+            panic!("an element the test reads is not drawn");
+        };
+        found
     }
 
     /// Moves `agent`'s tab into a new group on the `placement` side of group number `group`, as

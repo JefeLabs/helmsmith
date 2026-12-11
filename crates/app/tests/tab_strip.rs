@@ -9,14 +9,17 @@
 mod common;
 
 use common::steps::{click, disabled, frame, name_of, with_window};
-use common::tab_groups::{describe, groups, panel_id, strip_scene, Recorded, StripScene};
+use common::tab_groups::{
+    at, describe, drag, groups, panel_id, press_and_move, release, strip_scene, Recorded,
+    StripScene,
+};
 use common::ui::{agent, painted_at};
 use gpui_kit::component::dock::{InsertTarget, NodeId};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    point, px, AppContext as _, Background, Bounds, ElementId, Hsla, MouseButton, Pixels, Point,
-    Role, TestAppContext,
+    point, px, AppContext as _, Background, Bounds, ElementId, Hsla, MouseButton, Pixels, Role,
+    TestAppContext,
 };
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use smithagents_app::views::chat_panel::chat_panel_id;
@@ -85,14 +88,6 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom() + slack
 }
 
-/// A point `fx`, `fy` of the way across `bounds`.
-fn at(bounds: Bounds<Pixels>, fx: f32, fy: f32) -> Point<Pixels> {
-    point(
-        bounds.origin.x + bounds.size.width * fx,
-        bounds.origin.y + bounds.size.height * fy,
-    )
-}
-
 /// The accessible description of `id`, which for a button is its hover text.
 fn description(
     cx: &mut TestAppContext,
@@ -118,41 +113,6 @@ fn menu_items(cx: &mut TestAppContext, strip: &StripScene) -> Vec<String> {
             .map(|item| item.label().unwrap_or_default().to_owned())
             .collect()
     })
-}
-
-/// Presses at `from` and moves to `to` in eight steps, holding the button.
-fn press_and_move(
-    cx: &mut TestAppContext,
-    strip: &StripScene,
-    from: Point<Pixels>,
-    to: Point<Pixels>,
-) {
-    with_window(cx, strip.scene.window, |window, cx| {
-        window.pointer_move(from, None, cx);
-        window.pointer_down(from, MouseButton::Left, cx);
-        for step in 1..=8u8 {
-            let fraction = f32::from(step) / 8.;
-            let position = point(
-                from.x + (to.x - from.x) * fraction,
-                from.y + (to.y - from.y) * fraction,
-            );
-            window.pointer_move(position, Some(MouseButton::Left), cx);
-        }
-    });
-}
-
-/// Lets go of the held button at `at`, and lets the drop land.
-fn release(cx: &mut TestAppContext, strip: &StripScene, at: Point<Pixels>) {
-    with_window(cx, strip.scene.window, |window, cx| {
-        window.pointer_up(at, MouseButton::Left, cx);
-    });
-    frame(cx, strip.scene.window);
-}
-
-/// Drags from `from` to `to`, and lets the drop land.
-fn drag(cx: &mut TestAppContext, strip: &StripScene, from: Point<Pixels>, to: Point<Pixels>) {
-    press_and_move(cx, strip, from, to);
-    release(cx, strip, to);
 }
 
 /// Shows `agent`'s tab in its group, as an edit of the area.
@@ -361,17 +321,18 @@ fn a_tab_click_a_close_and_the_toggle_reach_the_actions(cx: &mut TestAppContext)
 fn dragging_a_tab_reorders_it_and_moves_it_to_another_strip(cx: &mut TestAppContext) {
     let (mercury, venus, mars) = (agent("Mercury"), agent("Venus"), agent("Mars"));
     let strip = strip_scene(cx, &[&[&mercury, &venus], &[&mars]], SIZE);
+    let window = strip.scene.window;
 
     let from = bounds(cx, &strip, tab_title_id(venus.id)).center();
     let onto = bounds(cx, &strip, tab_id(mercury.id)).center();
-    drag(cx, &strip, from, onto);
+    drag(cx, window, from, onto);
     assert_eq!(text(cx, &strip), "H([Venus*,Mercury] | [Mars*])");
     assert_eq!(recorded(&strip), [Recorded::Drag(venus.id)]);
 
     let second = group(cx, &strip, 1);
     let from = bounds(cx, &strip, tab_title_id(mercury.id)).center();
     let onto = bounds(cx, &strip, strip_end_id(second)).center();
-    drag(cx, &strip, from, onto);
+    drag(cx, window, from, onto);
     assert_eq!(text(cx, &strip), "H([Venus*] | [Mars,Mercury*])");
     assert_eq!(
         recorded(&strip),
@@ -383,12 +344,13 @@ fn dragging_a_tab_reorders_it_and_moves_it_to_another_strip(cx: &mut TestAppCont
 fn dragging_a_tab_onto_a_content_edge_starts_a_group_beside_or_below(cx: &mut TestAppContext) {
     let (mercury, venus, mars) = (agent("Mercury"), agent("Venus"), agent("Mars"));
     let strip = strip_scene(cx, &[&[&mercury, &venus], &[&mars]], SIZE);
+    let window = strip.scene.window;
     let drop_target = cx.read(|cx| cx.theme().tokens.drop_target);
 
     let from = bounds(cx, &strip, tab_title_id(venus.id)).center();
     let content = bounds(cx, &strip, chat_panel_id(mars.id));
     let edge = at(content, 0.9, 0.5);
-    press_and_move(cx, &strip, from, edge);
+    press_and_move(cx, window, from, edge);
     let Some(indicator) = bounds_of(cx, &strip, DROP_INDICATOR_ID) else {
         panic!("a held tab over a content edge shows where it lands");
     };
@@ -396,11 +358,11 @@ fn dragging_a_tab_onto_a_content_edge_starts_a_group_beside_or_below(cx: &mut Te
         inside(indicator, content),
         "over the second group's content"
     );
-    let painted = with_window(cx, strip.scene.window, |window, _| {
+    let painted = with_window(cx, window, |window, _| {
         painted_at(window, indicator.center())
     });
     assert_eq!(painted, Background::from(drop_target));
-    release(cx, &strip, edge);
+    release(cx, window, edge);
     assert_eq!(text(cx, &strip), "H([Mercury*] | [Mars*] | [Venus*])");
     assert_eq!(
         bounds_of(cx, &strip, DROP_INDICATOR_ID),
@@ -410,7 +372,7 @@ fn dragging_a_tab_onto_a_content_edge_starts_a_group_beside_or_below(cx: &mut Te
 
     let from = bounds(cx, &strip, tab_title_id(mars.id)).center();
     let low = at(bounds(cx, &strip, chat_panel_id(mercury.id)), 0.5, 0.9);
-    drag(cx, &strip, from, low);
+    drag(cx, window, from, low);
     assert_eq!(text(cx, &strip), "H(V([Mercury*] / [Mars*]) | [Venus*])");
 }
 
