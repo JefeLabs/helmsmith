@@ -111,7 +111,8 @@ one whose turn ended. No watching of the folder.
 ## Where it is read: the daemon of the agent's runtime
 
 The app never reads the folder itself: an agent can run on another machine. Four new routes, all `GET`, all on the
-agent's daemon, all refused for an unknown or closed agent (404 `agent_not_found`, as today) and for a container or
+agent's daemon, refused as every agent route is today (404 `agent_not_found` for an unknown agent, 409 `agent_closed` for a
+closed one, through `open_agent`) and for a container or
 sandbox agent (409 `agent_files_unavailable`):
 
 | Route | Answer |
