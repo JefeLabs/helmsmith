@@ -28,6 +28,10 @@ any tab can be placed side by side with another set of tabs"; "this icon button 
 - **The split button** (`⫿`) is pinned at the right end of every strip and stays visible when the tabs overflow. It
   moves the group's shown tab into a new group to its right, which takes half the group's width. It is disabled on a
   group of one tab, with the hover text `Open a second tab to split`; otherwise its hover text is `Split right`.
+- **A narrow group** never hides a tab out of reach. Its strip is clipped to the group (a press inside one group's
+  strip never reaches a neighbour's tab), scrolls sideways, and keeps its shown tab scrolled into view. While its tabs
+  do not all fit, a list button (`⌄`) sits just left of the split button; it lists every tab of the group by title,
+  and picking one shows it.
 - **Dragging a tab** onto another tab or the empty end of a strip reorders it or moves it to that group; onto any
   edge of a group's content it starts a new group there: left or right side by side, top or bottom stacked (the
   owner chose to allow stacking). A group left empty closes.
@@ -70,9 +74,11 @@ The trial's shape, proven:
   agent bar, reads its own agent, owns its focus, is not zoomable, and saves `{"agent": "<uuid>"}` under the panel
   name `Chat`. Later kinds (terminal, browser, document; decision 305) are panels with their own names and saved
   fields, each naming its agent.
-- **Our own `TabGroupRenderer`** (the toolkit's is not extendable) draws every strip from the public `TabBar` and
-  `Tab`: the prefix (the agents toggle, left-most group only), the tabs (top border, title, close), the suffix (the
-  split button). It wires the toolkit's own tab drags and drops (`drag_panel`, `drop_panel`).
+- **Our own `TabGroupRenderer`** (the toolkit's is not extendable) draws every strip, and draws its own tabs: the
+  toolkit's `Tab` paints its borders after ours, so it cannot carry the top border, and a panel's title cannot reach
+  the tab's edge (the trial measured both). The strip holds the agents toggle (left-most group only), the tabs (top
+  border, title, close), the list button while the tabs overflow, and the split button. It wires the toolkit's own
+  tab drags and drops (`drag_panel`, `drop_panel`).
 - **The model keeps which tabs are open; the area keeps how they are arranged.** `OpenTab` of an open tab selects it;
   of a new one adds it to the last-used group, moves it there and restores the first group's shown tab; `CloseTab`
   removes the panel with `remove_panel`. Never `split_at` (it duplicates a panel) and never
@@ -85,8 +91,9 @@ The trial's shape, proven:
   a Workspace-level layout would be overwritten by saving another runtime's. Never a panel id or a node id: both
   change from run to run.
 - **Restoring** happens at the shell's first snapshot from the daemon, and nothing is saved before it. It walks the saved tree into a `DockLayout` with the app's own code (about 40 lines in the trial),
-  asking the model for each agent's tab and leaving out a gone agent. Not through the toolkit's panel registry: a
-  registered builder cannot decline a gone agent, and the registry is global.
+  asking the app's own table of builders, keyed by tab kind (`Chat` in this part; terminal, browser and document
+  later), for each saved tab, and leaving out a tab whose agent is gone or whose kind has no builder. Not through the
+  toolkit's panel registry: a registered builder cannot decline a gone agent, and the registry is global.
 - **What moves out of `CenterPanel`:** the strip (now the renderer, once per group), the agent bar and the focus (now
   each panel's own, with a focus subscription so a click into a chat marks its group last used), the shown chat (each
   group's own).
@@ -102,6 +109,7 @@ The trial's shape, proven:
 | Split button's hover | `Split right` |
 | Split button's hover, disabled | `Open a second tab to split` |
 | Split button's accessibility label | `Split right` |
+| List button's hover and accessibility label | `All tabs in this group` |
 | A tab's accessibility label | its title, as today |
 | The empty center | today's hint, unchanged |
 
@@ -134,8 +142,10 @@ tab out into its own window; splitting the side panels; a layout shared between 
 
 - **Two sources of truth.** The model's open tabs and the area's tree must not drift. Every close goes through the
   model; a drag never closes a tab.
-- **What headless tests cannot show:** the real look, smooth scrolling of an overflowing strip, scrolling the shown
-  tab into view (`TabBar::track_scroll` untried), cursor feedback during a drag, focus moving between the two areas.
+- **What headless tests cannot show:** the real look, smooth scrolling of an overflowing strip, cursor feedback
+  during a drag, focus moving between the two areas. (The trial proved in the real shell, in a test window, that the
+  side panels keep their bounds, states and dock tree through splits, stacking, 20 drops on them and closes, and that
+  `app-layout.json` does not change.)
   The owner sees these in the launched build.
 
 ## Left to the builder
