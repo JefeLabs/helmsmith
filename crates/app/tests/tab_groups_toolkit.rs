@@ -151,7 +151,7 @@ fn a_chat_panel_saves_its_agent_under_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_move_takes_the_panel_out_first_and_an_empty_group_closes(cx: &mut TestAppContext) {
+fn a_move_leaves_no_copy_behind_and_the_emptied_group_closes(cx: &mut TestAppContext) {
     let (mercury, venus, mars) = (agent("Mercury"), agent("Venus"), agent("Mars"));
     let scene = area_scene(cx, &[&[&mercury, &venus], &[&mars]], SIZE);
     assert_eq!(text(cx, &scene), "H([Mercury*,Venus] | [Mars*])");
@@ -219,6 +219,8 @@ fn a_move_with_a_split_target_is_the_split_button(cx: &mut TestAppContext) {
             })
         })
         .collect();
+    // The toolkit's group stretches the panel's root, so these are the split's widths, not a
+    // size the chat panel sets.
     let expected = [225., 225., 450.];
     let near = widths
         .iter()

@@ -151,3 +151,54 @@ impl Render for ChatPanel {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::dock::{PanelInfo, PanelState};
+    use gpui_kit::Axis;
+    use serde_json::json;
+    use smithagents_core::ids::AgentId;
+
+    use super::{saved_agent, ChatPanel};
+
+    fn saved(name: &str, info: PanelInfo) -> PanelState {
+        let mut state = PanelState::new(name);
+        state.info = info;
+        state
+    }
+
+    /// A state saved under the chat's own name.
+    fn chat(info: PanelInfo) -> PanelState {
+        saved(ChatPanel::NAME, info)
+    }
+
+    #[test]
+    fn saved_agent_reads_only_a_chat_that_names_its_agent_by_uuid() {
+        let agent = AgentId::new();
+        let uuid = agent.to_string();
+        let named = chat(PanelInfo::panel(json!({ "agent": uuid })));
+        assert_eq!(saved_agent(&named), Some(agent));
+
+        let split = PanelInfo::stack(Vec::new(), Axis::Horizontal);
+        let refused = [
+            (
+                "another panel's name",
+                saved("Terminal", PanelInfo::panel(json!({ "agent": uuid }))),
+            ),
+            ("a group's state", chat(PanelInfo::tabs(0))),
+            ("a split's state", chat(split)),
+            ("no agent", chat(PanelInfo::panel(json!({ "other": uuid })))),
+            (
+                "an agent that is not a string",
+                chat(PanelInfo::panel(json!({ "agent": 7 }))),
+            ),
+            (
+                "an agent that is not a uuid",
+                chat(PanelInfo::panel(json!({ "agent": "Mercury" }))),
+            ),
+        ];
+        for (what, state) in refused {
+            assert_eq!(saved_agent(&state), None, "{what}");
+        }
+    }
+}
