@@ -65,7 +65,9 @@ pub(crate) async fn list_folder_of(
         let ignored = git::ignored_names(&folder, &names).await?;
         entries.retain(|entry| !ignored.contains(&entry.name));
     }
-    Ok(sorted_and_cut(entries))
+    let mut listing = sorted_and_cut(entries);
+    listing.entries = with_sizes(&folder, listing.entries).await;
+    Ok(listing)
 }
 
 fn invalid_path() -> ServiceError {
@@ -133,9 +135,9 @@ fn not_a_folder(e: io::Error) -> ServiceError {
     }
 }
 
-/// The entries of `folder`, unsorted. Left out: git's own folder, a name that is not UTF-8,
-/// an entry that is neither a file, a folder nor a link (a socket, a pipe), and one that
-/// went away while it was read.
+/// The entries of `folder`, unsorted and without sizes. Left out: git's own folder, a name
+/// that is not UTF-8, an entry that is neither a file, a folder nor a link (a socket, a
+/// pipe), and one that went away while it was read.
 async fn read_entries(folder: &Path) -> Result<Vec<FolderEntry>, ServiceError> {
     let mut dir = tokio::fs::read_dir(folder).await.map_err(not_a_folder)?;
     let mut entries = Vec::new();
@@ -149,21 +151,39 @@ async fn read_entries(folder: &Path) -> Result<Vec<FolderEntry>, ServiceError> {
         let Ok(file_type) = entry.file_type().await else {
             continue;
         };
-        let (kind, size) = if file_type.is_symlink() {
-            (EntryKind::Link, None)
+        let kind = if file_type.is_symlink() {
+            EntryKind::Link
         } else if file_type.is_dir() {
-            (EntryKind::Folder, None)
+            EntryKind::Folder
         } else if file_type.is_file() {
-            let Ok(meta) = entry.metadata().await else {
-                continue;
-            };
-            (EntryKind::File, Some(meta.len()))
+            EntryKind::File
         } else {
             continue;
         };
-        entries.push(FolderEntry { name, kind, size });
+        entries.push(FolderEntry {
+            name,
+            kind,
+            size: None,
+        });
     }
     Ok(entries)
+}
+
+/// The entries of `folder` kept after the cut, each file with its size: only theirs are
+/// read, however many the folder holds. A file that went away since its folder was read is
+/// left out; a link is never followed.
+async fn with_sizes(folder: &Path, entries: Vec<FolderEntry>) -> Vec<FolderEntry> {
+    let mut sized = Vec::with_capacity(entries.len());
+    for mut entry in entries {
+        if entry.kind == EntryKind::File {
+            let Ok(meta) = tokio::fs::symlink_metadata(folder.join(&entry.name)).await else {
+                continue;
+            };
+            entry.size = Some(meta.len());
+        }
+        sized.push(entry);
+    }
+    sized
 }
 
 /// Folders first, then files and links together; each by its name in lower case, then

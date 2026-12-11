@@ -275,7 +275,13 @@ async fn a_path_that_is_not_plain_and_relative_is_refused() {
     let dir = w.folder("work");
     write(&dir, "b.txt", "abc");
     write(&mkdir(&dir, "src"), "x", "");
+    // Each folder a refused path names is there, so only its own rule refuses it. `.GIT` is
+    // `.git` itself on a disk that does not tell cases apart.
+    for name in [".git", ".GIT", "a\\b", "src/.git"] {
+        mkdir(&dir, name);
+    }
     let agent = w.agent(&dir, false).await;
+    let mut answered = Vec::new();
     for path in [
         "%2Fetc",
         "..",
@@ -287,15 +293,16 @@ async fn a_path_that_is_not_plain_and_relative_is_refused() {
         "src%2F",
         ".git",
         ".GIT",
+        "src%2F.git",
         "nope",
         "b.txt",
     ] {
-        assert_eq!(
-            refusal(w.get(&files(agent.id, path)).await),
-            (400, "invalid_path".to_owned()),
-            "{path}"
-        );
+        let answer = refusal(w.get(&files(agent.id, path)).await);
+        if answer != (400, "invalid_path".to_owned()) {
+            answered.push(format!("{path}: {answer:?}"));
+        }
     }
+    assert!(answered.is_empty(), "not refused: {answered:?}");
 }
 
 #[tokio::test]
@@ -319,6 +326,39 @@ async fn git_and_ignored_paths_are_left_out_under_source_control() {
         w.git_dir.join("calls").exists(),
         "the daemon's git never ran"
     );
+}
+
+/// Removes a variable of the test process's when dropped, also when an assertion fails first.
+struct Unset(&'static str);
+
+impl Drop for Unset {
+    fn drop(&mut self) {
+        std::env::remove_var(self.0);
+    }
+}
+
+#[tokio::test]
+async fn a_pathspec_setting_the_daemon_inherits_does_not_stop_a_listing() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, ".gitignore", "*.log\n");
+    write(&dir, "keep.rs", "");
+    write(&dir, "a.log", "");
+    w.commit_all(&dir);
+    let agent = w.agent(&dir, true).await;
+
+    // Each one alone makes `check-ignore` refuse to run.
+    for name in [
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ] {
+        std::env::set_var(name, "1");
+        let _unset = Unset(name);
+        let (status, root) = w.get(&files(agent.id, "")).await;
+        assert_eq!(status, 200, "{name}: {root}");
+        assert_eq!(names(&root), [".gitignore", "keep.rs"], "{name}");
+    }
 }
 
 #[tokio::test]
@@ -358,6 +398,30 @@ async fn a_folder_of_more_than_2000_entries_answers_its_first_2000() {
     let names = names(&root);
     assert_eq!(names.len(), 2000);
     assert_eq!(names.last().map(String::as_str), Some("f1999"));
+    assert_eq!(root["truncated"], true);
+}
+
+#[tokio::test]
+async fn ignored_entries_are_left_out_before_the_cut() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, ".gitignore", "*.log\n");
+    // Ten ignored names sort before every other file: cut first, they would take ten places.
+    for n in 0..10 {
+        write(&dir, &format!("a{n}.log"), "");
+    }
+    for n in 0..2000 {
+        write(&dir, &format!("f{n:04}"), "");
+    }
+    w.git_in(&dir, &["init", "-q", "-b", "main"]);
+    let agent = w.agent(&dir, true).await;
+
+    let (status, root) = w.get(&files(agent.id, "")).await;
+    assert_eq!(status, 200, "{root}");
+    let names = names(&root);
+    assert_eq!(names.len(), 2000);
+    assert_eq!(names.first().map(String::as_str), Some(".gitignore"));
+    assert_eq!(names.last().map(String::as_str), Some("f1998"));
     assert_eq!(root["truncated"], true);
 }
 

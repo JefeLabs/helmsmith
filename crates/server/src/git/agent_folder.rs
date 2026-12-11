@@ -17,8 +17,11 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
         return Ok(HashSet::new());
     }
     // Each name after `./`, so one that starts with `:` is never read as pathspec magic.
-    // `check-ignore` refuses all magic, `GIT_LITERAL_PATHSPECS`' own included, so that is
-    // taken out; it matches a path as it is given, never as a pattern.
+    // `check-ignore` refuses all magic, so every setting that asks for it is taken out:
+    // `GIT_LITERAL_PATHSPECS`, and the glob, noglob and icase ones the daemon may inherit.
+    // Without literal magic, git first matches each name against the index as a pattern to
+    // tell whether it is tracked: a name holding `*`, `?` or `[` can match a tracked path,
+    // and an ignored file with such a name is then listed. That only ever shows more.
     let mut input = Vec::new();
     for name in names {
         input.extend_from_slice(b"./");
@@ -27,7 +30,10 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
     }
     let mut cmd = isolated_command(folder, &["check-ignore", "-z", "--stdin"]);
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
-        .env_remove("GIT_LITERAL_PATHSPECS");
+        .env_remove("GIT_LITERAL_PATHSPECS")
+        .env_remove("GIT_GLOB_PATHSPECS")
+        .env_remove("GIT_NOGLOB_PATHSPECS")
+        .env_remove("GIT_ICASE_PATHSPECS");
     let ran = run(cmd, local_timeout(), Some(&input), OUTPUT_MAX)
         .await
         .map_err(missing_program)?;
