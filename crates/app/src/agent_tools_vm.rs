@@ -2,8 +2,15 @@
 //! order, and whether each is bright or muted for the agent, with the sentence that says why.
 //! Each tool keeps its own rule in [`AgentTool::light`], so the rail, the shell and the panels
 //! never ask which tool it is to decide whether it applies.
+//!
+//! Also when a shown panel reads the agent's folder again ([`ReadWatch`]), and the Files
+//! panel's tree as lines ([`tree_lines`]).
 
-use smithagents_core::agent::{Agent, Repo};
+use std::collections::{HashMap, HashSet};
+
+use smithagents_core::agent::{Agent, AgentState, Repo};
+use smithagents_core::agent_files::{EntryKind, FolderListing};
+use smithagents_core::ids::AgentId;
 
 /// A muted tool's hover, and a shown panel's line, with no active agent.
 pub const NO_AGENT: &str = "Open an agent's chat to use its tools.";
@@ -87,5 +94,158 @@ impl AgentTool {
             }
             AgentTool::ChangedFiles => ToolLight::Bright,
         }
+    }
+}
+
+/// The path of `name` inside `folder`, both relative to the agent's folder, whose own path
+/// is `""`.
+pub fn child_path(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+/// Whether the agent's turn ended between `before` and `after`: it left `Working` or
+/// `Quiet` (a turn that goes quiet is still running).
+pub fn turn_ended(before: AgentState, after: AgentState) -> bool {
+    let running = |state| matches!(state, AgentState::Working | AgentState::Quiet);
+    running(before) && !running(after)
+}
+
+/// What a panel that reads the agent's folder sees at one moment. It may read while it is
+/// shown, its tool applies and there is an active agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    /// The panel is on screen.
+    pub shown: bool,
+    /// Its tool is bright for the active agent.
+    pub applies: bool,
+    /// The active agent.
+    pub agent: Option<AgentId>,
+    /// The active agent's state.
+    pub state: Option<AgentState>,
+}
+
+impl Seen {
+    fn readable(&self) -> bool {
+        self.shown && self.applies && self.agent.is_some()
+    }
+}
+
+/// What a panel does about what it now sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadCue {
+    Nothing,
+    /// Read again; `cleared`: the list held is of another agent, and is cleared first.
+    Read {
+        cleared: bool,
+    },
+    /// Stop the reads in flight.
+    Drop,
+}
+
+/// Says when a panel reads the agent's folder: when it can read again (shown, its tool
+/// applies, an active agent), when the active agent changes while it can, and when that
+/// agent's turn ends while it can. Nothing is read while it cannot; the list it holds stays.
+#[derive(Debug, Default)]
+pub struct ReadWatch {
+    /// What the panel saw last.
+    last: Option<Seen>,
+    /// The agent the list held is of, from the last read.
+    held: Option<AgentId>,
+}
+
+impl ReadWatch {
+    /// What to do now that the panel sees `now`.
+    pub fn next(&mut self, now: Seen) -> ReadCue {
+        let before = self.last.replace(now);
+        let was = before.filter(Seen::readable);
+        let cue = match (was, now.readable()) {
+            (None, false) => ReadCue::Nothing,
+            (Some(_), false) => ReadCue::Drop,
+            (None, true) => ReadCue::Read {
+                cleared: self.held != now.agent,
+            },
+            (Some(before), true) if before.agent != now.agent => ReadCue::Read { cleared: true },
+            (Some(before), true) => match (before.state, now.state) {
+                (Some(was), Some(is)) if turn_ended(was, is) => ReadCue::Read { cleared: false },
+                _ => ReadCue::Nothing,
+            },
+        };
+        if matches!(cue, ReadCue::Read { .. }) {
+            self.held = now.agent;
+        }
+        cue
+    }
+}
+
+/// One folder of the tree, as the panel holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderRead {
+    /// Read for the first time: nothing to draw yet.
+    Reading,
+    Read(FolderListing),
+    Failed,
+}
+
+/// One line of the Files panel's tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeLine {
+    /// An entry, `depth` folders down.
+    Entry {
+        path: String,
+        name: String,
+        kind: EntryKind,
+        depth: usize,
+        open: bool,
+    },
+    /// The folder above was cut at the daemon's bound.
+    Cut { depth: usize },
+    /// The folder above could not be read.
+    Failed { depth: usize },
+}
+
+/// The tree's lines: the root's entries (its folders are keyed by their paths, the root's
+/// is `""`), and beneath each folder in `open` its own entries one level deeper; a cut
+/// folder's last line is [`TreeLine::Cut`], a failed one's only line [`TreeLine::Failed`].
+/// A folder read for the first time draws nothing.
+pub fn tree_lines(folders: &HashMap<String, FolderRead>, open: &HashSet<String>) -> Vec<TreeLine> {
+    let mut lines = Vec::new();
+    push_folder(&mut lines, folders, open, "", 0);
+    lines
+}
+
+/// Pushes the lines of the folder at `path`, `depth` folders down, and of each open folder
+/// in it.
+fn push_folder(
+    lines: &mut Vec<TreeLine>,
+    folders: &HashMap<String, FolderRead>,
+    open: &HashSet<String>,
+    path: &str,
+    depth: usize,
+) {
+    let listing = match folders.get(path) {
+        Some(FolderRead::Read(listing)) => listing,
+        Some(FolderRead::Failed) => return lines.push(TreeLine::Failed { depth }),
+        Some(FolderRead::Reading) | None => return,
+    };
+    for entry in &listing.entries {
+        let child = child_path(path, &entry.name);
+        let opened = entry.kind == EntryKind::Folder && open.contains(&child);
+        lines.push(TreeLine::Entry {
+            path: child.clone(),
+            name: entry.name.clone(),
+            kind: entry.kind,
+            depth,
+            open: opened,
+        });
+        if opened {
+            push_folder(lines, folders, open, &child, depth + 1);
+        }
+    }
+    if listing.truncated {
+        lines.push(TreeLine::Cut { depth });
     }
 }

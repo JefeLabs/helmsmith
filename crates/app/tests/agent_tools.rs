@@ -1,13 +1,18 @@
 //! Headless checks of the active agent's tools: their group on the rail, bright in the
-//! agent's colour or muted with the sentence that says why, and their panels' frames in the
-//! right dock. No daemon runs: the model is loaded, and tabs open through a fake connection.
+//! agent's colour or muted with the sentence that says why, their panels' frames in the
+//! right dock, and the Files panel's tree. No daemon runs: the model is loaded, tabs open
+//! through a fake connection, and a fake answers the reads of the agent's folder.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import would bring in
 //! GPUI's `test` attribute and shadow the built-in `#[test]`.
 
 mod common;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use chrono::Utc;
+use common::agent_tools::{FakeAgentTools, ToolCall};
 use common::intents::{intent, model_with};
 use common::tools::github_status;
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
@@ -18,7 +23,9 @@ use gpui_kit::{
     px, transparent_black, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, Pixels,
     Role, ScaledPixels, TestAppContext, WindowHandle,
 };
-use smithagents_app::agent_tools_vm::{AgentTool, NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL};
+use smithagents_app::agent_tools_vm::{
+    AgentTool, FOLDER_CUT, NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, READ_FAILED, REFRESH,
+};
 use smithagents_app::model::Action;
 use smithagents_app::shell::{Shell, ShellOptions, FILES_PANEL};
 use smithagents_app::shell_state::ShellState;
@@ -29,7 +36,9 @@ use smithagents_app::views::agent_tools::{
     CHANGED_FILES_SENTENCE_ID, FILES_BAR_ID, FILES_REFRESH_ID, FILES_TITLE_ID,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent_files::{EntryKind, FolderEntry, FolderListing};
+use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::palette::AgentColor;
@@ -68,6 +77,10 @@ struct World {
     mercury: Agent,
     /// In a plain folder, working on no intent.
     mars: Agent,
+    /// Answers the reads of the agent's folder.
+    tools: Rc<FakeAgentTools>,
+    /// The sequence number of the next event sent.
+    seq: Cell<u64>,
 }
 
 /// Each of the agent's tools' buttons, in the rail's order.
@@ -93,9 +106,11 @@ impl World {
             vec![mercury.clone(), mars.clone()],
             vec![git, plain],
         );
+        let tools = Rc::new(FakeAgentTools::default());
         let options = ShellOptions {
             model,
             connection_info: Some(fake_connection()),
+            agent_tool_commands: Some(tools.clone()),
             ..Default::default()
         };
         let (window, shell) = open_shell_options(cx, options, (1200., 800.));
@@ -106,6 +121,9 @@ impl World {
             state,
             mercury,
             mars,
+            tools,
+            // The model's snapshot is at 1.
+            seq: Cell::new(2),
         };
         world.frame(cx);
         world
@@ -253,6 +271,107 @@ impl World {
     fn is_drawn(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
         self.with_window(cx, |window, _| window.try_find(id).is_some())
     }
+
+    /// `agent` in `state`, as the daemon tells it.
+    fn set_state(&self, cx: &mut TestAppContext, agent: &Agent, state: AgentState) {
+        let seq = self.seq.replace(self.seq.get() + 1);
+        let kind = EventKind::AgentUpdated(Agent {
+            state,
+            ..agent.clone()
+        });
+        let at = Utc::now();
+        self.dispatch(cx, Action::Event(Event { seq, at, kind }));
+    }
+
+    /// `agent`'s tab shown, its root answered with `root`, then the Files panel shown.
+    fn show_files(&self, cx: &mut TestAppContext, agent: &Agent, root: FolderListing) {
+        self.tools.answer_files(agent.id, "", Ok(root));
+        self.open_tab(cx, agent.id);
+        self.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    }
+
+    /// The Files panel's lines, top to bottom: each one's first text.
+    fn rows(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.with_window(cx, |window, _| {
+            (0..)
+                .map(row)
+                .map_while(|id| {
+                    window.try_find(id.clone())?;
+                    Some(
+                        texts_within(window, &id)
+                            .into_iter()
+                            .next()
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    /// The bounds of the first `text` drawn in the Files panel.
+    fn text_bounds(&self, cx: &mut TestAppContext, text: &str) -> Option<Bounds<Pixels>> {
+        self.with_window(cx, |window, _| {
+            test_support::texts(window)
+                .into_iter()
+                .find(|drawn| {
+                    drawn.text() == text && drawn.path().contains(&ElementId::from(FILES_PANEL))
+                })
+                .map(|drawn| drawn.bounds())
+        })
+    }
+
+    /// Whether the Files panel draws `text`.
+    fn files_draws(&self, cx: &mut TestAppContext, text: &str) -> bool {
+        self.text_bounds(cx, text).is_some()
+    }
+
+    /// Row `ix`'s selected and expanded flags.
+    fn row_flags(&self, cx: &mut TestAppContext, ix: usize) -> (Option<bool>, Option<bool>) {
+        self.with_window(cx, |window, _| {
+            let row = window.find(row(ix));
+            (row.selected(), row.expanded())
+        })
+    }
+}
+
+/// Element id of the Files panel's line `ix`.
+fn row(ix: usize) -> ElementId {
+    ElementId::from(("files-row", ix))
+}
+
+/// A folder read with `entries`, each a name and its kind.
+fn listing(entries: &[(&str, EntryKind)], truncated: bool) -> FolderListing {
+    FolderListing {
+        entries: entries
+            .iter()
+            .map(|&(name, kind)| FolderEntry {
+                name: name.into(),
+                kind,
+                size: (kind == EntryKind::File).then_some(12),
+            })
+            .collect(),
+        truncated,
+    }
+}
+
+/// The root of the folder the Files tests read: `src`, then `Cargo.toml`.
+fn root() -> FolderListing {
+    listing(
+        &[("src", EntryKind::Folder), ("Cargo.toml", EntryKind::File)],
+        false,
+    )
+}
+
+/// The `src` folder: `api`, then `login.rs`.
+fn src() -> FolderListing {
+    listing(
+        &[("api", EntryKind::Folder), ("login.rs", EntryKind::File)],
+        false,
+    )
+}
+
+fn files_of(agent: &Agent, path: &str) -> ToolCall {
+    ToolCall::Files(agent.id, path.into())
 }
 
 /// The texts painted in the last frame inside the element `id`, in order.
@@ -507,4 +626,232 @@ fn a_panel_s_header_carries_the_agent_s_colour_and_name(cx: &mut TestAppContext)
     });
     assert_eq!(refreshes, 0, "Intent has no refresh");
     assert!(!w.is_drawn(cx, CHANGED_FILES_REFRESH_ID));
+}
+
+#[gpui_kit::test]
+fn files_reads_the_root_when_shown_and_draws_its_entries(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.tools.hold_files();
+    w.open_tab(cx, w.mercury.id);
+    assert_eq!(w.tools.calls(), [], "nothing is read before Files is shown");
+
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    assert_eq!(w.tools.calls(), [files_of(&w.mercury, "")]);
+    assert_eq!(
+        w.rows(cx),
+        Vec::<String>::new(),
+        "a first read draws nothing"
+    );
+
+    w.tools.release_files(w.mercury.id, "", Ok(root()));
+    w.frame(cx);
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+}
+
+#[gpui_kit::test]
+fn opening_a_folder_reads_it_and_draws_its_entries_beneath_it(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    w.tools.hold_files();
+
+    w.click(cx, row(0));
+    assert_eq!(w.tools.calls().last(), Some(&files_of(&w.mercury, "src")));
+    w.tools.release_files(w.mercury.id, "src", Ok(src()));
+    w.frame(cx);
+    assert_eq!(w.rows(cx), ["src", "api", "login.rs", "Cargo.toml"]);
+    assert_eq!(w.row_flags(cx, 0), (Some(false), Some(true)), "src is open");
+    let (src_at, api_at) = (w.text_bounds(cx, "src"), w.text_bounds(cx, "api"));
+    let (Some(src_at), Some(api_at)) = (src_at, api_at) else {
+        panic!("src and api are not both drawn");
+    };
+    assert!(api_at.left() > src_at.left(), "api is drawn right of src");
+
+    let calls = w.tools.calls().len();
+    w.click(cx, row(0));
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"], "a click closes it");
+    assert_eq!(w.row_flags(cx, 0), (Some(false), Some(false)));
+    assert_eq!(w.tools.calls().len(), calls, "closing reads nothing");
+}
+
+#[gpui_kit::test]
+fn clicking_a_file_selects_it_and_reads_nothing(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    let calls = w.tools.calls();
+
+    w.click(cx, row(1));
+    assert_eq!(w.row_flags(cx, 1).0, Some(true), "Cargo.toml is selected");
+    assert_eq!(w.row_flags(cx, 0).0, Some(false));
+    assert_eq!(w.tools.calls(), calls, "no new read");
+}
+
+#[gpui_kit::test]
+fn refresh_reads_the_root_and_every_open_folder_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    w.tools.answer_files(w.mercury.id, "src", Ok(src()));
+    w.click(cx, row(0));
+    // A managed tooltip paints no text the harness records: read it as the description.
+    assert_eq!(
+        w.tooltip(cx, FILES_REFRESH_ID.into()).as_deref(),
+        Some(REFRESH)
+    );
+    let before = w.tools.calls().len();
+
+    w.click(cx, FILES_REFRESH_ID.into());
+    assert_eq!(
+        w.tools.calls()[before..],
+        [files_of(&w.mercury, ""), files_of(&w.mercury, "src")]
+    );
+}
+
+#[gpui_kit::test]
+fn a_folder_that_went_away_closes_on_refresh(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    w.tools.answer_files(w.mercury.id, "src", Ok(src()));
+    w.click(cx, row(0));
+    assert_eq!(w.rows(cx), ["src", "api", "login.rs", "Cargo.toml"]);
+
+    w.tools.answer_files(w.mercury.id, "", Ok(root()));
+    let gone = FakeAgentTools::api_error(400, "invalid_path", "the folder went away");
+    w.tools.answer_files(w.mercury.id, "src", Err(gone));
+    w.click(cx, FILES_REFRESH_ID.into());
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+    assert_eq!(w.row_flags(cx, 0).1, Some(false), "src is drawn closed");
+    assert!(!w.files_draws(cx, READ_FAILED));
+}
+
+#[gpui_kit::test]
+fn a_cut_folder_says_so(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let cut = FolderListing {
+        truncated: true,
+        ..root()
+    };
+    w.show_files(cx, &w.mercury, cut);
+
+    let (last, line) = (
+        w.text_bounds(cx, "Cargo.toml"),
+        w.text_bounds(cx, FOLDER_CUT),
+    );
+    let (Some(last), Some(line)) = (last, line) else {
+        panic!("the last entry and the cut's line are not both drawn");
+    };
+    assert!(
+        line.top() >= last.bottom(),
+        "the cut's line is drawn after the entries"
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_read_says_so(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.tools.answer_files(
+        w.mercury.id,
+        "",
+        Err(FakeAgentTools::api_error(
+            504,
+            "agent_files_timeout",
+            "too slow",
+        )),
+    );
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    assert!(w.files_draws(cx, READ_FAILED), "{:?}", w.rows(cx));
+
+    w.tools.answer_files(w.mercury.id, "", Ok(root()));
+    w.click(cx, FILES_REFRESH_ID.into());
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"], "↻ tried again");
+    assert!(!w.files_draws(cx, READ_FAILED));
+}
+
+#[gpui_kit::test]
+fn a_turn_ending_reads_the_folder_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    let read = files_of(&w.mercury, "");
+    assert_eq!(w.tools.calls(), std::slice::from_ref(&read));
+
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    w.set_state(cx, &w.mercury, AgentState::Done);
+    assert_eq!(
+        w.tools.calls(),
+        [read.clone(), read.clone()],
+        "one more read"
+    );
+
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    w.set_state(cx, &w.mercury, AgentState::Quiet);
+    assert_eq!(
+        w.tools.calls(),
+        [read.clone(), read],
+        "a quiet turn has not ended"
+    );
+}
+
+#[gpui_kit::test]
+fn switching_agents_drops_the_previous_agent_s_answer(cx: &mut TestAppContext) {
+    let only_new = ["new"];
+    for mars_first in [false, true] {
+        let w = World::open(cx);
+        w.tools.hold_files();
+        w.open_tab(cx, w.mercury.id);
+        w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+        w.open_tab(cx, w.mars.id);
+        assert_eq!(
+            w.tools.calls(),
+            [files_of(&w.mercury, ""), files_of(&w.mars, "")]
+        );
+
+        let old = listing(&[("old", EntryKind::File)], false);
+        let new = listing(&[("new", EntryKind::File)], false);
+        if mars_first {
+            w.tools.release_files(w.mars.id, "", Ok(new));
+            w.frame(cx);
+            w.tools.release_files(w.mercury.id, "", Ok(old));
+        } else {
+            w.tools.release_files(w.mercury.id, "", Ok(old));
+            w.frame(cx);
+            assert_eq!(w.rows(cx), Vec::<String>::new(), "nothing of Mercury's");
+            w.tools.release_files(w.mars.id, "", Ok(new));
+        }
+        w.frame(cx);
+        assert_eq!(w.rows(cx), only_new, "Mars's answer first: {mars_first}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_tree_is_drawn_only_while_files_applies_to_its_agent(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+
+    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    assert_eq!(w.rows(cx), Vec::<String>::new(), "no agent, no tree");
+
+    // Shown on the same agent again: read again, the tree held drawn until the answer.
+    w.tools.hold_files();
+    w.open_tab(cx, w.mercury.id);
+    assert_eq!(w.tools.calls().last(), Some(&files_of(&w.mercury, "")));
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+}
+
+#[gpui_kit::test]
+fn a_hidden_files_panel_reads_nothing(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Settings.element_id());
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    w.set_state(cx, &w.mercury, AgentState::Done);
+    assert_eq!(w.tools.calls(), [], "Settings is shown");
+
+    let files = RailEntry::Agent(AgentTool::Files);
+    w.click(cx, files.element_id());
+    assert_eq!(w.tools.calls().len(), 1, "shown, Files reads");
+    w.click(cx, files.element_id());
+    assert!(!w.dock_open(cx));
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    w.set_state(cx, &w.mercury, AgentState::Done);
+    assert_eq!(w.tools.calls().len(), 1, "the dock is closed");
 }

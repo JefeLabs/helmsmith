@@ -50,6 +50,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::model::{Action, Connection};
 use crate::workspace_vm::remote_failure_text;
 
+mod agent_tools;
 mod chat;
 mod hosts;
 mod monitors;
@@ -59,6 +60,7 @@ mod sign_ins;
 mod tools;
 mod vocabulary;
 
+pub use agent_tools::AgentToolCommands;
 pub use chat::{ChatCommands, ReplyChunks};
 pub use hosts::HostCommands;
 pub use monitors::MonitorCommands;

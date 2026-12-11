@@ -88,9 +88,9 @@ use crate::layout_store::{
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
 use crate::link::{
-    AgentCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands,
-    LinkConfig, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
+    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
@@ -432,6 +432,9 @@ pub struct ShellOptions {
     /// read, a message sent and its reply streamed); `None` sends them
     /// through the link.
     pub chat_commands: Option<Rc<dyn ChatCommands>>,
+    /// Replaces the daemon link for the reads of an agent's folder (one folder of it, and
+    /// what its branch changes); `None` sends them through the link.
+    pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     /// Replaces the daemon link for the commands of a repository's host (the hosts read, a
     /// clone, and a pull request's draft and start); `None` sends them through the link.
     pub host_commands: Option<Rc<dyn HostCommands>>,
@@ -574,6 +577,7 @@ impl Shell {
             monitor_commands,
             vocabulary_commands,
             chat_commands,
+            agent_tool_commands,
             host_commands,
             notifier,
             clock,
@@ -691,6 +695,9 @@ impl Shell {
             }
             if let Some(commands) = chat_commands {
                 conn.set_chat_commands(commands);
+            }
+            if let Some(commands) = agent_tool_commands {
+                conn.set_agent_tool_commands(commands);
             }
             if let Some(commands) = host_commands {
                 conn.set_host_commands(commands);

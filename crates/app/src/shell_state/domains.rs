@@ -43,9 +43,9 @@ use crate::layout_store::{
 };
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
-    AgentCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands,
-    LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
+    IntentCommands, LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, Effect, ShellModel};
 use crate::monitors::MonitorsModel;
@@ -365,6 +365,7 @@ pub struct ConnectionState {
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     chat_commands: Option<Rc<dyn ChatCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
+    agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     isolation_chosen: Option<IsolationChosen>,
     clock: Option<Clock>,
     hooks: Rc<SharedHooks>,
@@ -405,6 +406,7 @@ impl ConnectionState {
             vocabulary_commands: None,
             chat_commands: None,
             host_commands: None,
+            agent_tool_commands: None,
             isolation_chosen: None,
             clock: None,
             hooks,
@@ -619,6 +621,22 @@ impl ConnectionState {
 
     pub(crate) fn set_host_commands(&mut self, commands: Rc<dyn HostCommands>) {
         self.host_commands = Some(commands);
+    }
+
+    /// The reads of an agent's folder: the injected ones, else the link's; `None` while
+    /// there is neither (a panel says the read failed).
+    pub fn agent_tool_commands(&self) -> Option<&dyn AgentToolCommands> {
+        match &self.agent_tool_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn AgentToolCommands),
+        }
+    }
+
+    pub(crate) fn set_agent_tool_commands(&mut self, commands: Rc<dyn AgentToolCommands>) {
+        self.agent_tool_commands = Some(commands);
     }
 
     pub(crate) fn set_intent_commands(&mut self, commands: Rc<dyn IntentCommands>) {

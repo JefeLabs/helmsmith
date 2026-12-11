@@ -1,16 +1,22 @@
-//! The active agent's tools as a model: their order and names on the rail, and when each is
-//! bright, or muted with the sentence that says why.
+//! The active agent's tools as a model: their order and names on the rail, when each is
+//! bright, or muted with the sentence that says why, when a shown panel reads the agent's
+//! folder again, and the Files panel's tree as lines.
 
 mod common;
+
+use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use common::intents::intent;
 use common::ui::agent;
 use smithagents_app::agent_tools_vm::{
-    AgentTool, ToolLight, ToolSubject, NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, UNAVAILABLE,
+    child_path, tree_lines, turn_ended, AgentTool, FolderRead, ReadCue, ReadWatch, Seen, ToolLight,
+    ToolSubject, TreeLine, NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, UNAVAILABLE,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent_files::{EntryKind, FolderEntry, FolderListing};
+use smithagents_core::ids::AgentId;
 use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 
@@ -161,5 +167,174 @@ fn intent_is_bright_only_while_the_app_knows_the_agent_s_intent() {
     assert_eq!(
         light(AgentTool::Intent, &working, Some(&repo), true),
         ToolLight::Bright
+    );
+}
+
+#[test]
+fn child_path_joins_with_a_slash_and_the_root_is_empty() {
+    assert_eq!(child_path("", "src"), "src");
+    assert_eq!(child_path("src", "api"), "src/api");
+    assert_eq!(child_path("src/api", "login.rs"), "src/api/login.rs");
+}
+
+#[test]
+fn turn_ended_is_leaving_working_or_quiet() {
+    use AgentState::{Blocked, Done, Idle, Quiet, Working};
+    for (before, after) in [(Working, Done), (Working, Idle), (Quiet, Blocked)] {
+        assert!(turn_ended(before, after), "{before:?} to {after:?}");
+    }
+    for (before, after) in [(Working, Quiet), (Idle, Working), (Done, Done)] {
+        assert!(!turn_ended(before, after), "{before:?} to {after:?}");
+    }
+}
+
+/// A shown panel whose tool is bright, on `agent` in `state`.
+fn seen(agent: AgentId, state: AgentState) -> Seen {
+    Seen {
+        shown: true,
+        applies: true,
+        agent: Some(agent),
+        state: Some(state),
+    }
+}
+
+#[test]
+fn a_read_is_owed_on_being_shown_on_another_agent_and_on_a_turn_end() {
+    use AgentState::{Done, Idle, Working};
+    let (mercury, mars) = (AgentId::new(), AgentId::new());
+    let read = |cleared| ReadCue::Read { cleared };
+    let hidden = Seen {
+        shown: false,
+        ..seen(mars, Idle)
+    };
+    let steps = [
+        ("shown on Mercury", seen(mercury, Idle), read(true)),
+        ("the same again", seen(mercury, Idle), ReadCue::Nothing),
+        ("Mercury works", seen(mercury, Working), ReadCue::Nothing),
+        ("Mercury's turn ends", seen(mercury, Done), read(false)),
+        ("Mars", seen(mars, Idle), read(true)),
+        ("hidden", hidden, ReadCue::Drop),
+        ("shown again on Mars", seen(mars, Idle), read(false)),
+    ];
+    let mut watch = ReadWatch::default();
+    for (why, now, cue) in steps {
+        assert_eq!(watch.next(now), cue, "{why}");
+    }
+}
+
+#[test]
+fn nothing_is_read_while_hidden_or_while_the_tool_does_not_apply() {
+    use AgentState::{Done, Idle, Working};
+    let bright = seen(AgentId::new(), Idle);
+    let hidden = Seen {
+        shown: false,
+        ..bright
+    };
+    let muted = Seen {
+        applies: false,
+        ..bright
+    };
+    let nobody = Seen {
+        agent: None,
+        state: None,
+        ..bright
+    };
+    for (why, now) in [("hidden", hidden), ("muted", muted), ("no agent", nobody)] {
+        assert_eq!(ReadWatch::default().next(now), ReadCue::Nothing, "{why}");
+    }
+    let mut watch = ReadWatch::default();
+    for state in [Working, Done] {
+        let now = Seen {
+            state: Some(state),
+            ..hidden
+        };
+        assert_eq!(watch.next(now), ReadCue::Nothing, "{state:?} while hidden");
+    }
+}
+
+/// A folder read with `entries`, each a name and its kind.
+fn listing(entries: &[(&str, EntryKind)], truncated: bool) -> FolderListing {
+    FolderListing {
+        entries: entries
+            .iter()
+            .map(|&(name, kind)| FolderEntry {
+                name: name.into(),
+                kind,
+                size: (kind == EntryKind::File).then_some(12),
+            })
+            .collect(),
+        truncated,
+    }
+}
+
+/// The tree's line of the entry at `path`.
+fn entry(path: &str, kind: EntryKind, depth: usize, open: bool) -> TreeLine {
+    TreeLine::Entry {
+        path: path.into(),
+        name: path.rsplit('/').next().unwrap_or(path).into(),
+        kind,
+        depth,
+        open,
+    }
+}
+
+#[test]
+fn tree_lines_put_an_open_folder_s_entries_beneath_it_one_level_deeper() {
+    use EntryKind::{File, Folder};
+    let root = listing(&[("src", Folder), ("Cargo.toml", File)], false);
+    let src = listing(&[("api", Folder), ("login.rs", File)], false);
+    let mut folders = HashMap::from([
+        (String::new(), FolderRead::Read(root)),
+        ("src".to_owned(), FolderRead::Read(src.clone())),
+    ]);
+    let open = HashSet::from(["src".to_owned()]);
+    let (src_line, cargo) = (
+        entry("src", Folder, 0, true),
+        entry("Cargo.toml", File, 0, false),
+    );
+    let (api, login) = (
+        entry("src/api", Folder, 1, false),
+        entry("src/login.rs", File, 1, false),
+    );
+    assert_eq!(
+        tree_lines(&folders, &open),
+        [src_line.clone(), api.clone(), login.clone(), cargo.clone()]
+    );
+    assert_eq!(
+        tree_lines(&folders, &HashSet::new()),
+        [entry("src", Folder, 0, false), cargo.clone()],
+        "a closed folder's entries are not drawn"
+    );
+
+    let cut = FolderListing {
+        truncated: true,
+        ..src
+    };
+    folders.insert("src".into(), FolderRead::Read(cut));
+    assert_eq!(
+        tree_lines(&folders, &open),
+        [
+            src_line.clone(),
+            api,
+            login,
+            TreeLine::Cut { depth: 1 },
+            cargo.clone()
+        ]
+    );
+
+    folders.insert("src".into(), FolderRead::Failed);
+    assert_eq!(
+        tree_lines(&folders, &open),
+        [src_line, TreeLine::Failed { depth: 1 }, cargo]
+    );
+
+    folders.insert(String::new(), FolderRead::Failed);
+    assert_eq!(tree_lines(&folders, &open), [TreeLine::Failed { depth: 0 }]);
+
+    folders.insert(String::new(), FolderRead::Reading);
+    assert_eq!(
+        tree_lines(&folders, &open),
+        [],
+        "a first read draws nothing"
     );
 }
