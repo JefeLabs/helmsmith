@@ -165,6 +165,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
             get(get_sandbox_record),
         )
         .route("/v1/agents/{id}/files", get(agent_files))
+        .route("/v1/agents/{id}/changes", get(agent_changes))
         .route(
             "/v1/agents/{id}/pull-request",
             get(agent_pull_request_draft).post(open_agent_pull_request),

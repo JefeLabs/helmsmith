@@ -11,8 +11,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use chrono::Utc;
-use common::hosts::{agent_with, api, manager, Api};
-use serde_json::Value;
+use common::hosts::{agent_with, api, intent_on, manager, Api};
+use serde_json::{json, Value};
 use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
@@ -168,8 +168,23 @@ fn files(id: AgentId, path: &str) -> String {
 }
 
 /// Writes `text` to `<dir>/<name>`.
-fn write(dir: &Path, name: &str, text: &str) {
+fn write(dir: &Path, name: &str, text: impl AsRef<[u8]>) {
     std::fs::write(dir.join(name), text).unwrap_or_else(|e| panic!("no file: {e}"));
+}
+
+/// The changes route of agent `id`.
+fn changes(id: AgentId) -> String {
+    format!("/v1/agents/{id}/changes")
+}
+
+/// The `path` of each changed file of an answer, in order.
+fn paths(listing: &Value) -> Vec<String> {
+    listing["files"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the answer holds no files: {listing}"))
+        .iter()
+        .map(|file| file["path"].as_str().unwrap_or_default().to_owned())
+        .collect()
 }
 
 /// The folder `<dir>/<name>`, made.
@@ -488,11 +503,13 @@ async fn an_agent_in_a_container_or_a_sandbox_is_refused() {
             agent.sandbox = sandbox;
         })
         .await;
-        assert_eq!(
-            refusal(w.get(&files(agent.id, "")).await),
-            (409, "agent_files_unavailable".to_owned()),
-            "{isolation:?} {sandbox:?}"
-        );
+        for uri in [files(agent.id, ""), changes(agent.id)] {
+            assert_eq!(
+                refusal(w.get(&uri).await),
+                (409, "agent_files_unavailable".to_owned()),
+                "{uri} {isolation:?} {sandbox:?}"
+            );
+        }
     }
 }
 
@@ -500,19 +517,26 @@ async fn an_agent_in_a_container_or_a_sandbox_is_refused() {
 async fn an_unknown_agent_is_not_found_and_a_closed_one_is_closed() {
     let w = World::new().await;
     let dir = w.folder("work");
-    assert_eq!(
-        refusal(w.get(&files(AgentId::new(), "")).await),
-        (404, "agent_not_found".to_owned())
-    );
+    let unknown = AgentId::new();
+    for uri in [files(unknown, ""), changes(unknown)] {
+        assert_eq!(
+            refusal(w.get(&uri).await),
+            (404, "agent_not_found".to_owned()),
+            "{uri}"
+        );
+    }
     let agent = w.agent(&dir, false).await;
     w.store
         .close_agent(agent.id, Utc::now())
         .await
         .unwrap_or_else(|e| panic!("the agent was not closed: {e:?}"));
-    assert_eq!(
-        refusal(w.get(&files(agent.id, "")).await),
-        (409, "agent_closed".to_owned())
-    );
+    for uri in [files(agent.id, ""), changes(agent.id)] {
+        assert_eq!(
+            refusal(w.get(&uri).await),
+            (409, "agent_closed".to_owned()),
+            "{uri}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -550,4 +574,268 @@ async fn a_timeout_is_logged_as_its_code_and_names_nothing() {
         logs.lines_with(&[MARK]).is_empty(),
         "a line of the log names the folder"
     );
+}
+
+// ------------------------------------------------------- what the branch changes
+
+#[tokio::test]
+async fn changes_count_committed_uncommitted_and_untracked_files_since_the_branch_left_main() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, ".gitignore", "*.log\n");
+    write(&dir, "a.txt", "1\n2\n3\n");
+    write(&dir, "gone.txt", "g\n");
+    let ten: String = (1..=10).map(|n| format!("{n}\n")).collect();
+    write(&dir, "old.txt", ten);
+    w.commit_all(&dir);
+    w.git_in(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "a.txt", "1\n2\n3\n4\n");
+    w.git_in(&dir, &["commit", "-q", "-am", "four"]);
+    w.git_in(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "main-only.txt", "m\n");
+    w.git_in(&dir, &["add", "main-only.txt"]);
+    w.git_in(&dir, &["commit", "-q", "-m", "main only"]);
+    w.git_in(&dir, &["checkout", "-q", "work"]);
+    std::fs::remove_file(dir.join("gone.txt")).unwrap_or_else(|e| panic!("not removed: {e}"));
+    w.git_in(&dir, &["mv", "old.txt", "new.txt"]);
+    write(&dir, "fresh.txt", "x\ny\n");
+    write(&dir, "skip.log", "s\n");
+    let agent = w.agent(&dir, true).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        (&listing["git"], &listing["base"], &listing["truncated"]),
+        (&json!(true), &json!("main"), &json!(false))
+    );
+    assert_eq!(
+        listing["files"],
+        json!([
+            {"path": "a.txt", "status": "modified", "added": 1, "removed": 0, "binary": false},
+            {"path": "fresh.txt", "status": "added", "added": 2, "removed": 0, "binary": false},
+            {"path": "gone.txt", "status": "deleted", "added": 0, "removed": 1, "binary": false},
+            {"path": "new.txt", "status": "renamed", "from": "old.txt", "added": 0, "removed": 0,
+                "binary": false},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_binary_file_says_binary_and_has_no_counts() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "img.bin", b"a\0b");
+    w.commit_all(&dir);
+    w.git_in(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "img.bin", b"c\0d\0e");
+    w.git_in(&dir, &["commit", "-q", "-am", "image"]);
+    write(&dir, "new.bin", b"some text first\n\0then more\n");
+    let agent = w.agent(&dir, true).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        listing["files"],
+        json!([
+            {"path": "img.bin", "status": "modified", "binary": true},
+            {"path": "new.bin", "status": "added", "binary": true},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn the_intent_s_base_branch_is_the_base() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "a.txt", "a\n");
+    w.commit_all(&dir);
+    w.git_in(&dir, &["branch", "release"]);
+    w.git_in(&dir, &["checkout", "-q", "-b", "work"]);
+    let repo = w.repo(&dir, true).await;
+    let intent = intent_on(&w.store, &repo, "Ship it", vec![], Some("release"), None).await;
+    let on_intent = agent_with(&w.store, &repo, &dir, Some("work"), Some(intent.id), |_| {}).await;
+    let on_none = agent_with(&w.store, &repo, &dir, Some("work"), None, |_| {}).await;
+
+    let (status, listing) = w.get(&changes(on_intent.id)).await;
+    assert_eq!((status, &listing["base"]), (200, &json!("release")));
+    let (status, listing) = w.get(&changes(on_none.id)).await;
+    assert_eq!((status, &listing["base"]), (200, &json!("main")));
+}
+
+#[tokio::test]
+async fn a_base_that_does_not_resolve_counts_from_head() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "a.txt", "1\n");
+    write(&dir, "b.txt", "b\n");
+    w.commit_all(&dir);
+    w.git_in(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "a.txt", "1\n2\n");
+    w.git_in(&dir, &["commit", "-q", "-am", "two"]);
+    write(&dir, "b.txt", "b\nc\n");
+    write(&dir, "fresh.txt", "f\n");
+    let repo = w.repo(&dir, true).await;
+    let intent = intent_on(&w.store, &repo, "Gone", vec![], Some("gone-branch"), None).await;
+    let agent = agent_with(&w.store, &repo, &dir, Some("work"), Some(intent.id), |_| {}).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(listing["base"], "gone-branch");
+    assert_eq!(
+        listing["files"],
+        json!([
+            {"path": "b.txt", "status": "modified", "added": 1, "removed": 0, "binary": false},
+            {"path": "fresh.txt", "status": "added", "added": 1, "removed": 0, "binary": false},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_plain_folder_answers_no_git_and_runs_none() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    // A repository on disk with a change, added without source control: nothing is read.
+    write(&dir, "a.txt", "a\n");
+    w.commit_all(&dir);
+    write(&dir, "fresh.txt", "f\n");
+    let agent = w.agent(&dir, false).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        listing,
+        json!({"git": false, "base": null, "files": [], "truncated": false})
+    );
+    assert!(
+        !w.git_dir.join("calls").exists(),
+        "git ran for a plain folder"
+    );
+}
+
+#[tokio::test]
+async fn more_than_1000_changed_files_answers_the_first_1000() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    for n in 0..=1000 {
+        write(&dir, &format!("u{n:04}"), "u\n");
+    }
+    let agent = w.agent(&dir, true).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200);
+    let paths = paths(&listing);
+    assert_eq!(paths.len(), 1000);
+    assert_eq!(paths.last().map(String::as_str), Some("u0999"));
+    assert_eq!(listing["truncated"], true);
+    assert_eq!(listing["files"][999]["added"], 1);
+}
+
+#[tokio::test]
+async fn the_changes_read_takes_no_lock_and_leaves_the_index_as_it_was() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "same.txt", "s\n");
+    w.commit_all(&dir);
+    // The same text again, with another modified time: its stat no longer matches the
+    // index's, and only its text says it did not change.
+    write(&dir, "same.txt", "s\n");
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("same.txt"))
+        .and_then(|file| {
+            file.set_modified(
+                std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000),
+            )
+        })
+        .unwrap_or_else(|e| panic!("no modified time: {e}"));
+    let agent = w.agent(&dir, true).await;
+    let index = dir.join(".git/index");
+    let read_index = || {
+        let bytes = std::fs::read(&index).unwrap_or_else(|e| panic!("no index: {e}"));
+        let modified = std::fs::metadata(&index)
+            .and_then(|meta| meta.modified())
+            .unwrap_or_else(|e| panic!("no index time: {e}"));
+        (bytes, modified)
+    };
+    let before = read_index();
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        listing["files"],
+        json!([]),
+        "a file with its same text is no change"
+    );
+    assert!(read_index() == before, "the index was written");
+    assert!(
+        !dir.join(".git/index.lock").exists(),
+        "a lock was left on the index"
+    );
+}
+
+#[tokio::test]
+async fn odd_names_keep_their_paths_in_the_changes() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "-dash.txt", "d\n");
+    w.commit_all(&dir);
+    w.git_in(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "-dash.txt", "d\ne\n");
+    w.git_in(&dir, &["commit", "-q", "-am", "dash"]);
+    for name in ["with space.txt", "ünï.txt", "line\nbreak.txt"] {
+        write(&dir, name, "x\n");
+    }
+    let agent = w.agent(&dir, true).await;
+
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        paths(&listing),
+        ["-dash.txt", "line\nbreak.txt", "with space.txt", "ünï.txt"]
+    );
+}
+
+#[tokio::test]
+async fn a_nested_repository_is_a_folder_with_its_own_ignores_and_one_change() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    // A repository of its own inside the agent's folder, never added to the outer one.
+    let sub = mkdir(&dir, "sub");
+    w.git_in(&sub, &["init", "-q", "-b", "main"]);
+    write(&sub, ".gitignore", "*.tmp\n");
+    write(&sub, "a.tmp", "");
+    write(&sub, "b.rs", "");
+    let agent = w.agent(&dir, true).await;
+
+    let (status, root) = w.get(&files(agent.id, "")).await;
+    assert_eq!(status, 200, "{root}");
+    assert_eq!(entry(&root, "sub")["kind"], "folder");
+    let (status, inside) = w.get(&files(agent.id, "sub")).await;
+    assert_eq!(
+        (status, names(&inside)),
+        (200, vec![".gitignore".to_owned(), "b.rs".to_owned()])
+    );
+    let (status, listing) = w.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(
+        listing["files"],
+        json!([{"path": "sub", "status": "added", "binary": false}])
+    );
+}
+
+#[tokio::test]
+async fn changes_past_git_s_time_answer_agent_files_timeout() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    let agent = w.agent(&dir, true).await;
+    write(&w.git_dir, "slow", "");
+
+    let answer = with_git_timeout(Duration::from_millis(500), w.get(&changes(agent.id))).await;
+    assert_eq!(refusal(answer), (504, "agent_files_timeout".to_owned()));
 }

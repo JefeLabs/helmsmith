@@ -1,9 +1,13 @@
-//! One folder of an agent's folder, as `GET /v1/agents/{id}/files` answers it.
+//! One folder of an agent's folder, as `GET /v1/agents/{id}/files` answers it, and what the
+//! agent's branch changes, as `GET /v1/agents/{id}/changes` answers it.
 
 use serde::{Deserialize, Serialize};
 
 /// The most entries one folder answers; the rest are cut, with `truncated`.
 pub const MAX_FOLDER_ENTRIES: usize = 2_000;
+
+/// The most changed files one answer holds; the rest are cut, with `truncated`.
+pub const MAX_CHANGED_FILES: usize = 1_000;
 
 /// What an entry of a folder is. A link is never followed: it is listed as a link, whatever
 /// it points at.
@@ -36,6 +40,63 @@ pub struct FolderEntry {
 pub struct FolderListing {
     pub entries: Vec<FolderEntry>,
     pub truncated: bool,
+}
+
+/// How a file changed since the point the agent's branch left its base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// One changed file: its path from the agent's folder, exactly as on disk, how it changed,
+/// and its lines added and removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: ChangeStatus,
+    /// A renamed file's path before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Lines added; left out for a binary file and a nested repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u64>,
+    /// Lines removed; left out as `added` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u64>,
+    pub binary: bool,
+}
+
+/// What the agent's branch changes since it left its base: committed, uncommitted and
+/// untracked files, in path order. `git` false (and `base` none): the repository was added
+/// without source control, and nothing was read. `truncated`: there were more than
+/// [`MAX_CHANGED_FILES`], and only the first are here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChangesListing {
+    pub git: bool,
+    /// The branch the changes are counted against; named also when it no longer resolves,
+    /// and they are counted from the folder's `HEAD`.
+    pub base: Option<String>,
+    pub files: Vec<ChangedFile>,
+    pub truncated: bool,
+}
+
+impl ChangesListing {
+    /// The answer for a repository added without source control.
+    pub fn plain() -> Self {
+        Self {
+            git: false,
+            base: None,
+            files: Vec::new(),
+            truncated: false,
+        }
+    }
 }
 
 #[cfg(test)]

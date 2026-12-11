@@ -17,7 +17,7 @@ use smithagents_client::ClientError;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl,
 };
-use smithagents_core::agent_files::EntryKind;
+use smithagents_core::agent_files::{ChangesListing, EntryKind};
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
 };
@@ -1689,6 +1689,16 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
         }
         other => panic!("a path out of the folder was answered: {other:?}"),
     }
+    // Nor does what its branch changes: a plain folder has none to tell.
+    assert_eq!(
+        client.agent_changes(agent.id).await.unwrap(),
+        ChangesListing {
+            git: false,
+            base: None,
+            files: vec![],
+            truncated: false
+        }
+    );
     assert!(
         !calls.exists(),
         "git ran: {:?}; log:\n{}",

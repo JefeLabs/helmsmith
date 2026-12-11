@@ -7,7 +7,7 @@ use smithagents_core::agent::{
     CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
     SetSourceControlRequest, SwitchSourceControl,
 };
-use smithagents_core::agent_files::FolderListing;
+use smithagents_core::agent_files::{ChangesListing, FolderListing};
 use smithagents_core::ids::{AgentId, RepoId};
 
 use super::chat::{keep_last, MAX_TAIL_PAGES, TAIL_PAGE};
@@ -191,6 +191,19 @@ impl Client {
             &[("path", path)]
         };
         let url = self.segments_url(&format!("/v1/agents/{id}/files"), &[], params)?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// What the agent's branch changes since it left its base: committed, uncommitted and
+    /// untracked files. For a repository added without source control, `git` is false and
+    /// nothing is listed.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
+    /// `agent_files_timeout`), or the transport's.
+    pub async fn agent_changes(&self, id: AgentId) -> Result<ChangesListing, ClientError> {
+        let url = self.url(&format!("/v1/agents/{id}/changes"));
         self.fetch_read(self.http.get(url)).await
     }
 

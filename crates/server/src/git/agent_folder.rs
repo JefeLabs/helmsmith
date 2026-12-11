@@ -1,4 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+use smithagents_core::agent_files::{ChangeStatus, ChangedFile};
 
 use super::*;
 
@@ -48,5 +50,260 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
         // None of them is ignored.
         Some(1) => Ok(HashSet::new()),
         status => Err(GitError::Failed { status }),
+    }
+}
+
+/// `git <args>` run in `folder` while the agent's own git may run there: isolated, and
+/// taking no lock (`GIT_OPTIONAL_LOCKS=0`), for at most [`local_timeout`].
+async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
+    let mut cmd = isolated_command(folder, args);
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
+    run(cmd, local_timeout(), None, OUTPUT_MAX)
+        .await
+        .map_err(missing_program)
+}
+
+/// The commit the changes of `folder` are counted from: where its `HEAD` left `base` (`git
+/// merge-base`); when `base` names no branch or commit there, or shares no commit with
+/// `HEAD`, `HEAD`'s own commit.
+///
+/// # Errors
+///
+/// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
+/// when `HEAD` names no commit (what git printed is not kept); `Io` when it cannot be run.
+pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
+    // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
+    if let Ok(base) = branch_or_commit(base) {
+        let ran = read_only(folder, &["merge-base", &base, "HEAD"]).await?;
+        if ran.status.success() {
+            return Ok(ran.stdout_text());
+        }
+    }
+    let ran = read_only(folder, &["rev-parse", "--verify", "HEAD^{commit}"]).await?;
+    ran.ok()?;
+    Ok(ran.stdout_text())
+}
+
+/// What changed in `folder`'s tracked files since commit `start`, the folder as it is now:
+/// `git diff` with `--name-status` and with `--numstat` (`-z`, renames found, no external
+/// diff or text conversion), joined by [`parse_tracked`]. Neither refreshes the index
+/// (`diff.autoRefreshIndex=false`) nor takes a lock, so the agent's own git may run
+/// meanwhile.
+///
+/// # Errors
+///
+/// `UnsafeArgument` for a `start` that starts with `-`; otherwise as [`start_of`], `Failed`
+/// when git fails.
+pub async fn tracked_changes(folder: &Path, start: &str) -> Result<Vec<ChangedFile>, GitError> {
+    refuse_option_like(start)?;
+    let diff = |format| {
+        [
+            "-c",
+            "diff.autoRefreshIndex=false",
+            "diff",
+            format,
+            "-z",
+            "-M",
+            "--no-ext-diff",
+            "--no-textconv",
+            start,
+            "--",
+        ]
+    };
+    let name_status = read_only(folder, &diff("--name-status")).await?;
+    name_status.ok()?;
+    let numstat = read_only(folder, &diff("--numstat")).await?;
+    numstat.ok()?;
+    Ok(parse_tracked(&name_status.stdout, &numstat.stdout))
+}
+
+/// The files in `folder` that are neither tracked nor ignored (`git ls-files --others
+/// --exclude-standard -z`), each relative to it; a repository of its own inside it is one
+/// path, ending in `/`. A path that is not UTF-8 is left out.
+///
+/// # Errors
+///
+/// As [`tracked_changes`].
+pub async fn untracked_paths(folder: &Path) -> Result<Vec<String>, GitError> {
+    let ran = read_only(
+        folder,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    .await?;
+    ran.ok()?;
+    Ok(records(&ran.stdout)
+        .filter_map(|path| String::from_utf8(path.to_vec()).ok())
+        .collect())
+}
+
+/// The records of git's `-z` output, each without its NUL. A last one without its NUL (the
+/// output was cut) is left out.
+fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split_inclusive(|b| *b == 0)
+        .filter_map(|record| record.strip_suffix(b"\0"))
+}
+
+/// A file's lines added and removed, as `--numstat` gives them.
+#[derive(Debug, Clone, Copy)]
+enum Counts {
+    Lines(u64, u64),
+    Binary,
+}
+
+/// The tracked changes of `git diff --name-status -z` (`<status>\0<path>\0`, and for a
+/// rename `R<score>\0<old>\0<new>\0`), each with its counts from `git diff --numstat -z`
+/// (`<added>\t<removed>\t<path>\0`, for a rename `<added>\t<removed>\t\0<old>\0<new>\0`,
+/// `-\t-\t` for a binary file), joined on the new path, in `name_status`'s order. `T` (a type
+/// change) and `U` (unmerged) are modified; a path that is not UTF-8 is left out.
+pub(crate) fn parse_tracked(name_status: &[u8], numstat: &[u8]) -> Vec<ChangedFile> {
+    let counts = numstat_counts(numstat);
+    let mut tokens = records(name_status);
+    let mut files = Vec::new();
+    while let Some(status) = tokens.next() {
+        let from = if matches!(status.first(), Some(b'R' | b'C')) {
+            let Some(old) = tokens.next() else {
+                break;
+            };
+            Some(old)
+        } else {
+            None
+        };
+        let Some(path) = tokens.next() else {
+            break;
+        };
+        files.extend(changed_file(status, from, path, counts.get(path).copied()));
+    }
+    files
+}
+
+/// Each path's counts in `--numstat -z`'s records, by its new path.
+fn numstat_counts(numstat: &[u8]) -> HashMap<&[u8], Counts> {
+    let mut counts = HashMap::new();
+    let mut tokens = records(numstat);
+    while let Some(record) = tokens.next() {
+        let mut fields = record.splitn(3, |b| *b == b'\t');
+        let (Some(added), Some(removed), Some(path)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        let path = if path.is_empty() {
+            // A rename: its old path, then its new one.
+            let (Some(_old), Some(new)) = (tokens.next(), tokens.next()) else {
+                break;
+            };
+            new
+        } else {
+            path
+        };
+        let counted = if (added, removed) == (b"-".as_slice(), b"-".as_slice()) {
+            Counts::Binary
+        } else {
+            let number = |field: &[u8]| std::str::from_utf8(field).ok()?.parse::<u64>().ok();
+            let (Some(added), Some(removed)) = (number(added), number(removed)) else {
+                continue;
+            };
+            Counts::Lines(added, removed)
+        };
+        counts.entry(path).or_insert(counted);
+    }
+    counts
+}
+
+/// One record of `--name-status`, with its counts.
+fn changed_file(
+    status: &[u8],
+    from: Option<&[u8]>,
+    path: &[u8],
+    counted: Option<Counts>,
+) -> Option<ChangedFile> {
+    let letter = *status.first()?;
+    // `--numstat` has no record for a file whose text and mode are as at the start: one
+    // rewritten with its same text, which the index's stat alone calls modified. It is no
+    // change. A binary file rewritten with its same bytes still has one (`-\t-`), and is
+    // listed as a binary change.
+    if letter == b'M' && counted.is_none() {
+        return None;
+    }
+    let status = match letter {
+        // A copy is a new file (never found: no `-C`).
+        b'A' | b'C' => ChangeStatus::Added,
+        b'D' => ChangeStatus::Deleted,
+        b'R' => ChangeStatus::Renamed,
+        _ => ChangeStatus::Modified,
+    };
+    let path = std::str::from_utf8(path).ok()?.to_owned();
+    let from = match from {
+        Some(old) if status == ChangeStatus::Renamed => {
+            Some(std::str::from_utf8(old).ok()?.to_owned())
+        }
+        _ => None,
+    };
+    let (added, removed, binary) = match counted {
+        Some(Counts::Lines(added, removed)) => (Some(added), Some(removed), false),
+        Some(Counts::Binary) => (None, None, true),
+        None => (None, None, false),
+    };
+    Some(ChangedFile {
+        path,
+        status,
+        from,
+        added,
+        removed,
+        binary,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn changed(
+        path: &str,
+        status: ChangeStatus,
+        from: Option<&str>,
+        counts: Option<(u64, u64)>,
+    ) -> ChangedFile {
+        ChangedFile {
+            path: path.into(),
+            status,
+            from: from.map(Into::into),
+            added: counts.map(|(added, _)| added),
+            removed: counts.map(|(_, removed)| removed),
+            binary: counts.is_none(),
+        }
+    }
+
+    #[test]
+    fn parse_tracked_reads_git_s_nul_separated_records() {
+        // Last, `same.txt`, rewritten with its same text (named, never counted), and a path
+        // that is not UTF-8: neither is listed.
+        let name_status = [
+            b"M\0a.txt\0R087\0old name.txt\0new name.txt\0D\0gone.txt\0A\0added.bin\0T\0link\0"
+                .as_slice(),
+            b"M\0same.txt\0M\0n\xff.txt\0",
+        ]
+        .concat();
+        let numstat = [
+            b"1\t0\ta.txt\x000\t0\t\0old name.txt\0new name.txt\x000\t1\tgone.txt\0-\t-\tadded.bin\x001\t1\tlink\0".as_slice(),
+            b"1\t1\tn\xff.txt\0",
+        ]
+        .concat();
+        assert_eq!(
+            parse_tracked(&name_status, &numstat),
+            [
+                changed("a.txt", ChangeStatus::Modified, None, Some((1, 0))),
+                changed(
+                    "new name.txt",
+                    ChangeStatus::Renamed,
+                    Some("old name.txt"),
+                    Some((0, 0))
+                ),
+                changed("gone.txt", ChangeStatus::Deleted, None, Some((0, 1))),
+                changed("added.bin", ChangeStatus::Added, None, None),
+                changed("link", ChangeStatus::Modified, None, Some((1, 1))),
+            ]
+        );
     }
 }
