@@ -4666,15 +4666,23 @@ async fn a_sentence_past_a_notice_s_bound_is_cut_with_an_ellipsis() {
         .await
         .unwrap_or_else(|e| panic!("a turn was not placed: {e}"));
     sx.until_idle(agent.id).await;
-    let messages = sx.messages_of(agent.id).await;
-    let (role, text) = messages.last().unwrap_or_else(|| panic!("no message"));
-    assert_eq!(*role, Role::Tool);
+    let mut messages = sx
+        .store
+        .list_messages(agent.id, 0, 1000)
+        .await
+        .unwrap_or_else(|e| panic!("the messages could not be read: {e}"));
+    let last = messages.pop().unwrap_or_else(|| panic!("no message"));
+    let text = last.text.as_str();
+    assert_eq!(last.role, Role::Tool);
     assert!(text.starts_with("The branch moved. "), "{text}");
+    // ASCII cut at 1,021 bytes, then the ellipsis's three: the bound exactly.
     assert!(
-        text.len() <= 1024 && text.ends_with('…'),
+        text.len() == 1024 && text.ends_with('…'),
         "a sentence of {} bytes",
         text.len()
     );
+    let title = last.part.as_ref().map(|part| &part["title"]);
+    assert_eq!(title, Some(&json!(text)), "the part's title is its line");
 }
 
 #[tokio::test]

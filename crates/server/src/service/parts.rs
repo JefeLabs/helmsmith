@@ -451,7 +451,7 @@ impl AgentService {
 
     /// Inserts `part`, bounded already, as the row `id`, publishing
     /// `MessageAppended`, and the row on the turn's stream.
-    pub(super) async fn insert_bounded(
+    async fn insert_bounded(
         &self,
         agent: AgentId,
         fence: MessageId,

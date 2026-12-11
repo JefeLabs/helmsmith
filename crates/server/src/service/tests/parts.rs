@@ -1374,3 +1374,35 @@ async fn a_text_of_white_space_alone_streams_under_no_id() {
         ])
     );
 }
+
+#[tokio::test]
+async fn a_notice_goes_on_the_turn_s_stream_as_its_stored_row() {
+    let fx = fixture(vec![]).await;
+    let Ok(agent) = fx.svc.create_agent(fx.repo.id).await else {
+        panic!("the agent was not made");
+    };
+    let mut drx = fx.deltas(agent.id);
+    let (fence, sentence) = (MessageId::new(), "The branch moved.");
+    let Ok(row) = fx.svc.append_notice(agent.id, fence, sentence).await else {
+        panic!("the notice was not stored");
+    };
+    let mut streamed = Vec::new();
+    while let Ok(delta) = drx.try_recv() {
+        streamed.push(delta);
+    }
+    let [delta] = streamed.as_slice() else {
+        panic!("{} items on the stream, not one", streamed.len());
+    };
+    let DeltaItem::Part(part) = &delta.item else {
+        panic!("the item on the stream is not a part");
+    };
+    let Ok(Some(whole)) = fx.store.get_message(agent.id, row.seq).await else {
+        panic!("the notice did not read whole");
+    };
+    assert_eq!(delta.message_id, fence, "on the turn's own stream");
+    assert_eq!(
+        (part.id, part.kind, part.rev),
+        (row.id, Some(PartKind::Notice), 0)
+    );
+    assert!(part.part.is_some() && part.part == whole.part);
+}

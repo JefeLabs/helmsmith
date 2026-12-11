@@ -85,6 +85,10 @@ const CLOSING_GROWTH: usize = r#","endedWithTurn":true"#.len();
 /// Give it a fresh part: a part it already cut is cut again (a cut text and
 /// its mark are past the text's bound). A to-do list alone comes out of a
 /// second bound unchanged.
+///
+/// A thought's text and a notice are also bounded by their own helpers
+/// (`bounded_thought_text`, `bound_notice`) on paths that never call
+/// this: a rule added here for every kind must be added there too.
 pub fn bound(part: Part) -> Option<Part> {
     Some(match part {
         Part::Thought(thought) => Part::Thought(bound_thought(thought)),
@@ -235,7 +239,7 @@ pub fn thought_kept(written: usize, piece: &str) -> usize {
 
 /// A thought's text as its stored row keeps it: its first [`THOUGHT_MAX`]
 /// written bytes, then the cut's mark when it is cut.
-pub fn bounded_thought_text(text: &str) -> String {
+pub(crate) fn bounded_thought_text(text: &str) -> String {
     cut_head(text, THOUGHT_MAX)
 }
 
@@ -292,7 +296,7 @@ fn bound_link(mut link: ResourceLink) -> Option<ResourceLink> {
 
 /// A notice as the store keeps it: its sentence in at most [`NOTICE_MAX`]
 /// written bytes, cut with an ellipsis. A notice is always kept.
-pub fn bound_notice(mut notice: Notice) -> Notice {
+pub(crate) fn bound_notice(mut notice: Notice) -> Notice {
     ellipsize(&mut notice.title, NOTICE_MAX);
     notice
 }
