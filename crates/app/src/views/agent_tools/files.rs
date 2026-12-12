@@ -41,8 +41,11 @@ const IDS: FrameIds = FrameIds {
 
 /// Element id of the tree, which scrolls.
 const TREE_ID: &str = "files-tree";
-/// Element id prefix of the tree's lines, each `(FILES_ROW, its index)`.
+/// Element id prefix of the tree's entries, each `(FILES_ROW, its index among the entries)`.
 const FILES_ROW: &str = "files-row";
+/// Element id prefix of the lines that say a folder was cut or could not be read, each
+/// `(FILES_NOTE, its index among those lines)`, so the entries' indexes run unbroken.
+const FILES_NOTE: &str = "files-note";
 /// How far each level of the tree is indented, past the panel's own inset.
 const INDENT: f32 = 14.;
 /// The panel's own inset, as its title's.
@@ -75,6 +78,9 @@ pub struct FilesPanel {
     selected: Option<String>,
     /// The reads in flight, by their own numbers.
     reads: HashMap<u64, Task<()>>,
+    /// The number of each folder's newest read in flight, by its path: the answer of an
+    /// older read of the same folder (closed and opened again meanwhile) is dropped.
+    latest: HashMap<String, u64>,
     next_read: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -92,6 +98,7 @@ impl FilesPanel {
             open: HashSet::new(),
             selected: None,
             reads: HashMap::new(),
+            latest: HashMap::new(),
             next_read: 0,
             _subscriptions: subscriptions,
         }
@@ -137,6 +144,7 @@ impl FilesPanel {
             path,
         };
         let id = read.id;
+        self.latest.insert(read.path.clone(), id);
         let task = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| this.finish(read, answer, cx));
@@ -144,7 +152,8 @@ impl FilesPanel {
         self.reads.insert(id, task);
     }
 
-    /// Takes `read`'s answer, unless it is of another agent or an earlier round.
+    /// Takes `read`'s answer, unless it is of another agent or an earlier round, or a newer
+    /// read of the same folder is out.
     fn finish(
         &mut self,
         read: Read,
@@ -152,7 +161,11 @@ impl FilesPanel {
         cx: &mut Context<Self>,
     ) {
         self.reads.remove(&read.id);
-        if read.generation != self.generation || Some(read.agent) != self.agent {
+        let newest = self.latest.get(&read.path) == Some(&read.id);
+        if newest {
+            self.latest.remove(&read.path);
+        }
+        if !newest || read.generation != self.generation || Some(read.agent) != self.agent {
             tracing::debug!("an earlier read of the agent's folder was dropped");
             return;
         }
@@ -212,10 +225,19 @@ impl FilesPanel {
             return None;
         }
         let paint = RowPaint::new(&self.services, cx);
+        // Entries and notes are numbered apart, so the entries' ids run unbroken.
+        let (mut entries, mut notes) = (0, 0);
         let lines: Vec<AnyElement> = tree_lines(&self.folders, &self.open)
             .into_iter()
-            .enumerate()
-            .map(|(ix, line)| self.line(ix, line, &paint, cx))
+            .map(|line| {
+                let next = match line {
+                    TreeLine::Entry { .. } => &mut entries,
+                    TreeLine::Cut { .. } | TreeLine::Failed { .. } => &mut notes,
+                };
+                let ix = *next;
+                *next += 1;
+                self.line(ix, line, &paint, cx)
+            })
             .collect();
         Some(
             v_flex()
@@ -231,8 +253,8 @@ impl FilesPanel {
         )
     }
 
-    /// Line `ix` of the tree: an entry, with its icon, indented by its depth; or the line
-    /// that says its folder was cut or could not be read.
+    /// A line of the tree: entry `ix`, with its icon, indented by its depth; or note `ix`,
+    /// the line that says its folder was cut or could not be read.
     fn line(&self, ix: usize, line: TreeLine, paint: &RowPaint, cx: &Context<Self>) -> AnyElement {
         let (path, name, kind, depth, open) = match line {
             TreeLine::Entry {
@@ -280,7 +302,11 @@ impl Follows for FilesPanel {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let seen = seen(AgentTool::Files, &self.services, cx);
         match self.watch.next(seen) {
-            ReadCue::Nothing => {}
+            ReadCue::Retry if self.folders.values().any(|f| *f == FolderRead::Failed) => {
+                tracing::debug!("the connection came back: the agent's folder read again");
+                self.read_tree(cx);
+            }
+            ReadCue::Nothing | ReadCue::Retry => {}
             ReadCue::Read { cleared } => {
                 if cleared {
                     self.agent = seen.agent;
@@ -293,6 +319,7 @@ impl Follows for FilesPanel {
             ReadCue::Drop => {
                 self.generation += 1;
                 self.reads.clear();
+                self.latest.clear();
             }
         }
         cx.notify();
@@ -304,10 +331,10 @@ fn indent(depth: usize) -> gpui_kit::Pixels {
     px(INSET + INDENT * depth as f32)
 }
 
-/// Line `ix` of the tree, `depth` folders down: `text`, in `colour`.
+/// Note `ix` of the tree, `depth` folders down: `text`, in `colour`.
 fn note(ix: usize, depth: usize, text: &'static str, colour: Hsla) -> AnyElement {
     div()
-        .id((FILES_ROW, ix))
+        .id((FILES_NOTE, ix))
         .test_support()
         .flex_none()
         .w_full()

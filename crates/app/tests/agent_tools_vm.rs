@@ -191,33 +191,38 @@ fn turn_ended_is_leaving_working_or_quiet() {
     }
 }
 
-/// A shown panel whose tool is bright, on `agent` in `state`.
-fn seen(agent: AgentId, state: AgentState) -> Seen {
+/// A shown panel whose tool is bright, on `agent`, `turns` of whose turns have ended, while
+/// the daemon is connected.
+fn seen(agent: AgentId, turns: u64) -> Seen {
     Seen {
         shown: true,
         applies: true,
         agent: Some(agent),
-        state: Some(state),
+        turns_ended: turns,
+        connected: true,
     }
 }
 
 #[test]
 fn a_read_is_owed_on_being_shown_on_another_agent_and_on_a_turn_end() {
-    use AgentState::{Done, Idle, Working};
     let (mercury, mars) = (AgentId::new(), AgentId::new());
     let read = |cleared| ReadCue::Read { cleared };
     let hidden = Seen {
         shown: false,
-        ..seen(mars, Idle)
+        ..seen(mars, 0)
     };
     let steps = [
-        ("shown on Mercury", seen(mercury, Idle), read(true)),
-        ("the same again", seen(mercury, Idle), ReadCue::Nothing),
-        ("Mercury works", seen(mercury, Working), ReadCue::Nothing),
-        ("Mercury's turn ends", seen(mercury, Done), read(false)),
-        ("Mars", seen(mars, Idle), read(true)),
+        ("shown on Mercury", seen(mercury, 0), read(true)),
+        ("the same again", seen(mercury, 0), ReadCue::Nothing),
+        ("Mercury's turn ends", seen(mercury, 1), read(false)),
+        (
+            "two more end before the panel is told",
+            seen(mercury, 3),
+            read(false),
+        ),
+        ("Mars", seen(mars, 0), read(true)),
         ("hidden", hidden, ReadCue::Drop),
-        ("shown again on Mars", seen(mars, Idle), read(false)),
+        ("shown again on Mars", seen(mars, 0), read(false)),
     ];
     let mut watch = ReadWatch::default();
     for (why, now, cue) in steps {
@@ -227,8 +232,7 @@ fn a_read_is_owed_on_being_shown_on_another_agent_and_on_a_turn_end() {
 
 #[test]
 fn nothing_is_read_while_hidden_or_while_the_tool_does_not_apply() {
-    use AgentState::{Done, Idle, Working};
-    let bright = seen(AgentId::new(), Idle);
+    let bright = seen(AgentId::new(), 0);
     let hidden = Seen {
         shown: false,
         ..bright
@@ -239,19 +243,57 @@ fn nothing_is_read_while_hidden_or_while_the_tool_does_not_apply() {
     };
     let nobody = Seen {
         agent: None,
-        state: None,
         ..bright
     };
     for (why, now) in [("hidden", hidden), ("muted", muted), ("no agent", nobody)] {
         assert_eq!(ReadWatch::default().next(now), ReadCue::Nothing, "{why}");
     }
     let mut watch = ReadWatch::default();
-    for state in [Working, Done] {
+    for turns in [1, 2] {
         let now = Seen {
-            state: Some(state),
+            turns_ended: turns,
             ..hidden
         };
-        assert_eq!(watch.next(now), ReadCue::Nothing, "{state:?} while hidden");
+        assert_eq!(
+            watch.next(now),
+            ReadCue::Nothing,
+            "{turns} ended while hidden"
+        );
+    }
+}
+
+#[test]
+fn the_connection_coming_back_asks_for_a_retry() {
+    let mercury = AgentId::new();
+    let read = |cleared| ReadCue::Read { cleared };
+    let away = |turns| Seen {
+        connected: false,
+        ..seen(mercury, turns)
+    };
+    let hidden = |now: Seen| Seen {
+        shown: false,
+        ..now
+    };
+    let steps = [
+        ("shown while connecting", away(0), read(true)),
+        ("connected", seen(mercury, 0), ReadCue::Retry),
+        ("still connected", seen(mercury, 0), ReadCue::Nothing),
+        ("the connection is lost", away(0), ReadCue::Nothing),
+        ("still away", away(0), ReadCue::Nothing),
+        ("back", seen(mercury, 0), ReadCue::Retry),
+        ("lost again", away(0), ReadCue::Nothing),
+        ("back as a turn ends", seen(mercury, 1), read(false)),
+        ("hidden", hidden(seen(mercury, 1)), ReadCue::Drop),
+        ("lost while hidden", hidden(away(1)), ReadCue::Nothing),
+        (
+            "back while hidden",
+            hidden(seen(mercury, 1)),
+            ReadCue::Nothing,
+        ),
+    ];
+    let mut watch = ReadWatch::default();
+    for (why, now, cue) in steps {
+        assert_eq!(watch.next(now), cue, "{why}");
     }
 }
 

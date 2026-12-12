@@ -24,6 +24,7 @@ use smithagents_core::ids::AgentId;
 use smithagents_theme::native::NativeTheme;
 
 use crate::agent_tools_vm::{AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
+use crate::model::Connection;
 use crate::shell_state::{RightView, ShellServices};
 use crate::theme_adapter::{agent_accent, region_paint, srgb_to_hsla, token_paint, Region};
 use crate::views::pane_heading;
@@ -181,9 +182,10 @@ pub(crate) trait Follows: Sized + 'static {
 }
 
 /// The observers of a panel that reads from the agent's daemon: the agents (the active
-/// agent, its state and its repository), the chrome (the right view and the dock) and the
-/// intents (the tools' lights) call its [`Follows::follow`]; the theme redraws it. The dock
-/// draws its panels from a cache, so the state reaches them through these alone.
+/// agent, its ended turns and its repository), the chrome (the right view and the dock),
+/// the intents (the tools' lights) and the connection (a failed read is read again when it
+/// comes back) call its [`Follows::follow`]; the theme redraws it. The dock draws its
+/// panels from a cache, so the state reaches them through these alone.
 pub(crate) fn follow_on<V: Follows>(
     services: &ShellServices,
     cx: &mut Context<V>,
@@ -192,20 +194,24 @@ pub(crate) fn follow_on<V: Follows>(
         cx.observe(&services.agents, |this, _, cx| this.follow(cx)),
         cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
         cx.observe(&services.intents, |this, _, cx| this.follow(cx)),
+        cx.observe(&services.connection, |this, _, cx| this.follow(cx)),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
     ]
 }
 
 /// What a panel of `tool` that reads from the agent's daemon sees now: whether it is on
-/// screen, whether `tool` is bright for the active agent, and that agent and its state. The
-/// one place such a panel reads the light and the active agent.
+/// screen, whether `tool` is bright for the active agent, that agent and how many of its
+/// turns have ended, and whether the daemon is connected. The one place such a panel reads
+/// the light and the active agent.
 pub(crate) fn seen(tool: AgentTool, services: &ShellServices, cx: &App) -> Seen {
-    let agent = services.agents.read(cx).active_agent();
+    let agents = services.agents.read(cx);
+    let agent = agents.active_agent().map(|agent| agent.id);
     Seen {
         shown: tool_shown(tool, services, cx),
         applies: active_tool_light(tool, services, cx) == ToolLight::Bright,
-        agent: agent.map(|agent| agent.id),
-        state: agent.map(|agent| agent.state),
+        agent,
+        turns_ended: agent.map_or(0, |agent| agents.turns_ended(agent)),
+        connected: services.connection.read(cx).connection() == Connection::Connected,
     }
 }
 

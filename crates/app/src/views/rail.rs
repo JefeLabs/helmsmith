@@ -283,12 +283,14 @@ pub struct AgentToolButton {
 /// as its tooltip, drawn selected while `active`, a click calling
 /// `on_select`. Muted: the icon in `muted` and its sentence as its tooltip;
 /// it never opens its panel, so it is disabled, except while `active`: then
-/// its click calls `on_select`, which closes the dock its panel is shown in.
+/// its click calls `on_close`, which closes the dock its panel is shown in
+/// and never shows anything.
 fn agent_tool_button(
     tool: AgentToolButton,
     active: bool,
     (foreground, muted): (Hsla, Hsla),
     on_select: impl Fn(RailEntry, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(RailEntry, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let entry = tool.entry;
     let (button, border) = match tool.light {
@@ -301,7 +303,7 @@ fn agent_tool_button(
             // The sentence replaces the label as the tooltip; the label stays its name.
             let button = rail_button(entry, false, muted).tooltip(sentence);
             let button = if active {
-                button.on_click(move |_, window, cx| on_select(entry, window, cx))
+                button.on_click(move |_, window, cx| on_close(entry, window, cx))
             } else {
                 button.disabled(true)
             };
@@ -335,13 +337,16 @@ fn divider(color: Hsla) -> AnyElement {
 /// click. The agent's tools follow, between two dividers, in
 /// `agent_tools`' order: a bright one calls `on_select` with its entry, a
 /// muted one is dimmed and answers no click unless it is `active`, when its
-/// click calls `on_select` too (closing its dock). `tools` follow, each drawn
-/// selected while its pane is on screen; clicking one calls `on_tool` with
-/// its full id.
+/// click calls `on_close` with its entry (closing its dock, never showing
+/// anything). `tools` follow, each drawn selected while its pane is on
+/// screen; clicking one calls `on_tool` with its full id.
 #[allow(clippy::too_many_arguments)]
 pub fn rail(
     active: Option<RailEntry>,
-    on_select: impl Fn(RailEntry, &mut Window, &mut App) + Clone + 'static,
+    (on_select, on_close): (
+        impl Fn(RailEntry, &mut Window, &mut App) + Clone + 'static,
+        impl Fn(RailEntry, &mut Window, &mut App) + Clone + 'static,
+    ),
     feedback: AnyElement,
     changes: ChangesButton,
     on_changes: impl Fn(&mut Window, &mut App) + 'static,
@@ -360,7 +365,13 @@ pub fn rail(
         .into_iter()
         .map(|tool| {
             let selected = active == Some(tool.entry);
-            agent_tool_button(tool, selected, (foreground, muted), on_select.clone())
+            agent_tool_button(
+                tool,
+                selected,
+                (foreground, muted),
+                on_select.clone(),
+                on_close.clone(),
+            )
         })
         .collect();
     let mut feedback = Some(feedback);

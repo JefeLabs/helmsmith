@@ -28,17 +28,20 @@ use smithagents_app::agent_tools_vm::{
     AgentTool, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL,
     READ_FAILED, REFRESH,
 };
-use smithagents_app::model::Action;
+use smithagents_app::layout_store::MIN_WINDOW_SIZE;
+use smithagents_app::link::LinkError;
+use smithagents_app::model::{Action, Connection};
 use smithagents_app::shell::{Shell, ShellOptions, CHANGED_FILES_PANEL, FILES_PANEL};
-use smithagents_app::shell_state::ShellState;
+use smithagents_app::shell_state::{ShellServices, ShellState};
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use smithagents_app::tools_vm::tool_button_id;
 use smithagents_app::views::agent_tools::{
-    tool_shown, IntentToolPanel, AGENT_INTENT_BAR_ID, AGENT_INTENT_SENTENCE_ID,
-    CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID,
-    CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID, FILES_TITLE_ID,
+    tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
+    AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID,
+    CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID,
+    FILES_TITLE_ID,
 };
-use smithagents_app::views::rail::RailEntry;
+use smithagents_app::views::rail::{RailEntry, RAIL_TOOLS_ID};
 use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{
     ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
@@ -73,7 +76,7 @@ fn agent_in(name: &str, hue: f32, repo: &Repo) -> Agent {
     }
 }
 
-/// The shell in a test window, with two agents and no tab open.
+/// The shell in a test window, with three agents and no tab open.
 struct World {
     window: WindowHandle<Root>,
     shell: Entity<Shell>,
@@ -99,6 +102,11 @@ fn buttons() -> [ElementId; 3] {
 
 impl World {
     fn open(cx: &mut TestAppContext) -> World {
+        World::open_in(cx, (1200., 800.))
+    }
+
+    /// The world in a window of `size`.
+    fn open_in(cx: &mut TestAppContext, size: (f32, f32)) -> World {
         let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
         let (git, plain) = (repo(true), repo(false));
         let mercury = Agent {
@@ -123,7 +131,7 @@ impl World {
             agent_tool_commands: Some(tools.clone()),
             ..Default::default()
         };
-        let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+        let (window, shell) = open_shell_options(cx, options, size);
         let state = shell.read_with(cx, |shell, _| shell.state().clone());
         let world = World {
             window,
@@ -168,8 +176,16 @@ impl World {
         self.frame(cx);
     }
 
-    /// The Intent panel, as the right dock holds it.
-    fn intent_panel(&self, cx: &mut TestAppContext) -> Entity<IntentToolPanel> {
+    /// Several actions in one batch, as the link's pump sends what queued meanwhile: the
+    /// state's entities are told once, after the last.
+    fn dispatch_batch(&self, cx: &mut TestAppContext, actions: Vec<Action>) {
+        self.state
+            .update(cx, |state, cx| state.dispatch_all(actions, cx));
+        self.frame(cx);
+    }
+
+    /// The panel of type `P`, as the right dock holds it.
+    fn panel<P: 'static>(&self, cx: &mut TestAppContext) -> Entity<P> {
         let dock = self.shell.read_with(cx, |shell, _| shell.dock().clone());
         dock.read_with(cx, |dock, _| {
             dock.layout(DockPlacement::Right)
@@ -177,7 +193,42 @@ impl World {
                 .flat_map(|tree| tree.panels())
                 .find_map(|id| dock.panel(id)?.view().downcast().ok())
         })
-        .unwrap_or_else(|| panic!("the right dock holds no Intent panel"))
+        .unwrap_or_else(|| panic!("the right dock holds no such panel"))
+    }
+
+    /// The Intent panel, as the right dock holds it.
+    fn intent_panel(&self, cx: &mut TestAppContext) -> Entity<IntentToolPanel> {
+        self.panel(cx)
+    }
+
+    /// Runs `change` and says how many times the Files and the Changed files panels were
+    /// each told to draw again meanwhile. A test frame draws every view again whether it was
+    /// told or not, so only this shows that a panel follows what `change` touched.
+    fn reading_panels_told(
+        &self,
+        cx: &mut TestAppContext,
+        change: impl FnOnce(&mut TestAppContext),
+    ) -> (usize, usize) {
+        let (files, changed) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let files_panel = self.panel::<FilesPanel>(cx);
+        let changed_panel = self.panel::<ChangedFilesPanel>(cx);
+        let watches = cx.update(|cx| {
+            let (f, c) = (files.clone(), changed.clone());
+            [
+                cx.observe(&files_panel, move |_, _| f.set(f.get() + 1)),
+                cx.observe(&changed_panel, move |_, _| c.set(c.get() + 1)),
+            ]
+        });
+        change(cx);
+        cx.run_until_parked();
+        drop(watches);
+        (files.get(), changed.get())
+    }
+
+    /// The services the shell's views read.
+    fn services(&self, cx: &mut TestAppContext) -> ShellServices {
+        self.shell
+            .read_with(cx, |shell, _| shell.services().clone())
     }
 
     /// Dispatches `action` and says how many times the shell, which draws the rail, and the
@@ -316,13 +367,31 @@ impl World {
 
     /// `agent` in `state`, as the daemon tells it.
     fn set_state(&self, cx: &mut TestAppContext, agent: &Agent, state: AgentState) {
+        let event = self.state_event(agent, state);
+        self.dispatch(cx, event);
+    }
+
+    /// The daemon's event that `agent` is in `state`, the next in sequence.
+    fn state_event(&self, agent: &Agent, state: AgentState) -> Action {
         let seq = self.seq.replace(self.seq.get() + 1);
         let kind = EventKind::AgentUpdated(Agent {
             state,
             ..agent.clone()
         });
-        let at = Utc::now();
-        self.dispatch(cx, Action::Event(Event { seq, at, kind }));
+        Action::Event(Event {
+            seq,
+            at: Utc::now(),
+            kind,
+        })
+    }
+
+    /// The folder reads made so far, in order.
+    fn files_calls(&self) -> Vec<ToolCall> {
+        self.tools
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, ToolCall::Files(..)))
+            .collect()
     }
 
     /// `agent`'s tab shown, its root answered with `root`, then the Files panel shown.
@@ -409,6 +478,16 @@ impl World {
     /// Whether the Files panel draws `text`.
     fn files_draws(&self, cx: &mut TestAppContext, text: &str) -> bool {
         self.text_bounds(cx, text).is_some()
+    }
+
+    /// The text of the Files panel's note line `ix` (a cut or a failed folder); `None` when
+    /// it is not drawn.
+    fn note(&self, cx: &mut TestAppContext, ix: usize) -> Option<String> {
+        let id = ElementId::from(("files-note", ix));
+        self.with_window(cx, |window, _| {
+            window.try_find(id.clone())?;
+            texts_within(window, &id).into_iter().next()
+        })
     }
 
     /// Row `ix`'s selected and expanded flags.
@@ -655,6 +734,11 @@ fn a_shown_tool_stays_and_says_why_when_the_agent_changes(cx: &mut TestAppContex
     assert_eq!(
         w.text_of(cx, CHANGED_FILES_SENTENCE_ID).as_deref(),
         Some(NO_SOURCE_CONTROL)
+    );
+    assert_eq!(
+        w.changes_calls(),
+        [ToolCall::Changes(w.mercury.id)],
+        "Mars's repository has no source control"
     );
 
     w.dispatch(cx, Action::CloseTab(w.mars.id));
@@ -1233,4 +1317,383 @@ fn an_answer_without_source_control_says_so(cx: &mut TestAppContext) {
     );
     assert!(w.changed_draws(cx, NO_SOURCE_CONTROL));
     assert!(!w.changed_draws(cx, NO_CHANGES));
+}
+
+#[gpui_kit::test]
+fn a_turn_end_batched_with_another_change_still_reads_the_folder_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    let read = files_of(&w.mercury, "");
+
+    // Working and Done queued together: the panel is told once, when Mercury is done.
+    let working = w.state_event(&w.mercury, AgentState::Working);
+    let done = w.state_event(&w.mercury, AgentState::Done);
+    w.dispatch_batch(cx, vec![working, done]);
+    assert_eq!(
+        w.files_calls(),
+        [read.clone(), read.clone()],
+        "the turn that ended in the batch"
+    );
+
+    // Done and the next turn's Working queued together: told once, when Mercury works.
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    let done = w.state_event(&w.mercury, AgentState::Done);
+    let working = w.state_event(&w.mercury, AgentState::Working);
+    w.dispatch_batch(cx, vec![done, working]);
+    assert_eq!(
+        w.files_calls(),
+        [read.clone(), read.clone(), read],
+        "the turn that ended before the next one began"
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_end_batched_with_another_change_still_reads_the_changes_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_changed(cx, &w.mercury, three_changes());
+    let read = ToolCall::Changes(w.mercury.id);
+
+    let working = w.state_event(&w.mercury, AgentState::Working);
+    let done = w.state_event(&w.mercury, AgentState::Done);
+    w.dispatch_batch(cx, vec![working, done]);
+    assert_eq!(
+        w.changes_calls(),
+        [read.clone(), read.clone()],
+        "the turn that ended in the batch"
+    );
+
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    let done = w.state_event(&w.mercury, AgentState::Done);
+    let working = w.state_event(&w.mercury, AgentState::Working);
+    w.dispatch_batch(cx, vec![done, working]);
+    assert_eq!(
+        w.changes_calls(),
+        [read.clone(), read.clone(), read],
+        "the turn that ended before the next one began"
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_that_ended_while_the_link_was_away_reads_the_folder_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    let read = files_of(&w.mercury, "");
+    assert_eq!(w.files_calls(), std::slice::from_ref(&read));
+
+    // The link comes back with a snapshot in which Mercury is done.
+    let services = w.services(cx);
+    let (agents, repos) = services.agents.read_with(cx, |agents, _| {
+        let list: Vec<Agent> = agents
+            .agents()
+            .into_iter()
+            .map(|agent| Agent {
+                state: if agent.id == w.mercury.id {
+                    AgentState::Done
+                } else {
+                    agent.state
+                },
+                ..agent.clone()
+            })
+            .collect();
+        (list, agents.repos().to_vec())
+    });
+    let latest_seq = w.seq.replace(w.seq.get() + 1);
+    w.dispatch(
+        cx,
+        Action::Snapshot {
+            agents,
+            repos,
+            latest_seq,
+        },
+    );
+    assert_eq!(w.files_calls(), [read.clone(), read], "one more read");
+}
+
+/// How many times the Files and the Changed files panels are told to draw again when the
+/// entity `pick` takes from the services notifies, and nothing else changes.
+fn told_when<T: 'static>(
+    w: &World,
+    cx: &mut TestAppContext,
+    pick: impl Fn(&ShellServices) -> Entity<T>,
+) -> (usize, usize) {
+    let entity = pick(&w.services(cx));
+    w.reading_panels_told(cx, |cx| entity.update(cx, |_, cx| cx.notify()))
+}
+
+#[gpui_kit::test]
+fn the_reading_panels_follow_the_agents(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = told_when(&w, cx, |services| services.agents.clone());
+    assert!(files > 0, "Files was not told");
+    assert!(changed > 0, "Changed files was not told");
+}
+
+#[gpui_kit::test]
+fn the_reading_panels_follow_the_dock_and_the_right_view(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = told_when(&w, cx, |services| services.chrome.clone());
+    assert!(files > 0, "Files was not told");
+    assert!(changed > 0, "Changed files was not told");
+}
+
+#[gpui_kit::test]
+fn the_reading_panels_follow_the_intents(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = told_when(&w, cx, |services| services.intents.clone());
+    assert!(files > 0, "Files was not told");
+    assert!(changed > 0, "Changed files was not told");
+}
+
+#[gpui_kit::test]
+fn the_reading_panels_follow_the_theme(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = told_when(&w, cx, |services| services.appearance.clone());
+    assert!(files > 0, "Files was not told");
+    assert!(changed > 0, "Changed files was not told");
+}
+
+#[gpui_kit::test]
+fn the_reading_panels_follow_the_connection(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let (files, changed) = told_when(&w, cx, |services| services.connection.clone());
+    assert!(files > 0, "Files was not told");
+    assert!(changed > 0, "Changed files was not told");
+}
+
+#[gpui_kit::test]
+fn a_failed_folder_read_is_read_again_when_the_connection_returns(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    w.tools
+        .answer_files(w.mercury.id, "", Err(LinkError::NotConnected));
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    assert!(w.files_draws(cx, READ_FAILED));
+    let read = files_of(&w.mercury, "");
+    let connection = w.services(cx).connection;
+
+    // A notification of the connection that does not bring it back reads nothing.
+    connection.update(cx, |_, cx| cx.notify());
+    w.frame(cx);
+    assert_eq!(
+        w.files_calls(),
+        std::slice::from_ref(&read),
+        "still connected"
+    );
+
+    w.tools.answer_files(w.mercury.id, "", Ok(root()));
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    assert_eq!(w.files_calls(), std::slice::from_ref(&read), "not back yet");
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(w.files_calls(), [read.clone(), read.clone()], "read again");
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+
+    // Nothing failed now: the connection coming back again reads nothing.
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(w.files_calls(), [read.clone(), read], "nothing failed");
+}
+
+#[gpui_kit::test]
+fn a_failed_changes_read_is_read_again_when_the_connection_returns(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    w.tools
+        .answer_changes(w.mercury.id, Err(LinkError::NotConnected));
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    assert!(w.changed_draws(cx, READ_FAILED));
+    let read = ToolCall::Changes(w.mercury.id);
+    let connection = w.services(cx).connection;
+
+    connection.update(cx, |_, cx| cx.notify());
+    w.frame(cx);
+    assert_eq!(
+        w.changes_calls(),
+        std::slice::from_ref(&read),
+        "still connected"
+    );
+
+    w.tools.answer_changes(w.mercury.id, Ok(three_changes()));
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    assert_eq!(
+        w.changes_calls(),
+        std::slice::from_ref(&read),
+        "not back yet"
+    );
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(
+        w.changes_calls(),
+        [read.clone(), read.clone()],
+        "read again"
+    );
+    assert_eq!(w.changed_rows(cx).len(), 3);
+
+    // A failure held while the panel is hidden is not read when the connection returns.
+    w.tools
+        .answer_changes(w.mercury.id, Err(LinkError::NotConnected));
+    w.click(cx, CHANGED_FILES_REFRESH_ID.into());
+    assert!(w.changed_draws(cx, READ_FAILED));
+    w.click(cx, RailEntry::Settings.element_id());
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(w.changes_calls().len(), 3, "Settings is shown");
+}
+
+#[gpui_kit::test]
+fn closing_and_reopening_a_folder_keeps_only_its_latest_read(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    w.tools.hold_files();
+    w.click(cx, row(0));
+    w.click(cx, row(0));
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"], "opened, then closed");
+
+    // Opened again: this read is answered at once, the first one later.
+    let new = listing(&[("new.rs", EntryKind::File)], false);
+    w.tools.answer_files(w.mercury.id, "src", Ok(new));
+    w.click(cx, row(0));
+    let src_read = files_of(&w.mercury, "src");
+    assert_eq!(w.files_calls()[1..], [src_read.clone(), src_read]);
+    assert_eq!(w.rows(cx), ["src", "new.rs", "Cargo.toml"]);
+
+    let old = listing(&[("old.rs", EntryKind::File)], false);
+    w.tools.release_files(w.mercury.id, "src", Ok(old));
+    w.frame(cx);
+    assert_eq!(
+        w.rows(cx),
+        ["src", "new.rs", "Cargo.toml"],
+        "the first read's answer came last"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_a_rail_entry_that_is_not_shown_opens_nothing(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mars.id);
+    let (files, changed) = (
+        RailEntry::Agent(AgentTool::Files),
+        RailEntry::Agent(AgentTool::ChangedFiles),
+    );
+    let close = |cx: &mut TestAppContext, entry: RailEntry| {
+        cx.update_window(w.window.into(), |_, window, cx| {
+            w.shell
+                .update(cx, |shell, cx| shell.close_rail_entry(entry, window, cx));
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+        w.frame(cx);
+    };
+
+    // Another entry is shown: it stays.
+    w.click(cx, files.element_id());
+    close(cx, changed);
+    assert_eq!(w.rail_active(cx), Some(files), "another entry was shown");
+    assert!(w.dock_open(cx));
+
+    close(cx, files);
+    assert!(!w.dock_open(cx), "the entry shown closes its dock");
+
+    // The dock is closed: it stays closed.
+    close(cx, changed);
+    assert!(!w.dock_open(cx), "the dock was opened");
+}
+
+#[gpui_kit::test]
+fn a_note_line_is_not_a_row(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    let timeout = FakeAgentTools::api_error(504, "agent_files_timeout", "too slow");
+    w.tools.answer_files(w.mercury.id, "src", Err(timeout));
+    w.click(cx, row(0));
+
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"], "the entries alone");
+    assert_eq!(w.note(cx, 0).as_deref(), Some(READ_FAILED));
+}
+
+#[gpui_kit::test]
+fn reopening_the_dock_on_files_reads_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    let (files, read) = (RailEntry::Agent(AgentTool::Files), files_of(&w.mercury, ""));
+
+    w.click(cx, files.element_id());
+    assert!(!w.dock_open(cx));
+    w.click(cx, files.element_id());
+    assert!(w.dock_open(cx));
+    assert_eq!(w.files_calls(), [read.clone(), read], "shown again");
+}
+
+#[gpui_kit::test]
+fn an_older_folder_read_of_the_same_agent_never_lands_last(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.tools.hold_files();
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    w.click(cx, FILES_REFRESH_ID.into());
+    let read = files_of(&w.mercury, "");
+    assert_eq!(w.files_calls(), [read.clone(), read]);
+
+    let old = listing(&[("old", EntryKind::File)], false);
+    w.tools.release_files(w.mercury.id, "", Ok(old));
+    w.frame(cx);
+    assert_eq!(
+        w.rows(cx),
+        Vec::<String>::new(),
+        "nothing of the older read"
+    );
+
+    let new = listing(&[("new", EntryKind::File)], false);
+    w.tools.release_files(w.mercury.id, "", Ok(new));
+    w.frame(cx);
+    assert_eq!(w.rows(cx), ["new"]);
+}
+
+#[gpui_kit::test]
+fn an_older_changes_read_of_the_same_agent_never_lands_last(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.tools.hold_changes();
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    w.click(cx, CHANGED_FILES_REFRESH_ID.into());
+    let read = ToolCall::Changes(w.mercury.id);
+    assert_eq!(w.changes_calls(), [read.clone(), read]);
+
+    let added = |path: &str, lines| changed(path, ChangeStatus::Added, Some((lines, 0)), false);
+    w.tools
+        .release_changes(w.mercury.id, Ok(changes(vec![added("old.rs", 1)])));
+    w.frame(cx);
+    assert_eq!(
+        w.changed_rows(cx),
+        Vec::<Vec<String>>::new(),
+        "nothing of the older read"
+    );
+
+    w.tools
+        .release_changes(w.mercury.id, Ok(changes(vec![added("new.rs", 2)])));
+    w.frame(cx);
+    assert_eq!(w.changed_rows(cx), [["A", "new.rs", "+2 \u{2212}0"]]);
+}
+
+#[gpui_kit::test]
+fn the_rail_keeps_room_for_the_plugins_tools_at_the_smallest_window(cx: &mut TestAppContext) {
+    let smallest = (
+        f32::from(MIN_WINDOW_SIZE.width),
+        f32::from(MIN_WINDOW_SIZE.height),
+    );
+    let w = World::open_in(cx, smallest);
+    let plugins = vec![github_status()];
+    let tools = plugins.iter().flat_map(|p| p.tools.clone()).collect();
+    w.dispatch(cx, Action::PluginsLoaded { plugins, tools });
+
+    let (group, button) = w.with_window(cx, |window, _| {
+        (
+            window.find(RAIL_TOOLS_ID).bounds(),
+            window.find(tool_button_id("github:pulls")).bounds(),
+        )
+    });
+    assert!(
+        group.size.height >= button.size.height,
+        "the plugins' group {group:?} is not one tool button {button:?} tall"
+    );
 }

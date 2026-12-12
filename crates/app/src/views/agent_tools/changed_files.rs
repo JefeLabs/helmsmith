@@ -294,7 +294,11 @@ impl Follows for ChangedFilesPanel {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let seen = seen(AgentTool::ChangedFiles, &self.services, cx);
         match self.watch.next(seen) {
-            ReadCue::Nothing => {}
+            ReadCue::Retry if matches!(self.held, Some(Held::Failed)) => {
+                tracing::debug!("the connection came back: the agent's changes read again");
+                self.read(cx);
+            }
+            ReadCue::Nothing | ReadCue::Retry => {}
             ReadCue::Read { cleared } => {
                 if cleared {
                     self.agent = seen.agent;

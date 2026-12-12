@@ -1306,15 +1306,26 @@ impl Shell {
     /// pane took it, or to the shell when that is no longer drawn.
     pub fn select_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
         if self.rail_active(cx) == Some(entry) {
-            let had_focus = self.right_pane_has_focus(window, cx);
-            self.dock.update(cx, |area, cx| {
-                area.toggle_dock(entry.placement(), window, cx)
-            });
-            if had_focus {
-                self.restore_focus_after_right_pane(window, cx);
-            }
+            self.close_rail_entry(entry, window, cx);
         } else {
             self.show_rail_entry(entry, window, cx);
+        }
+    }
+
+    /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
+    /// so it never shows anything (a muted agent tool's click). A closed pane that held the
+    /// focus gives it back as [`Shell::select_rail_entry`] does.
+    pub fn close_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
+        if self.rail_active(cx) != Some(entry) {
+            tracing::debug!(?entry, "not on screen; nothing to close");
+            return;
+        }
+        let had_focus = self.right_pane_has_focus(window, cx);
+        self.dock.update(cx, |area, cx| {
+            area.toggle_dock(entry.placement(), window, cx)
+        });
+        if had_focus {
+            self.restore_focus_after_right_pane(window, cx);
         }
     }
 
@@ -2015,6 +2026,13 @@ impl Render for Shell {
             tracing::debug!(source = "rail", ?entry, "rail select");
             let _ = shell.update(cx, |this, cx| this.select_rail_entry(entry, window, cx));
         };
+        let on_close = {
+            let shell = cx.entity().downgrade();
+            move |entry, window: &mut Window, cx: &mut App| {
+                tracing::debug!(source = "rail", ?entry, "rail close");
+                let _ = shell.update(cx, |this, cx| this.close_rail_entry(entry, window, cx));
+            }
+        };
         let shell = cx.entity().downgrade();
         let on_changes = {
             let shell = cx.entity().downgrade();
@@ -2138,7 +2156,7 @@ impl Render for Shell {
             )
             .child(rail(
                 rail_active,
-                on_select,
+                (on_select, on_close),
                 self.hold_button.clone().into_any_element(),
                 ChangesButton {
                     selected: changes_shown && bottom.open,

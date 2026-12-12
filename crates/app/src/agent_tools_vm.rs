@@ -124,8 +124,11 @@ pub struct Seen {
     pub applies: bool,
     /// The active agent.
     pub agent: Option<AgentId>,
-    /// The active agent's state.
-    pub state: Option<AgentState>,
+    /// How many of the active agent's turns the app has seen end. A count, not the agent's
+    /// state: two changes told at once (a turn's end and the next turn's start) still move it.
+    pub turns_ended: u64,
+    /// The app is connected to the daemon.
+    pub connected: bool,
 }
 
 impl Seen {
@@ -144,11 +147,15 @@ pub enum ReadCue {
     },
     /// Stop the reads in flight.
     Drop,
+    /// The connection to the daemon came back while the panel can read: read again what
+    /// failed, if anything did.
+    Retry,
 }
 
 /// Says when a panel reads the agent's folder: when it can read again (shown, its tool
 /// applies, an active agent), when the active agent changes while it can, and when that
 /// agent's turn ends while it can. Nothing is read while it cannot; the list it holds stays.
+/// The connection coming back while it can read asks it to read again what failed.
 #[derive(Debug, Default)]
 pub struct ReadWatch {
     /// What the panel saw last.
@@ -169,10 +176,11 @@ impl ReadWatch {
                 cleared: self.held != now.agent,
             },
             (Some(before), true) if before.agent != now.agent => ReadCue::Read { cleared: true },
-            (Some(before), true) => match (before.state, now.state) {
-                (Some(was), Some(is)) if turn_ended(was, is) => ReadCue::Read { cleared: false },
-                _ => ReadCue::Nothing,
-            },
+            (Some(before), true) if before.turns_ended != now.turns_ended => {
+                ReadCue::Read { cleared: false }
+            }
+            (Some(before), true) if !before.connected && now.connected => ReadCue::Retry,
+            (Some(_), true) => ReadCue::Nothing,
         };
         if matches!(cue, ReadCue::Read { .. }) {
             self.held = now.agent;

@@ -33,7 +33,7 @@ pub enum HostCall {
 /// The answers of one command: queued ones first, then the senders of the calls held.
 pub struct Replies<T> {
     pub queued: RefCell<VecDeque<Result<T, LinkError>>>,
-    pub held: RefCell<Vec<oneshot::Sender<Result<T, LinkError>>>>,
+    held: RefCell<Vec<oneshot::Sender<Result<T, LinkError>>>>,
 }
 
 impl<T> Default for Replies<T> {
