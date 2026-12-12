@@ -43,7 +43,7 @@
 
 use aho_corasick::Input;
 use smithagents_core::parts::{
-    ContentBlock, Part, PlanEntry, PlanPart, ResourceLink, ToolCall, ToolCallContent,
+    ContentBlock, PlanEntry, PlanPart, ResourceLink, ToolCall, ToolCallContent,
 };
 
 use super::{matched, Mask, Masker};
@@ -63,31 +63,6 @@ const SIDES: [[char; 2]; 2] = [[' ', '-'], [' ', '+']];
 type Place<'a> = (usize, usize, &'a str);
 
 impl Masker {
-    /// Every string of `part` a program wrote, masked as its kind says: a
-    /// thought's text; a tool call's as [`Masker::mask_tool_call`] says; a
-    /// plan's, the to-do entries' and an artifact's as their own methods
-    /// say; a notice's sentence.
-    // The turn masks each part event by its kind; a whole part, read only
-    // by the tests so far, waits for a caller that holds one.
-    #[allow(dead_code)]
-    pub(crate) fn mask_part(&self, part: &mut Part) {
-        if self.is_empty() {
-            return;
-        }
-        match part {
-            Part::Thought(thought) => {
-                if let Some(text) = &mut thought.text {
-                    *text = self.mask(text);
-                }
-            }
-            Part::ToolCall(call) => self.mask_tool_call(call),
-            Part::Plan(plan) => self.mask_plan(plan),
-            Part::Todo(list) => self.mask_entries(&mut list.entries),
-            Part::Artifact(link) => self.mask_link(link),
-            Part::Notice(notice) => notice.title = self.mask(&notice.title),
-        }
-    }
-
     /// A tool call's title, its input and output (every string, keys
     /// included) and its text items as texts of lines, each diff's path and
     /// its texts as texts of lines, each location's path, its tool's name,
@@ -763,11 +738,31 @@ mod tests {
         assert_eq!(masked.lines().count(), patch.lines().count());
     }
 
+    /// Masks `part` by `masker`'s method of its kind; `false` for a thought
+    /// and a notice, which have none: the turn masks a thought's text as it
+    /// streams, and a notice's sentence is masked before the notice is made.
+    fn mask_by_kind(masker: &Masker, part: &mut Part) -> bool {
+        match part {
+            Part::ToolCall(call) => masker.mask_tool_call(call),
+            Part::Plan(plan) => masker.mask_plan(plan),
+            Part::Todo(list) => masker.mask_entries(&mut list.entries),
+            Part::Artifact(link) => masker.mask_link(link),
+            Part::Thought(_) | Part::Notice(_) => return false,
+        }
+        true
+    }
+
     #[test]
-    fn a_plan_a_to_do_a_link_a_thought_and_a_notice_are_masked() {
+    fn a_plan_a_to_do_list_and_a_link_are_masked_in_each_string() {
+        // a plan's text and path; an entry's words and its words while it runs; a link's
+        // address, name, title and path
         let masker = masker();
+        let mut kinds = Vec::new();
         for mut part in parts_holding(VALUE) {
-            masker.mask_part(&mut part);
+            if !mask_by_kind(&masker, &mut part) {
+                continue;
+            }
+            kinds.push(part.kind().as_str());
             let json = part.to_value().unwrap().to_string();
             assert!(
                 !json.contains(VALUE),
@@ -775,19 +770,21 @@ mod tests {
                 part.kind().as_str()
             );
         }
+        assert_eq!(kinds, ["tool_call", "plan", "todo", "artifact"]);
     }
 
     #[test]
     fn an_empty_masker_changes_nothing() {
         let empty = Masker::new(&AgentEnv::new(vec![]));
-        let mut call = call_holding(VALUE);
-        empty.mask_tool_call(&mut call);
-        assert_eq!(call, call_holding(VALUE));
+        let mut kinds = Vec::new();
         for mut part in parts_holding(VALUE) {
             let before = part.clone();
-            empty.mask_part(&mut part);
+            if mask_by_kind(&empty, &mut part) {
+                kinds.push(part.kind().as_str());
+            }
             assert!(part == before, "a {} part changed", part.kind().as_str());
         }
+        assert_eq!(kinds, ["tool_call", "plan", "todo", "artifact"]);
     }
 
     /// A masker of `vars` with its matchers, and one without them, which
