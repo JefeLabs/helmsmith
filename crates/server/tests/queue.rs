@@ -2164,6 +2164,51 @@ async fn a_spent_gemini_window_holds_an_agy_intent_and_not_a_codex_one() {
 }
 
 #[tokio::test]
+async fn a_plan_reading_with_room_releases_a_held_agy_intent_by_itself() {
+    let (mut f, _plugins) = fx_with_programs().await;
+    // A `programs_updated` of the program service's start would wake the
+    // queue too, at any time: its tasks are stopped first, so that after the
+    // pass below only the reading can.
+    if let Some(handle) = f._program_handle.take() {
+        handle.shutdown().await;
+    }
+    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.store
+        .save_plan_window(&gemini_spent())
+        .await
+        .unwrap_or_else(|e| panic!("could not save the reading: {e}"));
+    let base = f.intent("base", &[]).await;
+    let held = f.intent("held", &[base.id]).await;
+    assert_eq!(
+        f.svc.send(held.id).await.unwrap().state,
+        IntentState::Queued
+    );
+    f.set_intent_program(held.id, AgentProgram::Agy).await;
+    f.mark_resolved(base.id).await;
+    f.sched().run_pass().await;
+    assert!(
+        f.untried(held.id).await,
+        "{:?}",
+        f.start_error(held.id).await
+    );
+
+    // A plan run reads the window with room again; no test asks for a pass:
+    // the reading wakes the queue, which tries the intent.
+    let room = RateLimitReading {
+        status: PlanStatus::Allowed,
+        window: "gemini_models.five_hour".into(),
+        resets_at: Some(now() + TimeDelta::hours(5)),
+        utilization: Some(0.01),
+    };
+    f.limits
+        .record_plan_readings(AgentProgram::Agy, &[room], now())
+        .await
+        .unwrap_or_else(|e| panic!("could not record the reading: {e}"));
+    let error = f.wait_start_error(held.id).await;
+    assert!(error.starts_with("could not start the agent:"), "{error}");
+}
+
+#[tokio::test]
 async fn a_spent_gemini_window_holds_agy_on_its_login_and_not_on_a_key() {
     let (f, _plugins) = fx_with_programs().await;
     f.set_agy_model("gemini-3.8-flash-medium").await;

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
@@ -23,7 +23,7 @@ use smithagents_core::program::{
 };
 use smithagents_core::secrets::SignInRules;
 use smithagents_plugin_host::{CommandState, OverrideTo};
-use smithagents_plugin_protocol::CommandDecl;
+use smithagents_plugin_protocol::{CommandDecl, PlanWindows};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -33,7 +33,8 @@ use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{AgyFolders, AgyKeyUse};
-use crate::limits::{SystemClock, WallClock};
+use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
+use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
@@ -50,6 +51,11 @@ pub const USABLE_FOR: Duration = Duration::from_secs(60);
 /// old is not enough to refuse on, and the program is checked again first, so
 /// a program installed by hand runs at the next message.
 pub const REFUSES_FOR: Duration = Duration::from_secs(10);
+
+/// A plan run's answer is used, for the same file and version, while it is
+/// younger than this by the service's clock: one exactly this old is not, and
+/// the next plan run runs again.
+pub const PLAN_RUN_EVERY: Duration = Duration::from_secs(60);
 
 /// `--claude-bin`, `--agy-bin`, `--codex-bin`: the flag that gives
 /// `program`'s file.
@@ -166,6 +172,10 @@ pub enum Unusable {
         found: semver::Version,
         minimum: semver::Version,
     },
+    /// agy's plan run showed it refusing `--gemini_dir` (state `unsupported`).
+    RefusesOwnFolder {
+        program: AgentProgram,
+    },
 }
 
 /// How a program is missing.
@@ -203,13 +213,21 @@ pub enum PlanRunAnswer {
     Unknown { pinned: bool },
 }
 
+/// One plan run's answer and when it ended (the service's clock).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanRun {
+    pub answer: PlanRunAnswer,
+    pub at: DateTime<Utc>,
+}
+
 impl Unusable {
     pub fn program(&self) -> AgentProgram {
         match self {
             Unusable::TurnedOff { program, .. }
             | Unusable::Unsupported { program }
             | Unusable::Missing { program, .. }
-            | Unusable::TooOld { program, .. } => *program,
+            | Unusable::TooOld { program, .. }
+            | Unusable::RefusesOwnFolder { program } => *program,
         }
     }
 
@@ -252,6 +270,9 @@ impl Unusable {
             },
             Unusable::TooOld { found, minimum, .. } => format!(
                 "{name} {found} is older than {minimum}, the oldest version SmithAgents works with. Update it on this runtime, then Check again in Settings, Agent defaults."
+            ),
+            Unusable::RefusesOwnFolder { .. } => format!(
+                "This {name} does not take --gemini_dir, which SmithAgents needs to run {name} in a folder of its own rather than in yours. Use a version of {name} that takes it on this runtime, then Check again in Settings, Agent defaults."
             ),
         }
     }
@@ -331,6 +352,32 @@ pub struct ProgramService {
     /// agy's folders in the daemon's home; none until
     /// [`ProgramService::with_agy`], and without them agy is `unsupported`.
     agy: Option<AgyFolders>,
+    /// The plan runs: one at a time, and each program's last answer.
+    plans: Arc<PlanRuns>,
+    /// Where a new plan run's readings are recorded; none until
+    /// [`ProgramService::with_plan_readings`], and then none is.
+    limits: Option<LimitsMonitor>,
+    /// The scope of the plan run a turn's end starts; none until
+    /// [`ProgramService::with_plan_readings`], and then a turn's end starts none.
+    tasks: Option<TaskScope>,
+    /// The plan run's limit.
+    plan_run_timeout: Duration,
+}
+
+/// A program's last plan run, with the file and version it ran.
+type LastPlanRun = (PathBuf, Option<semver::Version>, PlanRun);
+
+/// The plan runs of a service: one at a time, and each program's last.
+#[derive(Default)]
+struct PlanRuns {
+    run: tokio::sync::Mutex<()>,
+    last: Mutex<HashMap<AgentProgram, LastPlanRun>>,
+}
+
+impl PlanRuns {
+    fn last(&self) -> MutexGuard<'_, HashMap<AgentProgram, LastPlanRun>> {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A probe claim's place in the program's slot: its own number, the agent
@@ -599,6 +646,10 @@ impl ProgramService {
             sandboxes: None,
             agy_key_use: AgyKeyUse::default(),
             agy: None,
+            plans: Arc::default(),
+            limits: None,
+            tasks: None,
+            plan_run_timeout: PLAN_RUN_TIMEOUT,
         }
     }
 
@@ -634,6 +685,151 @@ impl ProgramService {
     /// agy's folders [`ProgramService::with_agy`] gave, if any.
     pub fn agy_folders(&self) -> Option<&AgyFolders> {
         self.agy.as_ref()
+    }
+
+    /// Where a new plan run's readings go, and the scope of the plan run a
+    /// turn's end starts. Called right after `new`, before `start` and before
+    /// any clone.
+    #[must_use]
+    pub fn with_plan_readings(mut self, limits: LimitsMonitor, tasks: TaskScope) -> ProgramService {
+        self.limits = Some(limits);
+        self.tasks = Some(tasks);
+        self
+    }
+
+    /// The plan run's limit (`PLAN_RUN_TIMEOUT` unless set), for the tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_plan_run_timeout(mut self, limit: Duration) -> ProgramService {
+        self.plan_run_timeout = limit;
+        self
+    }
+
+    /// `program`'s plan run, made with the version check's environment (never
+    /// an agent's: no Secrets, no key), so its answer is the stored login's:
+    /// the last answer when younger than a minute and of the same file and
+    /// version, or pinned (`Unknown { pinned: true }`) for that file and
+    /// version; else a new run (one at a time). A pinned `Unknown` means
+    /// "could not read", never "signed out". `None` when its provider has no
+    /// plan run, when it does not derive `Run` (the own-folder refusal
+    /// aside), or without agy's folders.
+    pub async fn plan_run(&self, program: AgentProgram) -> Option<PlanRun> {
+        let provider = self.provider(program)?;
+        if provider.plan_windows() != PlanWindows::OwnRun {
+            return None;
+        }
+        let args = provider.plan_windows_args()?;
+        let folders = self.agy.as_ref()?;
+        // A program refused before any check never starts one.
+        if let Derived::Refused(_) = self.derive_found(program, None) {
+            return None;
+        }
+        let held = self
+            .plugins
+            .checked_commands(&provider.plugin_id, USABLE_FOR)
+            .await
+            .ok()?;
+        let Derived::Run(run) = self.derive_found(program, Some(&held)) else {
+            return None;
+        };
+        let _one = self.plans.run.lock().await;
+        if let Some(kept) = self.kept_plan_run(&run) {
+            return Some(kept);
+        }
+        let answer = run_plan(
+            &run.file,
+            args,
+            &run.fixed_env,
+            folders,
+            self.plan_run_timeout,
+        )
+        .await;
+        let made = PlanRun {
+            answer,
+            at: self.clock.now(),
+        };
+        self.plans
+            .last()
+            .insert(program, (run.file, run.version, made.clone()));
+        if let PlanRunAnswer::Read(readings) = &made.answer {
+            self.record_plan_readings(program, readings, made.at).await;
+        }
+        self.publish_if_changed();
+        Some(made)
+    }
+
+    /// The last plan run of `run`'s program when it ran `run`'s file and
+    /// version and is pinned or younger than [`PLAN_RUN_EVERY`] by the
+    /// service's clock (one from a later time than now is not).
+    fn kept_plan_run(&self, run: &ProgramRun) -> Option<PlanRun> {
+        let now = self.clock.now();
+        let last = self.plans.last();
+        let (file, version, kept) = last.get(&run.program)?;
+        let young = (now - kept.at)
+            .to_std()
+            .is_ok_and(|age| age < PLAN_RUN_EVERY);
+        let pinned = matches!(kept.answer, PlanRunAnswer::Unknown { pinned: true });
+        (*file == run.file && *version == run.version && (pinned || young)).then(|| kept.clone())
+    }
+
+    /// Records a plan run's readings, seen at `at`, through the limits
+    /// monitor when this service has one; an error is logged by its kind.
+    async fn record_plan_readings(
+        &self,
+        program: AgentProgram,
+        readings: &[RateLimitReading],
+        at: DateTime<Utc>,
+    ) {
+        let Some(limits) = &self.limits else {
+            return;
+        };
+        if let Err(e) = limits.record_plan_readings(program, readings, at).await {
+            let kind = match e {
+                StoreError::Sqlx(_) => "database",
+                StoreError::Io(_) => "file",
+                _ => "other",
+            };
+            tracing::warn!(
+                program = program.name(),
+                kind,
+                "a plan run's readings could not be recorded"
+            );
+        }
+    }
+
+    /// Each program's plan run ([`Self::plan_run`]), one after another; with
+    /// `again` (Check again), each pinned answer is forgotten first.
+    async fn plan_runs(&self, again: bool) {
+        if again {
+            self.plans.last().retain(|_, (_, _, run)| {
+                !matches!(run.answer, PlanRunAnswer::Unknown { pinned: true })
+            });
+        }
+        for program in AgentProgram::ALL {
+            self.plan_run(program).await;
+        }
+    }
+
+    /// After a turn of `program` ends, its plan run in the scope
+    /// [`Self::with_plan_readings`] gave, which ends it with the scope. Never
+    /// waited for; none without that scope or a plan run of its provider.
+    fn plan_run_after_turn(&self, program: AgentProgram) {
+        let Some(tasks) = &self.tasks else {
+            return;
+        };
+        if !self
+            .provider(program)
+            .is_some_and(|provider| provider.plan_windows() == PlanWindows::OwnRun)
+        {
+            return;
+        }
+        let (scope, service) = (tasks.clone(), self.clone());
+        tasks.spawn(async move {
+            tokio::select! {
+                () = scope.cancelled() => {}
+                _ = service.plan_run(program) => {}
+            }
+        });
     }
 
     /// Whether this service can run `program`: [`can_run`], and for agy its
@@ -693,6 +889,7 @@ impl ProgramService {
                 () = async {
                     checker.check_programs(true, false).await;
                     checker.publish_if_changed();
+                    checker.plan_runs(false).await;
                 } => {}
             }
         });
@@ -806,9 +1003,35 @@ impl ProgramService {
     }
 
     /// The state of `program` from `held`, the answer of a check of its
-    /// plugin's commands (`None`: no check has ended). Runs nothing, checks
+    /// plugin's commands (`None`: no check has ended): [`Self::derive_found`],
+    /// and a `Run` of the file and version whose last plan run showed it
+    /// refusing its own folder is refused for that. Runs nothing, checks
     /// nothing, logs nothing: the one place a held answer becomes a state.
     fn derive(&self, program: AgentProgram, held: Option<&CommandsChecked>) -> Derived {
+        match self.derive_found(program, held) {
+            Derived::Run(run) if self.refuses_own_folder(&run) => {
+                Derived::Refused(Unusable::RefusesOwnFolder { program })
+            }
+            derived => derived,
+        }
+    }
+
+    /// Whether the last plan run of `run`'s program ran `run`'s file and
+    /// version and showed it refusing its own folder.
+    fn refuses_own_folder(&self, run: &ProgramRun) -> bool {
+        self.plans
+            .last()
+            .get(&run.program)
+            .is_some_and(|(file, version, last)| {
+                *file == run.file
+                    && *version == run.version
+                    && last.answer == PlanRunAnswer::RefusesOwnFolder
+            })
+    }
+
+    /// The state of `program` from `held` as its check found it, whatever a
+    /// plan run showed.
+    fn derive_found(&self, program: AgentProgram, held: Option<&CommandsChecked>) -> Derived {
         let provider = match self.usable_provider(program) {
             Ok(provider) => provider,
             Err(unusable) => return Derived::Refused(unusable),
@@ -1066,6 +1289,7 @@ impl ProgramService {
             }
         };
         futures::future::join3(self.check_programs(false, true), engine, sandboxes).await;
+        self.plan_runs(true).await;
         let status = self.current_status();
         self.publish_if_changed();
         status
@@ -1216,16 +1440,11 @@ impl ProgramService {
                             }
                         }
                         // Not run by this build, still shown as found.
-                        match held.as_ref().and_then(state_of_command) {
-                            Some(CommandState::Ready { path, version }) => {
-                                status.path = Some(path.display().to_string());
-                                status.version = version.map(|v| v.to_string());
-                            }
-                            Some(CommandState::UnknownVersion { path }) => {
-                                status.path = Some(path.display().to_string());
-                            }
-                            _ => {}
-                        }
+                        show_found(&mut status, held.as_ref().and_then(state_of_command));
+                    }
+                    Unusable::RefusesOwnFolder { .. } => {
+                        status.state = ProgramState::Unsupported;
+                        show_found(&mut status, held.as_ref().and_then(state_of_command));
                     }
                     Unusable::Missing { why, .. } => {
                         status.state = ProgramState::Missing;
@@ -1259,6 +1478,21 @@ impl ProgramService {
                 .unwrap_or_default();
             tracing::warn!(program = program.name(), plugin = %plugin, "{}", unknown_version_sentence(program));
         }
+    }
+}
+
+/// Puts in `status` the file and version a check found (`found`, the held
+/// state of its command): a program that does not run is still shown as found.
+fn show_found(status: &mut ProgramStatus, found: Option<CommandState>) {
+    match found {
+        Some(CommandState::Ready { path, version }) => {
+            status.path = Some(path.display().to_string());
+            status.version = version.map(|v| v.to_string());
+        }
+        Some(CommandState::UnknownVersion { path }) => {
+            status.path = Some(path.display().to_string());
+        }
+        _ => {}
     }
 }
 
@@ -1504,6 +1738,8 @@ impl ProgramService {
     /// pass): a `NotCounted` ending releases a committed probe claim only
     /// when the claim is bound to that agent. Never fails a run.
     pub async fn record_run(&self, program: AgentProgram, end: RunEnd, agent: Option<AgentId>) {
+        // Before the hold's work, whose end most runs never reach.
+        self.plan_run_after_turn(program);
         let _write = self.holds.write.lock().await;
         let now = self.clock.now();
         let (change, state) = {

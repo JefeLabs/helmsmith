@@ -20,7 +20,7 @@ use smithagents_core::limits::TurnUsage;
 use smithagents_core::secrets::{ProgramSignIn, SignInRules};
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::agy::{
-    AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, SCHEMA_UNWRITTEN,
+    AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, PLAN_LOGS_KEPT, SCHEMA_UNWRITTEN,
 };
 use smithagents_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
 use smithagents_server::harness::{
@@ -998,7 +998,7 @@ async fn a_plan_run_reads_the_usage_lines() {
     let log = Path::new(words.get(3).copied().unwrap_or_default());
     assert_eq!(
         log.parent(),
-        Some(env.home.join("logs").join("agy").as_path())
+        Some(env.home.join("logs").join("agy").join("plan").as_path())
     );
     let name = log.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     assert!(is_log_name(name), "{name}");
@@ -1016,6 +1016,53 @@ async fn a_plan_run_reads_the_usage_lines() {
         .map(Iterator::count)
         .unwrap_or_else(|e| panic!("agy-plan: {e}"));
     assert_eq!(inside, 0, "the plan folder holds nothing");
+}
+
+#[tokio::test]
+async fn plan_runs_keep_their_own_logs_and_remove_no_turns() {
+    let env = setup(&[]);
+    let logs = env.home.join("logs").join("agy");
+    let plan_logs = logs.join("plan");
+    std::fs::create_dir_all(&plan_logs).unwrap();
+    let turn_log = |n: usize| format!("20261101T0000{n:02}Z-{n:08x}.log");
+    let plan_log = |n: usize| format!("20261102T0000{n:02}Z-{n:08x}.log");
+    // The turns' logs at their limit, and three plan logs over theirs.
+    for n in 0..LOGS_KEPT {
+        std::fs::write(logs.join(turn_log(n)), "a turn's log\n").unwrap();
+    }
+    for n in 0..PLAN_LOGS_KEPT + 3 {
+        std::fs::write(plan_logs.join(plan_log(n)), "a plan run's log\n").unwrap();
+    }
+    plan(&env, RUN_LIMIT).await;
+    let names_in = |folder: &Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    // Every turn's log is still there.
+    let turns = names_in(&logs);
+    for n in 0..LOGS_KEPT {
+        assert!(turns.contains(&turn_log(n)), "{turns:?}");
+    }
+    // The plan runs keep their own number: the four oldest are gone, and the
+    // run's own is there.
+    let plans = names_in(&plan_logs);
+    assert_eq!(plans.len(), PLAN_LOGS_KEPT, "{plans:?}");
+    for n in 0..4 {
+        assert!(!plans.contains(&plan_log(n)), "{plans:?}");
+    }
+    assert!(plans.contains(&plan_log(4)), "{plans:?}");
+    let usage_log = std::fs::read_to_string(env.file("usage-log")).unwrap_or_default();
+    let own = usage_log
+        .split(' ')
+        .nth(3)
+        .and_then(|path| Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| panic!("{usage_log:?}"));
+    assert!(plans.contains(&own), "{own} not in {plans:?}");
 }
 
 #[tokio::test]

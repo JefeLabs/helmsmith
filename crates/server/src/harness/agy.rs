@@ -43,6 +43,10 @@ pub const FIRST_STEP_WITHIN: Duration = Duration::from_secs(120);
 /// How many agy logs are kept.
 pub const LOGS_KEPT: usize = 50;
 
+/// How many logs of plan runs are kept, in a folder of their own, so plan
+/// runs never push out the logs of turns a chat names.
+pub const PLAN_LOGS_KEPT: usize = 10;
+
 /// A run whose folder or log cannot be made fails with these words (no path).
 pub const FOLDER_UNMADE: &str = "agy's own folder could not be made";
 
@@ -86,6 +90,11 @@ impl AgyFolders {
             logs: paths.agy_logs_dir(),
             schemas: paths.schemas_dir(),
         }
+    }
+
+    /// The plan runs' logs: a folder of their own in `logs`.
+    pub fn plan_logs(&self) -> PathBuf {
+        self.logs.join("plan")
     }
 }
 
@@ -608,20 +617,36 @@ pub(crate) fn place_refusal(program: AgentProgram, place: &TurnPlace) -> Option<
 pub(crate) fn new_log(folders: &AgyFolders) -> io::Result<PathBuf> {
     ensure_private_real_dir(&folders.home)?;
     ensure_private_real_dir(&folders.logs)?;
-    remove_old_logs(&folders.logs)?;
+    log_in(&folders.logs, LOGS_KEPT)
+}
+
+/// [`new_log`] for a plan run: in [`AgyFolders::plan_logs`] (0700 too), with
+/// one fewer than [`PLAN_LOGS_KEPT`] left, so the turns' logs stay as they are.
+pub(crate) fn new_plan_log(folders: &AgyFolders) -> io::Result<PathBuf> {
+    ensure_private_real_dir(&folders.home)?;
+    ensure_private_real_dir(&folders.logs)?;
+    let plan_logs = folders.plan_logs();
+    ensure_private_real_dir(&plan_logs)?;
+    log_in(&plan_logs, PLAN_LOGS_KEPT)
+}
+
+/// Removes the oldest logs of `logs` so that one fewer than `kept` remain,
+/// and names a new one there.
+fn log_in(logs: &Path, kept: usize) -> io::Result<PathBuf> {
+    remove_old_logs(logs, kept)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let name = format!(
         "{}-{}.log",
         chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
         id.chars().take(8).collect::<String>()
     );
-    Ok(folders.logs.join(name))
+    Ok(logs.join(name))
 }
 
 /// Removes the oldest of the files of `logs` that have a log's name until
-/// `LOGS_KEPT - 1` remain. Nothing else in the folder is touched. A removal
+/// `kept - 1` remain. Nothing else in the folder is touched. A removal
 /// that fails is logged by its error's kind alone.
-fn remove_old_logs(logs: &Path) -> io::Result<()> {
+fn remove_old_logs(logs: &Path, kept: usize) -> io::Result<()> {
     let mut names: Vec<String> = std::fs::read_dir(logs)?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
@@ -629,7 +654,7 @@ fn remove_old_logs(logs: &Path) -> io::Result<()> {
         .filter(|name| is_log_name(name))
         .collect();
     names.sort_unstable();
-    let excess = names.len().saturating_sub(LOGS_KEPT - 1);
+    let excess = names.len().saturating_sub(kept.saturating_sub(1));
     for name in names.into_iter().take(excess) {
         if let Err(e) = std::fs::remove_file(logs.join(&name)) {
             tracing::debug!("an old agy log was not removed: {:?}", e.kind());

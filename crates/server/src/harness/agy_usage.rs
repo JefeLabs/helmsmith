@@ -12,7 +12,7 @@ use smithagents_core::limits::{PlanStatus, RateLimitReading};
 use smithagents_plugin_host::set_check_env;
 use tokio::process::Command;
 
-use super::agy::{new_log, AgyFolders};
+use super::agy::{new_plan_log, AgyFolders};
 use super::run::{self, Ended};
 use super::HarnessError;
 use crate::paths::ensure_private_real_dir;
@@ -192,16 +192,16 @@ fn resets_at(field: &str) -> Option<Option<DateTime<Utc>>> {
     Some((at != DateTime::UNIX_EPOCH).then_some(at))
 }
 
-/// The plan run's command: agy's own folder and a new log of its own, then
-/// `args`, in the plan folder (made 0700), with the check's environment and
-/// `fixed`.
+/// The plan run's command: agy's own folder and a new log of its own (among
+/// the plan runs' logs, kept apart from the turns'), then `args`, in the plan
+/// folder (made 0700), with the check's environment and `fixed`.
 fn plan_command(
     file: &Path,
     args: &[String],
     fixed: &[(String, String)],
     folders: &AgyFolders,
 ) -> io::Result<Command> {
-    let log = new_log(folders)?;
+    let log = new_plan_log(folders)?;
     ensure_private_real_dir(&folders.plan)?;
     let mut line = vec![
         "--gemini_dir".to_owned(),
