@@ -684,3 +684,78 @@ fn ctrl_tab_goes_on_to_the_next_groups_tabs(cx: &mut TestAppContext) {
         ["Mars"]
     );
 }
+
+/// After each of `keys` is pressed in turn: the active agent among `agents`, by name, and the
+/// tabs' area as it is drawn, with the tab each group shows.
+fn steps_after(
+    cx: &mut TestAppContext,
+    shell: &TabsShell,
+    agents: &[&Agent],
+    keys: &[&str],
+) -> Vec<(String, String)> {
+    let mut steps = Vec::new();
+    for key in keys {
+        for name in actives_after(cx, shell, agents, &[key]) {
+            steps.push((name, shell.text(cx)));
+        }
+    }
+    steps
+}
+
+/// A step of [`steps_after`]: `name` active, and the area drawn as `area`.
+fn step(name: &str, area: &str) -> (String, String) {
+    (name.to_owned(), area.to_owned())
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_goes_down_a_column(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus, &mars]);
+    shell.split(cx, &venus, 0, Placement::Bottom);
+    shell.split(cx, &mars, 1, Placement::Bottom);
+    shell.dispatch(cx, Action::OpenTab(mercury.id));
+    let column = "V([Mercury*] / [Venus*] / [Mars*])";
+    assert_eq!(shell.text(cx), column);
+    assert_eq!(shell.active(cx), Some(mercury.id));
+
+    // Each tab stays where it is drawn: a tab Ctrl-Tab lands on is not moved to another group.
+    assert_eq!(
+        steps_after(cx, &shell, &all, &["ctrl-tab", "ctrl-tab", "ctrl-tab"]),
+        [
+            step("Venus", column),
+            step("Mars", column),
+            step("Mercury", column)
+        ],
+        "top to bottom, wrapping round"
+    );
+    assert_eq!(
+        steps_after(cx, &shell, &all, &["ctrl-shift-tab"]),
+        [step("Mars", column)],
+        "bottom to top, wrapping round"
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_goes_down_a_column_before_the_group_beside_it(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus, &mars]);
+    shell.split(cx, &mars, 0, Placement::Right);
+    shell.split(cx, &venus, 0, Placement::Bottom);
+    shell.dispatch(cx, Action::OpenTab(mercury.id));
+    let row = "H(V([Mercury*] / [Venus*]) | [Mars*])";
+    assert_eq!(shell.text(cx), row);
+    assert_eq!(shell.active(cx), Some(mercury.id));
+
+    assert_eq!(
+        steps_after(cx, &shell, &all, &["ctrl-tab", "ctrl-tab", "ctrl-tab"]),
+        [step("Venus", row), step("Mars", row), step("Mercury", row)],
+        "down the column first, then the group beside it, wrapping round"
+    );
+    assert_eq!(
+        steps_after(cx, &shell, &all, &["ctrl-shift-tab"]),
+        [step("Mars", row)],
+        "back from the column's top to the last group, wrapping round"
+    );
+}
