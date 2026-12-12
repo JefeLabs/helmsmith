@@ -33,6 +33,10 @@ pub(crate) const FIELDS_FILE: &str = "fields.json";
 /// stay within 200 KiB.
 const TOO_BIG: &str =
     "the prompt, with this record's values put in, passes the 200 KiB a message may hold";
+/// The `invalid_call` sentence of a call whose records go in the message
+/// when the message cannot stay within 200 KiB with none of them.
+const FIELDS_TOO_LONG: &str =
+    "the prompt and the records' fields are longer than a message may hold";
 
 /// The most characters of one member's value in a one-record message.
 const MAX_MEMBER_CHARS: usize = 20_000;
@@ -101,10 +105,13 @@ impl fmt::Debug for Composed {
 ///
 /// # Errors
 ///
-/// `OperationError::InvalidCall` when, for `RecordsPlace::Message`, a call
-/// on one record cannot stay within `MAX_SEED_BYTES` with every member left
-/// out: the prompt with the record's values put in passes it on its own, or
-/// with the data note and the fence.
+/// `OperationError::InvalidCall`, for `RecordsPlace::Message` only, when the
+/// message cannot stay within `MAX_SEED_BYTES`:
+/// - a call on one record, with every member left out (the prompt with the
+///   record's values put in passes it on its own, or with the data note and
+///   the fence);
+/// - a selection or a dataset, with no record in it (the prompt, the data
+///   note and the fields list pass it).
 pub fn compose(
     op: &PromptOperation,
     gathered: &Gathered,
@@ -115,10 +122,10 @@ pub fn compose(
     if op.applies_to.scope == OperationScope::Row {
         return one_record(op, gathered, place);
     }
-    Ok(match place {
-        RecordsPlace::File => in_file(op, gathered, cap, dir),
+    match place {
+        RecordsPlace::File => Ok(in_file(op, gathered, cap, dir)),
         RecordsPlace::Message => in_message(op, gathered, cap),
-    })
+    }
 }
 
 /// One record line as the message writes it: `record_line`'s JSON with every
@@ -245,8 +252,13 @@ fn in_file(op: &PromptOperation, g: &Gathered, cap: Option<u32>, dir: &Path) -> 
 /// A selection's or a dataset's records in the message, inside the fence:
 /// the fields list as one JSON line, then each record's [`record_text`],
 /// stopping before the message would pass 200 KiB. The prompt, the note and
-/// the fields list are never cut, so with no room for a record none is given.
-fn in_message(op: &PromptOperation, g: &Gathered, cap: Option<u32>) -> Composed {
+/// the fields list are never cut: a call they leave no room within 200 KiB
+/// is refused.
+fn in_message(
+    op: &PromptOperation,
+    g: &Gathered,
+    cap: Option<u32>,
+) -> Result<Composed, OperationError> {
     let total = g.records.len();
     let left = |handed: usize| LeftOut {
         cap: g.past_cap,
@@ -267,6 +279,9 @@ fn in_message(op: &PromptOperation, g: &Gathered, cap: Option<u32>) -> Composed 
         tail: left_out_lines(&left(0), cap),
     };
     let mut room = Room::new(&parts);
+    if !room.fits() {
+        return Err(OperationError::InvalidCall(FIELDS_TOO_LONG.to_owned()));
+    }
     let mut handed = 0;
     for (at, item) in &g.records {
         let text = record_text(&record_line(&g.sources[*at], item));
@@ -281,12 +296,12 @@ fn in_message(op: &PromptOperation, g: &Gathered, cap: Option<u32>) -> Composed 
     parts.prompt = prompt_text(op, None, handed);
     parts.note = data_note(&parts.services);
     parts.tail = left_out_lines(&left, cap);
-    Composed {
+    Ok(Composed {
         message: parts.render(),
         file: None,
         handed: handed_refs(g, handed),
         left_out: left.records(),
-    }
+    })
 }
 
 /// A message's parts in the order it gives them, each block apart from the
@@ -651,6 +666,8 @@ mod tests {
 
     const TOO_BIG: &str =
         "the prompt, with this record's values put in, passes the 200 KiB a message may hold";
+    const FIELDS_TOO_LONG: &str =
+        "the prompt and the records' fields are longer than a message may hold";
 
     fn decl(kind: &str, label: &str, fields: Vec<Value>) -> ResourceDecl {
         serde_json::from_value(json!({
@@ -1236,6 +1253,71 @@ mod tests {
             matches!(&got, Err(e) if e.to_string() == TOO_BIG),
             "{got:?}"
         );
+    }
+
+    /// 20 sources of 64 text fields, each labelled with 100 characters: a
+    /// fields list of about 190 KiB.
+    fn many_fields() -> Vec<Source> {
+        let fields: Vec<Value> = (0..64)
+            .map(|n| json!({"key": format!("f{n}"), "label": "l".repeat(100), "type": "text"}))
+            .collect();
+        (0..20)
+            .map(|n| Source {
+                plugin_id: format!("p{n}"),
+                plugin_name: format!("Plugin {n}"),
+                decl: decl("thing", "Things", fields.clone()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_call_whose_prompt_and_fields_alone_pass_200_kib_is_refused() {
+        let none = gathered(many_fields(), Vec::new());
+        let message = |prompt: &str| {
+            compose(
+                &dataset_op_wire(prompt),
+                &none,
+                RecordsPlace::Message,
+                None,
+                Path::new("/x"),
+            )
+        };
+        // With no record, the message is the prompt, the note and the fields:
+        // a prompt one byte longer makes it one byte longer.
+        let short = message("p").unwrap().message.len();
+        assert!(short < 200 * 1024, "{short}");
+        let at_bound = "p".repeat(1 + 200 * 1024 - short);
+        let c = message(&at_bound).unwrap();
+        assert_eq!(c.message.len(), 200 * 1024);
+        let past = format!("{at_bound}p");
+        let got = message(&past);
+        assert!(
+            matches!(&got, Err(e) if e.to_string() == FIELDS_TOO_LONG),
+            "{got:?}"
+        );
+        // With records, none of which fits: refused too, not sent without them.
+        let mut some = gathered(many_fields(), Vec::new());
+        some.records = vec![(0, item_with("R1", "One")), (1, item_with("R2", "Two"))];
+        let got = compose(
+            &dataset_op_wire(&past),
+            &some,
+            RecordsPlace::Message,
+            None,
+            Path::new("/x"),
+        );
+        assert!(
+            matches!(&got, Err(e) if e.to_string() == FIELDS_TOO_LONG),
+            "{got:?}"
+        );
+        // In a file, the fields are not in the message.
+        let got = compose(
+            &dataset_op_wire(&past),
+            &some,
+            RecordsPlace::File,
+            None,
+            Path::new("/x"),
+        );
+        assert!(got.is_ok(), "{got:?}");
     }
 
     /// An alert of the monitor `Open tickets`.
