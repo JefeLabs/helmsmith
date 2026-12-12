@@ -1,8 +1,10 @@
 //! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what its
 //! branch changes, for `GET /v1/agents/{id}/changes`. A path is relative to the agent's
-//! folder and never leaves it; a link is listed and never followed. The agent's folder is
-//! opened once, and everything in it is read through that handle, one folder at a time and
-//! never through a link, so a folder the agent swaps for a link meanwhile is never read.
+//! folder and never leaves it; a link is listed and never followed. The agent's folder
+//! itself is found by its path, so a folder that is itself a link is followed to its
+//! target (git runs there too); below it, nothing is followed. It is opened once, and
+//! everything in it is read through that handle, one folder at a time and never through a
+//! link, so a folder inside it that the agent swaps for a link meanwhile is never read.
 //! Nothing here logs: a path, a name, a branch and what a folder holds are the person's own.
 
 use std::fmt;

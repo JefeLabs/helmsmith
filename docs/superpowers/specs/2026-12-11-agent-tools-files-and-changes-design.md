@@ -53,7 +53,9 @@ a later part adds a tool and its rule and nothing else.
 - **Bright:** while there is an active agent, each of its tools that applies to it is drawn at full strength with a
   2 px left border in the agent's colour (the same colour as its row's bar and its tabs' top border).
 - **Muted:** with no active agent, or for a tool that does not apply to it, the tool is drawn muted, without the
-  border, and does not respond to a click; its hover text says why (the Texts table). Which tools apply:
+  border, and does not respond to a click; its hover text says why (the Texts table). The one exception is a muted
+  tool whose panel is still shown (the active agent changed under it): it keeps its selected tile, and a click
+  closes the dock, as a bright tool's second click does; it never opens anything. Which tools apply:
   - `Files` and `Changed files`: not for an agent in a container, in Docker Sandboxes or in a Strands Box (their work
     is not in a folder the daemon reads; my call: reaching them needs a command run through the engine, a part of
     its own);
@@ -104,9 +106,10 @@ disk) lists the files the agent's branch changes, as a pull request would show t
 **The count** (`Changed files 3`) is on the panel's title only, never on the rail's icon, so the app asks `changes`
 only while that panel is shown.
 
-**Keeping it current:** while shown, each list is read again when the agent's turn ends, when the person presses `↻`, and when
-the active agent changes. An open file or diff tab is read again on the same three occasions if its agent is the
-one whose turn ended. No watching of the folder.
+**Keeping it current:** while shown, each list is read again when the agent's turn ends, when the person presses `↻`,
+when the active agent changes, and each time the connection to the daemon comes back (a turn may have ended while it
+was away). An open file or diff tab is read again on the same four occasions if its agent is the one whose turn
+ended. No watching of the folder.
 
 ## Where it is read: the daemon of the agent's runtime
 
