@@ -4422,11 +4422,14 @@ mod quiet_window {
 }
 
 mod turn_modes {
-    use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, MODE_UNAVAILABLE};
+    use smithagents_core::agent::{
+        TurnMode, KEY_SOURCE_NOTICE, MODE_UNAVAILABLE, SETTINGS_KEY_NOTICE,
+    };
+    use smithagents_core::parts::PartKind;
     use smithagents_core::sandbox::AgentSandbox;
 
     use super::*;
-    use crate::harness::{KeySource, SignInReading};
+    use crate::harness::{KeySource, Refusal, SignInReading};
     use crate::intents::{IntentService, IntentServiceConfig};
 
     fn reply(words: &str) -> Vec<HarnessEvent> {
@@ -4585,7 +4588,7 @@ mod turn_modes {
         .await;
         let agent = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
         let other = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
-        let notice = (Role::Assistant, KEY_SOURCE_NOTICE.to_string());
+        let notice = (Role::Tool, KEY_SOURCE_NOTICE.to_string());
         let said = |messages: &[(Role, String)]| messages.iter().filter(|m| **m == notice).count();
 
         say(&fx, agent, "one", TurnMode::Agent).await;
@@ -4665,7 +4668,7 @@ mod turn_modes {
             Some(Arc::new(source.clone())),
         );
         let agent = svc.create_agent(fx.repo.id).await.unwrap().id;
-        let notice = (Role::Assistant, KEY_SOURCE_NOTICE.to_string());
+        let notice = (Role::Tool, KEY_SOURCE_NOTICE.to_string());
         let said = |messages: &[(Role, String)]| messages.iter().filter(|m| **m == notice).count();
 
         // An Agent turn given one of Claude Code's sign-in variables (an
@@ -4699,6 +4702,67 @@ mod turn_modes {
                 vec![]
             ],
             "the first turn alone was given the variable"
+        );
+    }
+
+    /// Every row of `id`'s chat that says `sentence`: its role, its kind and
+    /// its part.
+    async fn rows_saying(
+        fx: &Fx,
+        id: AgentId,
+        sentence: &str,
+    ) -> Vec<(Role, Option<PartKind>, Option<serde_json::Value>)> {
+        fx.store
+            .list_messages(id, 0, 1000)
+            .await
+            .unwrap_or_else(|e| panic!("no messages: {e}"))
+            .into_iter()
+            .filter(|m| m.text == sentence)
+            .map(|m| (m.role, m.kind, m.part))
+            .collect()
+    }
+
+    /// The one row a line of the daemon's about the turn's sign-in is kept
+    /// as: a `notice` part of `sentence`, a warning, from the sign-in.
+    fn sign_in_notice(sentence: &str) -> (Role, Option<PartKind>, Option<serde_json::Value>) {
+        let part = serde_json::json!({
+            "title": sentence,
+            "severity": "warning",
+            "_meta": {"source": "sign_in", "more": false},
+        });
+        (Role::Tool, Some(PartKind::Notice), Some(part))
+    }
+
+    #[tokio::test]
+    async fn the_key_source_notice_is_a_notice_part() {
+        let fx = fixture(vec![
+            signed(KeySource::ApiKeyHelper, "one"),
+            signed(KeySource::None, "two"),
+        ])
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
+        say(&fx, agent, "one", TurnMode::Agent).await;
+        say(&fx, agent, "two", TurnMode::Ask).await;
+        assert_eq!(
+            rows_saying(&fx, agent, KEY_SOURCE_NOTICE).await,
+            [sign_in_notice(KEY_SOURCE_NOTICE)],
+            "one notice row, and no assistant message of it"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_settings_key_notice_is_a_notice_part() {
+        let fx = fixture(vec![vec![
+            HarnessEvent::Refusal(Refusal::NotSignedIn),
+            failed("Not logged in · Please run /login"),
+        ]])
+        .await;
+        let agent = fx.svc.create_agent(fx.repo.id).await.unwrap().id;
+        say(&fx, agent, "look", TurnMode::Ask).await;
+        assert_eq!(
+            rows_saying(&fx, agent, SETTINGS_KEY_NOTICE).await,
+            [sign_in_notice(SETTINGS_KEY_NOTICE)],
+            "one notice row, and no assistant message of it"
         );
     }
 }

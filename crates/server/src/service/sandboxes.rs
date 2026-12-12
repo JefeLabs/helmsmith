@@ -14,6 +14,7 @@ use smithagents_core::agent::{
 };
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, MessageId, RepoId};
+use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 use super::agents::{agent_branch, Placed};
@@ -723,8 +724,9 @@ impl AgentService {
         }
         // After the turn's own messages and before its end state is published.
         if let Some(said) = said {
+            let said = masker.mask(&said);
             if let Err(e) = self
-                .append_notice(agent, message_id, &masker.mask(&said))
+                .append_notice(agent, message_id, &said, NoticeSeverity::Info, "sandbox")
                 .await
             {
                 tracing::error!(

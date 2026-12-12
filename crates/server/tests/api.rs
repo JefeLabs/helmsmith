@@ -6574,10 +6574,11 @@ async fn a_message_body_carries_its_mode() {
     assert_eq!(user_modes(&fx, agent.id).await, ["plan", "agent", "ask"]);
 }
 
-// The key-source notice is a line of the daemon's in the chat, never a
-// reply: the chat's stream holds the reply alone.
+// The key-source notice is a part of the daemon's in the chat, never a
+// reply: the chat's stream holds the reply as its text, and the notice as a
+// part.
 #[tokio::test]
-async fn an_ask_chat_s_stream_holds_the_reply_and_not_the_key_source_notice() {
+async fn an_ask_chat_s_stream_holds_the_reply_as_text_and_the_key_source_notice_as_a_part() {
     let signed = |source| HarnessEvent::SignIn(SignInReading::KeySource(source));
     let harness = FakeHarness::scripted(vec![
         vec![signed(KeySource::ApiKeyHelper), text("one"), completed()],
@@ -6605,7 +6606,20 @@ async fn an_ask_chat_s_stream_holds_the_reply_and_not_the_key_source_notice() {
         .map(|e| e["delta"].as_str().unwrap())
         .collect();
     assert_eq!(joined, "two");
-    assert!(!raw.contains(KEY_SOURCE_NOTICE), "{raw}");
+    let notices: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "data-part" && e["data"]["kind"] == "notice")
+        .map(|e| &e["data"]["part"])
+        .collect();
+    assert_eq!(
+        notices,
+        [&json!({
+            "title": KEY_SOURCE_NOTICE,
+            "severity": "warning",
+            "_meta": {"source": "sign_in", "more": false},
+        })],
+        "{raw}"
+    );
     // The stream ended on the turn's end, which comes after the notice.
     until_no_turn(&fx, agent.id).await;
     let (_, body) = fx

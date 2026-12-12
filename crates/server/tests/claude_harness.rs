@@ -1841,6 +1841,52 @@ async fn a_turn_of_a_version_read_at_the_floor_is_given_both_and_one_unread_neit
     assert_eq!(std::fs::read_to_string(&values).unwrap(), "");
 }
 
+#[tokio::test]
+async fn an_ask_turn_gets_no_to_do_switch() {
+    // The turn's environment starts from this process's: a switch set here would reach every
+    // turn, whatever its mode.
+    assert!(
+        std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_none(),
+        "unset it to run this test"
+    );
+    let records = tempfile::tempdir().unwrap();
+    let values = records.path().join("values");
+    let env = setup(&[
+        ("FAKE_CLAUDE_FIXTURE", FIXTURE),
+        ("FAKE_CLAUDE_ENV_VALUES", "CLAUDE_CODE_ENABLE_TODO_TOOLS"),
+        ("FAKE_CLAUDE_ENV_VALUES_FILE", values.to_str().unwrap()),
+    ]);
+    let known = ClaudeCodeHarness {
+        version: Some(semver::Version::new(2, 1, 341)),
+        ..env.harness.clone()
+    };
+    let ask = known.turn_options(&TurnPlace::Host, TurnMode::Ask);
+    assert!(!ask.todo_tools, "{ask:?}");
+    assert!(
+        ask.thinking_display,
+        "Ask keeps the thinking's text: {ask:?}"
+    );
+
+    // The command each mode's turn is given, Agent and Plan the control: the same harness
+    // gives them the switch.
+    for (mode, want) in [
+        (TurnMode::Agent, "CLAUDE_CODE_ENABLE_TODO_TOOLS=1\n"),
+        (TurnMode::Ask, ""),
+        (TurnMode::Plan, "CLAUDE_CODE_ENABLE_TODO_TOOLS=1\n"),
+    ] {
+        let turn = TurnRequest {
+            mode,
+            ..req(env.dir.path(), None)
+        };
+        let events: Vec<HarnessEvent> = known.run_turn(turn).await.unwrap().collect().await;
+        assert!(
+            matches!(events.last(), Some(HarnessEvent::TurnCompleted { .. })),
+            "{mode:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&values).unwrap(), want, "{mode:?}");
+    }
+}
+
 /// `req` with `vars` in the agent's environment (every value made up).
 fn req_with_env(cwd: &Path, vars: &[(&str, &str)]) -> TurnRequest {
     let mut r = req(cwd, None);

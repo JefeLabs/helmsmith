@@ -11,6 +11,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
+use smithagents_core::agent::TurnMode;
 use smithagents_core::parts::{
     EntryMeta, EntryStatus, FoldMeta, LinkMeta, LinkType, PlanEntry, PlanForm, PlanPart, Priority,
     ResourceLink, ToolCall, ToolStatus,
@@ -22,17 +23,20 @@ use tools::{begun, makes_card, tool_call};
 mod tools;
 
 /// What the daemon knows of a turn before its first line. `Debug` prints
-/// whether a folder is known, never it.
+/// whether a folder is known, never it, and the mode's word.
 #[derive(Clone, Default)]
 pub struct TurnFacts {
     /// The program's configuration folder, when the daemon knows it.
     pub config_dir: Option<PathBuf>,
+    /// The turn's mode, as the person sent it.
+    pub mode: TurnMode,
 }
 
 impl fmt::Debug for TurnFacts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TurnFacts")
             .field("config_dir_known", &self.config_dir.is_some())
+            .field("mode", &self.mode.word())
             .finish()
     }
 }
@@ -43,7 +47,7 @@ pub struct Cards {
     facts: TurnFacts,
     /// The agent's folder, as the turn's init line gives it.
     folder: Option<PathBuf>,
-    /// Whether the init line made this a Plan turn.
+    /// Whether this is a Plan turn: its facts' mode or its init line said so.
     plan_turn: bool,
     /// The thought a line began and no line has ended yet.
     thought: Option<RunningThought>,
@@ -110,12 +114,20 @@ impl fmt::Debug for Cards {
 }
 
 impl Cards {
-    /// A turn's mapper, before the turn's first line.
+    /// What the daemon told the mapper of its turn.
+    #[cfg(test)]
+    pub(super) fn facts(&self) -> &TurnFacts {
+        &self.facts
+    }
+
+    /// A turn's mapper, before the turn's first line: a Plan turn already
+    /// when its facts say so.
     pub fn new(facts: TurnFacts) -> Cards {
+        let plan_turn = facts.mode == TurnMode::Plan;
         Cards {
             facts,
             folder: None,
-            plan_turn: false,
+            plan_turn,
             thought: None,
             calls: HashMap::new(),
             held: HashMap::new(),
@@ -159,10 +171,12 @@ impl Cards {
             .collect()
     }
 
-    /// The init line: the agent's folder, and whether this is a Plan turn.
+    /// The init line: the agent's folder, and whether this is a Plan turn,
+    /// which the turn's facts may have said already.
     fn init(&mut self, line: &Value) {
         self.folder = str_at(line, "cwd").map(PathBuf::from);
-        self.plan_turn = str_at(line, "permissionMode") == Some("plan");
+        self.plan_turn =
+            self.facts.mode == TurnMode::Plan || str_at(line, "permissionMode") == Some("plan");
     }
 
     /// A thinking block's start, text and stop; a tool call's start.
@@ -1014,6 +1028,7 @@ mod tests {
     fn config() -> TurnFacts {
         TurnFacts {
             config_dir: Some("/config".into()),
+            ..TurnFacts::default()
         }
     }
 
@@ -1127,6 +1142,7 @@ mod tests {
     fn a_turn_s_facts_and_cards_print_no_folder() {
         let facts = TurnFacts {
             config_dir: Some("/config-s3cr3t".into()),
+            ..TurnFacts::default()
         };
         let mut cards = Cards::new(facts.clone());
         cards.line(&thinking_lines()[0]);
@@ -1212,6 +1228,7 @@ mod tests {
             "claude_cards_plan.jsonl",
             TurnFacts {
                 config_dir: Some("/config".into()),
+                ..TurnFacts::default()
             },
         );
         let plans: Vec<&PlanPart> = plans_of(&events);
@@ -1263,6 +1280,7 @@ mod tests {
             TurnFacts::default(),
             TurnFacts {
                 config_dir: Some("/elsewhere/config".into()),
+                ..TurnFacts::default()
             },
         ] {
             let events = cards_of_with("claude_cards_plan.jsonl", facts);
@@ -1303,6 +1321,37 @@ mod tests {
                 .iter()
                 .position(|e| matches!(e, HarnessEvent::Part(PartEvent::Plan(_))));
             assert_eq!(plan, ended.map(|at| at + 1));
+        }
+    }
+
+    #[test]
+    fn a_plan_turn_s_file_is_its_plan_without_an_init_line() {
+        // written here: a Write of a plan file in a stream with no init line, so only the
+        // daemon's facts say the turn is Plan; into the configuration folder's plans, and into
+        // a folder of the project, as a project's own plans folder puts it
+        let facts = |mode| TurnFacts { mode, ..config() };
+        for (path, plan_turn_cards) in [
+            ("/config/plans/x.md", &[][..]),
+            ("/work/app/plans-here/x.md", &["Write"][..]),
+        ] {
+            let lines = write_lines("toolu_fx_108", path, "# Plan\n", "create");
+            assert!(lines.iter().all(|line| line["subtype"] != "init"));
+            let planned = cards_of_with_lines(&lines, facts(TurnMode::Plan));
+            assert_eq!(
+                plans_of(&planned)
+                    .iter()
+                    .map(|p| p.content.as_str())
+                    .collect::<Vec<_>>(),
+                ["# Plan\n"],
+                "{path}"
+            );
+            assert_eq!(tools_of(&planned), plan_turn_cards, "{path}");
+            let worked = cards_of_with_lines(&lines, facts(TurnMode::Agent));
+            assert!(
+                plans_of(&worked).is_empty(),
+                "{path}: an Agent turn's Write"
+            );
+            assert_eq!(tools_of(&worked), ["Write"], "{path}");
         }
     }
 
@@ -1355,6 +1404,7 @@ mod tests {
             &not_plan_mode(),
             TurnFacts {
                 config_dir: Some("/config".into()),
+                ..TurnFacts::default()
             },
         );
         assert!(plans_of(&events).is_empty());

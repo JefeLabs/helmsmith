@@ -501,14 +501,14 @@ async fn the_key_source_notice_from_fake_init_lines() {
             Role::Assistant,
             Role::User,
             Role::Assistant,
-            Role::Assistant
+            Role::Tool
         ],
         "{messages:?}"
     );
     assert_eq!(messages[3].1, "Hi! How can I help you today?");
     assert_eq!(
         messages[4].1, KEY_SOURCE_NOTICE,
-        "after the Ask turn's reply"
+        "after the Ask turn's reply, a notice part"
     );
     assert_eq!(messages[4].2, None);
 }
@@ -551,7 +551,7 @@ async fn an_ask_or_plan_turn_without_a_sign_in_holds_nothing_and_tells_the_sign_
             [
                 Role::User,
                 Role::Assistant,
-                Role::Assistant,
+                Role::Tool,
                 Role::User,
                 Role::Assistant
             ],
@@ -644,7 +644,7 @@ async fn an_ask_or_plan_turn_without_a_sign_in_after_signed_in_agent_turns_says_
             Role::Assistant,
             Role::User,
             Role::Assistant,
-            Role::Assistant
+            Role::Tool
         ],
         "{messages:?}"
     );

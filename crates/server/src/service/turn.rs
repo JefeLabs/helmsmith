@@ -1,5 +1,5 @@
 use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
-use smithagents_core::parts::PartKind;
+use smithagents_core::parts::{NoticeSeverity, PartKind};
 
 use super::containers::is_container;
 use super::key_source::KeyTurn;
@@ -489,7 +489,8 @@ impl AgentService {
                 let run_end = self.run_end_of(&end, watch, mode);
                 let signal = self.signal_of(&end, watch, mode);
                 // After the turn's reply or its failure, before its end.
-                self.tell_key_source(id, key_turn, watch, masker).await;
+                self.tell_key_source(id, fence, key_turn, watch, masker)
+                    .await;
                 (end, run_end, signal)
             }
             Ok(Err(e)) => {
@@ -567,18 +568,20 @@ impl AgentService {
 
     /// Keeps what the turn read of its key (`watch`), and after an Ask or
     /// Plan turn that read another source than the agent's Agent turns,
-    /// keeps the notice as an assistant message of the daemon's own
-    /// ([`KEY_SOURCE_NOTICE`]; [`super::key_source`]). An Ask or Plan turn
-    /// that found no sign-in ([`signed_in_apart`]) read no source: it did not
-    /// sign in at all, so it never says it signed in another way; once for
-    /// the agent, whether or not its Agent turns read one, it says the reason
-    /// alone ([`SETTINGS_KEY_NOTICE`]). Nothing for a turn with no
-    /// [`KeyTurn`] (in a container or a sandbox), nor while the daemon stops.
-    /// A line that cannot be kept is logged and the turn ends as it would
-    /// have.
+    /// keeps the notice ([`KEY_SOURCE_NOTICE`]; [`super::key_source`]). An
+    /// Ask or Plan turn that found no sign-in ([`signed_in_apart`]) read no
+    /// source: it did not sign in at all, so it never says it signed in
+    /// another way; once for the agent, whether or not its Agent turns read
+    /// one, it says the reason alone ([`SETTINGS_KEY_NOTICE`]). Either line
+    /// is a `notice` part of the daemon's own, a warning from the `sign_in`,
+    /// on the stream of the turn fenced by `fence`. Nothing for a turn with
+    /// no [`KeyTurn`] (in a container or a sandbox), nor while the daemon
+    /// stops. A line that cannot be kept is logged and the turn ends as it
+    /// would have.
     async fn tell_key_source(
         &self,
         id: AgentId,
+        fence: MessageId,
         turn: Option<&KeyTurn>,
         watch: &RunWatch,
         masker: &Masker,
@@ -607,7 +610,10 @@ impl AgentService {
             return;
         };
         tracing::debug!(agent_id = %id, mode = turn.mode.word(), "{said}");
-        if let Err(e) = self.append(id, Role::Assistant, line).await {
+        let kept = self
+            .append_notice(id, fence, line, NoticeSeverity::Warning, "sign_in")
+            .await;
+        if let Err(e) = kept {
             tracing::error!(
                 agent_id = %id,
                 "could not record the key-source line: {}",
