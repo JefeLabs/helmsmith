@@ -4,9 +4,10 @@
 //! What each string gets:
 //! - A tool's output and input (each text item, and every string of its
 //!   `rawInput` and `rawOutput`, keys included), a diff's two texts, and
-//!   every string made from a tool's input or result (a tool call's title,
-//!   each path a call shows, a to-do entry's words, an artifact's address,
-//!   name, title and path) are masked as a text of lines
+//!   every other string made from a tool's input or result (a tool call's
+//!   title, each path a call shows, a to-do entry's words, an artifact's
+//!   address, name, title and path), save a plan's Markdown, which keeps
+//!   whole values (below), are masked as a text of lines
 //!   ([`Masker::mask_lines`]): each whole value first, then the line rule
 //!   below, so a value read or written line by line (a `Read` result numbers
 //!   each line, a `Grep` result puts a path before it, a command writes a

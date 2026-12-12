@@ -914,7 +914,9 @@ impl Mask {
 /// the turn's end (a completion or a failure) or the stream's end: there,
 /// what is held is decided as the end of a text and given out before the
 /// event. The events without text an agent wrote (a session's start, a text
-/// block's start, the usage and a plan window's reading) do not end the text
+/// block's start, the usage, a plan window's reading, a refusal's category,
+/// a sign-in reading, a refused option and a call no part shows) do not end
+/// the text
 /// (the service keeps the text on either side of them in one message, and
 /// the chat streams it as one text): each goes out unchanged, after the text
 /// that came before it; one that came while text was held waits for that
@@ -1732,6 +1734,27 @@ mod tests {
             .collect()
             .await;
         assert_eq!(out, [text("gh"), text("x-1"), reading(), text("aq")]);
+    }
+
+    #[test]
+    fn a_call_not_shown_and_a_refused_option_wait_beside_held_text_and_do_not_end_it() {
+        // "ghx-1" may start GH_TOKEN: the two marks came inside the value,
+        // and go out right after its mask, which is one
+        let events = vec![
+            text("ghx-1"),
+            HarnessEvent::CallNotShown,
+            HarnessEvent::OptionRefused,
+            text("2345-5ecret ok"),
+        ];
+        assert_eq!(
+            masked(masker(), events),
+            [
+                text("[GH_TOKEN]"),
+                HarnessEvent::CallNotShown,
+                HarnessEvent::OptionRefused,
+                text(" ok"),
+            ]
+        );
     }
 
     #[test]
