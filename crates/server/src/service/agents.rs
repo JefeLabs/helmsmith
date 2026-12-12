@@ -499,7 +499,7 @@ impl AgentService {
     }
 
     /// Loads an agent that exists and is not closed.
-    pub(super) async fn open_agent(&self, id: AgentId) -> Result<Agent, ServiceError> {
+    pub(crate) async fn open_agent(&self, id: AgentId) -> Result<Agent, ServiceError> {
         let agent = self
             .inner
             .store

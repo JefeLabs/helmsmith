@@ -1,0 +1,138 @@
+//! What the app logs of an agent's folder and changes: counts and codes, never a name, a
+//! path, a branch, the agent's name or a sentence of the daemon's, through a folder read
+//! answered, a changes read answered and a changes read refused. Headless
+//! (`#[gpui_kit::test]`): no daemon, no real window.
+//!
+//! A test binary of its own, with one test: `tracing` keeps, for each log line, one record of
+//! whether anyone wants it, shared by every thread. The capture is the process's global
+//! subscriber at TRACE, as the app sets its own. No failure message here prints the log.
+
+mod common;
+
+use std::io;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use chrono::Utc;
+use common::agent_tools::FakeAgentTools;
+use common::intents::model_with;
+use common::steps::{click, frame};
+use common::ui::{agent, fake_connection, open_shell_options};
+use gpui_kit::TestAppContext;
+use smithagents_app::agent_tools_vm::AgentTool;
+use smithagents_app::model::Action;
+use smithagents_app::shell::ShellOptions;
+use smithagents_app::views::agent_tools::CHANGED_FILES_REFRESH_ID;
+use smithagents_app::views::rail::RailEntry;
+use smithagents_core::agent::{Agent, Repo, SourceControl};
+use smithagents_core::agent_files::{
+    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
+};
+use smithagents_core::ids::RepoId;
+
+const MARK: &str = "agent-tools-log-mark-5521";
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Captured {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+    }
+}
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[gpui_kit::test]
+fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestAppContext) {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::set_global_default(subscriber)
+        .unwrap_or_else(|e| panic!("the one subscriber: {e}"));
+
+    let repo = Repo {
+        id: RepoId::new(),
+        path: "/path/to/alpha".into(),
+        source_control: Some(SourceControl::Git {
+            default_branch: "main".into(),
+        }),
+        created_at: Utc::now(),
+    };
+    let mercury = Agent {
+        name: format!("Mercury {MARK}"),
+        repo_id: repo.id,
+        ..agent("Mercury")
+    };
+    let tools = Rc::new(FakeAgentTools::default());
+    let entry = FolderEntry {
+        name: format!("{MARK}.rs"),
+        kind: EntryKind::File,
+        size: Some(12),
+    };
+    let folder = FolderListing {
+        entries: vec![entry],
+        truncated: false,
+    };
+    tools.answer_files(mercury.id, "", Ok(folder));
+    let change = ChangedFile {
+        path: format!("src/{MARK}.rs"),
+        status: ChangeStatus::Renamed,
+        from: Some(format!("src/old-{MARK}.rs")),
+        added: Some(12),
+        removed: Some(3),
+        binary: false,
+    };
+    let listing = ChangesListing {
+        git: true,
+        base: Some(format!("{MARK}-base")),
+        files: vec![change],
+        truncated: false,
+    };
+    tools.answer_changes(mercury.id, Ok(listing));
+    let refused = FakeAgentTools::api_error(400, "invalid_path", MARK);
+    tools.answer_changes(mercury.id, Err(refused));
+
+    let options = ShellOptions {
+        model: model_with(vec![], vec![mercury.clone()], vec![repo]),
+        connection_info: Some(fake_connection()),
+        agent_tool_commands: Some(tools.clone()),
+        ..Default::default()
+    };
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::OpenTab(mercury.id), cx)
+    });
+    frame(cx, window);
+    for tool in [AgentTool::Files, AgentTool::ChangedFiles] {
+        click(cx, window, RailEntry::Agent(tool).element_id());
+    }
+    click(cx, window, CHANGED_FILES_REFRESH_ID);
+    let calls = tools.calls().len();
+    assert_eq!(calls, 3, "a folder read and two changes reads");
+
+    let text = captured.text();
+    for said in ["entries=1", "files=1", "invalid_path"] {
+        assert!(text.contains(said), "the log holds no {said}");
+    }
+    assert!(
+        !text.lines().any(|line| line.contains(MARK)),
+        "a line of the log holds a name, a path, a branch or a sentence of the daemon's"
+    );
+}

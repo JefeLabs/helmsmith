@@ -12,6 +12,7 @@ pub mod action_runs;
 pub mod action_runs_vm;
 pub mod actions_vm;
 pub mod agent_card_vm;
+pub mod agent_tools_vm;
 pub mod alert_marks;
 pub mod alert_notice_vm;
 pub mod alerts_vm;

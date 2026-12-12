@@ -18,7 +18,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
 use raw_window_handle::HasWindowHandle;
 use smithagents_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
 use smithagents_client::remote::PathInUse;
-use smithagents_core::agent::{Agent, AgentProgram, ChatMessage, Repo};
+use smithagents_core::agent::{Agent, AgentProgram, AgentState, ChatMessage, Repo};
 use smithagents_core::daemon::{DaemonToken, HostInfo};
 use smithagents_core::event::EventKind;
 use smithagents_core::feedback::FeedbackSettings;
@@ -36,6 +36,7 @@ use smithagents_theme::tokens::{Appearance, ThemeSet};
 use tokio::sync::mpsc;
 
 use crate::action_runs::ActionRunsModel;
+use crate::agent_tools_vm::turn_ended;
 use crate::app_state::{AppState, AppStateKey, AppStateStore, APP_STATE_FILE_NAME};
 use crate::appearance::AppearanceRuntime;
 use crate::layout_store::{
@@ -43,9 +44,9 @@ use crate::layout_store::{
 };
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
-    AgentCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands,
-    LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
+    IntentCommands, LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, Effect, ShellModel};
 use crate::monitors::MonitorsModel;
@@ -347,6 +348,8 @@ pub type IsolationChosen = Rc<dyn Fn(&mut App)>;
 
 pub struct ConnectionState {
     connection: Connection,
+    /// How many times the link became connected ([`ConnectionState::connects`]).
+    connects: u64,
     last_seq: Option<u64>,
     link: Option<Arc<DaemonLink>>,
     link_error: Option<LinkFailure>,
@@ -366,6 +369,7 @@ pub struct ConnectionState {
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     chat_commands: Option<Rc<dyn ChatCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
+    agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     isolation_chosen: Option<IsolationChosen>,
     clock: Option<Clock>,
     hooks: Rc<SharedHooks>,
@@ -387,6 +391,7 @@ impl ConnectionState {
     ) -> Self {
         let mut state = Self {
             connection: Connection::default(),
+            connects: 0,
             last_seq: None,
             link,
             link_error: None,
@@ -406,6 +411,7 @@ impl ConnectionState {
             vocabulary_commands: None,
             chat_commands: None,
             host_commands: None,
+            agent_tool_commands: None,
             isolation_chosen: None,
             clock: None,
             hooks,
@@ -436,6 +442,12 @@ impl ConnectionState {
 
     pub fn connection(&self) -> Connection {
         self.connection
+    }
+
+    /// How many times the link became connected since the shell was made. Counted as each
+    /// change arrives, so a connection lost and back told together still moves it.
+    pub fn connects(&self) -> u64 {
+        self.connects
     }
 
     pub fn last_seq(&self) -> Option<u64> {
@@ -620,6 +632,29 @@ impl ConnectionState {
 
     pub(crate) fn set_host_commands(&mut self, commands: Rc<dyn HostCommands>) {
         self.host_commands = Some(commands);
+    }
+
+    /// The reads of an agent's folder: the injected ones, else the link's; `None` while
+    /// there is neither (a panel says the read failed).
+    pub fn agent_tool_commands(&self) -> Option<&dyn AgentToolCommands> {
+        match &self.agent_tool_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn AgentToolCommands),
+        }
+    }
+
+    pub(crate) fn set_agent_tool_commands(&mut self, commands: Rc<dyn AgentToolCommands>) {
+        self.agent_tool_commands = Some(commands);
+    }
+
+    /// Takes the injected reads of an agent's folder away, as a link that is gone does: a
+    /// read is then refused at once. For tests.
+    #[cfg(feature = "test-support")]
+    pub fn drop_agent_tool_commands(&mut self) {
+        self.agent_tool_commands = None;
     }
 
     pub(crate) fn set_intent_commands(&mut self, commands: Rc<dyn IntentCommands>) {
@@ -845,6 +880,7 @@ impl ConnectionState {
         let changed = std::mem::replace(&mut self.connection, connection) != connection;
         if changed {
             if connection == Connection::Connected {
+                self.connects += 1;
                 cx.emit(ConnectionEvent::Connected);
             } else if was_connected {
                 cx.emit(ConnectionEvent::Dropped);
@@ -1079,6 +1115,8 @@ pub enum WorkspaceAgentsEvent {
 
 pub struct WorkspaceAgentsState {
     agents: Vec<Agent>,
+    /// How many of each agent's turns ended while the app watched ([`turn_ended`]).
+    turns_ended: HashMap<AgentId, u64>,
     repos: Vec<Repo>,
     selected: Option<AgentId>,
     tabs_list: Vec<AgentId>,
@@ -1111,6 +1149,7 @@ impl WorkspaceAgentsState {
         );
         Self {
             agents: Vec::new(),
+            turns_ended: HashMap::new(),
             repos: Vec::new(),
             selected: None,
             tabs_list: Vec::new(),
@@ -1209,9 +1248,35 @@ impl WorkspaceAgentsState {
     }
 
     /// The active agent: the shown tab of the group of tabs the person last used. The agent
-    /// bar's actions, ⌘W and the tab cycling act on it.
+    /// bar's actions, ⌘W, the tab cycling and the rail's agent tools act on it.
     pub fn active_agent(&self) -> Option<AgentId> {
         self.active_tab
+    }
+
+    /// How many of `agent`'s turns the app has seen end: its state left `Working` or
+    /// `Quiet` ([`turn_ended`]). Counted as each change arrives, so a turn's end told
+    /// together with the next turn's start still moves it.
+    pub fn turns_ended(&self, agent: AgentId) -> u64 {
+        self.turns_ended.get(&agent).copied().unwrap_or(0)
+    }
+
+    /// Counts a turn of `agent`'s ended when its state goes from `before` to `after`.
+    fn count_turn(&mut self, agent: AgentId, before: AgentState, after: AgentState) {
+        if turn_ended(before, after) {
+            *self.turns_ended.entry(agent).or_insert(0) += 1;
+        }
+    }
+
+    /// Counts the turns that ended between the agents held and `agents`, the whole list
+    /// told again (a turn may end while the link is away), and forgets the agents gone.
+    fn count_snapshot_turns(&mut self, agents: &[Agent]) {
+        for agent in agents {
+            if let Some(before) = self.agent(agent.id).map(|a| a.state) {
+                self.count_turn(agent.id, before, agent.state);
+            }
+        }
+        self.turns_ended
+            .retain(|id, _| agents.iter().any(|a| a.id == *id));
     }
 
     pub fn tab_id(&self, agent: AgentId) -> Option<TabId> {
@@ -1346,10 +1411,12 @@ impl WorkspaceAgentsState {
         let mut changed = false;
         match action {
             Action::Snapshot { agents, repos, .. } => {
-                self.agents = agents
+                let agents: Vec<Agent> = agents
                     .into_iter()
                     .filter(|a| a.closed_at.is_none())
                     .collect();
+                self.count_snapshot_turns(&agents);
+                self.agents = agents;
                 self.repos = repos;
                 self.drop_missing_tabs(&mut effects);
                 self.fix_selection();
@@ -1422,6 +1489,9 @@ impl WorkspaceAgentsState {
                         let tab_event = TabEvent::AgentUpdated(agent.clone());
                         let id = agent.id;
                         self.tabs.push_event(id, &tab_event);
+                        if let Some(before) = self.agent(id).map(|a| a.state) {
+                            self.count_turn(id, before, agent.state);
+                        }
                         match self.agents.iter_mut().find(|a| a.id == id) {
                             Some(existing) if *existing == agent => {}
                             Some(existing) => {
@@ -1558,6 +1628,7 @@ impl WorkspaceAgentsState {
     fn remove_agent(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
         let had = self.has_agent(id);
         self.agents.retain(|a| a.id != id);
+        self.turns_ended.remove(&id);
         self.close_tab(id, effects);
         self.fix_selection();
         had

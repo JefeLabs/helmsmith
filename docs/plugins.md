@@ -4588,6 +4588,8 @@ HTTPS on that address too: the same routes on both, each with the header
 | `GET /v1/repos/hosts` | Each repository with source control, its git host and the plugin that serves it; see [routes](hosts.md#routes). |
 | `GET /v1/agents/{id}/pull-request` | The pull request the daemon would ask the host's plugin for, as a draft; see [routes](hosts.md#routes). |
 | `POST /v1/agents/{id}/pull-request` | Asks the host's plugin to plan the pull request as the person left it; see [routes](hosts.md#routes). |
+| `GET /v1/agents/{id}/files?path=<rel>` | One folder of the agent's folder, `path` relative to it (empty or absent: the agent's folder itself): `{"entries": [{"name", "kind", "size"}], "truncated"}` (below). |
+| `GET /v1/agents/{id}/changes` | The files the agent's branch changes since it left its base: `{"git", "base", "files": [{"path", "status", "from", "added", "removed", "binary"}], "truncated"}` (below). |
 | `POST /v1/agents` with `{"repo_id", "base"}` | An idle agent cut from the local branch `base` as it is now (nothing is fetched), in a new worktree on the daemon's machine, as **Start an agent from this branch…** under [in the app](#in-the-app) says; 200 and the agent. Its refusals: 400 `invalid_branch`, 404 `repo_not_found`, 409 `needs_source_control`, `branch_not_found`, `branch_not_fetched` (`some of the branch's files are not in the repository (a partial clone), and nothing is downloaded for a start`), `checkout_not_safe` (`the daemon could not make sure that no git hook would run on that branch's files, so nothing was checked out`), and 500 `git_error` with its one fixed sentence, each message the daemon's fixed one, quoting nothing of the branch. A refused or failed start takes back what it made; a folder under the daemon's home and a branch `agent/<name>-<id>` can remain only when the daemon is stopped in the middle or git holds a lock, and nothing of them has run. |
 | `POST /v1/plugins/{id}/actions/{action}/runs` with `{"resource", "targets", "inputs"}` | Starts a run of the [action](#actions) on each record named (one for an action that applies to no record): 200 and the batch, `{"id", "runs"}`, its runs in the order named and without their inputs. A remote run is `proposed` with `awaits_decision`, its plan and its `plan_digest`; a local one is `proposed` with `approved_at` until one of its plugin's four places is free. `resource` may be left out when the action applies to one; `inputs` is `{}` when left out. |
 | `GET /v1/action-runs?state=&plugin=&action=&resource=&target=&batch=&approved=&before=&limit=` | One page of runs, newest proposal first, without their inputs (below). |
@@ -4970,6 +4972,77 @@ runs of a plugin's [actions](#actions):
   without its inputs.
   The daemon's lines about a run name its id, plugin, action and state,
   and the routes log nothing of what was sent.
+
+**An agent's files and changes.** The app's Files and Changed files panels
+read these two routes on the daemon the agent runs on; the app never reads an
+agent's folder itself. Both only read, run nothing but git, and log nothing
+of what they read: a refusal is logged by its code alone. The agent's folder
+is found by its path; below it, nothing is followed.
+
+`GET /v1/agents/{id}/files?path=<rel>` answers one folder: its folders first,
+then its files and links, each by its name in lower case, then exactly.
+`kind` is `file`, `folder` or `link`; `size`, in bytes, is given for a file
+alone. A link is listed and never followed.
+
+```json
+{ "entries": [ { "name": "src", "kind": "folder" },
+               { "name": "Cargo.toml", "kind": "file", "size": 412 } ],
+  "truncated": false }
+```
+
+`GET /v1/agents/{id}/changes` answers the files the agent's branch changes
+since it left its base (`git merge-base`), against its folder as it is now:
+committed, uncommitted and untracked, in path order. `base` is the base
+branch of the agent's intent when it names one, else the repository's default
+branch; when it does not resolve there, or shares no commit with the folder's
+`HEAD`, the changes are counted from `HEAD` and `base` is still named.
+`status` is `added`, `modified`, `deleted` or `renamed`, and `from` is a
+renamed file's path before. `added` and `removed` count lines, and are left
+out for a binary file and a nested repository. A repository added without
+source control answers `{"git": false, "base": null, "files": [],
+"truncated": false}` and runs no git.
+
+```json
+{ "git": true, "base": "main", "truncated": false,
+  "files": [
+    { "path": "a.txt", "status": "modified", "added": 1, "removed": 0, "binary": false },
+    { "path": "img.bin", "status": "modified", "binary": true },
+    { "path": "new.txt", "status": "renamed", "from": "old.txt", "added": 0, "removed": 0, "binary": false } ] }
+```
+
+- **Left out:** `.git`, in any case, and on a repository with source control
+  every path git ignores (so `target/`, `node_modules/` and the like). A
+  folder also leaves out a name that is not UTF-8 and an entry that is
+  neither a file, a folder nor a link (a socket, a pipe).
+- **Bounds:** a folder answers at most 2,000 entries and `changes` at most
+  1,000 files; past either, the first are answered with `truncated: true`.
+  An untracked file's lines are counted from at most 16 MiB of it and 64 MiB
+  of all the untracked files of one answer; past those, it has no counts.
+  Each whole read, git included, answers within the time of a local git
+  command (60 seconds); past it, 504 `agent_files_timeout`, and a git still
+  running is stopped with the read.
+- **Refusals:** 404 `agent_not_found`; 409 `agent_closed`; 409
+  `agent_files_unavailable` (`the daemon does not read the folder of an agent
+  in a container or a sandbox`); 400 `invalid_path` (`a path is relative to
+  the agent's folder, separated by /, and stays inside it`) for a `path`
+  holding a NUL, a backslash, an empty segment (an absolute path, `a//b`, a
+  trailing `/`), `.`, `..` or `.git`, and for one that is not there, is not a
+  folder, passes through a link or cannot be listed, the agent's folder
+  included, also when the agent removes it before one of the read's git
+  commands starts; 504
+  `agent_files_timeout` (`reading the agent's folder took too long`); 400
+  `git_not_installed` when git cannot be started; 500 `git_error` when it
+  fails otherwise (a folder removed while a git command runs in it, too); and
+  400 `bad_request` (`a key of the query is given
+  twice`) for `path` given twice.
+- **When the app reads:** only while a panel is shown, and for the active
+  agent alone: when the panel is shown, when another agent becomes active, at
+  the end of the agent's turn, when `↻` is pressed, and each time the app
+  connects to the daemon again. Files then reads the agent's folder and each
+  open folder (a closed one is not read), and a folder when it is opened;
+  Changed files reads `changes`. Nothing watches the folder, and a read the
+  panel gave up (the dock closed, or another agent became active) is never
+  drawn.
 
 ## The GitHub plugin
 

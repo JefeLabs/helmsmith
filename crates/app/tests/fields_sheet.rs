@@ -31,6 +31,7 @@ use smithagents_app::fields_vm::{
     not_rebuilt_text, CHANGED_TEXT, READING_TEXT, SAVE_SILENT_TEXT, VALUES_UNREAD_TEXT,
     WORDS_READING_TEXT,
 };
+use smithagents_app::layout_store::MIN_WINDOW_SIZE;
 use smithagents_app::link::{LinkError, ToolCommands, VocabularyCommands, VocabularySaved};
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::shell::{Shell, ShellOptions};
@@ -195,7 +196,9 @@ fn shell_with_issues(cx: &mut TestAppContext, connection: Connection) -> Opened 
     shell_sized(cx, connection, 1600.)
 }
 
-/// [`shell_with_issues`] in a window `height` high.
+/// [`shell_with_issues`] in a window `height` high. Below the app's smallest
+/// window the rail leaves its group of plugins' tools no room, so the tool is
+/// opened the way the rail's click opens it.
 fn shell_sized(cx: &mut TestAppContext, connection: Connection, height: f32) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
     let tools = Rc::new(FakeTools::default());
@@ -231,7 +234,16 @@ fn shell_sized(cx: &mut TestAppContext, connection: Connection, height: f32) -> 
         )
     });
     frame(cx, window);
-    click(cx, window, tool_button_id("github:issues"));
+    if height < f32::from(MIN_WINDOW_SIZE.height) {
+        with_window(cx, window, |window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_tool("github:issues", window, cx)
+            })
+        });
+        frame(cx, window);
+    } else {
+        click(cx, window, tool_button_id("github:issues"));
+    }
     Opened {
         window,
         state,
