@@ -15,7 +15,7 @@
 - **The split** (decision 279, item 6). The design's cards plan 1 is more than twelve tasks, so it is built in two parts on `feat/chat-cards`: part 1 is Tasks 1 to 10, part 2 Tasks 11 to 17. Nothing in part 1 depends on part 2. "Cards plan 2" and "cards plan 3" keep the design's meanings (the cards in the native chat; agy's parts).
 - **ACP's four names** (design, section 2) were confirmed on 2026-12-10 against the protocol's documentation pages and the release `schema.json` of `schema-v1.37.0` (`PlanUpdateContent`'s fields from the pages only; `schema.unstable.json` not read): `diff.oldText` may be null or absent (`path` and `newText` are required); `ToolCallLocation.line` counts from 1; `plan_update`'s `"markdown"` form is `{type, planId, content, path?}` and its `"items"` form `{type, planId, entries}`; `notice` is `{title (required, not empty), severity (info, warning, error or other), description?, _meta?}`.
 - **The branch** is `feat/chat-cards`, from `main` at `4d45436a`. It merges after the first native chat (`feat/chat-native`). The take-main is a named step of its own (below, before Task 1).
-- **`PROTOCOL`** becomes `19` in Task 1 and nowhere else (`main` has 17; D7 on `feat/prompt-operations` holds 18). The coordinator sets it again after the rebase. The wire schema's hash changes in Task 1 and again in Task 9 (its route), both under 19.
+- **`PROTOCOL`** becomes `20` in Task 1 and nowhere else (`main` has 19, the agent tools'; a branch takes main's next number at its merge). The wire schema's hash changes in Task 1 and again in Task 9 (its route), both under 20.
 - **The migration** is `crates/server/migrations/0021_message_parts.sql` (`0016` reserved, `0017` retired, `0020` is D7's). The coordinator checks the number against `main` at the take-main and renumbers if the merge order changes.
 - **Files shared with other open branches** (each a likely conflict at a take-main):
   - `feat/chat-native`: `crates/app/src/model.rs` and `crates/app/src/shell_state/domains.rs` (the event matches Task 1 extends). Its `ChatMessage` literals need the five new fields: `crates/app/tests/chat_vm.rs`, `crates/app/tests/common/chat.rs` (`message`), `crates/client/src/api/chat.rs` (its test `message`). Its `/chat` reader (`crates/client/src/api/chat.rs`, `read_event`) is not changed: it skips the new chunks. `crates/server/src/service/mod.rs` and `crates/server/src/service/turn.rs`: its Task 6's first commit makes `Reply::push` return what it appended and `drive_turn` publish that (decision 280, item 8); Task 6 here changes the same function to return its id as well (decision 25).
@@ -154,7 +154,7 @@ A message can carry a part, and the wire says so; nothing makes a part yet, so e
 
 **Files:**
 - Create: `crates/core/src/parts.rs`
-- Modify: `crates/core/src/lib.rs` (`pub mod parts;`; `PROTOCOL` to `19` with its history line), `crates/core/src/agent.rs` (`ChatMessage`), `crates/core/src/event.rs` (`EventKind::MessageUpdated`, `TYPES`, `type_name`, the `every_kind` test)
+- Modify: `crates/core/src/lib.rs` (`pub mod parts;`; `PROTOCOL` to `20` with its history line), `crates/core/src/agent.rs` (`ChatMessage`), `crates/core/src/event.rs` (`EventKind::MessageUpdated`, `TYPES`, `type_name`, the `every_kind` test)
 - Modify: `tools/contractgen/src/lib.rs` (the TypeScript template's `ChatMessage`, `PartKind` and `message_updated`; `ALL_PART_KINDS`), then regenerate `crates/core/wire-schema.json`, `web/src/generated/wire.ts` and `crates/server/tests/fixtures/wire_golden.json` with `cargo run -q -p contractgen -- generate`
 - Modify: `crates/server/src/store/messages.rs` (`message_from_row` and `append_message` give the new fields their empty values; the columns come in Task 4)
 - Modify (a `ChatMessage` literal gains `kind: None, part: None, open: false, rev: 0, updated_at: None`): `crates/app/tests/model.rs`, `crates/app/tests/tabs_ui.rs`, `crates/client/tests/ensure.rs`, `crates/server/src/api/tests.rs`, `crates/server/src/store/messages.rs`, `crates/server/tests/polish.rs`, `crates/smithagentsd/tests/daemon_process.rs`, `tools/contractgen/src/lib.rs` (`build_golden_messages`)
@@ -298,7 +298,7 @@ A message can carry a part, and the wire says so; nothing makes a part yet, so e
   impl ChatMessage { pub fn decoded_part(&self) -> Option<Result<Part, PartError>>; }  // None when `kind` or `part` is None
   ```
 - Produces (`smithagents_core::event`): `EventKind::MessageUpdated(ChatMessage)`, wire `"message_updated"`; `TYPES` gains it (18 entries).
-- Produces (`smithagents_core`): `PROTOCOL = 19`.
+- Produces (`smithagents_core`): `PROTOCOL = 20`.
 
 - [ ] **Step 1: Write the failing tests** in `crates/core/src/parts.rs`:
 
@@ -424,8 +424,8 @@ A message can carry a part, and the wire says so; nothing makes a part yet, so e
 
 - [ ] **Step 3: Write `crates/core/src/parts.rs`** as under Interfaces. `PartError` follows the error style of core's other modules. The hand-written `Debug`s print, for example, `ToolCall { toolCallId: "toolu_01", kind: execute, status: completed, content: 2, locations: 1, diffs: 1 }`.
 
-- [ ] **Step 4: Add the fields to `ChatMessage`, the event, and `PROTOCOL`.** `EventKind::MessageUpdated(ChatMessage)` goes after `MessageAppended`; `TYPES` and `type_name` gain `"message_updated"`. `PROTOCOL` becomes `19`, with the history line:
-  `/// 19: a chat message's part: kind, part (folded), open, rev and updated_at; the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat stream's reasoning, data-part and data-thinking chunks, and each text's id its message's.`
+- [ ] **Step 4: Add the fields to `ChatMessage`, the event, and `PROTOCOL`.** `EventKind::MessageUpdated(ChatMessage)` goes after `MessageAppended`; `TYPES` and `type_name` gain `"message_updated"`. `PROTOCOL` becomes `20`, with the history line:
+  `/// 20: a chat message's part: kind, part (folded), open, rev and updated_at; the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat stream's reasoning, data-part and data-thinking chunks, and each text's id its message's.`
 
 - [ ] **Step 5: Make the rest compile, behaviour unchanged.** Every `ChatMessage` literal listed under Files gains the five empty values; `message_from_row` and `append_message` set them (no column is read yet). The two app matches name `MessageUpdated` where `TurnDelta` is. In contractgen: `ALL_PART_KINDS: [PartKind; 7]` and a `__PART_KINDS__` union written as `__ROLES__` is; the template's `ChatMessage` gains
   ```ts

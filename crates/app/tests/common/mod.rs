@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 
 pub mod action_runs;
+pub mod agent_tools;
 pub mod chat;
 pub mod feedback;
 pub mod feedback_submit;

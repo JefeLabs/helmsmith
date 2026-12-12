@@ -18,6 +18,7 @@ use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, SourceControl,
     TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
+use smithagents_core::agent_files::{ChangesListing, EntryKind};
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
 };
@@ -1940,6 +1941,31 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
     let ended = send_turn(&client, &daemon, agent.id, "hello").await;
     assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
     assert_eq!(client.health().await.unwrap().git, None);
+    // Nor does a listing of its folder, which leaves git's own folder out.
+    std::fs::write(folder.join("notes.txt"), "notes").unwrap();
+    let listing = client.agent_files(agent.id, "").await.unwrap();
+    let notes = listing.entries.iter().find(|e| e.name == "notes.txt");
+    assert_eq!(notes.map(|e| e.kind), Some(EntryKind::File), "{listing:?}");
+    assert!(
+        listing.entries.iter().all(|e| e.name != ".git"),
+        "{listing:?}"
+    );
+    match client.agent_files(agent.id, "..").await {
+        Err(ClientError::Api { status, code, .. }) => {
+            assert_eq!((status, code.as_str()), (400, "invalid_path"));
+        }
+        other => panic!("a path out of the folder was answered: {other:?}"),
+    }
+    // Nor does what its branch changes: a plain folder has none to tell.
+    assert_eq!(
+        client.agent_changes(agent.id).await.unwrap(),
+        ChangesListing {
+            git: false,
+            base: None,
+            files: vec![],
+            truncated: false
+        }
+    );
     assert!(
         !calls.exists(),
         "git ran: {:?}; log:\n{}",
@@ -3235,7 +3261,7 @@ async fn the_first_pass_starts_a_queued_intent_under_the_assigned_sign_in() {
 #[cfg(unix)]
 impl Daemon {
     /// Starts `smithagentsd --home <home> --claude-bin <fake-claude> <extra>`
-    /// with `env` as its whole environment, and the three switches, logging to
+    /// with `env` as its whole environment, and the four switches, logging to
     /// `<dir>/<name>.log`.
     fn spawn_in_env(
         dir: &Path,
@@ -4029,38 +4055,43 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
+const KEPT: [(&str, &str); 8] = [
+    (
+        "crates/server/src/git/clone_tests.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/server/tests/common/clone.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/server/tests/common/agent_files.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/smithagentsd/tests/daemon_process.rs",
+        "spawn_in_env sets them",
+    ),
+    (
+        "crates/server/src/child_env.rs",
+        "an agent's process, the container engine's or a sandbox tool's, no daemon",
+    ),
+    (
+        "crates/plugin-host/src/secrets.rs",
+        "a plugin's command, no daemon",
+    ),
+    (
+        "crates/client/tests/remote_scripts.rs",
+        "the login shell of its fake machine, no daemon of the build",
+    ),
+    (
+        "tools/fake-ssh/src/main.rs",
+        "the fake remote's wrapper exports them",
+    ),
+];
+
 #[test]
-fn every_cleared_environment_keeps_both_switches() {
-    const KEPT: [(&str, &str); 7] = [
-        (
-            "crates/server/src/git/clone_tests.rs",
-            "a test's own git under a scratch HOME, no daemon of the build",
-        ),
-        (
-            "crates/server/tests/common/clone.rs",
-            "a test's own git under a scratch HOME, no daemon of the build",
-        ),
-        (
-            "crates/smithagentsd/tests/daemon_process.rs",
-            "spawn_in_env sets them",
-        ),
-        (
-            "crates/server/src/child_env.rs",
-            "an agent's process, the container engine's or a sandbox tool's, no daemon",
-        ),
-        (
-            "crates/plugin-host/src/secrets.rs",
-            "a plugin's command, no daemon",
-        ),
-        (
-            "crates/client/tests/remote_scripts.rs",
-            "the login shell of its fake machine, no daemon of the build",
-        ),
-        (
-            "tools/fake-ssh/src/main.rs",
-            "the fake remote's wrapper exports them",
-        ),
-    ];
+fn every_cleared_environment_keeps_the_four_switches() {
     fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -4116,7 +4147,7 @@ fn every_cleared_environment_keeps_both_switches() {
     assert!(
         unlisted.is_empty(),
         "these files clear an environment, so cargo's [env] does not reach what they start: \
-         give a daemon they start the three switches, then name each here with how: {unlisted:?}"
+         give a daemon they start the four switches, then name each here with how: {unlisted:?}"
     );
     // A listed file that clears no environment any more (or is gone) is a
     // stale entry: its note would exempt the next file of that name.

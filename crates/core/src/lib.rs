@@ -58,11 +58,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// bodies and on a chat message; modes in the programs status; and the
 /// refusals 400 mode_unsupported and 409 mode_unavailable. An older daemon
 /// would run Ask and Plan as Agent.
-/// 19: a chat message's part: kind, part (folded), open, rev and updated_at;
+/// 19: an agent's folder and changes: GET /v1/agents/{id}/files (one folder,
+/// ?path=) and GET /v1/agents/{id}/changes, with the errors invalid_path,
+/// agent_files_unavailable and agent_files_timeout.
+/// 20: a chat message's part: kind, part (folded), open, rev and updated_at;
 /// the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat
 /// stream's reasoning, data-part and data-thinking chunks, and each text's id
 /// its message's.
-pub const PROTOCOL: u32 = 19;
+pub const PROTOCOL: u32 = 20;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -71,6 +74,7 @@ pub(crate) mod schema_helpers;
 
 pub mod action;
 pub mod agent;
+pub mod agent_files;
 pub mod daemon;
 pub mod event;
 pub mod feedback;

@@ -1,0 +1,294 @@
+//! The active agent's tools on the rail, as a model: which tools there are, in the rail's
+//! order, and whether each is bright or muted for the agent, with the sentence that says why.
+//! Each tool keeps its own rule in [`AgentTool::light`], so the rail, the shell and the panels
+//! never ask which tool it is to decide whether it applies.
+//!
+//! Also when a shown panel reads the agent's folder again ([`ReadWatch`]), the Files
+//! panel's tree as lines ([`tree_lines`]), and the words of the Changed files panel.
+
+use std::collections::{HashMap, HashSet};
+
+use smithagents_core::agent::{Agent, AgentState, Repo};
+use smithagents_core::agent_files::{ChangeStatus, ChangedFile, EntryKind, FolderListing};
+use smithagents_core::ids::AgentId;
+
+/// A muted tool's hover, and a shown panel's line, with no active agent.
+pub const NO_AGENT: &str = "Open an agent's chat to use its tools.";
+/// A muted `Files` or `Changed files`, for an agent in a container or a sandbox.
+pub const UNAVAILABLE: &str = "Not available yet for an agent in a container or a sandbox.";
+/// A muted `Changed files`, for a repository without source control.
+pub const NO_SOURCE_CONTROL: &str = "This repository was added without source control.";
+/// A muted `Intent`.
+pub const NO_INTENT: &str = "This agent is not working on an intent.";
+/// An empty changes list.
+pub const NO_CHANGES: &str = "No changes yet.";
+/// Under a folder cut at the daemon's bound.
+pub const FOLDER_CUT: &str = "Only the first 2,000 entries are shown.";
+/// Under a changes list cut at the daemon's bound.
+pub const CHANGES_CUT: &str = "Only the first 1,000 changed files are shown.";
+/// A read that failed, whatever the reason.
+pub const READ_FAILED: &str = "Could not read the agent's files. Press ↻ to try again.";
+/// The Intent panel's button.
+pub const OPEN_IN_INTENTS: &str = "Open in Intents";
+/// The refresh button's hover.
+pub const REFRESH: &str = "Refresh";
+
+/// The agent's tools on the rail, top to bottom; a tool joins only once it works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AgentTool {
+    Intent,
+    Files,
+    ChangedFiles,
+}
+
+/// What a tool's rule reads of the active agent.
+pub struct ToolSubject<'a> {
+    pub agent: &'a Agent,
+    /// The agent's repository, as far as the app knows it.
+    pub repo: Option<&'a Repo>,
+    /// The app knows the intent the agent works on.
+    pub intent_known: bool,
+}
+
+/// How a tool is drawn: bright, or muted with the sentence that says why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolLight {
+    Bright,
+    Muted(&'static str),
+}
+
+impl AgentTool {
+    /// Every tool, in the rail's order.
+    pub const ALL: [AgentTool; 3] = [AgentTool::Intent, AgentTool::Files, AgentTool::ChangedFiles];
+
+    /// The rail's tooltip for a bright tool, and its panel's title.
+    pub fn label(self) -> &'static str {
+        match self {
+            AgentTool::Intent => "Intent",
+            AgentTool::Files => "Files",
+            AgentTool::ChangedFiles => "Changed files",
+        }
+    }
+
+    /// Whether the tool is bright for `subject`, the active agent; with none, every tool is
+    /// muted with [`NO_AGENT`]. When several reasons apply, the first in this order says
+    /// why: a container or a sandbox, then no source control.
+    pub fn light(self, subject: Option<&ToolSubject<'_>>) -> ToolLight {
+        let Some(subject) = subject else {
+            return ToolLight::Muted(NO_AGENT);
+        };
+        let readable = subject.agent.folder_is_readable();
+        match self {
+            // Whatever the intent's state: a finished intent still lights it.
+            AgentTool::Intent if subject.agent.intent_id.is_some() && subject.intent_known => {
+                ToolLight::Bright
+            }
+            AgentTool::Intent => ToolLight::Muted(NO_INTENT),
+            AgentTool::Files | AgentTool::ChangedFiles if !readable => {
+                ToolLight::Muted(UNAVAILABLE)
+            }
+            AgentTool::Files => ToolLight::Bright,
+            // A repository the app does not know is taken as one without source control.
+            AgentTool::ChangedFiles if subject.repo.is_none_or(Repo::is_plain) => {
+                ToolLight::Muted(NO_SOURCE_CONTROL)
+            }
+            AgentTool::ChangedFiles => ToolLight::Bright,
+        }
+    }
+}
+
+/// The path of `name` inside `folder`, both relative to the agent's folder, whose own path
+/// is `""`.
+pub fn child_path(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+/// Whether the agent's turn ended between `before` and `after`: it left `Working` or
+/// `Quiet` (a turn that goes quiet is still running).
+pub fn turn_ended(before: AgentState, after: AgentState) -> bool {
+    let running = |state| matches!(state, AgentState::Working | AgentState::Quiet);
+    running(before) && !running(after)
+}
+
+/// What a panel that reads the agent's folder sees at one moment. It may read while it is
+/// shown, its tool applies and there is an active agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    /// The panel is on screen.
+    pub shown: bool,
+    /// Its tool is bright for the active agent.
+    pub applies: bool,
+    /// The active agent.
+    pub agent: Option<AgentId>,
+    /// How many of the active agent's turns the app has seen end. A count, not the agent's
+    /// state: two changes told at once (a turn's end and the next turn's start) still move it.
+    pub turns_ended: u64,
+    /// How many times the app has connected to the daemon. A count, not the connection: a
+    /// connection lost and back told at once still moves it.
+    pub connects: u64,
+}
+
+impl Seen {
+    fn readable(&self) -> bool {
+        self.shown && self.applies && self.agent.is_some()
+    }
+}
+
+/// What a panel does about what it now sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadCue {
+    Nothing,
+    /// Read again; `cleared`: the list held is of another agent, and is cleared first.
+    Read {
+        cleared: bool,
+    },
+    /// Stop the reads in flight.
+    Drop,
+}
+
+/// Says when a panel reads the agent's folder: when it can read again (shown, its tool
+/// applies, an active agent), when the active agent changes while it can, and, while it
+/// can, when that agent's turn ends or the app connects to the daemon again (a turn may
+/// have ended while the link was away, and a read that failed may now succeed). Nothing is
+/// read while it cannot; the list it holds stays.
+#[derive(Debug, Default)]
+pub struct ReadWatch {
+    /// What the panel saw last.
+    last: Option<Seen>,
+    /// The agent the list held is of, from the last read.
+    held: Option<AgentId>,
+}
+
+impl ReadWatch {
+    /// What to do now that the panel sees `now`.
+    pub fn next(&mut self, now: Seen) -> ReadCue {
+        let before = self.last.replace(now);
+        let was = before.filter(Seen::readable);
+        let cue = match (was, now.readable()) {
+            (None, false) => ReadCue::Nothing,
+            (Some(_), false) => ReadCue::Drop,
+            (None, true) => ReadCue::Read {
+                cleared: self.held != now.agent,
+            },
+            (Some(before), true) if before.agent != now.agent => ReadCue::Read { cleared: true },
+            (Some(before), true)
+                if before.turns_ended != now.turns_ended || before.connects != now.connects =>
+            {
+                ReadCue::Read { cleared: false }
+            }
+            (Some(_), true) => ReadCue::Nothing,
+        };
+        if matches!(cue, ReadCue::Read { .. }) {
+            self.held = now.agent;
+        }
+        cue
+    }
+}
+
+/// One folder of the tree, as the panel holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderRead {
+    /// Read for the first time: nothing to draw yet.
+    Reading,
+    Read(FolderListing),
+    Failed,
+}
+
+/// One line of the Files panel's tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TreeLine {
+    /// An entry, `depth` folders down.
+    Entry {
+        path: String,
+        name: String,
+        kind: EntryKind,
+        depth: usize,
+        open: bool,
+    },
+    /// The folder above was cut at the daemon's bound.
+    Cut { depth: usize },
+    /// The folder above could not be read.
+    Failed { depth: usize },
+}
+
+/// The tree's lines: the root's entries (its folders are keyed by their paths, the root's
+/// is `""`), and beneath each folder in `open` its own entries one level deeper; a cut
+/// folder's last line is [`TreeLine::Cut`], a failed one's only line [`TreeLine::Failed`].
+/// A folder read for the first time draws nothing.
+pub fn tree_lines(folders: &HashMap<String, FolderRead>, open: &HashSet<String>) -> Vec<TreeLine> {
+    let mut lines = Vec::new();
+    push_folder(&mut lines, folders, open, "", 0);
+    lines
+}
+
+/// Pushes the lines of the folder at `path`, `depth` folders down, and of each open folder
+/// in it.
+fn push_folder(
+    lines: &mut Vec<TreeLine>,
+    folders: &HashMap<String, FolderRead>,
+    open: &HashSet<String>,
+    path: &str,
+    depth: usize,
+) {
+    let listing = match folders.get(path) {
+        Some(FolderRead::Read(listing)) => listing,
+        Some(FolderRead::Failed) => return lines.push(TreeLine::Failed { depth }),
+        Some(FolderRead::Reading) | None => return,
+    };
+    for entry in &listing.entries {
+        let child = child_path(path, &entry.name);
+        let opened = entry.kind == EntryKind::Folder && open.contains(&child);
+        lines.push(TreeLine::Entry {
+            path: child.clone(),
+            name: entry.name.clone(),
+            kind: entry.kind,
+            depth,
+            open: opened,
+        });
+        if opened {
+            push_folder(lines, folders, open, &child, depth + 1);
+        }
+    }
+    if listing.truncated {
+        lines.push(TreeLine::Cut { depth });
+    }
+}
+
+/// The Changed files panel's title: its label, and the count of the files it holds while
+/// there are any (none held, or none changed: the label alone).
+pub fn changed_files_title(count: Option<usize>) -> String {
+    let label = AgentTool::ChangedFiles.label();
+    match count {
+        Some(count) if count > 0 => format!("{label} {count}"),
+        _ => label.to_owned(),
+    }
+}
+
+/// The line that names the branch the changes are counted against.
+pub fn against_line(base: &str) -> String {
+    format!("Against {base}")
+}
+
+/// A changed file's mark: `A` added, `M` changed, `D` deleted, `R` renamed.
+pub fn change_mark(status: ChangeStatus) -> &'static str {
+    match status {
+        ChangeStatus::Added => "A",
+        ChangeStatus::Modified => "M",
+        ChangeStatus::Deleted => "D",
+        ChangeStatus::Renamed => "R",
+    }
+}
+
+/// A changed file's lines added and removed (`+12 −3`), `binary` for a binary file, and
+/// nothing when the daemon did not count them (a nested repository).
+pub fn change_counts(file: &ChangedFile) -> Option<String> {
+    if file.binary {
+        return Some("binary".to_owned());
+    }
+    let (added, removed) = file.added.zip(file.removed)?;
+    Some(format!("+{added} \u{2212}{removed}"))
+}

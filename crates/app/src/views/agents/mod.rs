@@ -1033,8 +1033,8 @@ struct Paint {
     hover: Hsla,
     /// The selection ring of a marker and the focus ring of a row.
     ring: Hsla,
-    /// The line that shows where a dragged agent will land: the theme's
-    /// primary, which shows on a selected row too.
+    /// The line that shows where a dragged agent will land: the Accent
+    /// part, which shows on a selected row too.
     line: Hsla,
     radius: Pixels,
 }

@@ -1,3 +1,4 @@
+pub mod agent_files;
 pub mod api;
 pub mod brief;
 mod child_env;
