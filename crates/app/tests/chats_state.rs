@@ -1705,6 +1705,11 @@ fn a_choice_with_no_chat_commands_sends_nothing(cx: &mut TestAppContext) {
         false,
     );
     h.open_tab(cx, earth.id);
+    assert_eq!(
+        h.notice(cx, earth.id),
+        None,
+        "the tab's read, with no commands to read with, says nothing"
+    );
     let answered = h.choose(cx, earth.id, model_choice("sonnet"));
     assert_eq!(h.fake.chosen(), Vec::new(), "nothing reached the fake");
     assert!(!answered.get(), "nothing is given on");
@@ -1713,7 +1718,9 @@ fn a_choice_with_no_chat_commands_sends_nothing(cx: &mut TestAppContext) {
         earth,
         "the row shows no choice"
     );
-    // The read that found no commands said it already; the choice says the
-    // same.
-    assert_eq!(h.notice(cx, earth.id), Some(ChatNotice::Lost));
+    assert_eq!(
+        h.notice(cx, earth.id),
+        Some(ChatNotice::Lost),
+        "the choice says it was not sent"
+    );
 }

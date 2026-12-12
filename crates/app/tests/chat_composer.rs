@@ -945,45 +945,61 @@ fn a_model_and_a_thinking_choice_in_flight_both_stay(cx: &mut TestAppContext) {
     }
 }
 
+/// A model choice the daemon refuses, then a thinking choice it takes, the
+/// refusal answered first (`refusal_answered_first`) or last: either way the
+/// refusal is said and the model goes back to the stored one, and the level
+/// taken stays.
+fn a_refused_model_and_a_later_thinking_choice(
+    cx: &mut TestAppContext,
+    refusal_answered_first: bool,
+) {
+    let earth = Agent {
+        model: Some("haiku".to_owned()),
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    h.fake.refuse_choice(invalid_model());
+    let (refused, taken) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    let (one, other) = if refusal_answered_first {
+        (refused, taken)
+    } else {
+        (taken, refused)
+    };
+    release(cx, h.window, one);
+    release(cx, h.window, other);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL),
+        "the model's refusal is said, the refusal first: {refusal_answered_first}"
+    );
+    assert_eq!(
+        (
+            label_of(cx, h.window, COMPOSER_MODEL_ID),
+            label_of(cx, h.window, COMPOSER_EFFORT_ID),
+        ),
+        both("Claude Haiku", "High thinking"),
+        "the stored model, and the level taken, the refusal first: {refusal_answered_first}"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · haiku · thinking high")
+    );
+}
+
 #[gpui_kit::test]
-fn a_refused_model_is_said_when_a_later_thinking_choice_is_taken(cx: &mut TestAppContext) {
-    for refusal_answered_first in [true, false] {
-        let earth = Agent {
-            model: Some("haiku".to_owned()),
-            ..agent("Earth")
-        };
-        let h = reading(cx, &earth);
-        h.load_models(cx);
-        h.fake.hold(earth.clone());
-        h.fake.refuse_choice(invalid_model());
-        let (refused, taken) = (h.fake.later_choice(), h.fake.later_choice());
-        h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
-        h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
-        let (one, other) = if refusal_answered_first {
-            (refused, taken)
-        } else {
-            (taken, refused)
-        };
-        release(cx, h.window, one);
-        release(cx, h.window, other);
-        assert_eq!(
-            label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
-            Some(INVALID_MODEL),
-            "the model's refusal is said, the refusal first: {refusal_answered_first}"
-        );
-        assert_eq!(
-            (
-                label_of(cx, h.window, COMPOSER_MODEL_ID),
-                label_of(cx, h.window, COMPOSER_EFFORT_ID),
-            ),
-            both("Claude Haiku", "High thinking"),
-            "the stored model, and the level taken, the refusal first: {refusal_answered_first}"
-        );
-        assert_eq!(
-            label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
-            Some("Claude Code · haiku · thinking high")
-        );
-    }
+fn a_refused_model_is_said_when_a_later_thinking_choice_is_taken_after_it(cx: &mut TestAppContext) {
+    a_refused_model_and_a_later_thinking_choice(cx, true);
+}
+
+#[gpui_kit::test]
+fn a_refused_model_is_said_when_a_later_thinking_choice_is_taken_before_it(
+    cx: &mut TestAppContext,
+) {
+    a_refused_model_and_a_later_thinking_choice(cx, false);
 }
 
 #[gpui_kit::test]
