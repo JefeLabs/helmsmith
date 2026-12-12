@@ -1726,41 +1726,48 @@ mod tests {
     fn unrecorded_a_plan_written_elsewhere_whose_result_shares_its_line_is_the_plan_and_a_card() {
         // written here: a Plan turn's Write of a new Markdown file in the agent's folder and a
         // Bash, their results on one line: the Write's card ends with no diff, the line giving
-        // its result no object; then the plan; and no artifact
-        let mut lines = vec![init_line("/work/app", "plan")];
-        lines.extend(two_results_on_one_line(
+        // its result no object; then the plan; and no artifact. The line's object is the
+        // Bash's, then the Write's own: neither result is given it
+        let write = json!({"type": "create", "filePath": "/work/app/plan.md",
+            "content": "# Plan\n", "structuredPatch": [], "originalFile": null});
+        let [call, mut result] = two_results_on_one_line(
             "toolu_fx_99",
             "Write",
             json!({"file_path": "/work/app/plan.md", "content": "# Plan\n"}),
             false,
-        ));
-        let events = cards_of_with_lines(&lines, config());
-        let plans = plans_of(&events);
-        assert_eq!(
-            plans.iter().map(|p| p.content.as_str()).collect::<Vec<_>>(),
-            ["# Plan\n"]
         );
-        let calls = last_call_by_id(&events);
-        assert_eq!(tools_of(&events), ["Bash", "Write"]);
-        assert_eq!(calls[1].status, ToolStatus::Completed);
-        assert!(calls[1].meta.diffs.is_empty(), "no patch");
-        assert!(
-            !calls[1]
-                .content
+        let bash = result["tool_use_result"].clone();
+        for object in [bash, write] {
+            result["tool_use_result"] = object;
+            let lines = [init_line("/work/app", "plan"), call.clone(), result.clone()];
+            let events = cards_of_with_lines(&lines, config());
+            let plans = plans_of(&events);
+            assert_eq!(
+                plans.iter().map(|p| p.content.as_str()).collect::<Vec<_>>(),
+                ["# Plan\n"]
+            );
+            assert!(artifacts_of(&events).is_empty(), "no artifact");
+            let calls = last_call_by_id(&events);
+            assert_eq!(tools_of(&events), ["Bash", "Write"]);
+            assert_eq!(calls[1].status, ToolStatus::Completed);
+            assert!(calls[1].meta.diffs.is_empty(), "no patch");
+            assert!(
+                !calls[1]
+                    .content
+                    .iter()
+                    .any(|item| matches!(item, ToolCallContent::Diff(_))),
+                "no diff"
+            );
+            // the Write's end, then the plan
+            let ended = events.iter().position(|e| {
+                matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call))
+                    if call.tool_call_id == "toolu_fx_99" && call.status == ToolStatus::Completed)
+            });
+            let plan = events
                 .iter()
-                .any(|item| matches!(item, ToolCallContent::Diff(_))),
-            "no diff"
-        );
-        assert!(artifacts_of(&events).is_empty(), "no artifact");
-        // the Write's end, then the plan
-        let ended = events.iter().position(|e| {
-            matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call))
-                if call.tool_call_id == "toolu_fx_99" && call.status == ToolStatus::Completed)
-        });
-        let plan = events
-            .iter()
-            .position(|e| matches!(e, HarnessEvent::Part(PartEvent::Plan(_))));
-        assert_eq!(plan, ended.map(|at| at + 1));
+                .position(|e| matches!(e, HarnessEvent::Part(PartEvent::Plan(_))));
+            assert_eq!(plan, ended.map(|at| at + 1));
+        }
     }
 
     #[test]
