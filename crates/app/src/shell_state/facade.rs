@@ -29,8 +29,8 @@ use crate::layout_store::{LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WID
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
     AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
-    MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, ShellModel};
 use crate::persistence::PersistenceWorker;
@@ -83,6 +83,7 @@ pub struct ShellState {
     monitor_commands: Option<Rc<dyn MonitorCommands>>,
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
+    sandbox_commands: Option<Rc<dyn SandboxCommands>>,
     tool_icons: IconCache,
     right_tool: Option<String>,
     selected_record: Option<SelectedRecord>,
@@ -244,6 +245,7 @@ impl ShellState {
             monitor_commands: None,
             vocabulary_commands: None,
             host_commands: None,
+            sandbox_commands: None,
             tool_icons: IconCache::default(),
             right_tool: None,
             selected_record: None,
@@ -489,6 +491,22 @@ impl ShellState {
 
     pub(crate) fn set_host_commands(&mut self, commands: Rc<dyn HostCommands>) {
         self.host_commands = Some(commands);
+    }
+
+    /// The reads of an agent's sandbox records: the injected ones, else the link's; `None`
+    /// while there is neither.
+    pub fn sandbox_commands(&self) -> Option<&dyn SandboxCommands> {
+        match &self.sandbox_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn SandboxCommands),
+        }
+    }
+
+    pub(crate) fn set_sandbox_commands(&mut self, commands: Rc<dyn SandboxCommands>) {
+        self.sandbox_commands = Some(commands);
     }
 
     pub fn tool_icons(&self) -> &IconCache {

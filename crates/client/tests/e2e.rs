@@ -1230,3 +1230,32 @@ async fn an_agent_s_pull_request_is_refused_through_the_client_when_no_plugin_se
     })
     .await;
 }
+
+#[tokio::test]
+async fn an_agent_without_a_sandbox_has_no_records_and_a_missing_one_is_not_found() {
+    let bin = daemon_bin();
+    let home = TestHome::new();
+    bounded(TEST_DEADLINE, async {
+        let fake = FakeClaude::new(home.scratch());
+        let client = ensure(&home, bin, &fake.daemon_options(&[], &[])).await;
+        let agent = new_agent(&client, &home.scratch().join("repo")).await;
+        let rows = client
+            .sandbox_records(agent.id, None, Some(10))
+            .await
+            .unwrap_or_else(|e| panic!("the records: {e}"));
+        assert!(rows.is_empty());
+        match client.sandbox_record(agent.id, 1).await {
+            Err(smithagents_client::ClientError::Api {
+                status: 404, code, ..
+            }) => assert_eq!(code, "not_found"),
+            other => panic!("not a 404: {:?}", other.map(|record| record.id)),
+        }
+        match client.sandbox_records(AgentId::new(), None, None).await {
+            Err(smithagents_client::ClientError::Api {
+                status: 404, code, ..
+            }) => assert_eq!(code, "agent_not_found"),
+            other => panic!("not a 404: {:?}", other.map(|rows| rows.len())),
+        }
+    })
+    .await;
+}

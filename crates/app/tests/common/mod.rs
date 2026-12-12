@@ -7,6 +7,7 @@
 //! [`secrets`] has the daemon's secrets overviews, for the Secrets section's tests.
 //! [`page`] works the start page, for the tests of its operations on another machine.
 //! [`tab_groups`] opens a tabs' area of chat panels and describes its groups.
+//! [`sandboxes`] stands in for the reads of an agent's sandbox records.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -21,6 +22,7 @@ pub mod page;
 pub mod programs;
 pub mod remote;
 pub mod root;
+pub mod sandboxes;
 pub mod secrets;
 pub mod sign_ins;
 pub mod steps;

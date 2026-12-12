@@ -9,6 +9,7 @@ use smithagents_core::agent::{
 };
 use smithagents_core::agent_files::{ChangesListing, FolderListing};
 use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
 
 use super::chat::{keep_last, MAX_TAIL_PAGES, TAIL_PAGE};
 use super::{Client, MAX_ANSWER_BYTES, MAX_MESSAGE_PAGES, MESSAGE_PAGE};
@@ -175,6 +176,49 @@ impl Client {
     pub async fn deliver_agent(&self, id: AgentId) -> Result<DeliverAnswer, ClientError> {
         let url = self.url(&format!("/v1/agents/{id}/deliver"));
         self.fetch_long_op(self.http.post(url)).await
+    }
+
+    /// The agent's sandbox records, newest first: at most `limit` (the daemon's most is 100),
+    /// older than the record `before` when given.
+    ///
+    /// # Errors
+    ///
+    /// `ClientError::Api` 404 `agent_not_found` for an agent the daemon does not know; any
+    /// transport error.
+    pub async fn sandbox_records(
+        &self,
+        id: AgentId,
+        before: Option<i64>,
+        limit: Option<u32>,
+    ) -> Result<Vec<SandboxRecordRow>, ClientError> {
+        let query: Vec<String> = [
+            before.map(|before| format!("before={before}")),
+            limit.map(|limit| format!("limit={limit}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut path = format!("/v1/agents/{id}/sandbox-records");
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
+        }
+        self.fetch_read(self.http.get(self.url(&path))).await
+    }
+
+    /// One of the agent's sandbox records, with its entries.
+    ///
+    /// # Errors
+    ///
+    /// `ClientError::Api` 404 `not_found` for a record the agent does not have; any transport
+    /// error.
+    pub async fn sandbox_record(
+        &self,
+        id: AgentId,
+        record: i64,
+    ) -> Result<SandboxRecord, ClientError> {
+        let path = format!("/v1/agents/{id}/sandbox-records/{record}");
+        self.fetch_read(self.http.get(self.url(&path))).await
     }
 
     /// One folder of the agent's folder: `path` is relative to it, separated by `/`; empty

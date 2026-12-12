@@ -45,8 +45,8 @@ use crate::layout_store::{
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
     AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
-    IntentCommands, LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
-    ToolCommands, VocabularyCommands,
+    IntentCommands, LinkFailure, MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands,
+    SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, Effect, ShellModel};
 use crate::monitors::MonitorsModel;
@@ -370,6 +370,7 @@ pub struct ConnectionState {
     chat_commands: Option<Rc<dyn ChatCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
     agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
+    sandbox_commands: Option<Rc<dyn SandboxCommands>>,
     isolation_chosen: Option<IsolationChosen>,
     clock: Option<Clock>,
     hooks: Rc<SharedHooks>,
@@ -412,6 +413,7 @@ impl ConnectionState {
             chat_commands: None,
             host_commands: None,
             agent_tool_commands: None,
+            sandbox_commands: None,
             isolation_chosen: None,
             clock: None,
             hooks,
@@ -655,6 +657,22 @@ impl ConnectionState {
     #[cfg(feature = "test-support")]
     pub fn drop_agent_tool_commands(&mut self) {
         self.agent_tool_commands = None;
+    }
+
+    /// The reads of an agent's sandbox records: the injected ones, else the link's; `None`
+    /// while there is neither.
+    pub fn sandbox_commands(&self) -> Option<&dyn SandboxCommands> {
+        match &self.sandbox_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn SandboxCommands),
+        }
+    }
+
+    pub(crate) fn set_sandbox_commands(&mut self, commands: Rc<dyn SandboxCommands>) {
+        self.sandbox_commands = Some(commands);
     }
 
     pub(crate) fn set_intent_commands(&mut self, commands: Rc<dyn IntentCommands>) {
