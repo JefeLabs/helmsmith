@@ -244,6 +244,15 @@ pub enum Effort {
 }
 
 impl Effort {
+    /// Every effort, from least to most.
+    pub const ALL: [Effort; 5] = [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::Xhigh,
+        Effort::Max,
+    ];
+
     /// "low", "medium", "high", "xhigh", "max": what `--effort` is given.
     pub fn word(self) -> &'static str {
         match self {

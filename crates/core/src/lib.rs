@@ -58,7 +58,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// bodies and on a chat message; modes in the programs status; and the
 /// refusals 400 mode_unsupported and 409 mode_unavailable. An older daemon
 /// would run Ask and Plan as Agent.
-pub const PROTOCOL: u32 = 18;
+/// 19: a program's models and thinking levels in its status; an agent's model
+/// and effort; `PATCH /v1/agents/{id}`.
+pub const PROTOCOL: u32 = 19;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

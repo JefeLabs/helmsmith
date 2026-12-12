@@ -15,7 +15,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
-use smithagents_core::agent::{AgentProgram, TurnMode, MODE_UNSUPPORTED};
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::plugin::AGENT_COMMAND_LOOKED_UP;
 use smithagents_core::program::{GitState, ProgramState, ProgramsStatus};
@@ -24,7 +24,9 @@ use smithagents_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, OverrideTo, PluginRuntime, Secret,
     StaticSecrets,
 };
-use smithagents_plugin_protocol::{HostMode, Manifest, SyncPage, SyncRequest, MODE_WORDS};
+use smithagents_plugin_protocol::{
+    HostMode, Manifest, SyncPage, SyncRequest, EFFORT_WORDS, MODE_WORDS,
+};
 use smithagents_server::engine::container::{InFlight, Labels, Limits};
 use smithagents_server::engine::lookup::EngineLookup;
 use smithagents_server::engine::ContainerEngine;
@@ -967,6 +969,103 @@ async fn a_manifest_naming_every_mode_word_gives_every_mode() {
             "{word} is no mode of the daemon's"
         );
     }
+}
+
+#[tokio::test]
+async fn each_program_s_status_lists_its_models_and_efforts() {
+    let bin = TempDir::new().unwrap();
+    let finder = || CommandFinder::new(vec![bin.path().into()]);
+    let service = ProgramService::new(manager(finder()).await);
+    let status = service.status().await;
+    let of = |program| {
+        status
+            .programs
+            .iter()
+            .find(|p| p.program == program)
+            .unwrap_or_else(|| panic!("no {program:?} in the status"))
+    };
+
+    let claude = of(AgentProgram::ClaudeCode);
+    let ids: Vec<&str> = claude.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["opus", "sonnet", "haiku", "opus[1m]", "sonnet[1m]"]);
+    let shown: Vec<(&str, Option<&str>)> = claude
+        .models
+        .iter()
+        .map(|m| (m.label.as_str(), m.note.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Claude Opus", None),
+            ("Claude Sonnet", None),
+            ("Claude Haiku", None),
+            ("Claude Opus", Some("1M context")),
+            ("Claude Sonnet", Some("1M context"))
+        ]
+    );
+    assert_eq!(claude.efforts, Effort::ALL);
+
+    let agy = of(AgentProgram::Agy);
+    let carbon = agy
+        .models
+        .iter()
+        .find(|m| m.id == "gemini-4-carbon-medium")
+        .unwrap_or_else(|| panic!("agy lists no gemini-4-carbon-medium: {agy:?}"));
+    assert_eq!(
+        (carbon.label.as_str(), carbon.note.as_deref()),
+        ("Gemini 4 Carbon (Medium)", None)
+    );
+    let flash: Vec<&str> = agy
+        .models
+        .iter()
+        .map(|m| m.id.as_str())
+        .filter(|id| id.starts_with("gemini-3.8-flash-"))
+        .collect();
+    assert!(flash.is_empty(), "{flash:?}");
+    assert!(agy.efforts.is_empty(), "{agy:?}");
+
+    let codex = of(AgentProgram::Codex);
+    assert!(
+        codex.models.is_empty() && codex.efforts.is_empty(),
+        "{codex:?}"
+    );
+    for program in AgentProgram::ALL {
+        assert_eq!(
+            service.efforts_of(program),
+            of(program).efforts,
+            "{program:?}"
+        );
+    }
+
+    // With no agent provider, none.
+    let none = ProgramService::new(manager_of(Vec::new(), finder()).await);
+    for p in none.status().await.programs {
+        assert!(p.models.is_empty() && p.efforts.is_empty(), "{p:?}");
+        assert!(none.efforts_of(p.program).is_empty(), "{:?}", p.program);
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_naming_every_effort_word_gives_every_effort() {
+    // The manifest's effort words and the daemon's efforts are two lists: a
+    // manifest that names every word, in any order, gives back every effort,
+    // from least to most.
+    let words = EFFORT_WORDS
+        .iter()
+        .rev()
+        .map(|word| format!("\"{word}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = agent("every", "claude_code", &["EVERY_KEY"], None).replace(
+        "[provides.agent]\n",
+        &format!("[provides.agent]\nefforts = [{words}]\n"),
+    );
+    let m = manager_of(vec![builtin(&text)], CommandFinder::new(Vec::new())).await;
+    let service = ProgramService::new(m);
+    assert_eq!(service.efforts_of(AgentProgram::ClaudeCode), Effort::ALL);
+    // And the other way: every word a manifest may name is one of the
+    // daemon's efforts.
+    assert_eq!(EFFORT_WORDS, Effort::ALL.map(Effort::word));
 }
 
 #[tokio::test]

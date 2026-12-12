@@ -80,7 +80,7 @@ The model and the effort of each program are part of a runtime's agent defaults,
 ```
 
 - **Per program and per runtime**, and read at the start of each turn and each polish pass: a change reaches the next one and never changes one that is running.
-- **None is the program's own.** A model left out is the provider's `default_model` when its manifest has one (agy's is `gemini-3.8-flash-medium`; Claude Code and Codex have none), else the program's own model, and no `--model` is given. An effort left out gives no `--effort`.
+- **None is the program's own.** A model left out is the provider's `default_model` when its manifest has one (agy's is `gemini-4-carbon-medium`; Claude Code and Codex have none), else the program's own model, and no `--model` is given. An effort left out gives no `--effort`.
 - **A model is a model name:** 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, and not starting with `-`. A `PUT` with a model that is not one, in any of the three programs, is refused with `400 invalid_model` (`A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.`), and nothing is stored.
 - **A stored model that is not a model name is no model.** A model stored before the check existed, or a database edited by hand, can hold any text, and no such text reaches a command line: the harness leaves it out and logs, by its kind alone and never its value, `a model that is not a model name was left out of a turn's request` (`a polish pass's request`). The log line is a `warn` the first time that text is seen and a `debug` after, until the stored value changes. `GET /v1/settings/agent-defaults` reports such a model as absent, so the app's whole-record save writes it away instead of being refused with `400`. The provider's `default_model` then applies, as when the runtime names none. A model that a request itself carries and that is not a model name is no model either, and the provider's does not replace it. The harness that builds `--model` refuses one again (`a model that is not a model name was left out of claude's command line`).
 - **`--effort`'s words** are `low`, `medium`, `high`, `xhigh` and `max`. Claude Code is given `--effort WORD` after its `--model`, in a turn and in a polish pass.
@@ -114,17 +114,30 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
       "state": "ok", "path": "/path/to/claude", "version": "2.1.332", "minimum": "2.1.331",
       "installable": true, "install_url": "https://example.invalid/setup",
       "message": null, "checked_at": "2026-11-29T10:00:00Z", "hold": null,
-      "modes": ["ask", "plan", "agent"] },
+      "modes": ["ask", "plan", "agent"],
+      "models": [
+        { "id": "opus", "label": "Claude Opus", "note": null },
+        { "id": "sonnet", "label": "Claude Sonnet", "note": null },
+        { "id": "haiku", "label": "Claude Haiku", "note": null },
+        { "id": "opus[1m]", "label": "Claude Opus", "note": "1M context" },
+        { "id": "sonnet[1m]", "label": "Claude Sonnet", "note": "1M context" }
+      ],
+      "efforts": ["low", "medium", "high", "xhigh", "max"] },
     { "program": "agy", "plugin_id": "agy", "name": "agy", "command": "agy",
       "state": "unsupported", "path": "/path/to/agy", "version": "1.5.18", "minimum": "1.5.18",
       "installable": true, "install_url": null,
       "message": "This daemon cannot run agy yet.", "checked_at": "2026-11-29T10:00:00Z",
-      "hold": null, "modes": ["agent"] },
+      "hold": null, "modes": ["agent"],
+      "models": [
+        { "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "note": null },
+        { "id": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (XHigh)", "note": null }
+      ],
+      "efforts": [] },
     { "program": "codex", "plugin_id": null, "name": "Codex", "command": null,
       "state": "unsupported", "path": null, "version": null, "minimum": null,
       "installable": false, "install_url": null,
       "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null,
-      "modes": ["agent"] }
+      "modes": ["agent"], "models": [], "efforts": [] }
   ],
   "git": { "state": "ok", "path": "/path/to/git", "version": "2.47.1", "message": null,
            "checked_at": "2026-11-29T10:00:00Z" }
@@ -137,6 +150,8 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
 - **`checked_at`** is when the last check of the program's plugin ended. It is `null` while the program is `unchecked`, and for a program the guard denies the look-up of (nothing was checked).
 - **`hold`** is `null` while the program is not held on this runtime, and its hold while it is ([when a program keeps refusing](#when-a-program-keeps-refusing)). A reader that does not know the member ignores it, and a reading without it is not held.
 - **`modes`** are the modes the program's turns can run in: the modes its agent provider's manifest names (`modes` in [agent providers](plugins.md#agent-providers)), in the order `ask`, `plan`, `agent`, whatever its state: all three for Claude Code, and `agent` alone for agy, Codex and a program with no agent provider. A reading without it, from an older daemon, lists none.
+- **`models`** are the models a person may choose for the program's agents, in the order its agent provider's manifest lists them (`[[provides.agent.models]]` in [agent providers](plugins.md#agent-providers)), whatever its state: each its `id` (the name the program is given as its model), its `label` and its `note` (`null` when it has none). Claude Code's are the five above, whose ids are Claude Code's own aliases and name no version; agy's are its 24 under agy's own names (two shown above); Codex and a program with no agent provider list none. A reading without it, from an older daemon, lists none.
+- **`efforts`** are the program's thinking levels, from `low` to `max`, of the words its manifest's `efforts` names: all five for Claude Code, and none for agy, Codex and a program with no agent provider, which have no thinking levels. A reading without it, from an older daemon, lists none.
 
 **The states, and when each is set.** One derivation gives them, and it is the one a message, New agent and an intent's start ask, so the status never says `ok` for a program they refuse. It reads these in order, and the first that applies is the state:
 

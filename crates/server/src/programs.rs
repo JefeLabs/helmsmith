@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
-use smithagents_core::agent::{AgentProgram, TurnMode};
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::program::{
@@ -703,6 +703,15 @@ impl ProgramService {
             .map_or_else(|| vec![TurnMode::Agent], AgentProvider::modes)
     }
 
+    /// The thinking levels `program` takes, from its agent provider's
+    /// manifest, whatever the program's state; none when no provider of it is
+    /// loaded or its manifest names none.
+    pub fn efforts_of(&self, program: AgentProgram) -> Vec<Effort> {
+        self.provider(program)
+            .map(AgentProvider::efforts)
+            .unwrap_or_default()
+    }
+
     fn provider(&self, program: AgentProgram) -> Option<&AgentProvider> {
         self.providers
             .iter()
@@ -1101,6 +1110,8 @@ impl ProgramService {
             checked_at: held.as_ref().map(|h| h.checked_at),
             hold: None,
             modes: self.modes_of(program),
+            models: provider.map(AgentProvider::models).unwrap_or_default(),
+            efforts: self.efforts_of(program),
         };
         if let Some(decl) = &decl {
             let finder = self.plugins.finder();

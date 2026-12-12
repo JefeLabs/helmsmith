@@ -297,7 +297,13 @@ where = { status = ["open"] }                # optional: a preset filter
 # sign_in_folder = "EXAMPLE_HOME"           # optional: the variable that names its own folder
 # default_model = "example-1.5-fast"        # optional
 # modes = ["agent"]                         # optional: of "ask", "plan" and "agent", always with "agent"; ["agent"] by default
+# efforts = ["low", "high"]                 # optional: of "low", "medium", "high", "xhigh" and "max"; none by default
 # plan_windows = "none"                     # "in_turn", "own_run" or "none" (the default)
+#
+# [[provides.agent.models]]                 # optional, once for each model a person may choose, in order
+# id = "example-1.5-fast"                   # the name the program is given
+# label = "Example Fast"                    # what a person reads
+# note = "fast"                             # optional: read after the label
 #
 # [provides.agent.command]                  # the binding: how it is fulfilled
 # adapter = "codex"                         # one of the daemon's adapters
@@ -348,6 +354,8 @@ plugin does not load; where the reason goes is said below):
 | an agent provider's sign-in variable, its folder variable (`sign_in_folder`), a `fixed_env` name | `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and not reserved: none that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, nor `PATH` or `HOME`. At most 32 sign-in variables and 8 `fixed_env` variables. The sign-in variables and the folder variable are each named once, and a `fixed_env` name is none of them |
 | `default_model` | 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, not starting with `-` |
 | an agent provider's `modes` | 1 to 8 words, one of them `agent`, and each of `ask`, `plan` and `agent` at most once |
+| an agent provider's `[[provides.agent.models]]` | at most 32; each `id` a model name, as `default_model`'s rule says, and named once; each `label` 1 to 60 characters and each `note` at most 30, with no control character |
+| an agent provider's `efforts` | each of `low`, `medium`, `high`, `xhigh` and `max` at most once |
 | `[provides.agent.command] command` | must name one of the manifest's `[[commands]]`, and not one that has `env` |
 | `plan_windows_args` | given when `plan_windows` is `own_run`, and only then: 1 to 16 arguments, each 1 to 128 characters with no control character |
 | a `fixed_env` value | 1 to 256 characters, no control character |
@@ -458,7 +466,12 @@ the manifest can be judged from its own text.
   name, or is named twice`); a `default_model` that is not a model name
   (`an agent provider's default_model is not a model name`); `modes` that
   break their rule (`an agent provider's modes must be 1 to 8 words, name
-  agent, and name each of ask, plan and agent at most once`); a binding's
+  agent, and name each of ask, plan and agent at most once`); models that
+  break their rule (`an agent provider's models must be at most 32, each a
+  model name with a label of 1 to 60 characters and a note of at most 30,
+  each named once`); `efforts` that break their rule (`an agent provider's
+  efforts must name each of low, medium, high, xhigh and max at most
+  once`); a binding's
   `command` that is not one of the manifest's commands, or is one with
   `env` (`[provides.agent.command] names a command the manifest does not
   declare, or one with env`); `plan_windows_args` that break their rule
@@ -501,7 +514,9 @@ the manifest can be judged from its own text.
   not know, so no plan windows are read`); a `modes` word this build does
   not know is skipped, and its note keeps at most 32 characters of it
   (`[provides.agent] modes holds "WORD", which this build does not know, so
-  it is ignored`); and an adapter, or a sign-in or
+  it is ignored`); an `efforts` word this build does not know is skipped in
+  the same way (`[provides.agent] efforts holds "WORD", which this build
+  does not know, so it is ignored`); and an adapter, or a sign-in or
   folder variable, that another agent provider already has makes this one
   provide no agent program (`[provides.agent.command] names the adapter
   "NAME", which another plugin provides, so this one provides no agent
@@ -4289,8 +4304,8 @@ command-line program that runs an agent's turns. Three are compiled into
 the daemon: Claude Code, agy and Codex.
 
 **The declaration and its binding.** `[provides.agent]` says what is
-provided: an agent program, its sign-in rule, its default model and how its
-plan windows are read. `[provides.agent.command]` says how it is fulfilled:
+provided: an agent program, its sign-in rule, its default model, the models
+and thinking levels a person may choose, and how its plan windows are read. `[provides.agent.command]` says how it is fulfilled:
 by one of the plugin's `[[commands]]`, run by one of the daemon's adapters.
 This is the form of `[provides.secrets]` and its
 `[provides.secrets.command]` (see [secrets](#secrets)); a command is the
@@ -4309,6 +4324,14 @@ only binding built. The keys (their rules are under
   Claude Code's does when the project's own settings set `plansDirectory`
   there) and `agent` (works in the agent's folder). It always names
   `agent`, and is `["agent"]` when left out.
+- `efforts`, optional: the program's thinking levels, among `low`,
+  `medium`, `high`, `xhigh` and `max`. The program's status lists them from
+  `low` to `max`, whatever the manifest's order; left out, the program has
+  none.
+- `[[provides.agent.models]]`, optional, once for each model a person may
+  choose for the program's agents, in the order they are listed: `id`, the
+  name the program is given as its model; `label`, what a person reads; and
+  `note`, optional, read after the label. Left out, the program lists none.
 - `plan_windows`: how the program's plan windows are read: `in_turn`, from
   what each turn gives back; `own_run`, by a run of their own, whose
   arguments the binding's `plan_windows_args` gives; or `none`, not read
@@ -4321,7 +4344,8 @@ only binding built. The keys (their rules are under
 - `fixed_env`, optional: variables set on every process the daemon starts
   of the command, its version check included.
 
-Claude Code's manifest, as embedded:
+Claude Code's manifest, as embedded, its last four models said in a
+comment:
 
 ```toml
 id = "claude-code"
@@ -4349,8 +4373,17 @@ sign_in_variables = [                    # the 19 of the agent's environment, in
 ]
 sign_in_folder = "CLAUDE_CONFIG_DIR"
 modes = ["ask", "plan", "agent"]         # the modes its turns can run in
+efforts = ["low", "medium", "high", "xhigh", "max"]   # its thinking levels
 plan_windows = "in_turn"                 # read from each turn's own output
                                          # no default_model: the program's own
+
+[[provides.agent.models]]                # the models a person may choose, in this order
+id = "opus"                              # an alias, which names no version
+label = "Claude Opus"
+
+# Then sonnet ("Claude Sonnet") and haiku ("Claude Haiku"), and opus[1m]
+# ("Claude Opus") and sonnet[1m] ("Claude Sonnet"), each with the note
+# "1M context".
 
 [provides.agent.command]                 # the binding: how it is fulfilled
 adapter = "claude_code"                  # one of the daemon's adapters
@@ -4367,13 +4400,16 @@ The three:
 
 agy's manifest also names the sign-in variables `AGY_ADC_AUTH`,
 `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`, and no folder (agy keeps its
-login in the keyring); the default model `gemini-3.8-flash-medium`;
-`modes = ["agent"]`; `plan_windows = "own_run"`, with
+login in the keyring); the default model `gemini-4-carbon-medium`;
+`modes = ["agent"]`; its 24 models under agy's own names (such as
+`gemini-4-carbon-medium`, "Gemini 4 Carbon (Medium)"), and no `efforts`,
+since agy has no thinking levels; `plan_windows = "own_run"`, with
 `plan_windows_args = ["-p", "/usage"]`; and
 `fixed_env = { AGY_CLI_DISABLE_AUTO_UPDATE = "true" }`. Codex's names
 `CODEX_API_KEY`, `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN` and
 `OPENAI_BASE_URL`, the folder `CODEX_HOME`, `modes = ["agent"]` and
-`plan_windows = "none"`. So only Claude Code's turns run in Ask and Plan,
+`plan_windows = "none"`, and lists no models and no `efforts`. So only
+Claude Code's turns run in Ask and Plan,
 and not for an agent in a Strands Box (see
 [agent programs](agent-programs.md#a-messages-mode)); agy's and Codex's
 run in Agent alone.
