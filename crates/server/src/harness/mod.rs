@@ -138,10 +138,11 @@ pub enum HarnessEvent {
     /// run's `Failed`, whose message is then the daemon's sentence. Internal:
     /// it is never stored or published.
     OptionRefused,
-    /// The program called a tool the reply shows no card of (a Plan turn's
-    /// call of its plans folder): the program at work, for the program
-    /// hold, as a card is. It holds nothing. Internal: it is never stored or
-    /// published.
+    /// The program called a tool whose input gives no part (a call that
+    /// makes no card, such as a tool search or a Plan turn's call of its
+    /// plans folder, or one kept for its result, such as a task's): the
+    /// program at work, for the program hold, as a card is. It holds
+    /// nothing. Internal: it is never stored or published.
     CallNotShown,
     /// A part of the reply beside its text: a thought, a tool call, the
     /// to-do list, a plan or an artifact. What the program wrote in it is

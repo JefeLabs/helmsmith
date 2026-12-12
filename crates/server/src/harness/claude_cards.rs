@@ -56,8 +56,7 @@ pub struct Cards {
     plan_id: Option<String>,
     /// The path of each artifact the turn wrote.
     artifacts: HashSet<String>,
-    /// Whether the line being read holds a call that makes no card
-    /// ([`Cards::of_plans`]).
+    /// Whether the line being read holds a call whose input gave no part.
     call_not_shown: bool,
 }
 
@@ -127,8 +126,8 @@ impl Cards {
     }
 
     /// The part events of `line`, given after the line's other events; then
-    /// [`HarnessEvent::CallNotShown`] when the line held a call that makes
-    /// no card.
+    /// [`HarnessEvent::CallNotShown`] when the line held a call whose input
+    /// gave no part.
     pub fn line(&mut self, line: &Value) -> Vec<HarnessEvent> {
         // A sub-agent's lines are marked with the id of the tool call that
         // started it: they are not this agent's reply, and make no card.
@@ -251,19 +250,24 @@ impl Cards {
     }
 
     /// An `assistant` line: the running thought's block, then the input of
-    /// each of its tool calls, in the line's order.
+    /// each of its tool calls, in the line's order. A call whose input gives
+    /// no part (a call that makes no card, or one kept for its result) is
+    /// marked for [`HarnessEvent::CallNotShown`].
     fn assistant(&mut self, line: &Value) -> Vec<PartEvent> {
         let blocks = line
             .pointer("/message/content")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         let mut events = self.thinking_block(line, blocks);
-        events.extend(
-            blocks
-                .iter()
-                .filter(|block| str_at(block, "type") == Some("tool_use"))
-                .filter_map(|block| self.tool_use(block)),
-        );
+        for block in blocks
+            .iter()
+            .filter(|block| str_at(block, "type") == Some("tool_use"))
+        {
+            match self.tool_use(block) {
+                Some(event) => events.push(event),
+                None => self.call_not_shown = true,
+            }
+        }
         events
     }
 
@@ -289,10 +293,7 @@ impl Cards {
                 return Some(self.plan(id, content));
             }
             "Write" if self.plan_turn => return self.plan_turn_write(block, id, input),
-            _ if self.plan_turn && self.of_plans(tool, input) => {
-                self.call_not_shown = true;
-                return None;
-            }
+            _ if self.plan_turn && self.of_plans(tool, input) => return None,
             _ => return self.call_input(block),
         };
         self.held.insert(id.to_owned(), held);
@@ -656,6 +657,7 @@ mod tests {
     use crate::harness::claude::ClaudeLines;
     use crate::harness::run::RunParser;
     use crate::harness::TodoChange;
+    use crate::program_hold::RunEnd;
 
     /// The text of the fixture `name`.
     fn fixture(name: &str) -> String {
@@ -1562,13 +1564,6 @@ mod tests {
         // written here: a later Plan turn whose first act is a Read of its plan, then a failure
         // that is no refusal and no limit: the Read makes no card, and still tells the run
         // watch, through the turn's masking, that the program was at work
-        use futures::executor::block_on;
-        use futures::stream::{self, StreamExt};
-        use smithagents_plugin_host::Secret;
-
-        use crate::program_hold::{RunEnd, RunWatch};
-        use crate::secrets::{masked_events, AgentEnv, Masker};
-
         let read = call_lines(
             "toolu_fx_107",
             "Read",
@@ -1577,10 +1572,55 @@ mod tests {
         );
         let mut lines = vec![init_line("/work/app", "plan")];
         lines.extend(read.into_iter().take(2));
-        let mut events = cards_of_with_lines(&lines, config());
+        let events = cards_of_with_lines(&lines, config());
         assert!(tool_calls(&events).next().is_none(), "no card");
         assert!(events.iter().all(|e| !format!("{e:?}").contains("/config")
             && !format!("{:?}", part_json(e)).contains("/config")));
+        assert_eq!(
+            run_end_on_failure(events),
+            RunEnd::Answered,
+            "the run began"
+        );
+    }
+
+    #[test]
+    fn a_turn_whose_first_act_is_a_tool_search_began() {
+        // the to-do resume recording, through every line of the line reader up to the
+        // ToolSearch's result, which makes no part; then a failure written here that is no
+        // refusal and no limit: the program used a tool, so the run began
+        let mut reader = ClaudeLines::new(TurnFacts::default());
+        let mut events = Vec::new();
+        for (n, line) in fixture("claude_cards_todo_resume.jsonl")
+            .lines()
+            .enumerate()
+        {
+            events.extend(reader.line(line).unwrap_or_else(|e| panic!("{n}: {e}")));
+            let value: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{n}: {e}"));
+            if str_at(&value, "type") == Some("user") {
+                break;
+            }
+        }
+        assert!(
+            !events.iter().any(|e| matches!(e, HarnessEvent::Part(_))),
+            "no part so far"
+        );
+        assert_eq!(
+            run_end_on_failure(events),
+            RunEnd::Answered,
+            "the run began"
+        );
+    }
+
+    /// How the program hold reads a run of `events` that then fails with no
+    /// refusal and no limit, the events passing through the turn's masking
+    /// as a turn's do.
+    fn run_end_on_failure(mut events: Vec<HarnessEvent>) -> RunEnd {
+        use futures::executor::block_on;
+        use futures::stream::{self, StreamExt};
+        use smithagents_plugin_host::Secret;
+
+        use crate::program_hold::RunWatch;
+        use crate::secrets::{masked_events, AgentEnv, Masker};
         events.push(HarnessEvent::Failed {
             message: "boom".into(),
         });
@@ -1595,7 +1635,7 @@ mod tests {
         for event in &masked {
             watch.see(event);
         }
-        assert_eq!(watch.failed(), RunEnd::Answered, "the run began");
+        watch.failed()
     }
 
     #[test]
