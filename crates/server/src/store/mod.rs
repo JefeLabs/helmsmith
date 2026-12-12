@@ -33,6 +33,7 @@ pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
 pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
+pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
@@ -278,6 +279,10 @@ pub struct Store {
     unreadable_monitors: monitors::UnreadableRows,
     unreadable_operations: monitors::UnreadableRows,
     usage_generation: Arc<AtomicU64>,
+    /// The lock every change of the prompt-based operations runs under,
+    /// shared by a store's clones, so two services over one store never
+    /// interleave their reads and writes.
+    operation_writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Store {
@@ -330,6 +335,7 @@ impl Store {
             unreadable_monitors: monitors::UnreadableRows::default(),
             unreadable_operations: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
+            operation_writes: Arc::default(),
         })
     }
 
@@ -359,6 +365,7 @@ impl Store {
             unreadable_monitors: monitors::UnreadableRows::default(),
             unreadable_operations: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
+            operation_writes: Arc::default(),
         })
     }
 
@@ -366,6 +373,12 @@ impl Store {
     /// inserted or pruned through this `Store`.
     pub fn usage_generation(&self) -> u64 {
         self.usage_generation.load(Ordering::Acquire)
+    }
+
+    /// The lock every change of the prompt-based operations runs under: one
+    /// for this store and its clones, whichever service holds it.
+    pub(crate) fn operation_writes(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.operation_writes)
     }
 }
 
@@ -1558,5 +1571,18 @@ pub(super) mod tests {
             BTreeSet::from([AgentProgram::ClaudeCode, AgentProgram::Agy]),
             "an unknown spelling is skipped"
         );
+    }
+
+    #[tokio::test]
+    async fn every_clone_of_a_store_gives_the_same_lock_of_the_operations() {
+        let store = Store::open_in_memory().await.unwrap();
+        let held = store.operation_writes();
+        let clone = store.clone();
+        assert!(Arc::ptr_eq(&held, &clone.operation_writes()));
+        // Held through one, the lock is held for all.
+        let _writing = held.lock().await;
+        assert!(clone.operation_writes().try_lock().is_err());
+        let other = Store::open_in_memory().await.unwrap();
+        assert!(other.operation_writes().try_lock().is_ok());
     }
 }

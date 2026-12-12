@@ -34,7 +34,8 @@ fn is_plugin_s(id: &str) -> bool {
 }
 
 /// The operations: the one list and the calls that change it. Every change
-/// runs under one lock, so two never interleave their reads and writes.
+/// runs under one lock, the store's, so two never interleave their reads and
+/// writes, whichever service over that store makes them.
 #[derive(Clone)]
 pub struct OperationService {
     pub(super) store: Store,
@@ -57,6 +58,9 @@ impl OperationService {
         intents: IntentService,
         monitors: Option<MonitorService>,
     ) -> OperationService {
+        // The store's: a route makes a service for each request, and every
+        // service over one store must take the same lock.
+        let writes = store.operation_writes();
         OperationService {
             store,
             bus,
@@ -64,7 +68,7 @@ impl OperationService {
             agents,
             intents,
             monitors,
-            writes: Arc::new(tokio::sync::Mutex::new(())),
+            writes,
         }
     }
 

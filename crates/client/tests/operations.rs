@@ -1,0 +1,181 @@
+//! A daemon's prompt-based operations and the caps' defaults through the
+//! client, against the real `smithagentsd` started as the tree's helpers
+//! start one: a packed WebAssembly fixture installed under a manifest of this
+//! test's (it declares no operation), and a person's own operation over its
+//! resource `items` made, read, changed and deleted; a refusal a client
+//! meets, with its code.
+//!
+//! Nothing reaches the network or runs a command: the fixture's address is
+//! `fixture.invalid`, its plugin stays off, and no operation is called.
+
+mod common;
+
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use smithagents_client::{ClientError, SpawnOptions};
+use smithagents_core::prompt_operation::{
+    CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallsQuery, OperationCaps,
+    OperationOutcome, OperationScope, OperationTarget,
+};
+use smithagents_plugins_tool::pack_fixtures_once;
+
+use common::{chmod, daemon_bin, ensure_ready, fake_claude, no_agy_or_codex, TestHome};
+
+/// The packed wasm fixture's entry file.
+const FIXTURE_ENTRY: &str = "smithagents_plugin_fixture_wasm.wasm";
+
+/// Installs the packed wasm fixture as `fixture-wasm` in `home`'s
+/// `plugins/` directory, under a manifest of contract 2 with the resource
+/// `items`. An installed plugin starts disabled.
+fn install_the_fixture(home: &Path) -> io::Result<()> {
+    let dir = home.join("plugins").join("fixture-wasm");
+    fs::create_dir_all(&dir)?;
+    chmod(home, 0o700);
+    chmod(&home.join("plugins"), 0o755);
+    let wasm = dir.join(FIXTURE_ENTRY);
+    fs::copy(
+        pack_fixtures_once()
+            .dir
+            .join("fixture-wasm")
+            .join(FIXTURE_ENTRY),
+        &wasm,
+    )?;
+    chmod(&wasm, 0o644);
+    let manifest = dir.join("plugin.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "id = \"fixture-wasm\"\nname = \"Fixture\"\nversion = \"0.1.0\"\ncontract = 2\n\
+             host = \"wasm\"\nentry = \"{FIXTURE_ENTRY}\"\nhosts = [\"fixture.invalid\"]\n\
+             [[settings]]\nkey = \"url\"\nlabel = \"Address\"\nkind = \"text\"\nrequired = true\n\
+             [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n"
+        ),
+    )?;
+    chmod(&manifest, 0o644);
+    chmod(&dir, 0o755);
+    Ok(())
+}
+
+/// A home with the fixture installed.
+fn home_with_the_fixture() -> TestHome {
+    let home = TestHome::new();
+    fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("the home was not made: {e}"));
+    install_the_fixture(home.path())
+        .unwrap_or_else(|e| panic!("the fixture was not installed: {e}"));
+    home
+}
+
+/// The daemon's start: every stand-in flag.
+fn options(home: &Path) -> SpawnOptions {
+    let mut args = vec!["--claude-bin".into(), fake_claude().into()];
+    args.extend(no_agy_or_codex(home));
+    SpawnOptions {
+        args,
+        env: Vec::new(),
+    }
+}
+
+/// Whether `err` is the daemon's answer `status` with `code`.
+fn answered(err: &ClientError, status: u16, code: &str) -> bool {
+    matches!(err, ClientError::Api { status: s, code: c, .. } if *s == status && c == code)
+}
+
+/// A person's dataset operation over the fixture's `items`.
+fn sweep() -> NewPromptOperation {
+    NewPromptOperation {
+        label: "Sweep".into(),
+        applies_to: OperationAppliesTo {
+            target: OperationTarget::Resource {
+                plugin_id: "fixture-wasm".into(),
+                resource: "items".into(),
+            },
+            scope: OperationScope::Dataset,
+        },
+        prompt: "Sort these {count} items.".into(),
+        outcome: OperationOutcome::Chat,
+        repository: None,
+        program: None,
+        model: None,
+        effort: None,
+        record_cap: CapSetting::Default,
+    }
+}
+
+#[tokio::test]
+async fn a_persons_operation_is_made_read_changed_and_deleted_through_the_client() {
+    let home = home_with_the_fixture();
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let log = || home.log();
+    let made = client
+        .create_prompt_operation(&sweep())
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let read = client
+        .prompt_operation(&made.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read, made);
+    let listed = client
+        .prompt_operations()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(listed, std::slice::from_ref(&made));
+    let sort = NewPromptOperation {
+        label: "Sort".into(),
+        ..sweep()
+    };
+    let changed = client
+        .update_prompt_operation(&made.id, &sort)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(changed.label, "Sort");
+    let row_member = NewPromptOperation {
+        prompt: "{row.title}".into(),
+        ..sweep()
+    };
+    let bad = client
+        .create_prompt_operation(&row_member)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a dataset operation naming a row's member was made"));
+    assert!(answered(&bad, 400, "invalid_operation"), "{bad:?}");
+    let caps = client
+        .operation_caps()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        caps,
+        OperationCaps {
+            record_cap: Some(2000),
+            run_cap: Some(5)
+        }
+    );
+    let caps = OperationCaps {
+        record_cap: None,
+        run_cap: Some(3),
+    };
+    assert_eq!(
+        client
+            .set_operation_caps(&caps)
+            .await
+            .unwrap_or_else(|e| panic!("{e}")),
+        caps
+    );
+    let calls = client
+        .operation_calls(&OperationCallsQuery::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(calls.is_empty());
+    client
+        .delete_prompt_operation(&made.id)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let gone = client
+        .prompt_operation(&made.id)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the deleted operation is still read"));
+    assert!(answered(&gone, 404, "operation_not_found"), "{gone:?}");
+}

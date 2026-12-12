@@ -18,7 +18,7 @@ use smithagents_core::prompt_operation::MAX_OPERATIONS;
 use crate::intents::IntentError;
 use crate::monitors::MonitorError;
 use crate::service::ServiceError;
-use crate::store::StoreError;
+use crate::store::{StoreError, UNREADABLE_CALL, UNREADABLE_OPERATION};
 
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};
 pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};
@@ -35,7 +35,6 @@ pub const STOPPED_BEFORE_INTENT: &str = "the daemon stopped before the operation
 const NOT_FOUND: &str = "no such prompt-based operation";
 const NOT_EDITABLE: &str = "a prompt-based operation a plugin ships cannot be changed or deleted";
 const IN_USE: &str = "a monitor runs this operation when it alerts: take it off that monitor first";
-const UNREADABLE: &str = "a stored prompt-based operation cannot be read";
 const NO_REPOSITORY: &str = "there is no repository to run this in: the operation names none, the records name no repository added to this daemon, and none was used before";
 const REPOSITORY_GONE: &str =
     "the repository this operation names is no longer added to this daemon";
@@ -118,9 +117,15 @@ impl OperationError {
             OperationError::Agent(e) => e.to_string(),
             OperationError::Intent(e) => e.to_string(),
             OperationError::Monitor(e) => e.message(),
-            OperationError::Store(StoreError::Corrupt(_)) => UNREADABLE.to_owned(),
-            // The store's own text can hold a row's text: it stays on
+            // An operation's or a call's row the store cannot read is named
+            // by the store's fixed sentence. Any other text, another row's or
+            // a parser's words about one, can hold a row's text: it stays on
             // `source()`.
+            OperationError::Store(StoreError::Corrupt(what))
+                if what == UNREADABLE_OPERATION || what == UNREADABLE_CALL =>
+            {
+                what.clone()
+            }
             OperationError::Store(_) => "internal error".to_owned(),
         }
     }
@@ -152,7 +157,12 @@ impl From<StoreError> for OperationError {
 
 impl From<ServiceError> for OperationError {
     fn from(e: ServiceError) -> Self {
-        OperationError::Agent(e)
+        match e {
+            // The store's own text can hold a row's text: answered as the
+            // store's failure, with its fixed sentence.
+            ServiceError::Store(e) => OperationError::Store(e),
+            other => OperationError::Agent(other),
+        }
     }
 }
 

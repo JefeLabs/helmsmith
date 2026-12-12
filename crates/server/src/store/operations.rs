@@ -25,11 +25,11 @@ use sqlx::{QueryBuilder, Row, Sqlite};
 use super::{enum_from_str, enum_to_str, parse_id, parse_ts, ts, Store, StoreError};
 
 /// The fixed text of a single-row read of an operation that cannot be parsed.
-const UNREADABLE_OPERATION: &str = "a stored prompt-based operation cannot be read";
+pub(crate) const UNREADABLE_OPERATION: &str = "a stored prompt-based operation cannot be read";
 /// The fixed text of a single-row read of a follow-up that cannot be parsed.
 const UNREADABLE_FOLLOW_UP: &str = "a stored follow-up of a monitor cannot be read";
 /// The fixed text of a single-row read of a call that cannot be parsed.
-const UNREADABLE_CALL: &str = "a stored operation call cannot be read";
+pub(crate) const UNREADABLE_CALL: &str = "a stored operation call cannot be read";
 
 /// The most calls one listing gives, and the number it gives with none asked.
 const MAX_CALLS_LISTED: u32 = 200;

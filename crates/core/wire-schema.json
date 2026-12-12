@@ -223,6 +223,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/operation-calls"
+    },
+    {
+      "method": "GET",
       "path": "/v1/plugins"
     },
     {
@@ -303,6 +307,30 @@
     },
     {
       "method": "GET",
+      "path": "/v1/prompt-operations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/prompt-operations"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/prompt-operations/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/prompt-operations/{id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/prompt-operations/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/prompt-operations/{id}/calls"
+    },
+    {
+      "method": "GET",
       "path": "/v1/records"
     },
     {
@@ -364,6 +392,14 @@
     {
       "method": "PUT",
       "path": "/v1/settings/feedback"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/settings/operation-caps"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/settings/operation-caps"
     },
     {
       "method": "GET",
