@@ -33,6 +33,7 @@ use smithagents_app::agent_tools_vm::{
     AgentTool, ToolLight, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT,
     NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH, UNAVAILABLE,
 };
+use smithagents_app::app_state::{AppState, AppStateStore};
 use smithagents_app::intent_vm::{intent_state_label, kind_label};
 use smithagents_app::layout_store::MIN_WINDOW_SIZE;
 use smithagents_app::link::LinkError;
@@ -47,7 +48,7 @@ use smithagents_app::views::agent_tools::{
     tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
     AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID, AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID,
     CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID,
-    FILES_REFRESH_ID, FILES_TITLE_ID,
+    FILES_REFRESH_ID, FILES_SENTENCE_ID, FILES_TITLE_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{
@@ -121,6 +122,20 @@ impl World {
 
     /// The world in a window of `size`.
     fn open_in(cx: &mut TestAppContext, size: (f32, f32)) -> World {
+        World::open_with(cx, size, None)
+    }
+
+    /// The world started with what `app_state` remembers, as at the app's next start.
+    fn open_remembering(cx: &mut TestAppContext, app_state: AppStateStore) -> World {
+        World::open_with(cx, (1200., 800.), Some(app_state))
+    }
+
+    /// The world in a window of `size`, remembering in `app_state` when it is given.
+    fn open_with(
+        cx: &mut TestAppContext,
+        size: (f32, f32),
+        app_state: Option<AppStateStore>,
+    ) -> World {
         let login = intent("fix-login", IntentState::Sent, Phase::Review);
         let (git, plain) = (repo(true), repo(false));
         let mercury = Agent {
@@ -143,6 +158,7 @@ impl World {
             model,
             connection_info: Some(fake_connection()),
             agent_tool_commands: Some(tools.clone()),
+            app_state,
             ..Default::default()
         };
         let (window, shell) = open_shell_options(cx, options, size);
@@ -2007,6 +2023,84 @@ fn reopening_the_dock_on_files_reads_again(cx: &mut TestAppContext) {
     w.click(cx, files.element_id());
     assert!(w.dock_open(cx));
     assert_eq!(w.files_calls(), [read.clone(), read], "shown again");
+}
+
+#[gpui_kit::test]
+fn a_folder_read_the_dock_s_close_gave_up_is_never_drawn(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    let files = RailEntry::Agent(AgentTool::Files).element_id();
+    w.tools.hold_files();
+    w.click(cx, ElementId::from(FILES_REFRESH_ID));
+    w.click(cx, files.clone());
+    assert!(!w.dock_open(cx), "the dock closed while the root is read");
+
+    // The read the close gave up is answered while the dock is closed.
+    let late = listing(&[("late.rs", EntryKind::File)], false);
+    w.tools.release_files(w.mercury.id, "", Ok(late));
+    w.frame(cx);
+    w.click(cx, files);
+    assert_eq!(w.files_calls().len(), 3, "read again on the reopen");
+    assert!(!w.files_draws(cx, "late.rs"), "the given-up read's answer");
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"], "the rows drawn before");
+}
+
+#[gpui_kit::test]
+fn a_changes_read_the_dock_s_close_gave_up_is_never_drawn(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_changed(cx, &w.mercury, three_changes());
+    let tool = RailEntry::Agent(AgentTool::ChangedFiles).element_id();
+    w.tools.hold_changes();
+    w.click(cx, ElementId::from(CHANGED_FILES_REFRESH_ID));
+    w.click(cx, tool.clone());
+    assert!(
+        !w.dock_open(cx),
+        "the dock closed while the changes are read"
+    );
+
+    // The read the close gave up is answered while the dock is closed.
+    let late = changes(vec![changed(
+        "late.rs",
+        ChangeStatus::Added,
+        Some((1, 0)),
+        false,
+    )]);
+    w.tools.release_changes(w.mercury.id, Ok(late));
+    w.frame(cx);
+    w.click(cx, tool);
+    assert_eq!(w.changes_calls().len(), 3, "read again on the reopen");
+    let rows = w.changed_rows(cx);
+    assert!(
+        !rows.iter().flatten().any(|text| text.contains("late.rs")),
+        "the given-up read's answer: {rows:?}"
+    );
+    assert_eq!(rows.len(), 3, "the rows drawn before");
+}
+
+#[gpui_kit::test]
+fn a_tool_remembered_from_the_last_run_waits_for_an_agent_then_reads(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let store = AppStateStore::new(home.path());
+    let remembered = AppState {
+        right_pane: Some(RailEntry::Agent(AgentTool::Files)),
+        ..AppState::default()
+    };
+    store
+        .save(&remembered)
+        .unwrap_or_else(|e| panic!("not saved: {e}"));
+    let w = World::open_remembering(cx, store);
+
+    assert!(w.shown(cx, AgentTool::Files), "Files is shown at the start");
+    assert_eq!(w.text_of(cx, FILES_SENTENCE_ID).as_deref(), Some(NO_AGENT));
+    assert_eq!(w.files_calls(), [], "nothing is read without an agent");
+
+    w.open_tab(cx, w.mercury.id);
+    assert_eq!(
+        w.files_calls(),
+        [files_of(&w.mercury, "")],
+        "one read of the agent's folder"
+    );
+    assert_eq!(w.text_of(cx, FILES_SENTENCE_ID), None);
 }
 
 #[gpui_kit::test]
