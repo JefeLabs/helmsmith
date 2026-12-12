@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::limits::{RateLimitReading, TurnUsage};
 use smithagents_core::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
 
@@ -42,6 +42,10 @@ pub struct TurnRequest {
     pub env: AgentEnv,
     /// Where the program runs.
     pub place: TurnPlace,
+    /// What the turn may do: answer, write a plan, or work. Only a program
+    /// with a line for the mode runs it; any other is refused before it
+    /// starts.
+    pub mode: TurnMode,
 }
 
 /// Where a turn's program runs.
@@ -57,6 +61,17 @@ pub enum TurnPlace {
     /// adapter's spawn `cwd` are the only sources of the turn's environment
     /// and folder: the request's `env` and `cwd` are not read for it.
     Sandboxed(Arc<SandboxRun>),
+}
+
+impl TurnPlace {
+    /// Whether the turn signs in with what a container or a sandbox carries,
+    /// not as this computer's program does: its sign-in readings are
+    /// another's, so they never hold this computer's program and never
+    /// count for the key-source notice.
+    #[must_use]
+    pub fn signs_in_inside(&self) -> bool {
+        matches!(self, TurnPlace::Container(_) | TurnPlace::Sandboxed(_))
+    }
 }
 
 /// A turn in a container. `Debug` prints the agent and the limits only: no
@@ -117,6 +132,12 @@ pub enum HarnessEvent {
     /// What the run's own lines say of the sign-in it ran under: no text,
     /// so nothing to log or mask.
     SignIn(SignInReading),
+    /// The program refused one of the turn's own options as unknown: the
+    /// program hold does not count it, unless the run began before it (text
+    /// or a tool use first), which then reads as any run's. Just before the
+    /// run's `Failed`, whose message is then the daemon's sentence. Internal:
+    /// it is never stored or published.
+    OptionRefused,
     /// A part of the reply beside its text: a thought, a tool call, the
     /// to-do list, a plan or an artifact. What the program wrote in it is
     /// masked on its way, as text is.
@@ -305,6 +326,11 @@ pub enum HarnessError {
         program: AgentProgram,
         sentence: String,
     },
+    /// The turn's mode is not one its program can run here, so nothing was
+    /// started: the sentence that says why (`MODE_UNSUPPORTED` or
+    /// `MODE_UNAVAILABLE`), a fixed text.
+    #[error("{sentence}")]
+    ModeRefused { sentence: &'static str },
 }
 
 /// A single non-streaming run whose answer must match a JSON schema. Its

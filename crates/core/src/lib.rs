@@ -54,6 +54,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/agents/{id}/pull-request); a clone from a host (POST /v1/repos: the
 /// choice clone and clone_from); Deliver's compare_url from the holding plugin's
 /// compare page.
+/// 18: a message's mode: mode (ask, plan or agent) on the message and chat
+/// bodies and on a chat message; modes in the programs status; and the
+/// refusals 400 mode_unsupported and 409 mode_unavailable. An older daemon
+/// would run Ask and Plan as Agent.
 /// 19: a chat message's part: kind, part (folded), open, rev and updated_at;
 /// the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat
 /// stream's reasoning, data-part and data-thinking chunks, and each text's id

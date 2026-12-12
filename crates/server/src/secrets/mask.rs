@@ -1068,6 +1068,8 @@ impl TurnMasking {
             HarnessEvent::Refusal(refusal) => self.beside(HarnessEvent::Refusal(refusal)),
             // A fixed word, a presence or a time, no text: nothing to mask.
             HarnessEvent::SignIn(reading) => self.beside(HarnessEvent::SignIn(reading)),
+            // No text: nothing to mask.
+            HarnessEvent::OptionRefused => self.beside(HarnessEvent::OptionRefused),
             HarnessEvent::Part(event) => self.take_part(event),
         }
     }

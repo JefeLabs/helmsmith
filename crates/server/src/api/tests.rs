@@ -553,6 +553,7 @@ fn message(agent: AgentId, id: MessageId) -> ChatMessage {
         role: smithagents_core::agent::Role::User,
         text: "hi".into(),
         created_at: chrono::Utc::now(),
+        mode: None,
         kind: None,
         part: None,
         open: false,

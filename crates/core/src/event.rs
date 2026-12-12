@@ -480,6 +480,7 @@ mod tests {
             role: Role::Assistant,
             text: "Hi".into(),
             created_at: time("2026-11-24T09:30:00Z"),
+            mode: None,
             kind: None,
             part: None,
             open: false,
@@ -523,13 +524,13 @@ mod tests {
             (
                 EventKind::MessageAppended(message()),
                 format!(
-                    r#"{{"type":"message_appended","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":3,"role":"assistant","text":"Hi","created_at":"2026-11-24T09:30:00Z","kind":null,"part":null,"open":false,"rev":0,"updated_at":null}}}}"#
+                    r#"{{"type":"message_appended","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":3,"role":"assistant","text":"Hi","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":null,"part":null,"open":false,"rev":0,"updated_at":null}}}}"#
                 ),
             ),
             (
                 EventKind::MessageUpdated(updated_message()),
                 format!(
-                    r#"{{"type":"message_updated","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":4,"role":"tool","text":"Bash: cargo test","created_at":"2026-11-24T09:30:00Z","kind":"tool_call","part":{TOOL_CALL_PART},"open":true,"rev":1,"updated_at":"2026-11-24T09:31:00Z"}}}}"#
+                    r#"{{"type":"message_updated","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":4,"role":"tool","text":"Bash: cargo test","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":"tool_call","part":{TOOL_CALL_PART},"open":true,"rev":1,"updated_at":"2026-11-24T09:31:00Z"}}}}"#
                 ),
             ),
             (

@@ -305,6 +305,7 @@ fn ignored_kinds_advance_seq_only() {
         role: Role::User,
         text: "hi".into(),
         created_at: t(3),
+        mode: None,
         kind: None,
         part: None,
         open: false,

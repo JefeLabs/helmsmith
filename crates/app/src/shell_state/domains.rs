@@ -18,7 +18,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
 use raw_window_handle::HasWindowHandle;
 use smithagents_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
 use smithagents_client::remote::PathInUse;
-use smithagents_core::agent::{Agent, AgentProgram, Repo};
+use smithagents_core::agent::{Agent, AgentProgram, ChatMessage, Repo};
 use smithagents_core::daemon::{DaemonToken, HostInfo};
 use smithagents_core::event::EventKind;
 use smithagents_core::feedback::FeedbackSettings;
@@ -43,8 +43,8 @@ use crate::layout_store::{
 };
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
-    AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
-    MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
+    AgentCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands,
+    LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
     VocabularyCommands,
 };
 use crate::model::{Action, Connection, Effect, ShellModel};
@@ -52,19 +52,21 @@ use crate::monitors::MonitorsModel;
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::PluginsModel;
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
-use crate::theme_adapter::apply_framework_theme;
+use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, UpdateState, Updater};
 use crate::view_models::{
-    connection_banner, repository_added_text, status_to_show, tab_error_text, BannerVm,
-    LeftPaneMode, SettingsSection, StatusKind, StatusMessage, OPEN_CHAT_FAILED,
+    connection_banner, default_text_scale, repository_added_text, status_to_show,
+    stepped_text_scale, tab_error_text, text_scale_steps, BannerVm, LeftPaneMode, SettingsSection,
+    StatusKind, StatusMessage, OPEN_CHAT_FAILED,
 };
 use crate::views::command_slot::ShellCommandHost;
 use crate::views::rail::RailEntry;
 use crate::workspace_vm::{shown_name_or_id, THIS_COMPUTER_IN_SENTENCE};
 use crate::workspaces::{Place, Runtime, RuntimeId, Workspace, BUILT_IN_NAME};
 
+use super::chats::ChatsState;
 use super::facade::ShellState;
 use super::{
     CenterBoundsListener, Clock, ConnectionInfoSource, LinkFailureSource, RightView,
@@ -361,6 +363,7 @@ pub struct ConnectionState {
     program_commands: Option<Rc<dyn ProgramCommands>>,
     monitor_commands: Option<Rc<dyn MonitorCommands>>,
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
+    chat_commands: Option<Rc<dyn ChatCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
     isolation_chosen: Option<IsolationChosen>,
     clock: Option<Clock>,
@@ -400,6 +403,7 @@ impl ConnectionState {
             program_commands: None,
             monitor_commands: None,
             vocabulary_commands: None,
+            chat_commands: None,
             host_commands: None,
             isolation_chosen: None,
             clock: None,
@@ -589,6 +593,19 @@ impl ConnectionState {
 
     pub(crate) fn set_vocabulary_commands(&mut self, commands: Rc<dyn VocabularyCommands>) {
         self.vocabulary_commands = Some(commands);
+    }
+
+    /// A chat's commands: the injected ones, else the link's; `None` while
+    /// there is neither (the chat says it is not connected).
+    pub fn chat_commands(&self) -> Option<&dyn ChatCommands> {
+        match &self.chat_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.link.as_deref().map(|link| link as &dyn ChatCommands),
+        }
+    }
+
+    pub(crate) fn set_chat_commands(&mut self, commands: Rc<dyn ChatCommands>) {
+        self.chat_commands = Some(commands);
     }
 
     /// The commands of a repository's host: the injected ones, else the link's; `None`
@@ -845,7 +862,8 @@ impl ConnectionState {
     }
 }
 
-/// Appearance event emitted once after gpui-component and native theme update.
+/// Appearance event emitted once after gpui-component and native theme update
+/// (after the native theme alone for a side pane text change).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceEvent {
     ThemeChanged,
@@ -870,7 +888,9 @@ impl AppearanceState {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme_state = appearance.state();
-        let native_theme = apply_framework_theme(appearance.set(), &theme_state, cx).map(Rc::new);
+        let side_pane_text = appearance.settings().side_pane_text;
+        let native_theme =
+            apply_framework_theme(appearance.set(), &theme_state, side_pane_text, cx).map(Rc::new);
         tracing::debug!(?theme_state, "starting theme");
         Self {
             appearance,
@@ -916,6 +936,7 @@ impl AppearanceState {
 
     pub fn set_appearance(&mut self, settings: AppearanceSettings, cx: &mut Context<Self>) {
         tracing::debug!(?settings, "appearance settings");
+        let side_pane_text = self.appearance.settings().side_pane_text;
         let change = self.appearance.update_settings(settings.clone());
         if let Some(e) = change.save_error {
             tracing::warn!(kind = ?e.kind(), "cannot save the app settings");
@@ -929,6 +950,8 @@ impl AppearanceState {
         }
         if let Some(state) = change.state {
             self.apply_theme_state(state, cx);
+        } else if self.appearance.settings().side_pane_text != side_pane_text {
+            self.apply_side_pane_text(cx);
         } else if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
                 let _ = compat.update(cx, |s, cx| {
@@ -945,6 +968,52 @@ impl AppearanceState {
         cx.notify();
     }
 
+    /// Makes the text one of the keys' 5% steps larger (`up`) or smaller,
+    /// applied and saved as [`Self::set_appearance`] applies and saves any
+    /// change. Returns the new scale, or `None` at either end, where nothing
+    /// changes and nothing is saved.
+    pub fn step_text_scale(&mut self, up: bool, cx: &mut Context<Self>) -> Option<f64> {
+        let steps = text_scale_steps(&self.theme_set().base.text_scale);
+        let next = stepped_text_scale(&steps, self.theme_state.text_scale, up)?;
+        tracing::debug!(next, "text size stepped");
+        self.set_text_scale(next, cx);
+        Some(next)
+    }
+
+    /// Returns the text to the theme set's default size, as the keys' steps
+    /// hold it ([`default_text_scale`]), applied and saved as
+    /// [`Self::step_text_scale`] does. Returns the new scale, or `None` when
+    /// the text is at that size already, where nothing is saved.
+    pub fn reset_text_scale(&mut self, cx: &mut Context<Self>) -> Option<f64> {
+        let next = default_text_scale(&self.theme_set().base.text_scale);
+        if self.theme_state.text_scale == next {
+            return None;
+        }
+        tracing::debug!(next, "text size stepped");
+        self.set_text_scale(next, cx);
+        Some(next)
+    }
+
+    /// Sets the text to `scale`, a Settings preset's, applied and saved as
+    /// [`Self::step_text_scale`] does. Returns the new scale, or `None` when
+    /// the text is at that size already, where nothing is saved.
+    pub fn choose_text_scale(&mut self, scale: f64, cx: &mut Context<Self>) -> Option<f64> {
+        if self.theme_state.text_scale == scale {
+            return None;
+        }
+        tracing::debug!(scale, "text size chosen");
+        self.set_text_scale(scale, cx);
+        Some(scale)
+    }
+
+    fn set_text_scale(&mut self, next: f64, cx: &mut Context<Self>) {
+        let settings = AppearanceSettings {
+            text_scale: next,
+            ..self.appearance_settings().clone()
+        };
+        self.set_appearance(settings, cx);
+    }
+
     pub fn set_system_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         tracing::debug!(?appearance, "system appearance");
         if let Some(state) = self.appearance.set_system_appearance(appearance) {
@@ -953,19 +1022,39 @@ impl AppearanceState {
     }
 
     fn apply_theme_state(&mut self, state: ThemeState, cx: &mut Context<Self>) {
-        let native = apply_framework_theme(self.appearance.set(), &state, cx);
+        let side_pane_text = self.appearance.settings().side_pane_text;
+        let native = apply_framework_theme(self.appearance.set(), &state, side_pane_text, cx);
         tracing::debug!(?state, "theme changed");
         if let Some(native) = native {
             self.native_theme = Some(Rc::new(native));
         }
         self.theme_state = state.clone();
         let _ = self.agents.update(cx, |agents, _| {
-            agents.tabs.set_theme(state.clone());
+            agents.tabs.set_theme(state);
         });
+        self.theme_changed(cx);
+    }
+
+    /// Rebuilds the native theme for the side pane text now saved. The theme
+    /// state is unchanged, so gpui-component's theme and the tabs' are left
+    /// as they are.
+    fn apply_side_pane_text(&mut self, cx: &mut Context<Self>) {
+        let side_pane_text = self.appearance.settings().side_pane_text;
+        tracing::debug!(level = %side_pane_text.code(), "side pane text changed");
+        if let Some(native) = native_theme_for(self.appearance.set(), &self.theme_state) {
+            self.native_theme = Some(Rc::new(native.with_side_pane_text(side_pane_text)));
+        }
+        self.theme_changed(cx);
+    }
+
+    /// Tells the views, and the shell state unless it made the change, that
+    /// the theme they paint with changed.
+    fn theme_changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppearanceEvent::ThemeChanged);
         if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
                 let settings = self.appearance.settings().clone();
+                let state = self.theme_state.clone();
                 let native_theme = self.native_theme.clone();
                 let _ = compat.update(cx, |s, cx| {
                     s.sync_appearance_from_domain(settings, state, native_theme, true, cx);
@@ -977,9 +1066,12 @@ impl AppearanceState {
 }
 
 /// Events emitted by [`WorkspaceAgentsState`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WorkspaceAgentsEvent {
     TabOpenFailed(String),
+    /// A message an agent stored, as its event brought it: the chats domain
+    /// takes it.
+    MessageAppended(ChatMessage),
 }
 
 pub struct WorkspaceAgentsState {
@@ -1290,6 +1382,7 @@ impl WorkspaceAgentsState {
                 }
                 EventKind::MessageAppended(msg) => {
                     let agent_id = msg.agent_id;
+                    cx.emit(WorkspaceAgentsEvent::MessageAppended(msg.clone()));
                     self.tabs
                         .push_event(agent_id, &TabEvent::MessageAppended(msg));
                 }
@@ -2539,6 +2632,7 @@ pub struct ShellServices {
     pub secrets: Entity<SecretsState>,
     pub sign_ins: Entity<SignInsState>,
     pub hosts: Entity<HostsState>,
+    pub chats: Entity<ChatsState>,
     pub chrome: Entity<ChromeState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,

@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 
 use futures::{Stream, StreamExt};
 use serde_json::Value;
-use smithagents_client::{Client, EventStreamError, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Role};
+use smithagents_client::{Client, EventStreamError, ReplyChunk, SpawnOptions};
+use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Role, TurnMode};
 use smithagents_core::daemon::read_lockfile;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::hosts::OpenPullRequest;
@@ -112,6 +112,9 @@ struct FakeClaude {
     args_file: PathBuf,
     stdin_file: PathBuf,
     control_dir: PathBuf,
+    /// The test's scratch folder, where agy and Codex are looked for and
+    /// never found.
+    scratch: PathBuf,
 }
 
 impl FakeClaude {
@@ -128,12 +131,13 @@ impl FakeClaude {
             args_file: scratch.join("fake-claude-args"),
             stdin_file: scratch.join("fake-claude-stdin"),
             control_dir,
+            scratch: scratch.to_owned(),
         }
     }
 
     /// Options for a daemon that runs fake-claude as `claude`, replaying the
-    /// fixture, with `args` added to its command line and `env` to its
-    /// environment.
+    /// fixture, and no real agy or Codex, with `args` added to its command
+    /// line and `env` to its environment.
     fn daemon_options(&self, args: &[&str], env: &[(&str, &str)]) -> SpawnOptions {
         let mut options = SpawnOptions {
             args: vec!["--claude-bin".into(), fake_claude().into()],
@@ -153,6 +157,7 @@ impl FakeClaude {
                 ),
             ],
         };
+        options.args.extend(no_agy_or_codex(&self.scratch));
         options.args.extend(args.iter().map(OsString::from));
         options
             .env
@@ -354,6 +359,130 @@ async fn chat_flow_end_to_end() {
     .await;
 }
 
+/// Every chunk of a streamed reply, to its end.
+async fn reply_chunks(client: &Client, id: AgentId, text: &str) -> Vec<Result<ReplyChunk, String>> {
+    let Ok(stream) = client.chat(id, text, TurnMode::Agent).await else {
+        panic!("the chat did not open");
+    };
+    stream
+        .map(|chunk| chunk.map_err(|e| e.to_string()))
+        .collect()
+        .await
+}
+
+#[tokio::test]
+async fn chat_streams_the_reply_that_is_then_stored() {
+    let bin = daemon_bin();
+    let home = TestHome::new();
+    bounded(TEST_DEADLINE, async {
+        let fx = fixture();
+        let fake = FakeClaude::new(home.scratch());
+        let client = ensure(&home, bin, &fake.daemon_options(&[], &[])).await;
+        let agent = new_agent(&client, &home.scratch().join("repo")).await;
+
+        let mut events = client.events(None).await.unwrap();
+        let chunks = within(
+            "the streamed reply",
+            reply_chunks(&client, agent.id, "hello"),
+        )
+        .await;
+        within("the turn's end", turn_end(&mut events, agent.id)).await;
+
+        assert!(chunks.iter().all(Result::is_ok), "{} chunks", chunks.len());
+        let texts: String = chunks
+            .iter()
+            .filter_map(|chunk| match chunk {
+                Ok(ReplyChunk::Text(text)) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, fx.reply);
+        assert_eq!(chunks.last(), Some(&Ok(ReplyChunk::Finish)));
+        assert_eq!(
+            chat(&client, agent.id).await,
+            [said(Role::User, "hello"), said(Role::Assistant, &fx.reply)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_chat_carries_its_mode() {
+    let bin = daemon_bin();
+    let home = TestHome::new();
+    bounded(TEST_DEADLINE, async {
+        let fake = FakeClaude::new(home.scratch());
+        let client = ensure(&home, bin, &fake.daemon_options(&[], &[])).await;
+        let agent = new_agent(&client, &home.scratch().join("repo")).await;
+
+        let mut events = client.events(None).await.unwrap();
+        let Ok(stream) = within(
+            "the chat to open",
+            client.chat(agent.id, "hi", TurnMode::Plan),
+        )
+        .await
+        else {
+            panic!("the chat did not open");
+        };
+        within("the streamed reply", stream.collect::<Vec<_>>()).await;
+        within("the turn's end", turn_end(&mut events, agent.id)).await;
+        let args = fake.last_args();
+        assert_eq!(
+            arg_after(&args, "--permission-mode"),
+            Some("plan"),
+            "{args:?}"
+        );
+
+        let sent = client
+            .send_message_as(agent.id, "hi", TurnMode::Ask)
+            .await
+            .unwrap();
+        assert_eq!(sent.mode, Some(TurnMode::Ask));
+        within("the turn's end", turn_end(&mut events, agent.id)).await;
+        let modes: Vec<_> = client
+            .messages(agent.id, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.role == Role::User)
+            .map(|m| m.mode)
+            .collect();
+        assert_eq!(modes, [Some(TurnMode::Plan), Some(TurnMode::Ask)]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn last_messages_keeps_the_newest() {
+    let bin = daemon_bin();
+    let home = TestHome::new();
+    bounded(TEST_DEADLINE, async {
+        let fx = fixture();
+        let fake = FakeClaude::new(home.scratch());
+        let client = ensure(&home, bin, &fake.daemon_options(&[], &[])).await;
+        let agent = new_agent(&client, &home.scratch().join("repo")).await;
+
+        let mut events = client.events(None).await.unwrap();
+        for text in ["one", "two"] {
+            within("a streamed reply", reply_chunks(&client, agent.id, text)).await;
+            within("the turn's end", turn_end(&mut events, agent.id)).await;
+        }
+
+        let last: Vec<_> = client
+            .last_messages(agent.id, 2)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.role, m.text))
+            .collect();
+        assert_eq!(
+            last,
+            [said(Role::User, "two"), said(Role::Assistant, &fx.reply)]
+        );
+    })
+    .await;
+}
+
 /// The client's two calls for the programs' status, against a daemon given
 /// fake-claude and a stand-in git of the test's own, so that no program of
 /// this computer is found or run.
@@ -367,8 +496,7 @@ async fn the_programs_status_is_read_and_checked() {
             "echo 'git version 2.47.1'",
         );
         let fake = FakeClaude::new(home.scratch());
-        let mut options = fake.daemon_options(&["--git-bin", git_stand_in.to_str().unwrap()], &[]);
-        options.args.extend(no_agy_or_codex(home.path()));
+        let options = fake.daemon_options(&["--git-bin", git_stand_in.to_str().unwrap()], &[]);
         let client = ensure(&home, bin, &options).await;
 
         let read = client.programs().await.unwrap();
@@ -405,8 +533,7 @@ async fn try_again_through_the_client() {
             "echo 'git version 2.47.1'",
         );
         let fake = FakeClaude::new(home.scratch());
-        let mut options = fake.daemon_options(&["--git-bin", git_stand_in.to_str().unwrap()], &[]);
-        options.args.extend(no_agy_or_codex(home.path()));
+        let options = fake.daemon_options(&["--git-bin", git_stand_in.to_str().unwrap()], &[]);
         let client = ensure(&home, bin, &options).await;
 
         let read = client.programs().await.unwrap();
@@ -603,10 +730,8 @@ async fn idle_daemon_exits_after_timeout() {
     let bin = daemon_bin();
     let home = TestHome::new();
     bounded(TEST_DEADLINE, async {
-        let options = SpawnOptions {
-            args: vec!["--idle-timeout-secs".into(), IDLE_TIMEOUT_SECS.into()],
-            env: vec![],
-        };
+        let fake = FakeClaude::new(home.scratch());
+        let options = fake.daemon_options(&["--idle-timeout-secs", IDLE_TIMEOUT_SECS], &[]);
         let asked = Instant::now();
         let client = ensure(&home, bin, &options).await;
         let answered = Instant::now();
