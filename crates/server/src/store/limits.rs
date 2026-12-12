@@ -7,7 +7,7 @@ use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::{AgentId, IntentId};
 use smithagents_core::limits::{PeriodUsage, PlanWindow, TurnUsage};
 use sqlx::sqlite::SqliteRow;
-use sqlx::Row;
+use sqlx::{Row, Sqlite};
 
 use super::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
@@ -99,6 +99,29 @@ fn plan_window_from_row(r: &SqliteRow) -> Result<PlanWindow, StoreError> {
         resets_at: opt_ts(r, "resets_at")?,
         seen_at: parse_ts(r.try_get("seen_at")?)?,
     })
+}
+
+/// Writes `reading` as its program's window's newest, replacing the one before.
+async fn insert_plan_window<'e, E>(executor: E, reading: &PlanWindow) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    // A replaced window's row is deleted and written anew, so its rowid
+    // puts it after every row written before it.
+    sqlx::query(
+        "INSERT OR REPLACE INTO plan_windows \
+         (program, window, status, utilization, resets_at, seen_at) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(enum_to_str(&reading.program)?)
+    .bind(&reading.window)
+    .bind(enum_to_str(&reading.status)?)
+    .bind(reading.utilization)
+    .bind(reading.resets_at.map(ts))
+    .bind(ts(reading.seen_at))
+    .execute(executor)
+    .await?;
+    Ok(())
 }
 
 /// The usage runs reported and the plan's windows, for the limits.
@@ -216,21 +239,31 @@ impl Store {
     ///
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
     pub async fn save_plan_window(&self, reading: &PlanWindow) -> Result<(), StoreError> {
-        // A replaced window's row is deleted and written anew, so its rowid
-        // puts it after every row written before it.
-        sqlx::query(
-            "INSERT OR REPLACE INTO plan_windows \
-             (program, window, status, utilization, resets_at, seen_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(enum_to_str(&reading.program)?)
-        .bind(&reading.window)
-        .bind(enum_to_str(&reading.status)?)
-        .bind(reading.utilization)
-        .bind(reading.resets_at.map(ts))
-        .bind(ts(reading.seen_at))
-        .execute(self.state.writer())
-        .await?;
+        insert_plan_window(self.state.writer(), reading).await
+    }
+
+    /// `program`'s windows become `readings` alone, in one transaction: its rows are
+    /// deleted, then each reading written; other programs' rows are untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure (nothing changed).
+    pub async fn replace_plan_windows(
+        &self,
+        program: AgentProgram,
+        readings: &[PlanWindow],
+    ) -> Result<(), StoreError> {
+        let program = enum_to_str(&program)?;
+        let mut tx = self.state.begin_write().await?;
+        // On an error the transaction is rolled back as it drops.
+        sqlx::query("DELETE FROM plan_windows WHERE program = ?")
+            .bind(program)
+            .execute(&mut *tx)
+            .await?;
+        for reading in readings {
+            insert_plan_window(&mut *tx, reading).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -607,5 +640,52 @@ mod tests {
                 "resetsAt {resets_at}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn replacing_a_programs_windows_keeps_the_others() {
+        let store = Store::open_in_memory().await.unwrap();
+        let claude = [
+            reading(
+                "five_hour",
+                PlanStatus::Allowed,
+                Some(0.2),
+                None,
+                "2026-11-28T14:00:00Z",
+            ),
+            reading(
+                "seven_day",
+                PlanStatus::Rejected,
+                None,
+                None,
+                "2026-11-28T14:20:00Z",
+            ),
+        ];
+        let agy = |window: &str, seen: &str| PlanWindow {
+            program: AgentProgram::Agy,
+            ..reading(window, PlanStatus::Allowed, Some(0.5), None, seen)
+        };
+        for row in [
+            &claude[0],
+            &agy("gemini_models.weekly", "2026-11-28T14:10:00Z"),
+            &claude[1],
+            &agy("gemini_models.five_hour", "2026-11-28T14:30:00Z"),
+        ] {
+            store.save_plan_window(row).await.unwrap();
+        }
+        let one = agy("claude_and_gpt_models.weekly", "2026-11-28T15:00:00Z");
+        store
+            .replace_plan_windows(AgentProgram::Agy, std::slice::from_ref(&one))
+            .await
+            .unwrap();
+        let rows = store.plan_windows().await.unwrap();
+        let of = |program| -> Vec<PlanWindow> {
+            rows.iter()
+                .filter(|w| w.program == program)
+                .cloned()
+                .collect()
+        };
+        assert_eq!(of(AgentProgram::Agy), [one]);
+        assert_eq!(of(AgentProgram::ClaudeCode), claude);
     }
 }

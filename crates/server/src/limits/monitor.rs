@@ -34,9 +34,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use futures::FutureExt;
-use smithagents_core::agent::AgentProgram;
+use smithagents_core::agent::{is_model_name, AgentProgram};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::limits::{
     DiskReading, DiskStatus, Hold, LimitsStatus, MachineStatus, MemoryReading, PeriodUsage,
     PlanWindow, RateLimitReading, TurnUsage, UsageStatus,
@@ -48,6 +49,7 @@ use tracing::{debug, error, info, warn};
 use super::rules::{self, Cadence, CpuWindow, Inputs, Readings};
 use super::{day_of, week_of, MachineProbe, Period, StartGate, WallClock};
 use crate::events::EventBus;
+use crate::harness::agy::AgyKeyUse;
 use crate::lifecycle::panic_detail;
 use crate::queue::Kicker;
 use crate::store::{RunKind, RunUsageRow, Store, StoreError};
@@ -68,6 +70,10 @@ pub const RUN_USAGE_RETENTION: TimeDelta = TimeDelta::days(30);
 pub struct LimitsMonitor {
     inner: Arc<Inner>,
     disk_timeout: Duration,
+    /// The model an agy run gets when none that is a model name is stored.
+    agy_default_model: Option<String>,
+    /// Whether agy runs on a key: the program service's cell.
+    agy_key: AgyKeyUse,
 }
 
 struct Inner {
@@ -193,6 +199,8 @@ impl LimitsMonitor {
                 usage_db_reads: AtomicUsize::new(0),
             }),
             disk_timeout: DISK_TIMEOUT,
+            agy_default_model: None,
+            agy_key: AgyKeyUse::default(),
         }
     }
 
@@ -202,6 +210,27 @@ impl LimitsMonitor {
     pub fn with_disk_timeout(self, timeout: Duration) -> Self {
         Self {
             disk_timeout: timeout,
+            ..self
+        }
+    }
+
+    /// The model an agy run gets when none that is a model name is stored.
+    /// As [`Self::with_disk_timeout`]'s, it applies to the handle returned
+    /// and the clones taken from it.
+    pub fn with_agy_default_model(self, model: Option<String>) -> Self {
+        Self {
+            agy_default_model: model,
+            ..self
+        }
+    }
+
+    /// The cell of whether agy runs on a key (the names' answer or a run's, the latest);
+    /// `Inputs::agy_on_key` is `key_use.on_key() == Some(true)` (not known: false, the hold applies).
+    /// As [`Self::with_disk_timeout`]'s, it applies to the handle returned
+    /// and the clones taken from it.
+    pub fn with_agy_key_use(self, key_use: AgyKeyUse) -> Self {
+        Self {
+            agy_key: key_use,
             ..self
         }
     }
@@ -364,7 +393,8 @@ impl LimitsMonitor {
     pub async fn status(&self) -> Result<LimitsStatus, StoreError> {
         let inner = &self.inner;
         let now = inner.clock.now();
-        let limits = inner.store.agent_defaults().await?.limits;
+        let defaults = inner.store.agent_defaults().await?;
+        let limits = &defaults.limits;
         let (day_period, week_period) = (day_of(&*inner.clock, now), week_of(&*inner.clock, now));
         let gen = inner.store.usage_generation();
         let cached = lock(&inner.usage_cache)
@@ -418,7 +448,7 @@ impl LimitsMonitor {
         let (last_start, started_at) = self.starts(now);
         let holds = rules::holds(&Inputs {
             now,
-            limits: &limits,
+            limits,
             machine: Readings {
                 cpu_mean,
                 memory,
@@ -430,6 +460,8 @@ impl LimitsMonitor {
             week: &week,
             last_start,
             started_at,
+            agy_model: self.agy_model(&defaults),
+            agy_on_key: self.agy_key.on_key() == Some(true),
         });
         let disks = iter::once(disk_status(None, home_disk))
             .chain(
@@ -454,6 +486,16 @@ impl LimitsMonitor {
     /// What may start now: the holds of [`Self::status`], split.
     pub async fn gate(&self) -> Result<StartGate, StoreError> {
         Ok(rules::split(&self.status().await?.holds))
+    }
+
+    /// The model an agy run gets: the stored one when it is a model name,
+    /// else the default ([`Self::with_agy_default_model`]), as the adapter
+    /// chooses it.
+    fn agy_model<'a>(&'a self, defaults: &'a AgentDefaults) -> Option<&'a str> {
+        let stored = defaults.programs.of(AgentProgram::Agy).model.as_deref();
+        stored
+            .filter(|model| is_model_name(model))
+            .or(self.agy_default_model.as_deref())
     }
 
     /// An intent's agent was started now: spacing counts from here. Publishes at once.
@@ -520,6 +562,41 @@ impl LimitsMonitor {
                 seen_at: self.inner.clock.now(),
             })
             .await
+    }
+
+    /// Replaces `program`'s stored windows with `readings`, all seen at `seen_at`: a window
+    /// they do not list (skipped as `disabled`, or no longer printed) is removed, so a stale
+    /// reading never holds; empty `readings` remove them all. Then publishes the status and
+    /// wakes the queue.
+    ///
+    /// # Errors
+    ///
+    /// The store's error when the rows cannot be written (then nothing changed).
+    pub async fn record_plan_readings(
+        &self,
+        program: AgentProgram,
+        readings: &[RateLimitReading],
+        seen_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let windows: Vec<PlanWindow> = readings
+            .iter()
+            .map(|reading| PlanWindow {
+                program,
+                window: reading.window.clone(),
+                status: reading.status,
+                utilization: reading.utilization,
+                resets_at: reading.resets_at,
+                seen_at,
+            })
+            .collect();
+        self.inner
+            .store
+            .replace_plan_windows(program, &windows)
+            .await?;
+        // A hold may begin or end.
+        self.publish(true).await;
+        self.kick_queue();
+        Ok(())
     }
 
     async fn record_run(

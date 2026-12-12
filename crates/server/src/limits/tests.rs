@@ -1074,3 +1074,181 @@ async fn the_sampler_shuts_down_while_a_disk_read_hangs() {
         .expect("shutdown does not wait for the read");
     assert!(task.is_finished());
 }
+
+/// agy's default model, and one of its Claude models.
+const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
+const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
+
+/// agy's `/usage` text: four windows, then three of them and a `disabled` one.
+const AGY_USAGE: &str = include_str!("../../tests/fixtures/agy_usage.txt");
+const AGY_USAGE_DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
+
+impl Fx {
+    /// The plan hold on, and agy's stored model `model`, written as it is
+    /// (not checked as the route checks it).
+    async fn set_agy_model(&self, model: Option<&str>) {
+        let mut defaults = AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                hold_on_plan_limit: true,
+                ..Default::default()
+            },
+            ..AgentDefaults::default()
+        };
+        defaults.programs.agy.model = model.map(str::to_owned);
+        self.store
+            .set_setting(AGENT_DEFAULTS_KEY, &defaults)
+            .await
+            .unwrap_or_else(|e| panic!("could not write the defaults: {e}"));
+    }
+
+    /// agy's Gemini five-hour window, spent for another hour, read a minute ago.
+    async fn gemini_spent(&self) {
+        self.store
+            .save_plan_window(&PlanWindow {
+                program: AgentProgram::Agy,
+                window: "gemini_models.five_hour".into(),
+                status: PlanStatus::Rejected,
+                utilization: Some(1.0),
+                resets_at: Some(now() + TimeDelta::hours(1)),
+                seen_at: now() - secs(60),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("could not save the reading: {e}"));
+    }
+
+    /// The stored windows of `program`.
+    async fn windows_of(&self, program: AgentProgram) -> Vec<PlanWindow> {
+        let all = self
+            .store
+            .plan_windows()
+            .await
+            .unwrap_or_else(|e| panic!("could not read the windows: {e}"));
+        all.into_iter().filter(|w| w.program == program).collect()
+    }
+}
+
+/// The programs `m`'s plan holds name now.
+async fn plan_held(m: &LimitsMonitor) -> Vec<AgentProgram> {
+    let status = m.status().await;
+    let holds = status.unwrap_or_else(|e| panic!("no status: {e}")).holds;
+    holds
+        .iter()
+        .filter_map(|hold| match hold {
+            Hold::Plan { program, .. } => Some(*program),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_monitor_holds_agy_by_its_stored_model_else_the_default() {
+    let f = fx().await;
+    f.gemini_spent().await;
+    let m = f
+        .monitor()
+        .with_agy_default_model(Some(GEMINI_MODEL.to_owned()));
+    f.set_agy_model(None).await;
+    assert_eq!(
+        plan_held(&m).await,
+        [AgentProgram::Agy],
+        "the default's group"
+    );
+    f.set_agy_model(Some(CLAUDE_MODEL)).await;
+    assert_eq!(plan_held(&m).await, [], "the stored model's group");
+}
+
+#[tokio::test]
+async fn a_stored_model_that_is_not_a_name_holds_as_the_default() {
+    let f = fx().await;
+    f.gemini_spent().await;
+    f.set_agy_model(Some("-p rm")).await;
+    // Read as the default: held while the default's group is spent, and not
+    // while another group's is.
+    let gemini = f
+        .monitor()
+        .with_agy_default_model(Some(GEMINI_MODEL.to_owned()));
+    assert_eq!(plan_held(&gemini).await, [AgentProgram::Agy]);
+    let claude = f
+        .monitor()
+        .with_agy_default_model(Some(CLAUDE_MODEL.to_owned()));
+    assert_eq!(plan_held(&claude).await, []);
+}
+
+#[tokio::test]
+async fn plan_readings_are_saved_with_one_seen_at_and_published() {
+    let f = fx().await;
+    let readings = crate::harness::agy_usage::read_usage(AGY_USAGE);
+    assert_eq!(readings.len(), 4);
+    let before = f.published().len();
+    // Not the monitor's clock: the run's end, as its caller gives it.
+    let seen = now() - secs(5);
+    f.m.record_plan_readings(AgentProgram::Agy, &readings, seen)
+        .await
+        .unwrap();
+    let rows = f.windows_of(AgentProgram::Agy).await;
+    let names: Vec<&str> = rows.iter().map(|w| w.window.as_str()).collect();
+    let read: Vec<&str> = readings.iter().map(|r| r.window.as_str()).collect();
+    assert_eq!(names, read);
+    assert!(rows.iter().all(|w| w.seen_at == seen), "{rows:?}");
+    let published = f.published();
+    assert_eq!(published.len(), before + 1, "one limits_updated");
+    let shown = published.last().map(|status| {
+        let agy = status
+            .plan
+            .iter()
+            .filter(|w| w.program == AgentProgram::Agy);
+        agy.count()
+    });
+    assert_eq!(shown, Some(4), "it shows the new readings");
+}
+
+#[tokio::test]
+async fn a_window_no_longer_listed_is_removed() {
+    let f = fx().await;
+    let claude = PlanWindow {
+        program: AgentProgram::ClaudeCode,
+        window: "five_hour".into(),
+        status: PlanStatus::Allowed,
+        utilization: Some(0.2),
+        resets_at: None,
+        seen_at: now() - secs(60),
+    };
+    f.store.save_plan_window(&claude).await.unwrap();
+    let read = crate::harness::agy_usage::read_usage;
+    f.m.record_plan_readings(AgentProgram::Agy, &read(AGY_USAGE), now() - secs(30))
+        .await
+        .unwrap();
+    assert_eq!(f.windows_of(AgentProgram::Agy).await.len(), 4);
+    f.m.record_plan_readings(AgentProgram::Agy, &read(AGY_USAGE_DISABLED), now())
+        .await
+        .unwrap();
+    let names: Vec<String> = f
+        .windows_of(AgentProgram::Agy)
+        .await
+        .into_iter()
+        .map(|w| w.window)
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(
+        !names.iter().any(|n| n == "claude_and_gpt_models.five_hour"),
+        "{names:?}"
+    );
+    assert_eq!(f.windows_of(AgentProgram::ClaudeCode).await, [claude]);
+}
+
+#[tokio::test]
+async fn an_empty_read_removes_every_agy_window() {
+    let f = fx().await;
+    f.set_agy_model(None).await;
+    f.gemini_spent().await;
+    let m = f
+        .monitor()
+        .with_agy_default_model(Some(GEMINI_MODEL.to_owned()));
+    assert_eq!(plan_held(&m).await, [AgentProgram::Agy]);
+    m.record_plan_readings(AgentProgram::Agy, &[], now())
+        .await
+        .unwrap();
+    assert_eq!(f.windows_of(AgentProgram::Agy).await, []);
+    assert_eq!(plan_held(&m).await, []);
+}

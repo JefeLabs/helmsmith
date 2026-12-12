@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
 use smithagents_core::sandbox::SandboxKind;
 use smithagents_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
@@ -478,7 +479,9 @@ async fn run(
         Arc::new(SysinfoProbe::new()),
         Arc::new(SystemClock),
         Some(kicker.clone()),
-    );
+    )
+    .with_agy_default_model(program_service.default_model(AgentProgram::Agy))
+    .with_agy_key_use(program_service.agy_key_use());
     // The gate answers from the last sample and never waits for one, and
     // before the first a memory or disk floor holds nothing: while a limit is
     // on, the scheduler's first pass is judged on this one (a disk read is

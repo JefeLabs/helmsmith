@@ -119,23 +119,27 @@ fn percent_left(field: &str) -> Option<u8> {
 
 /// `group.window`, each of its words in lower case and kept to `a-z` and
 /// `0-9`, joined by `_`, the window's trailing `limit remaining` dropped, and
-/// the whole cut to [`NAME_MAX_CHARS`]; none when the group or the window has
-/// no word left.
+/// the whole at most [`NAME_MAX_CHARS`]: the group is cut, so the windows of
+/// one group keep distinct names however long the group (the window is cut
+/// only past `NAME_MAX_CHARS - 2`, leaving the group one character); none
+/// when the group or the window has no word left.
 fn window_name(group: &str, window: &str) -> Option<String> {
-    let group = name_words(group);
-    let mut window = name_words(window);
-    if let Some(at) = window.len().checked_sub(LIMIT_REMAINING.len()) {
-        if window[at..] == LIMIT_REMAINING {
-            window.truncate(at);
+    let group_words = name_words(group);
+    let mut window_words = name_words(window);
+    if let Some(at) = window_words.len().checked_sub(LIMIT_REMAINING.len()) {
+        if window_words[at..] == LIMIT_REMAINING {
+            window_words.truncate(at);
         }
     }
-    if group.is_empty() || window.is_empty() {
+    if group_words.is_empty() || window_words.is_empty() {
         return None;
     }
-    // Every character is ASCII, so the cut is on one.
-    let mut name = format!("{}.{}", group.join("_"), window.join("_"));
-    name.truncate(NAME_MAX_CHARS);
-    Some(name)
+    // Every character is ASCII, so each cut is on one.
+    let mut window = window_words.join("_");
+    window.truncate(NAME_MAX_CHARS - 2);
+    let mut group = group_words.join("_");
+    group.truncate(NAME_MAX_CHARS - 1 - window.len());
+    Some(format!("{group}.{window}"))
 }
 
 /// The words of `text`, in lower case, each kept to `a-z` and `0-9`; a word
@@ -402,9 +406,35 @@ mod tests {
             "{}\tWeekly Limit Remaining\t50%\t",
             "Very Long Group Name ".repeat(4)
         );
-        assert_eq!(names(&long), ["very_long_group_name_very_long_group_nam"]);
+        // The group is cut, so the window keeps its name.
+        assert_eq!(names(&long), ["very_long_group_name_very_long_gr.weekly"]);
         // A window that is only the words dropped makes no name.
         assert!(names("Gemini Models\tLimit Remaining\t50%\t").is_empty());
+    }
+
+    #[test]
+    fn windows_of_a_long_group_keep_distinct_names() {
+        for length in [39, 38, 40, 41, 80] {
+            let group = "g".repeat(length);
+            let text = format!(
+                "{group}\tWeekly Limit Remaining\t50%\t\n\
+                 {group}\tFive Hour Limit Remaining\t50%\t\n"
+            );
+            let names: Vec<String> = read_usage(&text).into_iter().map(|r| r.window).collect();
+            assert_eq!(names.len(), 2, "a group of {length} characters");
+            assert_ne!(names[0], names[1], "a group of {length} characters");
+            for (name, window) in names.iter().zip([".weekly", ".five_hour"]) {
+                assert!(
+                    name.ends_with(window) && name.len() <= NAME_MAX_CHARS,
+                    "{name}"
+                );
+            }
+        }
+        // A window too long for a name is cut too, and the group keeps a
+        // character.
+        let long = format!("Gemini Models\t{} Limit Remaining\t50%\t", "w".repeat(60));
+        let names: Vec<String> = read_usage(&long).into_iter().map(|r| r.window).collect();
+        assert_eq!(names, [format!("g.{}", "w".repeat(38))]);
     }
 
     #[test]

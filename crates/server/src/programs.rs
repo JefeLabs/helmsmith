@@ -32,6 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
+use crate::harness::agy::AgyKeyUse;
 use crate::limits::{SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
@@ -323,6 +324,8 @@ pub struct ProgramService {
     /// The sandbox tools; none until [`ProgramService::with_sandboxes`], and
     /// then the status lists none.
     sandboxes: Option<SandboxService>,
+    /// Where every agy run of this service records whether it runs on a key.
+    agy_key_use: AgyKeyUse,
 }
 
 /// A probe claim's place in the program's slot: its own number, the agent
@@ -589,6 +592,7 @@ impl ProgramService {
             clock: Arc::new(SystemClock),
             engine: None,
             sandboxes: None,
+            agy_key_use: AgyKeyUse::default(),
         }
     }
 
@@ -741,6 +745,18 @@ impl ProgramService {
             .iter()
             .find(|(p, _)| *p == program)
             .map(|(_, provider)| provider)
+    }
+
+    /// The model its provider gives when the runtime names none.
+    pub fn default_model(&self, program: AgentProgram) -> Option<String> {
+        self.provider(program)
+            .and_then(AgentProvider::default_model)
+            .map(str::to_owned)
+    }
+
+    /// The note every agy run of this service records its key's use in (a clone).
+    pub fn agy_key_use(&self) -> AgyKeyUse {
+        self.agy_key_use.clone()
     }
 
     /// The provider of `program` when its plugin's commands may be used: the
