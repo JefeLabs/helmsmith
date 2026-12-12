@@ -12,10 +12,12 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use common::steps::{frame, with_window};
-use common::tab_groups::{at, drag, press_and_move, release, TabsShell};
+use common::tab_groups::{at, drag, inside, press_and_move, release, TabsShell};
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, quad_at};
+use gpui_kit::base::Placement;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, AppContext as _, Background, ElementId, Hsla, Pixels, Point, TestAppContext,
@@ -26,13 +28,15 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::theme_adapter::srgb_to_hsla;
 use smithagents_app::view_models::LeftPaneMode;
-use smithagents_app::views::agents::{agent_marker_id, agent_row_id};
+use smithagents_app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_ID};
 use smithagents_app::workspaces::{RuntimeId, WorkspaceId};
 use smithagents_core::agent::Agent;
 use smithagents_core::ids::AgentId;
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const GPU: &str = "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+/// How long the shell waits after a change of the tabs before it writes their arrangement.
+const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// An agent named `name`, created `minutes` after the fixture's start.
 fn made(name: &str, minutes: i64) -> Agent {
@@ -55,6 +59,16 @@ fn planets() -> [Agent; 4] {
 
 /// The shell, connected and holding `agents`, remembering its values in `app_state`.
 fn open(cx: &mut TestAppContext, app_state: Option<AppStateStore>, agents: &[&Agent]) -> TabsShell {
+    open_sized(cx, app_state, agents, (1200., 800.))
+}
+
+/// [`open`], in a window of `size`.
+fn open_sized(
+    cx: &mut TestAppContext,
+    app_state: Option<AppStateStore>,
+    agents: &[&Agent],
+    size: (f32, f32),
+) -> TabsShell {
     let mut model = ShellModel::new();
     model.apply(Action::Snapshot {
         agents: agents.iter().map(|agent| (*agent).clone()).collect(),
@@ -68,7 +82,7 @@ fn open(cx: &mut TestAppContext, app_state: Option<AppStateStore>, agents: &[&Ag
         connection_info: Some(fake_connection()),
         ..Default::default()
     };
-    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
     TabsShell {
@@ -215,6 +229,22 @@ fn saved_order(home: &Path, pointer: &str, agents: &[&Agent]) -> Vec<String> {
         .and_then(Value::as_array)
         .map(|order| order.iter().map(name).collect())
         .unwrap_or_default()
+}
+
+/// What `home`'s file holds at `pointer` (a JSON pointer); `None` when it holds nothing there,
+/// or there is no file.
+fn saved_value(home: &Path, pointer: &str) -> Option<Value> {
+    let text = fs::read_to_string(home.join("app-state.json")).ok()?;
+    let Ok(file) = serde_json::from_str::<Value>(&text) else {
+        panic!("the app state is not JSON");
+    };
+    file.pointer(pointer).cloned()
+}
+
+/// Lets every pending save of the tabs' arrangement land.
+fn wait_for_saves(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(LAYOUT_SAVE_DELAY * 2);
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]
@@ -387,4 +417,126 @@ fn an_order_naming_unknown_or_twice_named_agents_shows_each_agent_once(cx: &mut 
         rows(cx, &shell, &all),
         ["Venus", "Mercury", "Mars", "Ceres"]
     );
+}
+
+#[gpui_kit::test]
+fn alt_up_scrolls_the_moved_row_into_view(cx: &mut TestAppContext) {
+    let agents: Vec<Agent> = (0..12)
+        .map(|ix| made(&format!("Agent {ix:02}"), ix))
+        .collect();
+    let all: Vec<&Agent> = agents.iter().collect();
+    let shell = open_sized(cx, None, &all, (1200., 400.));
+    let list = shell.bounds(cx, AGENT_LIST_ID);
+    let last = shell.bounds(cx, agent_row_id(agents[11].id));
+    assert!(
+        last.bottom() > list.bottom(),
+        "the list is taller than its room"
+    );
+
+    // Down to the last row, which scrolls the list to its end; then up to the topmost row
+    // drawn whole.
+    with_window(cx, shell.window, |window, cx| {
+        window.click(agent_row_id(agents[0].id), cx);
+    });
+    frame(cx, shell.window);
+    for _ in 0..11 {
+        press(cx, &shell, "down");
+    }
+    let in_view = |cx: &mut TestAppContext, agent: &Agent| {
+        shell
+            .try_bounds(cx, agent_row_id(agent.id))
+            .is_some_and(|row| inside(row, list))
+    };
+    let Some(top) = (0..12).find(|ix| in_view(cx, &agents[*ix])) else {
+        panic!("no row is drawn whole");
+    };
+    assert!(top > 0, "the list is scrolled");
+    for _ in top..11 {
+        press(cx, &shell, "up");
+    }
+
+    press(cx, &shell, "alt-up");
+    assert_eq!(
+        rows(cx, &shell, &all)[top - 1],
+        agents[top].name,
+        "the row moved up"
+    );
+    assert!(
+        in_view(cx, &agents[top]),
+        "the moved row is scrolled into view"
+    );
+}
+
+#[gpui_kit::test]
+fn a_move_of_an_agent_not_in_the_list_changes_nothing(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let home = tempfile::tempdir().unwrap();
+    let shell = open(cx, Some(AppStateStore::new(home.path())), &all);
+    let agents = shell
+        .shell
+        .read_with(cx, |shell, _| shell.services().agents.clone());
+    let stranger = AgentId::new();
+    let move_the_stranger = |cx: &mut TestAppContext| {
+        agents.update(cx, |agents, cx| agents.move_agent(stranger, 0, cx));
+        frame(cx, shell.window);
+    };
+
+    move_the_stranger(cx);
+    assert_eq!(
+        rows(cx, &shell, &all),
+        ["Mercury", "Venus", "Mars", "Ceres"]
+    );
+    assert_eq!(
+        saved_value(home.path(), "/agent_order"),
+        None,
+        "no order is written"
+    );
+
+    drag_onto(cx, &shell, agent_row_id(venus.id), agent_row_id(mercury.id));
+    let order = ["Venus", "Mercury", "Mars", "Ceres"];
+    assert_eq!(rows(cx, &shell, &all), order);
+    let file = home.path().join("app-state.json");
+    let before = fs::read(&file).unwrap();
+    move_the_stranger(cx);
+    assert_eq!(rows(cx, &shell, &all), order);
+    assert!(fs::read(&file).unwrap() == before, "the file is unchanged");
+}
+
+#[gpui_kit::test]
+fn the_agents_order_and_the_tabs_arrangement_leave_each_other_alone(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let home = tempfile::tempdir().unwrap();
+    let shell = open(cx, Some(AppStateStore::new(home.path())), &all);
+    // The first snapshot puts back the (empty) saved arrangement: from then on it is saved.
+    snapshot(cx, &shell, &all);
+    for agent in [&mercury, &venus, &mars] {
+        shell.dispatch(cx, Action::OpenTab(agent.id));
+    }
+    shell.split(cx, &mars, 0, Placement::Right);
+    let arranged = "H([Mercury,Venus*] | [Mars*])";
+    assert_eq!(shell.text(cx), arranged);
+    wait_for_saves(cx);
+    let (layout, active) = (saved_value(home.path(), "/tab_layout"), shell.active(cx));
+    assert!(layout.is_some(), "the arrangement is saved");
+
+    // The list reordered: the tabs stay as they are.
+    drag_onto(cx, &shell, agent_row_id(venus.id), agent_row_id(mercury.id));
+    let order = ["Venus", "Mercury", "Mars", "Ceres"];
+    assert_eq!(rows(cx, &shell, &all), order);
+    wait_for_saves(cx);
+    assert_eq!(shell.text(cx), arranged);
+    assert_eq!(shell.active(cx), active, "the active agent is the same");
+    assert!(
+        saved_value(home.path(), "/tab_layout") == layout,
+        "the saved arrangement is the same"
+    );
+
+    // The tabs rearranged: the list stays as it is.
+    shell.split(cx, &venus, 0, Placement::Bottom);
+    assert_eq!(shell.text(cx), "H(V([Mercury*] / [Venus*]) | [Mars*])");
+    wait_for_saves(cx);
+    assert_eq!(rows(cx, &shell, &all), order);
+    assert_eq!(saved_order(home.path(), "/agent_order", &all), order);
 }

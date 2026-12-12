@@ -347,6 +347,15 @@ impl TabsArea {
             .map(|panel| PanelId::from(panel.entity_id()))
     }
 
+    /// The open tabs in the order they are drawn: each group's strip, left to right, the groups
+    /// depth first as the area nests them (left before right, top before bottom).
+    pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
+        self.arrangement(cx)
+            .into_iter()
+            .flat_map(|group| group.tabs)
+            .collect()
+    }
+
     /// The area's groups as they are now, each tab named by its agent.
     fn arrangement(&self, cx: &App) -> Vec<GroupTabs> {
         let agents: HashMap<PanelId, AgentId> = self

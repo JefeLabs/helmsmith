@@ -623,3 +623,64 @@ fn the_keyboard_goes_to_the_tab_its_group_shows_after_a_close(cx: &mut TestAppCo
         "the keyboard is in Mercury's chat"
     );
 }
+
+/// The name of the active agent among `agents`, after each of `keys` is pressed in turn.
+fn actives_after(
+    cx: &mut TestAppContext,
+    shell: &TabsShell,
+    agents: &[&Agent],
+    keys: &[&str],
+) -> Vec<String> {
+    let mut names = Vec::new();
+    for key in keys {
+        press(cx, shell, key);
+        let active = shell.active(cx);
+        let name = agents
+            .iter()
+            .find(|agent| Some(agent.id) == active)
+            .map_or("none", |agent| agent.name.as_str());
+        names.push(name.to_owned());
+    }
+    names
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_goes_to_the_next_tab_on_screen_after_a_drag(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus, &mars]);
+    let onto = shell.bounds(cx, tab_id(mercury.id)).center();
+    drag_tab(cx, &shell, &venus, onto);
+    assert_eq!(shell.text(cx), "[Venus*,Mercury,Mars]");
+    assert_eq!(
+        actives_after(cx, &shell, &all, &["ctrl-tab", "ctrl-tab", "ctrl-tab"]),
+        ["Mercury", "Mars", "Venus"],
+        "the tab to the right, wrapping round"
+    );
+    assert_eq!(
+        actives_after(cx, &shell, &all, &["ctrl-shift-tab"]),
+        ["Mars"],
+        "the tab to the left, wrapping round"
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_goes_on_to_the_next_groups_tabs(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus]);
+    shell.split(cx, &venus, 0, Placement::Right);
+    for agent in [&venus, &mars, &mercury, &ceres] {
+        shell.dispatch(cx, Action::OpenTab(agent.id));
+    }
+    assert_eq!(shell.text(cx), "H([Mercury,Ceres*] | [Venus,Mars*])");
+    assert_eq!(
+        actives_after(cx, &shell, &all, &["ctrl-tab", "ctrl-tab", "ctrl-tab"]),
+        ["Venus", "Mars", "Mercury"],
+        "the last tab of a group is followed by the next group's first"
+    );
+    assert_eq!(
+        actives_after(cx, &shell, &all, &["ctrl-shift-tab"]),
+        ["Mars"]
+    );
+}

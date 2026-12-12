@@ -141,6 +141,13 @@ impl CenterPanel {
         self.tabs.save_pending(cx);
     }
 
+    /// The open tabs in the order they are drawn, the order Ctrl-Tab steps through: each
+    /// group's strip, left to right, the groups depth first (left before right, top before
+    /// bottom).
+    pub(crate) fn tab_order(&self, cx: &App) -> Vec<AgentId> {
+        self.tabs.tab_order(cx)
+    }
+
     /// The tabs' area and its edits, for its strip's buttons and its own events.
     pub(crate) fn tabs_mut(&mut self) -> &mut TabsArea {
         &mut self.tabs

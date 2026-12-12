@@ -193,7 +193,7 @@ pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 ///   and the Intents pane, or hide the right dock when that pane is already
 ///   on screen (as the rail does);
 /// - `cmd-w` closes the active tab, `ctrl-tab` and `ctrl-shift-tab` cycle
-///   the tabs;
+///   the tabs in the order they are drawn;
 /// - `cmd-+` (also `cmd-=`, the same key without Shift), `cmd--` and
 ///   `cmd-0` make the text larger, smaller and its default size, bound
 ///   without a context so they act wherever the focus is in the window, a
@@ -1757,12 +1757,19 @@ impl Shell {
         self.cycle_tab(false, cx);
     }
 
-    /// Activates the tab after (or before) the active one, wrapping around;
-    /// nothing without a tab.
+    /// Activates the tab after (or before) the active one in the order the
+    /// tabs are drawn (each group's strip, the groups in turn), wrapping
+    /// around; the model's order of the open tabs while the tabs' area holds
+    /// none. Nothing without a tab.
     fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         let next = {
+            let drawn = self.center.read(cx).tab_order(cx);
             let agents = self.services.agents.read(cx);
-            let tabs = agents.tabs();
+            let tabs = if drawn.is_empty() {
+                agents.tabs()
+            } else {
+                drawn.as_slice()
+            };
             let at = agents
                 .active_agent()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));

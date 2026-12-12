@@ -131,8 +131,9 @@ impl Drop for FacadeGuard {
 
 /// Authoritative [`AppState`] holder shared by [`ChromeState`],
 /// [`WorkspaceAgentsState`], and the [`ShellState`] facade so mutations to
-/// `last_repo_id`, `right_pane`, `bottom_tool`, and `collapsed_sections` never
-/// overwrite each other when persisting `app-state.json`.
+/// its keys (`last_repo_id`, `collapsed_settings_sections`, `right_pane`,
+/// `bottom_tool`, `tab_layout` and `agent_order`, as [`AppStateKey`] names
+/// them) never overwrite each other when persisting `app-state.json`.
 pub(crate) struct AppStateHolder {
     pub(crate) store: Option<AppStateStore>,
     pub(crate) state: AppState,
