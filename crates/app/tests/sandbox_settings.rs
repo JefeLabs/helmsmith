@@ -106,7 +106,9 @@ fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
 }
 
 /// The height every Settings test window gives the Sandbox part beyond what
-/// it gave before (Decision 18); the windows the Files name grow by it.
+/// it gave before, so each control below Agent defaults is still drawn. A
+/// part taller than this pushes a control out of some window: grow this and
+/// every Settings test window by the same height.
 const SANDBOX_PART_ROOM: f32 = 1600.;
 
 /// The record the last change sent.
