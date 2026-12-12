@@ -433,6 +433,30 @@ fn the_live_reply_draws_working_then_its_text(cx: &mut TestAppContext) {
     assert_eq!(rendered(cx, &live), "Hi there");
 }
 
+/// The break the client gives where the reply's next text begins (after a
+/// tool call or another part) arrives as a chunk of its own.
+#[gpui_kit::test]
+fn the_live_reply_keeps_the_break_between_two_texts(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let reply = h.fake.reply();
+    assert!(h.send(cx, earth.id, "hello"));
+    for chunk in ["## Plan", "\n\n", "First"] {
+        text(&reply, chunk);
+        frame(cx, h.window);
+    }
+    let live_text = h.chats(cx).read_with(cx, |chats, _| {
+        chats
+            .transcript(earth.id)
+            .and_then(|t| t.live_text().map(str::to_owned))
+    });
+    assert_eq!(live_text.as_deref(), Some("## Plan\n\nFirst"));
+    let Some(live) = h.live(cx, earth.id) else {
+        panic!("the reply has no live state");
+    };
+    assert_eq!(rendered(cx, &live), "Plan\nFirst");
+}
+
 #[gpui_kit::test]
 fn a_first_chunk_over_four_kib_draws_working_until_it_is_parsed(cx: &mut TestAppContext) {
     let earth = agent("Earth");
