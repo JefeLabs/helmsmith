@@ -217,9 +217,11 @@ impl TabsArea {
 
     /// Makes `node` the area's arrangement in one pass: a panel for each tab, the layout (which
     /// says the tab each group shows), and an open of each tab in the model in the strips'
-    /// order, so Ctrl-Tab goes as the strips do. The first group's shown tab is then opened
-    /// again, which makes it the active one and leaves its place in the model's tabs. Nothing
-    /// may come between: a follow before the panels are known would close them.
+    /// order, so the model's list of open tabs is in the order they are drawn: the list the
+    /// model picks from when it chooses a tab itself, as the neighbour it shows when the active
+    /// tab closes. The first group's shown tab is then opened again, which makes it the active
+    /// one and leaves its place in the model's tabs. Nothing may come between: a follow before
+    /// the panels are known would close them.
     fn restore(&mut self, node: &SavedNode, window: &mut Window, cx: &mut Context<CenterPanel>) {
         let tabs = saved_tabs(node);
         let mut chats = HashMap::new();

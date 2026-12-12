@@ -228,7 +228,7 @@ fn fitting_sizes(sizes: Option<&[Pixels]>, room: Pixels) -> Option<&[Pixels]> {
 }
 
 /// The agents of `node`'s tabs as its strips show them, depth first: the order to open them
-/// in, so Ctrl-Tab goes as the strips do.
+/// in, so the model's list of open tabs is in the order they are drawn.
 pub(crate) fn saved_tabs(node: &SavedNode) -> Vec<AgentId> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
