@@ -275,17 +275,23 @@ impl Cards {
 
     /// A Plan turn's Write: of its plan ([`Cards::plan_file`]), the plan
     /// kept for its result, and a card too unless the file is in the
-    /// configuration folder's `plans`; of any other file, a card.
+    /// configuration folder's `plans`; of any other file, a card. A Write of
+    /// no text is no plan, and is a card as any Write is, save one into the
+    /// configuration folder's `plans`, whose path goes on no card.
     fn plan_turn_write(&mut self, block: &Value, id: &str, input: &Value) -> Option<PartEvent> {
-        let Some(file) = self.plan_file(input) else {
-            return self.call_input(block);
-        };
-        let content = str_at(input, "content")?.to_owned();
-        self.plan_id.get_or_insert_with(|| id.to_owned());
-        self.held.insert(id.to_owned(), Held::Plan(content));
-        match file {
-            PlanFile::InPlans => None,
-            PlanFile::Elsewhere => self.call_input(block),
+        let file = self.plan_file(input);
+        match (file, str_at(input, "content")) {
+            (Some(file), Some(content)) => {
+                self.plan_id.get_or_insert_with(|| id.to_owned());
+                self.held
+                    .insert(id.to_owned(), Held::Plan(content.to_owned()));
+                match file {
+                    PlanFile::InPlans => None,
+                    PlanFile::Elsewhere => self.call_input(block),
+                }
+            }
+            (Some(PlanFile::InPlans), None) => None,
+            (Some(PlanFile::Elsewhere) | None, _) => self.call_input(block),
         }
     }
 
@@ -1230,6 +1236,35 @@ mod tests {
             [ToolStatus::InProgress, ToolStatus::Completed],
             "no card at its start, whose path is not known yet"
         );
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_markdown_write_with_no_text_is_a_card_and_no_plan() {
+        // written here: a Plan turn's Write whose input holds no string content, refused by the
+        // program, outside the plans folder and then inside it
+        let refused_write = |id: &str, path: &str| {
+            [
+                call_line(id, "Write", json!({"file_path": path})),
+                result_line(id, true, json!("Error: content is required")),
+            ]
+        };
+        for facts in [TurnFacts::default(), config()] {
+            let mut lines = vec![init_line("/work/app", "plan")];
+            lines.extend(refused_write("toolu_fx_91", "/work/app/CLAUDE.md"));
+            let events = cards_of_with_lines(&lines, facts);
+            assert!(plans_of(&events).is_empty(), "no plan");
+            let calls = last_call_by_id(&events);
+            assert_eq!(tools_of(&events), ["Write"], "the write is shown");
+            assert_eq!(
+                (calls[0].status, paths_of(&calls[0])),
+                (ToolStatus::Failed, vec!["/work/app/CLAUDE.md"])
+            );
+        }
+        // inside the configuration folder's plans its path is still put on no card
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(refused_write("toolu_fx_92", "/config/plans/p.md"));
+        let events = cards_of_with_lines(&lines, config());
+        assert!(plans_of(&events).is_empty() && tools_of(&events).is_empty());
     }
 
     #[test]
