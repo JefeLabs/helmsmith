@@ -1008,6 +1008,16 @@ fn a_warning_notice_is_marked_after_its_reply_and_an_info_one_muted(cx: &mut Tes
         h.state_of(cx, earth.id, 3).is_none(),
         "a notice has no text state"
     );
+    let (long, short) = with_window(cx, h.window, |window, _| {
+        (
+            window.find(message_row_id(3)).bounds(),
+            window.find(message_row_id(6)).bounds(),
+        )
+    });
+    assert!(
+        long.size.height >= short.size.height * 2.,
+        "the long sentence wraps onto more lines: {long:?}, {short:?}"
+    );
 }
 
 #[gpui_kit::test]
