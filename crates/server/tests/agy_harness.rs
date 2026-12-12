@@ -375,6 +375,44 @@ async fn an_inherited_gemini_key_counts() {
     assert_eq!(env.harness.key_use.on_key(), Some(true));
 }
 
+/// `GOOGLE_API_KEY` is not one of agy's sign-in variables: one the daemon
+/// inherits reaches agy as any of its variables does, also when `[agent_env]`
+/// gives agy a key, and agy's key use is never read from it.
+#[tokio::test]
+async fn an_inherited_google_key_reaches_agy_and_is_not_its_key() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let mut env = setup(&[(name, &value)]);
+    env.harness.rules = agy_rules();
+    let mut inherited = snapshot(&env);
+    inherited.push((
+        OsString::from("GOOGLE_API_KEY"),
+        OsString::from("made-up-inherited-google-key"),
+    ));
+    let has = |env: &Env, key: &str| env.names().iter().any(|name| name == key);
+    run_with(&env, req(&env, "hello"), inherited.clone()).await;
+    assert!(
+        has(&env, "GOOGLE_API_KEY"),
+        "GOOGLE_API_KEY did not reach agy"
+    );
+    assert_eq!(
+        settings_of(&env.args()),
+        json!({"artifactReviewPolicy": "always-proceed"})
+    );
+    assert_eq!(env.harness.key_use.on_key(), Some(false));
+
+    let mut r = req(&env, "hello");
+    r.env = AgentEnv::new(vec![(
+        "GEMINI_API_KEY".to_owned(),
+        Secret::new("made-up-stored-key"),
+    )]);
+    run_with(&env, r, inherited).await;
+    assert!(
+        has(&env, "GOOGLE_API_KEY"),
+        "a sign-in in [agent_env] removed GOOGLE_API_KEY"
+    );
+    assert_eq!(env.harness.key_use.on_key(), Some(true));
+}
+
 /// A variable of this process's own environment, set for a test: what it held
 /// before is put back when this is dropped (or the variable removed, if it
 /// held nothing), also when an assertion fails first.

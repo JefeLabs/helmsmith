@@ -7,6 +7,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -31,6 +32,9 @@ pub struct Programs {
     tasks: TaskScope,
     /// The model warnings this harness gave (its own, not the process's).
     notes: Arc<ModelNotes>,
+    /// What agy's runs read as the daemon's environment in place of the
+    /// process's own; none but in the tests ([`Programs::with_env_snapshot`]).
+    snapshot: Option<Arc<Vec<(OsString, OsString)>>>,
 }
 
 impl Programs {
@@ -39,6 +43,43 @@ impl Programs {
             service,
             tasks,
             notes: Arc::default(),
+            snapshot: None,
+        }
+    }
+
+    /// This harness, its agy runs reading `snapshot` as the daemon's
+    /// environment instead of the process's own, so that nothing of the
+    /// shell that runs the tests reaches them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_env_snapshot(mut self, snapshot: Vec<(OsString, OsString)>) -> Programs {
+        self.snapshot = Some(Arc::new(snapshot));
+        self
+    }
+
+    /// A turn of agy's harness `agy`, with this harness's snapshot when it
+    /// has one.
+    async fn agy_turn(
+        &self,
+        agy: AgyHarness,
+        req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        match &self.snapshot {
+            Some(snapshot) => agy.run_turn_from(req, snapshot.to_vec()).await,
+            None => agy.run_turn(req).await,
+        }
+    }
+
+    /// A structured run of agy's harness `agy`, with this harness's snapshot
+    /// when it has one.
+    async fn agy_structured(
+        &self,
+        agy: AgyHarness,
+        req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        match &self.snapshot {
+            Some(snapshot) => agy.run_structured_from(req, snapshot.to_vec()).await,
+            None => agy.run_structured(req).await,
         }
     }
 
@@ -168,7 +209,7 @@ impl Harness for Programs {
         let started = match run.program {
             AgentProgram::ClaudeCode => ClaudeCodeHarness::from_run(&run).run_turn(req).await,
             AgentProgram::Agy => match self.agy(&run) {
-                Some(agy) => agy.run_turn(req).await,
+                Some(agy) => self.agy_turn(agy, req).await,
                 None => Err(agy_unsupported(|u| u.for_message())),
             },
             program => Err(unsupported(program, |u| u.for_message())),
@@ -212,7 +253,7 @@ impl Harness for Programs {
         match run.program {
             AgentProgram::ClaudeCode => ClaudeCodeHarness::from_run(&run).run_structured(req).await,
             AgentProgram::Agy => match self.agy(&run) {
-                Some(agy) => agy.run_structured(req).await,
+                Some(agy) => self.agy_structured(agy, req).await,
                 None => Err(agy_unsupported(|u| u.for_polish())),
             },
             program => Err(unsupported(program, |u| u.for_polish())),

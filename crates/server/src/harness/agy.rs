@@ -160,6 +160,14 @@ impl AgyKeyUse {
         self.cell.swap(value, Ordering::SeqCst) != value
     }
 
+    /// Writes `on_key`; answers whether what a hold reads changed: whether
+    /// agy ran on a key before (not known counts as its login, as for a hold)
+    /// differs from `on_key`.
+    pub fn record_for_holds(&self, on_key: bool) -> bool {
+        let value = if on_key { KEY_KEY } else { KEY_LOGIN };
+        (self.cell.swap(value, Ordering::SeqCst) == KEY_KEY) != on_key
+    }
+
     /// `None` until one was recorded.
     pub fn on_key(&self) -> Option<bool> {
         match self.cell.load(Ordering::SeqCst) {
@@ -734,6 +742,23 @@ mod tests {
         assert!(!cell.record(true), "the same value is no change");
         assert!(cell.record(false), "another value is a change");
         assert_eq!(other.on_key(), Some(false));
+    }
+
+    #[test]
+    fn a_hold_changes_only_when_on_a_key_does() {
+        let cell = AgyKeyUse::default();
+        assert!(
+            !cell.record_for_holds(false),
+            "not known is the login to a hold"
+        );
+        assert_eq!(cell.on_key(), Some(false), "the login is written");
+        assert!(!cell.record_for_holds(false));
+        assert!(cell.record_for_holds(true), "the login to a key");
+        assert!(!cell.record_for_holds(true));
+        assert!(cell.record_for_holds(false), "a key to the login");
+
+        let fresh = AgyKeyUse::default();
+        assert!(fresh.record_for_holds(true), "not known to a key");
     }
 
     #[test]

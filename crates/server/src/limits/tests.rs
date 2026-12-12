@@ -1254,3 +1254,22 @@ async fn an_empty_read_removes_every_agy_window() {
     assert_eq!(f.windows_of(AgentProgram::Agy).await, []);
     assert_eq!(plan_held(&m).await, []);
 }
+
+#[tokio::test]
+async fn recheck_holds_publishes_and_wakes_the_queue() {
+    let f = fx().await;
+    let (kicker, mut scheduler) = crate::queue::channel();
+    let m = LimitsMonitor::new(
+        f.store.clone(),
+        f.bus.clone(),
+        f.home.clone(),
+        Arc::new(f.probe.clone()),
+        f.clock.clone(),
+        Some(kicker),
+    )
+    .with_disk_timeout(PATIENT);
+    let before = f.published().len();
+    m.recheck_holds().await;
+    assert_eq!(f.published().len(), before + 1, "one limits_updated");
+    assert!(scheduler.took_a_kick(), "the queue was not woken");
+}

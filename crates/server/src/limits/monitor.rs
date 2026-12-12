@@ -389,6 +389,13 @@ impl LimitsMonitor {
         }
     }
 
+    /// Something a hold reads outside the store changed (agy's key use):
+    /// publishes the status at once and wakes the queue.
+    pub async fn recheck_holds(&self) {
+        self.publish(true).await;
+        self.kick_queue();
+    }
+
     /// What the monitor knows now, holds included.
     pub async fn status(&self) -> Result<LimitsStatus, StoreError> {
         let inner = &self.inner;

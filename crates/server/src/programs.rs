@@ -8,6 +8,7 @@
 //! sentences a person reads are written here, once.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -32,12 +33,13 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
-use crate::harness::agy::{AgyFolders, AgyKeyUse};
+use crate::harness::agy::{on_key_by_names, AgyFolders, AgyKeyUse};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
+use crate::secrets::SecretsService;
 use crate::service::{ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
@@ -362,6 +364,19 @@ pub struct ProgramService {
     tasks: Option<TaskScope>,
     /// The plan run's limit.
     plan_run_timeout: Duration,
+    /// Where agy's key use is read from without a run: the secrets service
+    /// and the daemon's variables as it started. None until
+    /// [`ProgramService::with_agent_env_names`]; without it only agy's runs
+    /// write the key note.
+    agent_env_names: Option<Arc<AgentEnvNames>>,
+}
+
+/// What [`ProgramService::with_agent_env_names`] gave.
+struct AgentEnvNames {
+    /// Whose `[agent_env]` names are read.
+    secrets: SecretsService,
+    /// The daemon's variables as it started.
+    inherited: Vec<(OsString, OsString)>,
 }
 
 /// A program's last plan run, with the file and version it ran.
@@ -650,6 +665,7 @@ impl ProgramService {
             limits: None,
             tasks: None,
             plan_run_timeout: PLAN_RUN_TIMEOUT,
+            agent_env_names: None,
         }
     }
 
@@ -680,6 +696,55 @@ impl ProgramService {
     pub fn with_agy(mut self, folders: AgyFolders) -> ProgramService {
         self.agy = Some(folders);
         self
+    }
+
+    /// Where agy's key use is read from without a run: the names of
+    /// `[agent_env]` (through `secrets.overview()`) and `inherited`, the
+    /// daemon's variables as it started, read once by the caller (each test
+    /// gives a made-up list); the service never reads its own process's
+    /// environment for it. Worked out at the start, at Check again and on
+    /// `secrets_updated`. Called right after `new`, before `start` and before
+    /// any clone.
+    #[must_use]
+    pub fn with_agent_env_names(
+        mut self,
+        secrets: SecretsService,
+        inherited: Vec<(OsString, OsString)>,
+    ) -> ProgramService {
+        self.agent_env_names = Some(Arc::new(AgentEnvNames { secrets, inherited }));
+        self
+    }
+
+    /// agy's key use from the names alone ([`on_key_by_names`]): the names of
+    /// `[agent_env]` and the daemon's variables
+    /// [`Self::with_agent_env_names`] gave, written to the service's key
+    /// note. A change of what a hold reads (on a key or not: not known is the
+    /// login) publishes the limits and wakes the queue, as a hold may begin or
+    /// end; the start's first answer on the login publishes nothing. Nothing
+    /// without those names or agy's provider. Only the answer is logged, never
+    /// a name or a value.
+    async fn record_key_by_names(&self) {
+        let Some(names) = &self.agent_env_names else {
+            return;
+        };
+        let Some(provider) = self.provider(AgentProgram::Agy) else {
+            return;
+        };
+        let AgentEnvNames { secrets, inherited } = &**names;
+        let named: Vec<String> = secrets
+            .overview()
+            .await
+            .agent_env
+            .into_iter()
+            .map(|variable| variable.name)
+            .collect();
+        let on = on_key_by_names(inherited, &named, &self.rules, &provider.fixed_env());
+        tracing::debug!(on_key = on, "agy's key use read from its names");
+        if self.agy_key_use.record_for_holds(on) {
+            if let Some(limits) = &self.limits {
+                limits.recheck_holds().await;
+            }
+        }
     }
 
     /// agy's folders [`ProgramService::with_agy`] gave, if any.
@@ -848,9 +913,11 @@ impl ProgramService {
     }
 
     /// The daemon's start: from now on publishes `programs_updated` on `bus`
-    /// when the status changes, follows its providers' `plugin_updated`, and
-    /// checks once, in the background, each program this service can run.
-    /// git is not checked here. Never waits.
+    /// when the status changes, follows its providers' `plugin_updated` and,
+    /// for agy's key use, `secrets_updated`, and checks once, in the
+    /// background, each program this service can run, then reads agy's key
+    /// use from the names and runs the plan runs. git is not checked here.
+    /// Never waits.
     pub fn start(&self, bus: EventBus, cancel: CancellationToken) -> ProgramServiceHandle {
         // The baseline is derived before any check begins, so a daemon that
         // checks nothing changes nothing and publishes nothing.
@@ -883,8 +950,19 @@ impl ProgramService {
                                 follower.publish_if_changed();
                             }
                         }
+                        // The names of `[agent_env]` may have changed. The
+                        // overview this reads publishes only a change it
+                        // finds, so it does not wake this again.
+                        Ok(Event {
+                            kind: EventKind::SecretsUpdated {},
+                            ..
+                        }) => follower.record_key_by_names().await,
                         Ok(_) => {}
-                        Err(RecvError::Lagged(_)) => follower.publish_if_changed(),
+                        Err(RecvError::Lagged(_)) => {
+                            // A lost event may have been either.
+                            follower.publish_if_changed();
+                            follower.record_key_by_names().await;
+                        }
                         Err(RecvError::Closed) => return,
                     }
                 }
@@ -898,6 +976,7 @@ impl ProgramService {
                 () = async {
                     checker.check_programs(true, false).await;
                     checker.publish_if_changed();
+                    checker.record_key_by_names().await;
                     checker.plan_runs(false).await;
                 } => {}
             }
@@ -1284,7 +1363,8 @@ impl ProgramService {
     }
 
     /// Checks every program whose plugin may run and that is looked up (each
-    /// joining a check of its plugin that runs), and git, at once; then
+    /// joining a check of its plugin that runs), and git, at once; then reads
+    /// agy's key use from the names, runs the plan runs, and answers
     /// [`Self::status`].
     pub async fn check(&self) -> ProgramsStatus {
         let engine = async {
@@ -1298,6 +1378,7 @@ impl ProgramService {
             }
         };
         futures::future::join3(self.check_programs(false, true), engine, sandboxes).await;
+        self.record_key_by_names().await;
         self.plan_runs(true).await;
         let status = self.current_status();
         self.publish_if_changed();

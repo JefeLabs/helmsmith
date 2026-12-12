@@ -436,7 +436,8 @@ async fn run(
     let program_service = ProgramService::new(plugins.clone())
         .with_engine(engine.clone())
         .with_sandboxes(sandboxes)
-        .with_agy(AgyFolders::of(paths));
+        .with_agy(AgyFolders::of(paths))
+        .with_agent_env_names(secrets.clone(), std::env::vars_os().collect());
     // Connected before anything can run a turn: a turn reads the monitor
     // once, at its start, and one started earlier would record nothing. Made
     // before the program service is cloned or started, so its plan runs,

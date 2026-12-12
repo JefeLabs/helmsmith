@@ -2383,6 +2383,160 @@ async fn a_turn_of_agy_on_a_key_lifts_its_plan_hold() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_daemon_given_a_key_holds_no_agy_from_its_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    home_with_agys_spent_window(tmp.path()).await;
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    // A made-up key in the daemon's own environment, and no turn: the
+    // variables the daemon started with say that agy runs on a key.
+    let key = OsStr::new("sa-made-up-gemini-key");
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[("GEMINI_API_KEY", Some(key))]);
+    let info = daemon.wait_for_lockfile(&tmp.path().join("home")).await;
+    let client = smithagents_client::Client::new(&info);
+    let deadline = Instant::now() + PATIENCE;
+    let mut read = agys_plan_hold(&client).await;
+    while read != (false, true) && Instant::now() < deadline {
+        tokio::time::sleep(POLL).await;
+        read = agys_plan_hold(&client).await;
+    }
+    assert_eq!(read, (false, true), "log:\n{}", daemon.log_text());
+}
+
+/// The variables of the daemon's own environment that every version check,
+/// and agy's plan run, is given when the daemon has them, as the guide names
+/// them: who and where the user is, temporary files, language, time and
+/// terminal, the XDG folders, and certificates and proxies.
+#[cfg(unix)]
+const CHECK_VARIABLES: [&str; 28] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+];
+
+/// The desktop session's variables a check is given, as the guide names
+/// them for this system.
+#[cfg(target_os = "macos")]
+const SESSION_VARIABLES: [&str; 3] = [
+    "SSH_AUTH_SOCK",
+    "__CF_USER_TEXT_ENCODING",
+    "SECURITYSESSIONID",
+];
+#[cfg(all(unix, not(target_os = "macos")))]
+const SESSION_VARIABLES: [&str; 5] = [
+    "DBUS_SESSION_BUS_ADDRESS",
+    "GNOME_KEYRING_CONTROL",
+    "SSH_AUTH_SOCK",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+];
+
+/// Of the session's, those that name the user's security session or the
+/// keyring: agy keeps its login in the system's keyring.
+#[cfg(target_os = "macos")]
+const KEYRING_VARIABLES: [&str; 1] = ["SECURITYSESSIONID"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const KEYRING_VARIABLES: [&str; 2] = ["DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL"];
+
+/// agy's plan run is given the check's variables alone: of the daemon's
+/// environment only those the guide names (the keyring's among them, so agy
+/// reaches its own login), then the binding's and the check's own; never a
+/// key or any other variable of the daemon's. The stand-in records names,
+/// never a value.
+#[cfg(unix)]
+#[tokio::test]
+async fn agys_plan_run_gets_the_named_variables_and_no_key() {
+    assert_eq!(
+        SESSION_VARIABLES,
+        smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST,
+        "the guide names the session's variables of this system"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let names_file = tmp.path().join("plan-env-names");
+    let names_path = names_file.to_string_lossy().into_owned();
+    let agy = agy_stand_in(
+        tmp.path(),
+        "agy_stream_hello.jsonl",
+        &[("FAKE_AGY_ENV_NAMES_FILE", &names_path)],
+    );
+    let made_up = OsStr::new("made-up-value");
+    let mut env: Vec<(&str, Option<&OsStr>)> = KEYRING_VARIABLES
+        .iter()
+        .map(|name| (*name, Some(made_up)))
+        .collect();
+    let never = [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "MADE_UP_DAEMON_VARIABLE",
+    ];
+    env.extend(never.iter().map(|name| (*name, Some(made_up))));
+    let daemon = spawn_with_agy(tmp.path(), &agy, &env);
+    // The start's plan run writes the sorted names at once.
+    let deadline = Instant::now() + PATIENCE;
+    let names = loop {
+        let text = std::fs::read_to_string(&names_file).unwrap_or_default();
+        if text.lines().any(|line| line == "PATH") {
+            break text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the plan run wrote no names; log:\n{}",
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    };
+    let names: Vec<&str> = names.lines().collect();
+    let own = [
+        "AGY_CLI_DISABLE_AUTO_UPDATE",
+        "MISE_NOT_FOUND_AUTO_INSTALL",
+        "MISE_DISABLE_UPDATE_WARNING",
+        "MISE_STATE_DIR",
+    ];
+    // The shell that runs the stand-in adds its own.
+    let shell = ["PWD", "SHLVL", "_", "OLDPWD"];
+    // A failure names the variable alone: the list would be this machine's.
+    for name in &names {
+        let named = CHECK_VARIABLES.contains(name)
+            || SESSION_VARIABLES.contains(name)
+            || own.contains(name)
+            || shell.contains(name)
+            || name.starts_with("FAKE_AGY_");
+        assert!(named, "the plan run was given {name}, which no list names");
+    }
+    for name in KEYRING_VARIABLES.iter().chain(&own) {
+        assert!(names.contains(name), "the plan run was not given {name}");
+    }
+    for name in never {
+        assert!(!names.contains(&name), "the plan run was given {name}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn the_daemon_reads_agys_plan_at_its_start() {
     let tmp = tempfile::tempdir().unwrap();
     // `/usage` prints the four windows of `agy_usage.txt` and exits 0 (the
