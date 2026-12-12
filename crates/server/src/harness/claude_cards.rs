@@ -56,6 +56,9 @@ pub struct Cards {
     plan_id: Option<String>,
     /// The path of each artifact the turn wrote.
     artifacts: HashSet<String>,
+    /// Whether the line being read holds a call that makes no card
+    /// ([`Cards::of_plans`]).
+    call_not_shown: bool,
 }
 
 /// What a call that makes no card keeps for its result.
@@ -119,10 +122,13 @@ impl Cards {
             held: HashMap::new(),
             plan_id: None,
             artifacts: HashSet::new(),
+            call_not_shown: false,
         }
     }
 
-    /// The part events of `line`, given after the line's other events.
+    /// The part events of `line`, given after the line's other events; then
+    /// [`HarnessEvent::CallNotShown`] when the line held a call that makes
+    /// no card.
     pub fn line(&mut self, line: &Value) -> Vec<HarnessEvent> {
         // A sub-agent's lines are marked with the id of the tool call that
         // started it: they are not this agent's reply, and make no card.
@@ -145,7 +151,13 @@ impl Cards {
             Some("user") => self.user(line),
             _ => Vec::new(),
         };
-        events.into_iter().map(HarnessEvent::Part).collect()
+        let not_shown =
+            std::mem::take(&mut self.call_not_shown).then_some(HarnessEvent::CallNotShown);
+        events
+            .into_iter()
+            .map(HarnessEvent::Part)
+            .chain(not_shown)
+            .collect()
     }
 
     /// The init line: the agent's folder, and whether this is a Plan turn.
@@ -277,7 +289,10 @@ impl Cards {
                 return Some(self.plan(id, content));
             }
             "Write" if self.plan_turn => return self.plan_turn_write(block, id, input),
-            _ if self.plan_turn && self.of_plans(tool, input) => return None,
+            _ if self.plan_turn && self.of_plans(tool, input) => {
+                self.call_not_shown = true;
+                return None;
+            }
             _ => return self.call_input(block),
         };
         self.held.insert(id.to_owned(), held);
@@ -1515,6 +1530,47 @@ mod tests {
                 ("Read", ToolStatus::Completed, vec!["/work/app/notes.md"]),
             ]
         );
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_whose_first_act_is_a_read_of_its_plan_file_began() {
+        // written here: a later Plan turn whose first act is a Read of its plan, then a failure
+        // that is no refusal and no limit: the Read makes no card, and still tells the run
+        // watch, through the turn's masking, that the program was at work
+        use futures::executor::block_on;
+        use futures::stream::{self, StreamExt};
+        use smithagents_plugin_host::Secret;
+
+        use crate::program_hold::{RunEnd, RunWatch};
+        use crate::secrets::{masked_events, AgentEnv, Masker};
+
+        let read = call_lines(
+            "toolu_fx_107",
+            "Read",
+            json!({"file_path": "/config/plans/p.md"}),
+            json!({}),
+        );
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(read.into_iter().take(2));
+        let mut events = cards_of_with_lines(&lines, config());
+        assert!(tool_calls(&events).next().is_none(), "no card");
+        assert!(events.iter().all(|e| !format!("{e:?}").contains("/config")
+            && !format!("{:?}", part_json(e)).contains("/config")));
+        events.push(HarnessEvent::Failed {
+            message: "boom".into(),
+        });
+        let masker = Masker::new(&AgentEnv::new(vec![(
+            "API_KEY".into(),
+            Secret::new("s3cr3t-value-99"),
+        )]));
+        let masked: Vec<HarnessEvent> =
+            block_on(masked_events(stream::iter(events).boxed(), masker).collect());
+        let mut watch = RunWatch::default();
+        watch.streaming();
+        for event in &masked {
+            watch.see(event);
+        }
+        assert_eq!(watch.failed(), RunEnd::Answered, "the run began");
     }
 
     #[test]

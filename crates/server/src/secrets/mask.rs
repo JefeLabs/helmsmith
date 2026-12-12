@@ -1070,6 +1070,7 @@ impl TurnMasking {
             HarnessEvent::SignIn(reading) => self.beside(HarnessEvent::SignIn(reading)),
             // No text: nothing to mask.
             HarnessEvent::OptionRefused => self.beside(HarnessEvent::OptionRefused),
+            HarnessEvent::CallNotShown => self.beside(HarnessEvent::CallNotShown),
             HarnessEvent::Part(event) => self.take_part(event),
         }
     }

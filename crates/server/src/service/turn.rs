@@ -795,7 +795,8 @@ impl AgentService {
                 // The watch read it above.
                 HarnessEvent::Refusal(_)
                 | HarnessEvent::SignIn(_)
-                | HarnessEvent::OptionRefused => {}
+                | HarnessEvent::OptionRefused
+                | HarnessEvent::CallNotShown => {}
                 HarnessEvent::Part(event) => {
                     self.take_part(id, fence, parts, &mut reply, event).await?;
                 }

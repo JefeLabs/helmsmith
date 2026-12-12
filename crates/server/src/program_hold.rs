@@ -140,8 +140,11 @@ impl RunWatch {
         match event {
             HarnessEvent::AssistantText { text } if !text.trim().is_empty() => self.began = true,
             // A part (a thought, a tool call, a to-do, a plan or an
-            // artifact) is the program at work, as a tool line is.
-            HarnessEvent::ToolUse { .. } | HarnessEvent::Part(_) => self.began = true,
+            // artifact) is the program at work, as a tool line is, and so is
+            // a call the reply shows no card of.
+            HarnessEvent::ToolUse { .. } | HarnessEvent::Part(_) | HarnessEvent::CallNotShown => {
+                self.began = true;
+            }
             HarnessEvent::TurnCompleted {
                 is_error: false, ..
             } => {
