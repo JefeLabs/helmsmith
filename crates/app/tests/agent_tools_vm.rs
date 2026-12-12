@@ -10,12 +10,15 @@ use chrono::Utc;
 use common::intents::intent;
 use common::ui::agent;
 use smithagents_app::agent_tools_vm::{
-    child_path, tree_lines, turn_ended, AgentTool, FolderRead, ReadCue, ReadWatch, Seen, ToolLight,
-    ToolSubject, TreeLine, NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, UNAVAILABLE,
+    against_line, change_counts, change_mark, changed_files_title, child_path, tree_lines,
+    turn_ended, AgentTool, FolderRead, ReadCue, ReadWatch, Seen, ToolLight, ToolSubject, TreeLine,
+    NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, UNAVAILABLE,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
-use smithagents_core::agent_files::{EntryKind, FolderEntry, FolderListing};
+use smithagents_core::agent_files::{
+    ChangeStatus, ChangedFile, EntryKind, FolderEntry, FolderListing,
+};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
@@ -337,4 +340,48 @@ fn tree_lines_put_an_open_folder_s_entries_beneath_it_one_level_deeper() {
         [],
         "a first read draws nothing"
     );
+}
+
+#[test]
+fn the_changed_files_title_shows_a_count_above_zero() {
+    assert_eq!(changed_files_title(None), "Changed files");
+    assert_eq!(changed_files_title(Some(0)), "Changed files");
+    assert_eq!(changed_files_title(Some(3)), "Changed files 3");
+    assert_eq!(changed_files_title(Some(1000)), "Changed files 1000");
+}
+
+/// A changed file at `path`, `status`, with these counts.
+fn change(
+    path: &str,
+    status: ChangeStatus,
+    counts: Option<(u64, u64)>,
+    binary: bool,
+) -> ChangedFile {
+    ChangedFile {
+        path: path.into(),
+        status,
+        from: None,
+        added: counts.map(|(added, _)| added),
+        removed: counts.map(|(_, removed)| removed),
+        binary,
+    }
+}
+
+#[test]
+fn a_change_shows_its_mark_and_its_counts() {
+    use ChangeStatus::{Added, Deleted, Modified, Renamed};
+    let marks: Vec<&str> = [Added, Modified, Deleted, Renamed]
+        .into_iter()
+        .map(change_mark)
+        .collect();
+    assert_eq!(marks, ["A", "M", "D", "R"]);
+
+    let counted = change("src/lib.rs", Modified, Some((12, 3)), false);
+    assert_eq!(change_counts(&counted).as_deref(), Some("+12 \u{2212}3"));
+    let binary = change("img.png", Modified, None, true);
+    assert_eq!(change_counts(&binary).as_deref(), Some("binary"));
+    let nested = change("sub", Added, None, false);
+    assert_eq!(change_counts(&nested), None, "no counts");
+
+    assert_eq!(against_line("main"), "Against main");
 }

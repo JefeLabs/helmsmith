@@ -3,13 +3,13 @@
 //! Each tool keeps its own rule in [`AgentTool::light`], so the rail, the shell and the panels
 //! never ask which tool it is to decide whether it applies.
 //!
-//! Also when a shown panel reads the agent's folder again ([`ReadWatch`]), and the Files
-//! panel's tree as lines ([`tree_lines`]).
+//! Also when a shown panel reads the agent's folder again ([`ReadWatch`]), the Files
+//! panel's tree as lines ([`tree_lines`]), and the words of the Changed files panel.
 
 use std::collections::{HashMap, HashSet};
 
 use smithagents_core::agent::{Agent, AgentState, Repo};
-use smithagents_core::agent_files::{EntryKind, FolderListing};
+use smithagents_core::agent_files::{ChangeStatus, ChangedFile, EntryKind, FolderListing};
 use smithagents_core::ids::AgentId;
 
 /// A muted tool's hover, and a shown panel's line, with no active agent.
@@ -248,4 +248,39 @@ fn push_folder(
     if listing.truncated {
         lines.push(TreeLine::Cut { depth });
     }
+}
+
+/// The Changed files panel's title: its label, and the count of the files it holds while
+/// there are any (none held, or none changed: the label alone).
+pub fn changed_files_title(count: Option<usize>) -> String {
+    let label = AgentTool::ChangedFiles.label();
+    match count {
+        Some(count) if count > 0 => format!("{label} {count}"),
+        _ => label.to_owned(),
+    }
+}
+
+/// The line that names the branch the changes are counted against.
+pub fn against_line(base: &str) -> String {
+    format!("Against {base}")
+}
+
+/// A changed file's mark: `A` added, `M` changed, `D` deleted, `R` renamed.
+pub fn change_mark(status: ChangeStatus) -> &'static str {
+    match status {
+        ChangeStatus::Added => "A",
+        ChangeStatus::Modified => "M",
+        ChangeStatus::Deleted => "D",
+        ChangeStatus::Renamed => "R",
+    }
+}
+
+/// A changed file's lines added and removed (`+12 −3`), `binary` for a binary file, and
+/// nothing when the daemon did not count them (a nested repository).
+pub fn change_counts(file: &ChangedFile) -> Option<String> {
+    if file.binary {
+        return Some("binary".to_owned());
+    }
+    let (added, removed) = file.added.zip(file.removed)?;
+    Some(format!("+{added} \u{2212}{removed}"))
 }

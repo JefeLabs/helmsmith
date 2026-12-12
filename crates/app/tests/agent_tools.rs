@@ -10,6 +10,7 @@ mod common;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use chrono::Utc;
 use common::agent_tools::{FakeAgentTools, ToolCall};
@@ -24,21 +25,24 @@ use gpui_kit::{
     Role, ScaledPixels, TestAppContext, WindowHandle,
 };
 use smithagents_app::agent_tools_vm::{
-    AgentTool, FOLDER_CUT, NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, READ_FAILED, REFRESH,
+    AgentTool, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL,
+    READ_FAILED, REFRESH,
 };
 use smithagents_app::model::Action;
-use smithagents_app::shell::{Shell, ShellOptions, FILES_PANEL};
+use smithagents_app::shell::{Shell, ShellOptions, CHANGED_FILES_PANEL, FILES_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use smithagents_app::tools_vm::tool_button_id;
 use smithagents_app::views::agent_tools::{
     tool_shown, IntentToolPanel, AGENT_INTENT_BAR_ID, AGENT_INTENT_SENTENCE_ID,
-    CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, FILES_BAR_ID,
-    FILES_REFRESH_ID, FILES_TITLE_ID,
+    CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID,
+    CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID, FILES_TITLE_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
-use smithagents_core::agent_files::{EntryKind, FolderEntry, FolderListing};
+use smithagents_core::agent_files::{
+    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{Intent, IntentState, Phase};
@@ -78,6 +82,8 @@ struct World {
     mercury: Agent,
     /// In a plain folder, working on no intent.
     mars: Agent,
+    /// On the Git repository too, working on no intent.
+    venus: Agent,
     /// Mercury's intent, the one the model's intent list holds.
     zoom: Intent,
     /// Answers the reads of the agent's folder.
@@ -104,9 +110,10 @@ impl World {
             branch: None,
             ..agent_in("Mars", 20., &plain)
         };
+        let venus = agent_in("Venus", 300., &git);
         let model = model_with(
             vec![zoom.clone()],
-            vec![mercury.clone(), mars.clone()],
+            vec![mercury.clone(), mars.clone(), venus.clone()],
             vec![git, plain],
         );
         let tools = Rc::new(FakeAgentTools::default());
@@ -124,6 +131,7 @@ impl World {
             state,
             mercury,
             mars,
+            venus,
             zoom,
             tools,
             // The model's snapshot is at 1.
@@ -344,14 +352,58 @@ impl World {
 
     /// The bounds of the first `text` drawn in the Files panel.
     fn text_bounds(&self, cx: &mut TestAppContext, text: &str) -> Option<Bounds<Pixels>> {
+        self.text_bounds_in(cx, FILES_PANEL, text)
+    }
+
+    /// The bounds of the first `text` drawn in the panel `panel`.
+    fn text_bounds_in(
+        &self,
+        cx: &mut TestAppContext,
+        panel: &'static str,
+        text: &str,
+    ) -> Option<Bounds<Pixels>> {
         self.with_window(cx, |window, _| {
             test_support::texts(window)
                 .into_iter()
                 .find(|drawn| {
-                    drawn.text() == text && drawn.path().contains(&ElementId::from(FILES_PANEL))
+                    drawn.text() == text && drawn.path().contains(&ElementId::from(panel))
                 })
                 .map(|drawn| drawn.bounds())
         })
+    }
+
+    /// Whether the Changed files panel draws `text`.
+    fn changed_draws(&self, cx: &mut TestAppContext, text: &str) -> bool {
+        self.text_bounds_in(cx, CHANGED_FILES_PANEL, text).is_some()
+    }
+
+    /// `agent`'s tab shown, its changes answered with `answer`, then Changed files shown.
+    fn show_changed(&self, cx: &mut TestAppContext, agent: &Agent, answer: ChangesListing) {
+        self.tools.answer_changes(agent.id, Ok(answer));
+        self.open_tab(cx, agent.id);
+        self.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    }
+
+    /// The Changed files panel's rows, top to bottom: the texts each draws.
+    fn changed_rows(&self, cx: &mut TestAppContext) -> Vec<Vec<String>> {
+        self.with_window(cx, |window, _| {
+            (0..)
+                .map(changed_row)
+                .map_while(|id| {
+                    window.try_find(id.clone())?;
+                    Some(texts_within(window, &id))
+                })
+                .collect()
+        })
+    }
+
+    /// The changes reads made so far, in order.
+    fn changes_calls(&self) -> Vec<ToolCall> {
+        self.tools
+            .calls()
+            .into_iter()
+            .filter(|call| matches!(call, ToolCall::Changes(_)))
+            .collect()
     }
 
     /// Whether the Files panel draws `text`.
@@ -406,6 +458,47 @@ fn src() -> FolderListing {
 
 fn files_of(agent: &Agent, path: &str) -> ToolCall {
     ToolCall::Files(agent.id, path.into())
+}
+
+/// Element id of the Changed files panel's row `ix`.
+fn changed_row(ix: usize) -> ElementId {
+    ElementId::from(("changed-files-row", ix))
+}
+
+/// A changed file at `path`, `status`, with its lines added and removed, if counted.
+fn changed(
+    path: &str,
+    status: ChangeStatus,
+    counts: Option<(u64, u64)>,
+    binary: bool,
+) -> ChangedFile {
+    ChangedFile {
+        path: path.into(),
+        status,
+        from: None,
+        added: counts.map(|(added, _)| added),
+        removed: counts.map(|(_, removed)| removed),
+        binary,
+    }
+}
+
+/// The changes against `main`: `files`, not cut.
+fn changes(files: Vec<ChangedFile>) -> ChangesListing {
+    ChangesListing {
+        git: true,
+        base: Some("main".into()),
+        files,
+        truncated: false,
+    }
+}
+
+/// A file added, one changed and a binary one changed, against `main`.
+fn three_changes() -> ChangesListing {
+    changes(vec![
+        changed("src/new.rs", ChangeStatus::Added, Some((12, 0)), false),
+        changed("src/lib.rs", ChangeStatus::Modified, Some((12, 3)), false),
+        changed("img.png", ChangeStatus::Modified, None, true),
+    ])
 }
 
 /// The texts painted in the last frame inside the element `id`, in order.
@@ -926,4 +1019,218 @@ fn a_hidden_files_panel_reads_nothing(cx: &mut TestAppContext) {
     w.set_state(cx, &w.mercury, AgentState::Working);
     w.set_state(cx, &w.mercury, AgentState::Done);
     assert_eq!(w.tools.calls().len(), 1, "the dock is closed");
+}
+
+#[gpui_kit::test]
+fn changed_files_reads_only_while_its_panel_is_shown(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    w.set_state(cx, &w.mercury, AgentState::Working);
+    w.set_state(cx, &w.mercury, AgentState::Done);
+    assert_eq!(w.changes_calls(), [], "Files is shown");
+
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    assert_eq!(w.changes_calls(), [ToolCall::Changes(w.mercury.id)]);
+}
+
+#[gpui_kit::test]
+fn the_title_counts_the_files_and_the_list_names_its_base(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.tools.hold_changes();
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files"),
+        "while the first read is in flight"
+    );
+    assert_eq!(w.changed_rows(cx), Vec::<Vec<String>>::new());
+    assert!(
+        !w.changed_draws(cx, NO_CHANGES),
+        "a first read draws nothing"
+    );
+
+    w.tools.release_changes(w.mercury.id, Ok(three_changes()));
+    w.frame(cx);
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files 3")
+    );
+    assert!(w.changed_draws(cx, "Against main"));
+    assert_eq!(
+        w.changed_rows(cx),
+        [
+            ["A", "src/new.rs", "+12 \u{2212}0"],
+            ["M", "src/lib.rs", "+12 \u{2212}3"],
+            ["M", "img.png", "binary"],
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_renamed_file_s_hover_is_its_old_path(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let renamed = ChangedFile {
+        from: Some("src/old.rs".into()),
+        ..changed("src/new.rs", ChangeStatus::Renamed, Some((1, 1)), false)
+    };
+    w.show_changed(cx, &w.mercury, changes(vec![renamed]));
+    assert_eq!(w.changed_rows(cx), [["R", "src/new.rs", "+1 \u{2212}1"]]);
+    let old_path_drawn = |cx: &mut TestAppContext| {
+        w.with_window(cx, |window, _| {
+            test_support::texts(window)
+                .iter()
+                .any(|text| text.text() == "src/old.rs")
+        })
+    };
+    assert!(!old_path_drawn(cx), "nothing is hovered yet");
+
+    cx.update_window(w.window.into(), |_, window, cx| {
+        window.hover(changed_row(0), cx)
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(old_path_drawn(cx), "the hover names the old path");
+}
+
+#[gpui_kit::test]
+fn no_changes_says_so(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_changed(cx, &w.mercury, changes(Vec::new()));
+    assert!(w.changed_draws(cx, NO_CHANGES));
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files")
+    );
+}
+
+#[gpui_kit::test]
+fn a_cut_list_says_so(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let cut = ChangesListing {
+        truncated: true,
+        ..three_changes()
+    };
+    w.show_changed(cx, &w.mercury, cut);
+
+    let (last, line) = (
+        w.text_bounds_in(cx, CHANGED_FILES_PANEL, "img.png"),
+        w.text_bounds_in(cx, CHANGED_FILES_PANEL, CHANGES_CUT),
+    );
+    let (Some(last), Some(line)) = (last, line) else {
+        panic!("the last file and the cut's line are not both drawn");
+    };
+    assert!(
+        line.top() >= last.bottom(),
+        "the cut's line is drawn after the files"
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_changes_read_says_so(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let timeout = FakeAgentTools::api_error(504, "agent_files_timeout", "too slow");
+    w.tools.answer_changes(w.mercury.id, Err(timeout));
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    assert!(w.changed_draws(cx, READ_FAILED));
+    assert_eq!(w.changed_rows(cx), Vec::<Vec<String>>::new());
+}
+
+#[gpui_kit::test]
+fn refresh_reads_the_changes_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_changed(cx, &w.mercury, three_changes());
+    let read = ToolCall::Changes(w.mercury.id);
+    assert_eq!(w.changes_calls(), std::slice::from_ref(&read));
+
+    w.click(cx, CHANGED_FILES_REFRESH_ID.into());
+    assert_eq!(w.changes_calls(), [read.clone(), read]);
+}
+
+#[gpui_kit::test]
+fn a_changes_answer_for_the_previous_agent_is_dropped(cx: &mut TestAppContext) {
+    let only_new = [["A", "new.rs", "+2 \u{2212}0"]];
+    for venus_first in [false, true] {
+        let w = World::open(cx);
+        w.tools.hold_changes();
+        w.open_tab(cx, w.mercury.id);
+        w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+        w.open_tab(cx, w.venus.id);
+        let (mercury, venus) = (
+            ToolCall::Changes(w.mercury.id),
+            ToolCall::Changes(w.venus.id),
+        );
+        assert_eq!(w.changes_calls(), [mercury, venus]);
+
+        let added = |path: &str, lines| changed(path, ChangeStatus::Added, Some((lines, 0)), false);
+        let (old, new) = (
+            changes(vec![added("old.rs", 1)]),
+            changes(vec![added("new.rs", 2)]),
+        );
+        if venus_first {
+            w.tools.release_changes(w.venus.id, Ok(new));
+            w.frame(cx);
+            w.tools.release_changes(w.mercury.id, Ok(old));
+        } else {
+            w.tools.release_changes(w.mercury.id, Ok(old));
+            w.frame(cx);
+            assert_eq!(
+                w.changed_rows(cx),
+                Vec::<Vec<String>>::new(),
+                "nothing of Mercury's"
+            );
+            assert_eq!(
+                w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+                Some("Changed files")
+            );
+            w.tools.release_changes(w.venus.id, Ok(new));
+        }
+        w.frame(cx);
+        assert_eq!(
+            w.changed_rows(cx),
+            only_new,
+            "Venus's answer first: {venus_first}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_selects_a_changed_file_and_reads_nothing(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    // One path deleted and added again: two rows, each selected on its own.
+    let twice = changes(vec![
+        changed("src/a.rs", ChangeStatus::Deleted, Some((0, 4)), false),
+        changed("src/a.rs", ChangeStatus::Added, Some((2, 0)), false),
+    ]);
+    w.show_changed(cx, &w.mercury, twice);
+    let calls = w.tools.calls();
+    let selected = |cx: &mut TestAppContext| -> Vec<Option<bool>> {
+        w.with_window(cx, |window, _| {
+            (0..2)
+                .map(|ix| window.find(changed_row(ix)).selected())
+                .collect()
+        })
+    };
+    assert_eq!(selected(cx), [Some(false), Some(false)]);
+
+    w.click(cx, changed_row(1));
+    assert_eq!(selected(cx), [Some(false), Some(true)]);
+    w.click(cx, changed_row(0));
+    assert_eq!(selected(cx), [Some(true), Some(false)]);
+    assert_eq!(w.tools.calls(), calls, "no new read");
+}
+
+#[gpui_kit::test]
+fn an_answer_without_source_control_says_so(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_changed(cx, &w.mercury, ChangesListing::plain());
+    assert!(
+        !w.is_drawn(cx, CHANGED_FILES_SENTENCE_ID),
+        "the tool applies, as the app knows the repository"
+    );
+    assert!(w.changed_draws(cx, NO_SOURCE_CONTROL));
+    assert!(!w.changed_draws(cx, NO_CHANGES));
 }
