@@ -1736,6 +1736,12 @@ const PLAN: &str = concat!(
 
 #[tokio::test]
 async fn a_turn_of_a_version_read_at_the_floor_is_given_both_and_one_unread_neither() {
+    // The turn's environment starts from this process's: a switch set here would reach both
+    // halves, whatever the version.
+    assert!(
+        std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_none(),
+        "unset it to run this test"
+    );
     let records = tempfile::tempdir().unwrap();
     let values = records.path().join("values");
     let env = setup(&[

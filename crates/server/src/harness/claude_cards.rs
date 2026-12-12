@@ -319,8 +319,10 @@ impl Cards {
     }
 
     /// The plan part of `content`, under the turn's plan id (`id` when the
-    /// turn has none yet). It has no path: a plan written elsewhere than the
-    /// configuration folder shows its path on its Write's card.
+    /// turn has none yet). It has no path: a plan's Write outside the known
+    /// `plans` folder (or any plan Write when that folder is unknown) shows
+    /// its path on its own card; one inside it, and an `ExitPlanMode` plan,
+    /// has no card at all.
     fn plan(&mut self, id: &str, content: String) -> PartEvent {
         let plan_id = self.plan_id.get_or_insert_with(|| id.to_owned()).clone();
         PartEvent::Plan(Box::new(PlanPart {

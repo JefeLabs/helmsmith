@@ -1144,8 +1144,8 @@ mod tests {
 
     #[test]
     fn a_container_and_every_sandbox_get_neither() {
-        // the box's own test, by its ruled name, is the seam test; each sandboxed run built as
-        // `sandbox_place` builds it: `made_with: None`
+        // the box's own turn is tested in `sandbox_seam.rs`; each sandboxed run here is built
+        // as `sandbox_place` builds it: `made_with: None`
         let h = harness_at(Some(Version::new(2, 1, 341)));
         assert_eq!(h.turn_options(&container_place()), TurnOptions::default());
         for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
@@ -1169,7 +1169,7 @@ mod tests {
             turn_line(&turn(None, None, None), TurnOptions::default()),
             build_args(&turn(None, None, None))
         );
-        // a_structured_command_line_is_what_it_was stays as it is
+        // the structured line is pinned by `a_structured_command_line_is_what_it_was`
     }
 
     #[test]
@@ -1187,6 +1187,16 @@ mod tests {
                 ("HOME", "/home/user")
             ])),
             Some("/home/user/.claude".into())
+        );
+        assert_eq!(
+            config_folder_of(&command_with(&[("HOME", "/home/user")])),
+            Some("/home/user/.claude".into()),
+            "no CLAUDE_CONFIG_DIR at all"
+        );
+        assert_eq!(
+            config_folder_of(&command_with(&[("HOME", "")])),
+            None,
+            "an empty HOME is no folder"
         );
         assert_eq!(config_folder_of(&command_with(&[])), None);
     }
