@@ -1,5 +1,6 @@
-//! agy's adapter runs a turn: its folders, its logs, its command line, its
-//! environment, and what it does with a run that never begins. Every test runs
+//! agy's adapter runs a turn and a structured run: its folders, its logs, its
+//! command line, its environment, the schema file, how a structured run ends,
+//! and what it does with a run that never begins. Every test runs
 //! `fake-agy` through a wrapper, with a made-up snapshot of the daemon's
 //! environment, so the shell that runs cargo decides nothing.
 
@@ -17,8 +18,14 @@ use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::limits::TurnUsage;
 use smithagents_core::secrets::{ProgramSignIn, SignInRules};
 use smithagents_plugin_host::Secret;
-use smithagents_server::harness::agy::{AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT};
-use smithagents_server::harness::{HarnessError, HarnessEvent, Refusal, TurnPlace, TurnRequest};
+use smithagents_server::harness::agy::{
+    AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, SCHEMA_UNWRITTEN,
+};
+use smithagents_server::harness::{
+    HarnessError, HarnessEvent, Refusal, StructuredRequest, StructuredResult, TurnPlace,
+    TurnRequest,
+};
+use smithagents_server::polish::pass1_schema;
 use smithagents_server::secrets::AgentEnv;
 use smithagents_test_support::{agy_fixture, fake_agy, shell_script};
 
@@ -99,6 +106,7 @@ fn setup(vars: &[(&str, &str)]) -> Env {
         ("FAKE_AGY_ENV_VALUES_FILE", "env-values"),
         ("FAKE_AGY_ENV_NAMES_FILE", "env-names"),
         ("FAKE_AGY_TERM_FILE", "term"),
+        ("FAKE_AGY_SCHEMA_COPY", "schema-copy"),
     ] {
         body.push_str(&format!(
             "export {name}={}\n",
@@ -576,4 +584,276 @@ async fn a_folder_that_cannot_be_made_fails_with_fixed_words() {
         Ok(_) => panic!("the turn ran"),
     }
     assert!(!env.file("args").exists(), "nothing ran");
+}
+
+// The structured run: a polish pass.
+
+const PROMPT: &str = "Return the title probe, kind task, current behavior none, and no questions.";
+
+/// A structured run with pass 1's schema and a 10-second limit.
+fn structured_req(env: &Env) -> StructuredRequest {
+    StructuredRequest {
+        program: AgentProgram::Agy,
+        prompt: PROMPT.to_owned(),
+        cwd: env.dir.path().to_path_buf(),
+        schema: pass1_schema(),
+        model: None,
+        effort: None,
+        system_prompt_append: None,
+        timeout: Duration::from_secs(10),
+        env: AgentEnv::default(),
+    }
+}
+
+/// How `r`'s structured run ended, given the made-up snapshot.
+async fn structured(env: &Env, r: StructuredRequest) -> Result<StructuredResult, HarnessError> {
+    tokio::time::timeout(PATIENCE, env.harness.run_structured_from(r, snapshot(env)))
+        .await
+        .unwrap_or_else(|_| panic!("the structured run did not end"))
+}
+
+/// The fixture's own `result.structured_output`, from its last line.
+fn fixture_answer(name: &str) -> serde_json::Value {
+    let text = std::fs::read_to_string(agy_fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let last = text.lines().last().unwrap_or_default();
+    let line: serde_json::Value =
+        serde_json::from_str(last).unwrap_or_else(|e| panic!("{name}'s result: {e}"));
+    line["result"]["structured_output"].clone()
+}
+
+/// The value that follows `option` in `args`, if any.
+fn value_of<'a>(args: &'a [String], option: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == option)?;
+    args.get(at + 1).map(String::as_str)
+}
+
+/// The daemon's schema folder.
+fn schemas(env: &Env) -> PathBuf {
+    env.home.join("run").join("schemas")
+}
+
+/// The names of the files in the schema folder; none when it is not there.
+fn schema_files(env: &Env) -> Vec<String> {
+    std::fs::read_dir(schemas(env))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn usage(input: u64, output: u64, cache_read: u64) -> Option<TurnUsage> {
+    Some(TurnUsage {
+        input_tokens: input,
+        output_tokens: output,
+        cache_creation_tokens: 0,
+        cache_read_tokens: cache_read,
+        cost_usd: None,
+    })
+}
+
+/// What a polish pass gives agy as `--settings`, without a key.
+fn polish_settings() -> serde_json::Value {
+    json!({
+        "agentMode": "",
+        "toolPermission": "request-review",
+        "permissions": {"deny": ["write_file(*)", "command(*)", "mcp(*)", "execute_url(*)"]}
+    })
+}
+
+#[tokio::test]
+async fn a_structured_run_has_the_polish_flags_and_a_schema_file() {
+    let (name, value) = fixture("agy_stream_structured.jsonl");
+    let mut env = setup(&[(name, &value)]);
+    env.harness.rules = agy_rules();
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(got.is_ok(), "{got:?}");
+    let args = env.args();
+    let log = env.log_of(&args);
+    let schema = PathBuf::from(value_of(&args, "--json-schema").unwrap_or_default());
+    assert_eq!(schema.parent(), Some(schemas(&env).as_path()), "{args:?}");
+    assert_eq!(schema.extension().and_then(|e| e.to_str()), Some("json"));
+    // The turn's command line without the permission bypass, the schema file
+    // before the settings; never `-p` (the prompt is on stdin).
+    let head = [
+        "--gemini_dir".to_owned(),
+        env.home.join("agy-home").display().to_string(),
+        "--log-file".to_owned(),
+        log.display().to_string(),
+        "--input-format".to_owned(),
+        "stream-json".to_owned(),
+        "--output-format".to_owned(),
+        "stream-json".to_owned(),
+        "--json-schema".to_owned(),
+        schema.display().to_string(),
+        "--settings".to_owned(),
+    ];
+    assert_eq!(args.get(..11), Some(&head[..]), "{args:?}");
+    assert_eq!(
+        args.get(12..),
+        Some(&["--model".to_owned(), MODEL.to_owned()][..]),
+        "{args:?}"
+    );
+    assert_eq!(settings_of(&args), polish_settings());
+    let copy = std::fs::read_to_string(env.file("schema-copy")).unwrap_or_default();
+    let copied: serde_json::Value = serde_json::from_str(&copy).unwrap_or_default();
+    assert_eq!(copied, pass1_schema(), "agy was given the request's schema");
+    let stdin = std::fs::read_to_string(env.file("stdin")).unwrap_or_default();
+    assert_eq!(stdin.lines().count(), 1, "{stdin}");
+    let line: serde_json::Value = serde_json::from_str(stdin.trim_end()).unwrap_or_default();
+    assert_eq!(
+        line,
+        json!({"event": "user", "message": {"content": PROMPT}})
+    );
+    assert_eq!(env.harness.key_use.on_key(), Some(false));
+
+    // On a key: the provider is named, and the key's use is recorded.
+    let mut r = structured_req(&env);
+    r.env = AgentEnv::new(vec![(
+        "GEMINI_API_KEY".to_owned(),
+        Secret::new("made-up-gemini-key"),
+    )]);
+    let got = structured(&env, r).await;
+    assert!(got.is_ok(), "{got:?}");
+    let mut on_key = polish_settings();
+    on_key["modelProvider"] = json!("gemini");
+    assert_eq!(settings_of(&env.args()), on_key);
+    assert_eq!(env.harness.key_use.on_key(), Some(true));
+}
+
+#[tokio::test]
+async fn the_answer_is_the_results_structured_output() {
+    let (name, value) = fixture("agy_stream_structured.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = structured(&env, structured_req(&env)).await;
+    let answer = fixture_answer("agy_stream_structured.jsonl");
+    assert!(answer.is_object(), "the fixture holds an answer");
+    assert_eq!(
+        got.as_ref().ok().map(|r| &r.value),
+        Some(&answer),
+        "{got:?}"
+    );
+    assert_eq!(got.ok().and_then(|r| r.usage), usage(9706, 31, 0));
+}
+
+#[tokio::test]
+async fn a_denied_tool_does_not_fail_the_run() {
+    let (name, value) = fixture("agy_stream_structured_denied.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = structured(&env, structured_req(&env)).await;
+    let answer = fixture_answer("agy_stream_structured_denied.jsonl");
+    assert_eq!(
+        got.as_ref().ok().map(|r| &r.value),
+        Some(&answer),
+        "{got:?}"
+    );
+    assert_eq!(
+        got.ok().and_then(|r| r.usage),
+        usage(9721 + 2307, 126, 7675)
+    );
+}
+
+#[tokio::test]
+async fn a_result_without_structured_output_is_invalid_output() {
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(
+        matches!(got, Err(HarnessError::InvalidOutput(_))),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_error_result_fails_the_run() {
+    let (name, value) = fixture("agy_stream_key_refused.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_EXIT", "3")]);
+    // The line the parser gives the refused key's result, as a turn reads it.
+    let turn = run(&env, req(&env, "hello")).await;
+    let line = turn
+        .iter()
+        .find_map(|event| match event {
+            HarnessEvent::TurnCompleted {
+                is_error: true,
+                result_text: Some(text),
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the turn gave no error result: {turn:?}"));
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(
+        matches!(&got, Err(HarnessError::Refused(text)) if *text == line),
+        "{got:?}"
+    );
+
+    // An error result with no refusal fails with its text: here a stop.
+    let (name, value) = fixture("agy_stream_interrupted.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(
+        matches!(&got, Err(HarnessError::Failed(text)) if text == "the turn was interrupted"),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_schema_file_that_cannot_be_written_fails_with_fixed_words() {
+    let (name, value) = fixture("agy_stream_structured.jsonl");
+    let env = setup(&[(name, &value)]);
+    // `run/schemas` is a file, not a folder.
+    std::fs::create_dir_all(env.home.join("run")).unwrap();
+    std::fs::write(schemas(&env), "a file\n").unwrap();
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(
+        matches!(&got, Err(HarnessError::Failed(text)) if text == SCHEMA_UNWRITTEN),
+        "{got:?}"
+    );
+    assert!(!env.file("args").exists(), "nothing ran");
+}
+
+#[tokio::test]
+async fn the_schema_file_is_removed_after_success_failure_and_timeout() {
+    let (name, value) = fixture("agy_stream_structured.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(got.is_ok(), "{got:?}");
+    assert!(env.file("schema-copy").is_file(), "agy was given no schema");
+    assert!(schemas(&env).is_dir());
+    assert_eq!(schema_files(&env), Vec::<String>::new(), "after an answer");
+
+    let (name, value) = fixture("agy_stream_key_refused.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_EXIT", "3")]);
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(matches!(got, Err(HarnessError::Refused(_))), "{got:?}");
+    assert!(env.file("schema-copy").is_file(), "agy was given no schema");
+    assert_eq!(schema_files(&env), Vec::<String>::new(), "after a failure");
+
+    // agy prints its answer and does not end: the run is read to its end,
+    // so its limit ends it.
+    let (name, value) = fixture("agy_stream_structured.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_SLEEP", "30")]);
+    let mut r = structured_req(&env);
+    r.timeout = Duration::from_millis(300);
+    let got = structured(&env, r).await;
+    assert!(matches!(got, Err(HarnessError::Timeout)), "{got:?}");
+    assert!(schemas(&env).is_dir(), "no schema file was made");
+    assert_eq!(schema_files(&env), Vec::<String>::new(), "after the limit");
+}
+
+#[tokio::test]
+async fn a_structured_run_stuck_at_init_is_no_first_step() {
+    let (name, value) = fixture("agy_stream_init_only.jsonl");
+    let mut env = setup(&[(name, &value), ("FAKE_AGY_SLEEP", "30")]);
+    env.harness.first_step = Duration::from_millis(300);
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(matches!(got, Err(HarnessError::NoFirstStep)), "{got:?}");
+    assert!(schemas(&env).is_dir(), "no schema file was made");
+    assert_eq!(
+        schema_files(&env),
+        Vec::<String>::new(),
+        "the schema file is gone"
+    );
 }

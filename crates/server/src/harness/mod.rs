@@ -1,7 +1,6 @@
 //! Agent harness abstraction: runs one conversational turn and streams events.
 
 pub mod agy;
-#[allow(dead_code)]
 pub(crate) mod agy_parser;
 pub mod claude;
 pub mod claude_parser;
@@ -221,6 +220,9 @@ pub enum HarnessError {
         program: AgentProgram,
         sentence: String,
     },
+    /// The program started no step within its limit (agy's first step); the run was stopped.
+    #[error("the program started no step in time")]
+    NoFirstStep,
 }
 
 /// A single non-streaming run whose answer must match a JSON schema. Its

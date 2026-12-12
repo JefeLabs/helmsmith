@@ -330,7 +330,6 @@ pub(crate) trait RunParser: Send + 'static {
 /// A run's limit on its first step: with none begun `within` the run's start,
 /// the runner stops the run as a stop is made and fails it with `failure`
 /// alone.
-#[allow(dead_code)]
 #[derive(Clone)]
 pub(crate) struct FirstStep {
     pub(crate) within: Duration,

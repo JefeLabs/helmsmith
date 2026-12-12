@@ -1,7 +1,8 @@
 //! Harness that drives the `agy` CLI as a child process.
 //!
 //! It holds what is agy's own: its folders in the daemon's home, its command
-//! line, the one line of its input, and where a run that never begins ends.
+//! line, the one line of its input, a structured run's schema file and how
+//! that run ends, and where a run that never begins ends.
 //! The process itself (starting it, reading it, ending it) is
 //! [`super::run`]'s, and the lines it prints are [`super::agy_parser`]'s.
 
@@ -9,26 +10,27 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use futures::StreamExt;
 use serde_json::json;
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::sandbox::SandboxKind;
 use smithagents_core::secrets::SignInRules;
 use smithagents_plugin_host::Secret;
 
-use super::agy_parser::AgyLines;
+use super::agy_parser::{AgyLines, StructuredSlot};
 use super::run::{self, FirstStep};
 use super::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
     TurnRequest,
 };
 use crate::child_env::{agent_process_env, set_sandbox_env};
-use crate::paths::{ensure_private_real_dir, Paths};
-use crate::programs::{names_of, not_shown_to_polish, ProgramRun};
+use crate::paths::{ensure_private_real_dir, write_private_file, Paths};
+use crate::programs::{names_of, ProgramRun};
 use crate::secrets::AgentEnv;
 use crate::service::{program_unsupported, sandbox_program_unsupported};
 
@@ -43,6 +45,18 @@ pub const LOGS_KEPT: usize = 50;
 
 /// A run whose folder or log cannot be made fails with these words (no path).
 pub const FOLDER_UNMADE: &str = "agy's own folder could not be made";
+
+/// A structured run's first-step failure, matched by the harness alone (no person reads it).
+pub(crate) const NO_FIRST_STEP: &str = "agy started no step in time";
+
+/// A structured run whose schema file cannot be written fails with these words (no path).
+pub const SCHEMA_UNWRITTEN: &str = "agy's schema file could not be written";
+
+/// What a structured run says when its stream ended with no result.
+const NO_RESULT: &str = "agy ended without a result";
+
+/// What a structured run says when its result held no answer.
+const NO_ANSWER: &str = "agy's result had no structured_output";
 
 /// The variable that makes agy run on a Gemini API key.
 const KEY_VARIABLE: &str = "GEMINI_API_KEY";
@@ -71,6 +85,42 @@ impl AgyFolders {
             plan: paths.agy_plan_dir(),
             logs: paths.agy_logs_dir(),
             schemas: paths.schemas_dir(),
+        }
+    }
+}
+
+/// A run's schema file, `<schemas>/<uuid>.json` (0600), removed when dropped.
+/// It holds no path in a log: a removal that fails is logged by its kind.
+pub(crate) struct SchemaFile {
+    path: PathBuf,
+}
+
+impl SchemaFile {
+    /// Makes the folder (0700) and writes `schema` there.
+    ///
+    /// # Errors
+    /// The folder or the file cannot be written.
+    pub(crate) fn write(
+        folders: &AgyFolders,
+        schema: &serde_json::Value,
+    ) -> io::Result<SchemaFile> {
+        ensure_private_real_dir(&folders.schemas)?;
+        let path = folders
+            .schemas
+            .join(format!("{}.json", uuid::Uuid::new_v4()));
+        write_private_file(&path, schema.to_string().as_bytes())?;
+        Ok(SchemaFile { path })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for SchemaFile {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            tracing::debug!("a schema file of agy's was not removed: {:?}", e.kind());
         }
     }
 }
@@ -229,18 +279,7 @@ impl AgyHarness {
             tracing::debug!("agy's own folder was not made: {:?}", e.kind());
             HarnessError::Failed(FOLDER_UNMADE.to_owned())
         })?;
-        // Recorded here, where the environment is built and before the
-        // spawn, never at the run's end: a long turn begun before a key was
-        // added must not overwrite a newer answer.
-        let env = agent_process_env(
-            snapshot,
-            &req.env,
-            AgentProgram::Agy,
-            &self.rules,
-            &self.fixed_env,
-        );
-        let on_key = runs_on_key(&env);
-        self.key_use.record(on_key);
+        let (env, on_key) = self.environment(&req.env, snapshot);
         let args = self.turn_args(&req, &log, on_key);
         let mut cmd = run::command(&self.bin, args, &req.cwd);
         // The process gets the very environment the key answer was read from.
@@ -254,6 +293,77 @@ impl AgyHarness {
         Ok(run::turn_events_with(child, line, parser, WORD, |_| None))
     }
 
+    /// `run_structured` with `snapshot` as the daemon's environment.
+    ///
+    /// The run has agy's own folder and a log of its own, as a turn has, and
+    /// its schema in a file of its own for the length of this call, which is
+    /// removed however the call ends (an answer, a failure, its limit, or the
+    /// call dropped). It is read to its end within `req.timeout`, and the
+    /// first of its ending events decides how it ended.
+    ///
+    /// # Errors
+    /// As `Harness::run_structured`: [`HarnessError::Failed`] with
+    /// [`FOLDER_UNMADE`] or [`SCHEMA_UNWRITTEN`] when agy's folder, its log or
+    /// the schema file cannot be made; [`HarnessError::Timeout`] past
+    /// `req.timeout`; [`HarnessError::NoFirstStep`] when no step began in
+    /// time; [`HarnessError::Refused`] or [`HarnessError::Failed`] for an
+    /// error result; [`HarnessError::InvalidOutput`] for a result with no
+    /// answer; and, as the runner says, [`HarnessError::MissingCwd`] and
+    /// [`HarnessError::Spawn`].
+    pub async fn run_structured_from(
+        &self,
+        req: StructuredRequest,
+        snapshot: Vec<(OsString, OsString)>,
+    ) -> Result<StructuredResult, HarnessError> {
+        let log = new_log(&self.folders).map_err(|e| {
+            tracing::debug!("agy's own folder was not made: {:?}", e.kind());
+            HarnessError::Failed(FOLDER_UNMADE.to_owned())
+        })?;
+        // Held to the end of this call, so the file goes however it ends.
+        let schema = SchemaFile::write(&self.folders, &req.schema).map_err(|e| {
+            tracing::debug!("agy's schema file was not written: {:?}", e.kind());
+            HarnessError::Failed(SCHEMA_UNWRITTEN.to_owned())
+        })?;
+        let (env, on_key) = self.environment(&req.env, snapshot);
+        let args = self.structured_args(&req, &log, schema.path(), on_key);
+        let mut cmd = run::command(&self.bin, args, &req.cwd);
+        set_sandbox_env(&mut cmd, &env);
+        let line = message_line(&req.prompt, req.system_prompt_append.as_deref());
+        let child = run::spawn(cmd, &req.cwd, WORD).await?;
+        let slot = StructuredSlot::default();
+        let parser = AgyLines::structured(slot.clone()).with_first_step(FirstStep {
+            within: self.first_step,
+            failure: NO_FIRST_STEP.to_owned(),
+        });
+        let events = run::turn_events_with(child, line, parser, WORD, |_| None);
+        // Past the limit the stream is dropped, which stops agy's group.
+        tokio::time::timeout(req.timeout, structured_end(events, &slot))
+            .await
+            .map_err(|_| HarnessError::Timeout)?
+    }
+
+    /// The environment agy's process is given ([`agent_process_env`] over
+    /// `snapshot` and `given`), and whether it runs on a key. The answer is
+    /// recorded here, where the environment is built and before the spawn,
+    /// never at the run's end: a long run begun before a key was added must
+    /// not overwrite a newer answer.
+    fn environment(
+        &self,
+        given: &AgentEnv,
+        snapshot: Vec<(OsString, OsString)>,
+    ) -> (Vec<(OsString, OsString)>, bool) {
+        let env = agent_process_env(
+            snapshot,
+            given,
+            AgentProgram::Agy,
+            &self.rules,
+            &self.fixed_env,
+        );
+        let on_key = runs_on_key(&env);
+        self.key_use.record(on_key);
+        (env, on_key)
+    }
+
     /// The command line of a turn: agy's folder, this run's log, the stream
     /// format both ways, the permission bypass, the settings, the model, and
     /// the conversation to resume. Never `-p` (the prompt is on stdin) and
@@ -264,7 +374,45 @@ impl AgyHarness {
         } else {
             json!({"artifactReviewPolicy": "always-proceed"})
         };
-        let mut args = vec![
+        let mut args = self.run_head(log);
+        args.extend([
+            "--dangerously-skip-permissions".to_owned(),
+            "--settings".to_owned(),
+            settings.to_string(),
+        ]);
+        args.extend(self.model_args(req.model.as_ref()));
+        if let Some(id) = &req.resume_session_id {
+            args.extend(["--conversation".to_owned(), id.clone()]);
+        }
+        args
+    }
+
+    /// The command line of a structured run: a turn's without the permission
+    /// bypass, the schema file's path before the settings, the polish
+    /// settings, and the model. Never `-p`, never a conversation (each run is
+    /// a new one) and never an effort level.
+    fn structured_args(
+        &self,
+        req: &StructuredRequest,
+        log: &Path,
+        schema: &Path,
+        on_key: bool,
+    ) -> Vec<String> {
+        let mut args = self.run_head(log);
+        args.extend([
+            "--json-schema".to_owned(),
+            schema.to_string_lossy().into_owned(),
+            "--settings".to_owned(),
+            structured_settings(on_key).to_string(),
+        ]);
+        args.extend(self.model_args(req.model.as_ref()));
+        args
+    }
+
+    /// What every run's command line begins with: agy's own folder, this
+    /// run's log, and the stream format both ways.
+    fn run_head(&self, log: &Path) -> Vec<String> {
+        vec![
             "--gemini_dir".to_owned(),
             self.folders.home.to_string_lossy().into_owned(),
             "--log-file".to_owned(),
@@ -273,26 +421,109 @@ impl AgyHarness {
             "stream-json".to_owned(),
             "--output-format".to_owned(),
             "stream-json".to_owned(),
-            "--dangerously-skip-permissions".to_owned(),
-            "--settings".to_owned(),
-            settings.to_string(),
-        ];
-        if let Some(model) = req.model.clone().or_else(|| self.default_model.clone()) {
-            args.extend(["--model".to_owned(), model]);
-        }
-        if let Some(id) = &req.resume_session_id {
-            args.extend(["--conversation".to_owned(), id.clone()]);
-        }
-        args
+        ]
     }
+
+    /// `--model` and the request's model, else the default one; nothing when
+    /// neither is set.
+    fn model_args(&self, model: Option<&String>) -> Vec<String> {
+        model
+            .or(self.default_model.as_ref())
+            .map(|model| vec!["--model".to_owned(), model.clone()])
+            .unwrap_or_default()
+    }
+}
+
+/// What a structured run (a polish pass) is given for that run alone
+/// (`--settings`): no agent mode, an action that would ask refused at once,
+/// and a deny list of the tools that write or run, which wins over every
+/// allow; and, as a turn's, `modelProvider` when agy runs on a key.
+fn structured_settings(on_key: bool) -> serde_json::Value {
+    let mut settings = json!({
+        "agentMode": "",
+        "toolPermission": "request-review",
+        "permissions": {
+            "deny": ["write_file(*)", "command(*)", "mcp(*)", "execute_url(*)"]
+        }
+    });
+    if on_key {
+        settings["modelProvider"] = json!("gemini");
+    }
+    settings
+}
+
+/// How a structured run's events end it, read to the stream's end; the first
+/// ending event decides. A result without an error is the answer its parser
+/// left in `slot`, with the run's usage, or [`HarnessError::InvalidOutput`]
+/// when there is none; an error result is [`HarnessError::Refused`] after a
+/// refusal, else [`HarnessError::Failed`], with its text; the first step's
+/// limit is [`HarnessError::NoFirstStep`]; another failure is
+/// [`HarnessError::Failed`]; and a stream with none of these failed too.
+async fn structured_end(
+    mut events: BoxStream<'static, HarnessEvent>,
+    slot: &StructuredSlot,
+) -> Result<StructuredResult, HarnessError> {
+    let mut usage = None;
+    let mut refused = false;
+    let mut end = None;
+    while let Some(event) = events.next().await {
+        if end.is_some() {
+            continue;
+        }
+        match event {
+            HarnessEvent::Usage(read) => usage = Some(read),
+            HarnessEvent::Refusal(_) => refused = true,
+            HarnessEvent::TurnCompleted {
+                is_error: false, ..
+            } => {
+                let answer = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+                end = Some(
+                    answer
+                        .map(|value| StructuredResult { value, usage })
+                        .ok_or_else(|| HarnessError::InvalidOutput(NO_ANSWER.to_owned())),
+                );
+            }
+            HarnessEvent::TurnCompleted {
+                is_error: true,
+                result_text,
+                ..
+            } => {
+                let text = result_text.unwrap_or_default();
+                end = Some(Err(if refused {
+                    HarnessError::Refused(text)
+                } else {
+                    HarnessError::Failed(text)
+                }));
+            }
+            HarnessEvent::Failed { message } => {
+                end = Some(Err(if message == NO_FIRST_STEP {
+                    HarnessError::NoFirstStep
+                } else {
+                    HarnessError::Failed(message)
+                }));
+            }
+            _ => {}
+        }
+    }
+    end.unwrap_or_else(|| Err(HarnessError::Failed(NO_RESULT.to_owned())))
 }
 
 /// The one line of stdin: the user's message as agy's stream-json input reads
 /// it. The system prompt's append opens only a conversation's first message.
 fn input_line(req: &TurnRequest) -> String {
-    let content = match (&req.resume_session_id, &req.system_prompt_append) {
-        (None, Some(append)) if !append.is_empty() => format!("{append}\n\n{}", req.prompt),
-        _ => req.prompt.clone(),
+    let append = req
+        .system_prompt_append
+        .as_deref()
+        .filter(|_| req.resume_session_id.is_none());
+    message_line(&req.prompt, append)
+}
+
+/// One message as agy's stream-json input reads it: `append` (when it is not
+/// empty), a blank line and `prompt`, else `prompt` alone.
+fn message_line(prompt: &str, append: Option<&str>) -> String {
+    let content = match append {
+        Some(append) if !append.is_empty() => format!("{append}\n\n{prompt}"),
+        _ => prompt.to_owned(),
     };
     format!(
         "{}\n",
@@ -320,12 +551,10 @@ impl Harness for AgyHarness {
 
     async fn run_structured(
         &self,
-        _req: StructuredRequest,
+        req: StructuredRequest,
     ) -> Result<StructuredResult, HarnessError> {
-        Err(HarnessError::ProgramUnavailable {
-            program: AgentProgram::Agy,
-            sentence: not_shown_to_polish(AgentProgram::Agy),
-        })
+        self.run_structured_from(req, std::env::vars_os().collect())
+            .await
     }
 }
 
@@ -536,6 +765,30 @@ mod tests {
         });
         let text = format!("{folders:?}");
         assert!(!text.contains("/path/to/home"), "{text}");
+    }
+
+    #[test]
+    fn a_schema_file_is_private_and_goes_with_its_guard() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let folders = AgyFolders::of(&Paths {
+            home: dir.path().to_path_buf(),
+        });
+        let schema = json!({"type": "object", "required": ["title"]});
+        let file = SchemaFile::write(&folders, &schema).unwrap();
+        let path = file.path().to_path_buf();
+        assert!(path.is_file(), "no schema file was written");
+        assert_eq!(path.parent(), Some(folders.schemas.as_path()));
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("json"));
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&folders.schemas), 0o700);
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(written, schema);
+        drop(file);
+        assert!(!path.exists(), "the file outlived its guard");
     }
 
     #[test]
