@@ -3,19 +3,22 @@
 //!
 //! What each string gets:
 //! - A tool's output and input (each text item, and every string of its
-//!   `rawInput` and `rawOutput`, keys included) and a diff's two texts are
-//!   masked as a text of lines ([`Masker::mask_lines`]): each whole value
-//!   first, then the line rule below, so a value read or written line by
-//!   line (a `Read` result numbers each line, a `Grep` result puts a path
-//!   before it) is masked too. Each keeps its number of lines.
+//!   `rawInput` and `rawOutput`, keys included), a diff's two texts, and
+//!   every string made from a tool's input or result (a tool call's title,
+//!   each path a call shows, a to-do entry's words, an artifact's address,
+//!   name, title and path) are masked as a text of lines
+//!   ([`Masker::mask_lines`]): each whole value first, then the line rule
+//!   below, so a value read or written line by line (a `Read` result numbers
+//!   each line, a `Grep` result puts a path before it, a command writes a
+//!   key's lines indented) is masked too, and a string shows no more of a
+//!   value than the input it was made from. Each keeps its number of lines.
 //! - A patch is masked one hunk at a time ([`Masker::mask_patch`]): each
 //!   side of the file a hunk shows (its old lines, its new lines) is read
 //!   whole as a text of lines, so a value written or removed whole shows
 //!   none of its lines. Its markers and its hunks' counts are kept.
 //! - Every other string is masked whole ([`Masker::mask`]): a tool call's
-//!   title, its tool's name and each path; a thought's text; a plan's
-//!   Markdown and path; a to-do entry's words; an artifact's address, name,
-//!   title and path; a notice's sentence.
+//!   tool's name; a thought's text; a plan's Markdown and path; a notice's
+//!   sentence.
 //! - The program's own ids (a tool call's, a plan's, a to-do entry's and
 //!   its session's) are left, as a session id is, and so are the daemon's
 //!   own words (an artifact's media type, a notice's source).
@@ -64,15 +67,14 @@ type Place<'a> = (usize, usize, &'a str);
 
 impl Masker {
     /// A tool call's title, its input and output (every string, keys
-    /// included) and its text items as texts of lines, each diff's path and
-    /// its texts as texts of lines, each location's path, its tool's name,
-    /// and each patch's path and its lines. Its id is the program's own, and
-    /// left.
+    /// included), its text items, each diff's path and texts, each
+    /// location's path and each patch's path as texts of lines; each patch's
+    /// lines; its tool's name whole. Its id is the program's own, and left.
     pub(crate) fn mask_tool_call(&self, call: &mut ToolCall) {
         if self.is_empty() {
             return;
         }
-        call.title = self.mask(&call.title);
+        call.title = self.mask_lines(&call.title);
         for raw in [&mut call.raw_input, &mut call.raw_output]
             .into_iter()
             .flatten()
@@ -85,7 +87,7 @@ impl Masker {
                     content: ContentBlock::Text { text },
                 } => *text = self.mask_lines(text),
                 ToolCallContent::Diff(diff) => {
-                    diff.path = self.mask(&diff.path);
+                    diff.path = self.mask_lines(&diff.path);
                     if let Some(old_text) = &mut diff.old_text {
                         *old_text = self.mask_lines(old_text);
                     }
@@ -94,11 +96,11 @@ impl Masker {
             }
         }
         for location in &mut call.locations {
-            location.path = self.mask(&location.path);
+            location.path = self.mask_lines(&location.path);
         }
         call.meta.tool = self.mask(&call.meta.tool);
         for patch in &mut call.meta.diffs {
-            patch.path = self.mask(&patch.path);
+            patch.path = self.mask_lines(&patch.path);
             patch.patch = self.mask_patch(&patch.patch);
         }
     }
@@ -114,32 +116,32 @@ impl Masker {
         }
     }
 
-    /// Each to-do entry's words and its words while it runs; its task's id
-    /// is left.
+    /// Each to-do entry's words and its words while it runs, as texts of
+    /// lines; its task's id is left.
     pub(crate) fn mask_entries(&self, entries: &mut [PlanEntry]) {
         if self.is_empty() {
             return;
         }
         for entry in entries {
-            entry.content = self.mask(&entry.content);
+            entry.content = self.mask_lines(&entry.content);
             if let Some(active_form) = &mut entry.meta.active_form {
-                *active_form = self.mask(active_form);
+                *active_form = self.mask_lines(active_form);
             }
         }
     }
 
-    /// An artifact's address, name, title and path in the agent's folder;
-    /// its media type is the daemon's own, and left.
+    /// An artifact's address, name, title and path in the agent's folder,
+    /// as texts of lines; its media type is the daemon's own, and left.
     pub(crate) fn mask_link(&self, link: &mut ResourceLink) {
         if self.is_empty() {
             return;
         }
-        link.uri = self.mask(&link.uri);
-        link.name = self.mask(&link.name);
+        link.uri = self.mask_lines(&link.uri);
+        link.name = self.mask_lines(&link.name);
         if let Some(title) = &mut link.title {
-            *title = self.mask(title);
+            *title = self.mask_lines(title);
         }
-        link.meta.relative_path = self.mask(&link.meta.relative_path);
+        link.meta.relative_path = self.mask_lines(&link.meta.relative_path);
     }
 
     /// `text` masked as a text of lines: each whole value in it, wherever
@@ -799,10 +801,11 @@ mod tests {
     #[test]
     fn a_key_read_line_by_line_is_masked_in_a_tool_s_output_and_input() {
         // a Read result numbers each line, so the key never shows whole: as a text item, inside
-        // rawOutput, and indented in an Edit's rawInput
+        // rawOutput, indented in an Edit's rawInput, and indented in a command, its card's title
         let masker = masker();
         let numbered = "1\tBEGIN-KEY-LINE-ONE\n2\tSECOND-KEY-LINE-TWO\n";
         let mut call = call_holding("plain");
+        call.title = "cat <<EOF\n    BEGIN-KEY-LINE-ONE\n    SECOND-KEY-LINE-TWO\nEOF".into();
         call.content = vec![text_item(numbered.into())];
         call.raw_output = Some(json!({"type": "text", "file": {"content": numbered}}));
         call.raw_input = Some(json!({
@@ -810,6 +813,7 @@ mod tests {
             "new_string": "",
         }));
         masker.mask_tool_call(&mut call);
+        assert_eq!(call.title, "cat <<EOF\n    [PEM]\n    [PEM]\nEOF");
         assert_eq!(call.content, vec![text_item("1\t[PEM]\n2\t[PEM]\n".into())]);
         assert_eq!(
             call.raw_output,
@@ -818,6 +822,86 @@ mod tests {
         assert_eq!(
             call.raw_input,
             Some(json!({"old_string": "    [PEM]\n    [PEM]\n", "new_string": ""}))
+        );
+    }
+
+    /// A path holding one line of the `PEM` value, and that path masked.
+    const KEY_LINE_PATH: [&str; 2] = ["/work/BEGIN-KEY-LINE-ONE.md", "/work/[PEM].md"];
+
+    #[test]
+    fn a_key_line_in_a_path_is_masked_in_each_path_of_a_call() {
+        // the path is in rawInput too, masked by lines: a location's, a diff's and a patch's
+        let masker = masker();
+        let mut call = call_holding("plain");
+        call.locations[0].path = KEY_LINE_PATH[0].into();
+        call.content[1] = ToolCallContent::Diff(Diff {
+            path: KEY_LINE_PATH[0].into(),
+            old_text: None,
+            new_text: "x\n".into(),
+        });
+        call.meta.diffs[0].path = KEY_LINE_PATH[0].into();
+        masker.mask_tool_call(&mut call);
+        let ToolCallContent::Diff(diff) = &call.content[1] else {
+            panic!("the diff is the second item");
+        };
+        assert_eq!(
+            [
+                call.locations[0].path.as_str(),
+                diff.path.as_str(),
+                call.meta.diffs[0].path.as_str(),
+            ],
+            [KEY_LINE_PATH[1]; 3]
+        );
+    }
+
+    #[test]
+    fn a_key_line_in_a_link_s_path_is_masked_in_each_of_its_strings() {
+        // a link is made from a Write's path, which its card's input holds, masked by lines
+        let masker = masker();
+        let mut link = ResourceLink {
+            link: LinkType::ResourceLink,
+            uri: format!("file://{}", KEY_LINE_PATH[0]),
+            name: "BEGIN-KEY-LINE-ONE.md".into(),
+            mime_type: Some("text/markdown".into()),
+            title: Some("BEGIN-KEY-LINE-ONE".into()),
+            size: Some(1),
+            meta: LinkMeta {
+                relative_path: "BEGIN-KEY-LINE-ONE.md".into(),
+                more: false,
+            },
+        };
+        masker.mask_link(&mut link);
+        assert_eq!(
+            [
+                link.uri.as_str(),
+                link.name.as_str(),
+                link.title.as_deref().unwrap_or_default(),
+                link.meta.relative_path.as_str(),
+            ],
+            ["file:///work/[PEM].md", "[PEM].md", "[PEM]", "[PEM].md"]
+        );
+    }
+
+    #[test]
+    fn a_key_line_in_a_to_do_entry_s_words_is_masked() {
+        // an entry's words are a to-do tool's input
+        let masker = masker();
+        let mut entries = [PlanEntry {
+            content: "Rotate BEGIN-KEY-LINE-ONE".into(),
+            priority: Priority::High,
+            status: EntryStatus::Pending,
+            meta: EntryMeta {
+                active_form: Some("Rotating BEGIN-KEY-LINE-ONE".into()),
+                task_id: Some("1".into()),
+            },
+        }];
+        masker.mask_entries(&mut entries);
+        assert_eq!(
+            [
+                entries[0].content.as_str(),
+                entries[0].meta.active_form.as_deref().unwrap_or_default(),
+            ],
+            ["Rotate [PEM]", "Rotating [PEM]"]
         );
     }
 

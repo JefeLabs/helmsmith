@@ -1094,7 +1094,7 @@ impl TurnMasking {
     /// thought's text is a text of its own, and its token count goes beside
     /// the text. Every other part ends the text: a thought's start and end
     /// hold nothing the program wrote, and a tool call, a to-do change, a
-    /// plan and an artifact are masked whole, each by its kind.
+    /// plan and an artifact are each masked at once, by its kind's rule.
     fn take_part(&mut self, event: PartEvent) {
         match event {
             PartEvent::ThoughtText { text } => self.take_text(TextStream::Thought, text),
@@ -1123,8 +1123,8 @@ impl TurnMasking {
         }
     }
 
-    /// A to-do change with an entry's words masked whole; its task ids are
-    /// the program's own, and left.
+    /// A to-do change with an entry's words masked as texts of lines; its
+    /// task ids are the program's own, and left.
     fn mask_todo(&self, change: TodoChange) -> TodoChange {
         match change {
             TodoChange::Added {
@@ -1133,8 +1133,8 @@ impl TurnMasking {
                 active_form,
             } => TodoChange::Added {
                 task_id,
-                content: self.masker.mask(&content),
-                active_form: active_form.map(|words| self.masker.mask(&words)),
+                content: self.masker.mask_lines(&content),
+                active_form: active_form.map(|words| self.masker.mask_lines(&words)),
             },
             TodoChange::Status { .. } => change,
             TodoChange::Replaced(mut entries) => {
@@ -2886,5 +2886,35 @@ mod tests {
             panic!("the artifact is the sixth event");
         };
         assert_eq!(link.name, "[GH_TOKEN].md");
+    }
+
+    #[test]
+    fn a_key_line_in_an_added_task_s_words_is_masked() {
+        // a task's words are a to-do tool's input: masked by lines, as a list's entries are
+        let m = Masker::new(&env_of(&[(
+            "PEM",
+            "BEGIN-KEY-LINE-ONE\nSECOND-KEY-LINE-TWO",
+        )]));
+        let out = masked(
+            m,
+            vec![HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+                task_id: "1".into(),
+                content: "Rotate BEGIN-KEY-LINE-ONE".into(),
+                active_form: Some("Rotating BEGIN-KEY-LINE-ONE".into()),
+            }))],
+        );
+        let [HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+            content,
+            active_form,
+            ..
+        }))] = &out[..]
+        else {
+            panic!("one task added");
+        };
+        // the words compared as text: a change's Debug prints none of them
+        assert_eq!(
+            [content.as_str(), active_form.as_deref().unwrap_or_default()],
+            ["Rotate [PEM]", "Rotating [PEM]"]
+        );
     }
 }
