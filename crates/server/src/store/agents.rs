@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Delivery, Effort};
+use smithagents_core::agent::{Agent, AgentPatch, AgentProgram, AgentState, Delivery, Effort};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::sandbox::SandboxKind;
@@ -102,6 +102,44 @@ impl Store {
             .execute(self.state.writer())
             .await?;
         Ok(())
+    }
+
+    /// Writes the members `patch` names to the agent's own model and thinking
+    /// level (`null`: none, so the runtime's), keeps the others, and does so
+    /// in one statement and only to an agent that is not closed. So two
+    /// patches at once never undo each other's member, and a closed agent is
+    /// never written. Whether a row was written: `false` for an agent that is
+    /// closed or not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure and
+    /// [`StoreError::Corrupt`] if the thinking level cannot be written.
+    pub async fn patch_agent_turn_settings(
+        &self,
+        id: AgentId,
+        patch: &AgentPatch,
+    ) -> Result<bool, StoreError> {
+        let effort = patch
+            .effort
+            .flatten()
+            .as_ref()
+            .map(enum_to_str)
+            .transpose()?;
+        let written = sqlx::query(
+            "UPDATE agents SET model = CASE WHEN ?1 THEN ?2 ELSE model END, \
+             effort = CASE WHEN ?3 THEN ?4 ELSE effort END \
+             WHERE id = ?5 AND closed_at IS NULL",
+        )
+        .bind(patch.model.is_some())
+        .bind(patch.model.clone().flatten())
+        .bind(patch.effort.is_some())
+        .bind(effort)
+        .bind(id.to_string())
+        .execute(self.state.writer())
+        .await?
+        .rows_affected();
+        Ok(written > 0)
     }
 
     /// The agent's own model and thinking level; both `None` for an agent
@@ -1021,6 +1059,46 @@ mod tests {
         };
         store.set_agent_turn_settings(a.id, &own).await.unwrap();
         assert_eq!(store.agent_turn_settings(a.id).await.unwrap(), own);
+    }
+
+    #[tokio::test]
+    async fn a_patch_writes_only_what_it_names_and_only_to_an_open_agent() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        let high = AgentPatch {
+            effort: Some(Some(Effort::High)),
+            ..AgentPatch::default()
+        };
+        assert!(store.patch_agent_turn_settings(a.id, &high).await.unwrap());
+        let sonnet = AgentPatch {
+            model: Some(Some("sonnet".into())),
+            ..AgentPatch::default()
+        };
+        assert!(store
+            .patch_agent_turn_settings(a.id, &sonnet)
+            .await
+            .unwrap());
+        let both = AgentTurnSettings {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::High),
+        };
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            both,
+            "a model-only patch keeps the effort written before it"
+        );
+
+        store.close_agent(a.id, Utc::now()).await.unwrap();
+        let clear = AgentPatch {
+            model: Some(None),
+            effort: Some(None),
+        };
+        assert!(
+            !store.patch_agent_turn_settings(a.id, &clear).await.unwrap(),
+            "a closed agent is not written"
+        );
+        assert_eq!(store.agent_turn_settings(a.id).await.unwrap(), both);
     }
 
     #[tokio::test]

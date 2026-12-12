@@ -922,6 +922,20 @@ async fn the_patch_route_reads_absent_and_null_apart() {
     let (_, read) = fx.call(Method::GET, &route, None).await;
     assert_eq!(read, cleared, "the answer is the agent as stored");
 
+    let (status, _) = fx
+        .call(Method::PATCH, &route, Some(json!({ "model": "sonnet" })))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, no_effort) = fx
+        .call(Method::PATCH, &route, Some(json!({ "effort": null })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{no_effort}");
+    assert_eq!(
+        own(&no_effort),
+        (json!("sonnet"), Value::Null),
+        "null clears the effort and keeps the model"
+    );
+
     // A model that is not a model name, and an agent that is not there.
     let (status, refused) = fx
         .call(Method::PATCH, &route, Some(json!({ "model": "-x" })))

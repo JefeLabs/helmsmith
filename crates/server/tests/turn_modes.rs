@@ -347,6 +347,24 @@ async fn an_effort_for_a_program_without_levels_is_refused() {
     assert_eq!(refused.to_string(), EFFORT_UNSUPPORTED);
     assert_eq!(stored(&mx, agy.id).await, before, "nothing changed");
 
+    // A model that is not a model name is refused first.
+    let both_bad = AgentPatch {
+        model: Some(Some("-x".into())),
+        ..high.clone()
+    };
+    let Err(refused) = mx.svc.update_agent(agy.id, both_bad).await else {
+        panic!("a bad model with a thinking level for agy was taken");
+    };
+    assert_eq!(
+        (
+            refused.status_and_code().0.as_u16(),
+            refused.status_and_code().1
+        ),
+        (400, "invalid_model"),
+        "the model is refused before the thinking level"
+    );
+    assert_eq!(stored(&mx, agy.id).await, before, "nothing changed");
+
     // `null` is no thinking level, and a model is any program's: both are taken.
     let model_only = AgentPatch {
         model: Some(Some("gemini-4-carbon-medium".into())),

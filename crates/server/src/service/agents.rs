@@ -5,7 +5,6 @@ use smithagents_core::sandbox::SandboxChoice;
 
 use super::sandboxes::new_agent_sandbox;
 use super::*;
-use crate::store::AgentTurnSettings;
 
 impl AgentService {
     /// Creates an idle agent with the first free planet name and palette color,
@@ -504,16 +503,20 @@ impl AgentService {
 
     /// Sets the agent's own model and thinking level, which its turns use
     /// over the runtime's: a member `patch` leaves out keeps what is stored,
-    /// and `null` returns it to the runtime's. Publishes the agent as it is
-    /// then (`agent_updated`) and answers it. A turn in flight is not
-    /// refused: the next turn uses the choice. Logs nothing.
+    /// and `null` returns it to the runtime's. Only the members it names are
+    /// written, in one step, so two patches at once never undo each other's.
+    /// Publishes the agent as it is then (`agent_updated`) and answers it. A
+    /// turn in flight is not refused: the next turn uses the choice. Logs
+    /// nothing.
     ///
     /// # Errors
     ///
     /// In this order, each before anything is written: `agent_not_found`;
     /// `agent_closed`; `invalid_model`, a model that is not a model name;
     /// `effort_unsupported`, a thinking level for a program that lists none
-    /// (with no program status connected, every level passes). Then the
+    /// (with no program status connected, every level passes). An agent
+    /// closed or removed between those checks and the write is refused as
+    /// `agent_closed` or `agent_not_found`, with nothing written. Then the
     /// store's.
     pub async fn update_agent(
         &self,
@@ -533,11 +536,18 @@ impl AgentService {
         {
             return Err(ServiceError::EffortUnsupported);
         }
-        let own = AgentTurnSettings {
-            model: patch.model.unwrap_or(agent.model),
-            effort: patch.effort.unwrap_or(agent.effort),
-        };
-        self.inner.store.set_agent_turn_settings(id, &own).await?;
+        if !self
+            .inner
+            .store
+            .patch_agent_turn_settings(id, &patch)
+            .await?
+        {
+            // Closed or removed since it was read: refused as such.
+            return Err(match self.open_agent(id).await {
+                Err(refused) => refused,
+                Ok(_) => ServiceError::AgentNotFound,
+            });
+        }
         let agent = self
             .inner
             .store

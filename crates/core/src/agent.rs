@@ -1013,6 +1013,42 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_patch_keeps_absent_and_null_apart_both_ways() {
+        let cases = [
+            (AgentPatch::default(), json!({})),
+            (
+                AgentPatch {
+                    model: Some(None),
+                    effort: None,
+                },
+                json!({ "model": null }),
+            ),
+            (
+                AgentPatch {
+                    model: None,
+                    effort: Some(None),
+                },
+                json!({ "effort": null }),
+            ),
+            (
+                AgentPatch {
+                    model: Some(Some("sonnet".into())),
+                    effort: Some(Some(Effort::High)),
+                },
+                json!({ "model": "sonnet", "effort": "high" }),
+            ),
+        ];
+        for (patch, wire) in cases {
+            assert_eq!(serde_json::to_value(&patch).unwrap(), wire, "written");
+            assert_eq!(
+                serde_json::from_value::<AgentPatch>(wire.clone()).unwrap(),
+                patch,
+                "read: {wire}"
+            );
+        }
+    }
+
+    #[test]
     fn an_empty_close_body_is_the_default_and_a_discard_is_read() {
         let empty: CloseAgentRequest = serde_json::from_str("{}").unwrap();
         assert_eq!(empty, CloseAgentRequest::default());

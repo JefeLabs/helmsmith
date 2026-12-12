@@ -678,6 +678,45 @@ async fn a_stored_model_that_is_not_a_model_name_warns_once_until_it_changes() {
     assert!(log.lines("flag").is_empty(), "the value was logged");
 }
 
+#[tokio::test]
+async fn an_own_model_that_is_not_a_model_name_gives_the_runtime_s() {
+    use smithagents_core::agent::Effort;
+    let fx = fixture(vec![vec![completed("s1", Some("one"))]]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    fx.store
+        .set_setting(
+            crate::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("opus", Effort::High),
+        )
+        .await
+        .unwrap();
+    // Only a hand-edited row holds such a model: a PATCH refuses it.
+    let own = crate::store::AgentTurnSettings {
+        model: Some("--zebra stripes".into()),
+        effort: None,
+    };
+    fx.store
+        .set_agent_turn_settings(agent.id, &own)
+        .await
+        .unwrap();
+    let (log, _capturing) = Log::capture();
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+    let reqs = fx.harness.requests();
+    assert_eq!(
+        (reqs[0].model.as_deref(), reqs[0].effort),
+        (Some("opus"), Some(Effort::High)),
+        "the runtime's model, as for no own model"
+    );
+    assert_eq!(
+        log.lines("a model that is not a model name was left out of a turn's request")
+            .len(),
+        1
+    );
+    assert!(log.lines("zebra").is_empty(), "the value was logged");
+}
+
 /// `update_agent`'s refusal as its status and code.
 fn refusal_of(result: Result<Agent, ServiceError>) -> (u16, &'static str) {
     let Err(refused) = result else {
