@@ -36,6 +36,11 @@ const LIMIT_REMAINING: [&str; 2] = ["limit", "remaining"];
 /// A window's whole name is cut to this many characters.
 const NAME_MAX_CHARS: usize = 40;
 
+/// A window's group is cut to this many characters, whatever the window: the
+/// length of the longest group agy is known to print,
+/// `claude_and_gpt_models`, so a known group is never cut.
+const GROUP_MAX_CHARS: usize = 21;
+
 /// The readings of agy's `/usage` lines; a line that does not read (a third
 /// field that is not `N%`, such as `disabled`) is skipped.
 pub fn read_usage(text: &str) -> Vec<RateLimitReading> {
@@ -119,10 +124,12 @@ fn percent_left(field: &str) -> Option<u8> {
 
 /// `group.window`, each of its words in lower case and kept to `a-z` and
 /// `0-9`, joined by `_`, the window's trailing `limit remaining` dropped, and
-/// the whole at most [`NAME_MAX_CHARS`]: the group is cut, so the windows of
-/// one group keep distinct names however long the group (the window is cut
-/// only past `NAME_MAX_CHARS - 2`, leaving the group one character); none
-/// when the group or the window has no word left.
+/// the whole at most [`NAME_MAX_CHARS`]: the group is cut to
+/// [`GROUP_MAX_CHARS`] whatever the window, so every window of a group has
+/// one group part and a known group keeps its whole name; the window gets the
+/// rest, at least `NAME_MAX_CHARS - 1 - GROUP_MAX_CHARS` characters, so the
+/// windows of one group keep distinct names unless those first characters
+/// match; none when the group or the window has no word left.
 fn window_name(group: &str, window: &str) -> Option<String> {
     let group_words = name_words(group);
     let mut window_words = name_words(window);
@@ -135,10 +142,10 @@ fn window_name(group: &str, window: &str) -> Option<String> {
         return None;
     }
     // Every character is ASCII, so each cut is on one.
-    let mut window = window_words.join("_");
-    window.truncate(NAME_MAX_CHARS - 2);
     let mut group = group_words.join("_");
-    group.truncate(NAME_MAX_CHARS - 1 - window.len());
+    group.truncate(GROUP_MAX_CHARS);
+    let mut window = window_words.join("_");
+    window.truncate(NAME_MAX_CHARS - 1 - group.len());
     Some(format!("{group}.{window}"))
 }
 
@@ -407,7 +414,7 @@ mod tests {
             "Very Long Group Name ".repeat(4)
         );
         // The group is cut, so the window keeps its name.
-        assert_eq!(names(&long), ["very_long_group_name_very_long_gr.weekly"]);
+        assert_eq!(names(&long), ["very_long_group_name_.weekly"]);
         // A window that is only the words dropped makes no name.
         assert!(names("Gemini Models\tLimit Remaining\t50%\t").is_empty());
     }
@@ -430,11 +437,39 @@ mod tests {
                 );
             }
         }
-        // A window too long for a name is cut too, and the group keeps a
-        // character.
+        // A window too long for a name is cut too, and the group keeps its
+        // whole name.
         let long = format!("Gemini Models\t{} Limit Remaining\t50%\t", "w".repeat(60));
         let names: Vec<String> = read_usage(&long).into_iter().map(|r| r.window).collect();
-        assert_eq!(names, [format!("g.{}", "w".repeat(38))]);
+        assert_eq!(names, [format!("gemini_models.{}", "w".repeat(26))]);
+    }
+
+    #[test]
+    fn a_groups_part_is_one_for_all_its_windows_and_a_known_group_is_never_cut() {
+        let group_part = |name: &str| name.split('.').next().unwrap_or_default().to_owned();
+        let window = format!("{} Limit Remaining", "w".repeat(30));
+        for (group, part) in [
+            ("Claude and GPT Models", "claude_and_gpt_models"),
+            ("Gemini Models", "gemini_models"),
+        ] {
+            let text =
+                format!("{group}\t{window}\t50%\t\n{group}\tWeekly Limit Remaining\t50%\t\n");
+            let names: Vec<String> = read_usage(&text).into_iter().map(|r| r.window).collect();
+            assert_eq!(names.len(), 2, "{names:?}");
+            for name in &names {
+                assert_eq!(group_part(name), part, "{name}");
+                assert!(name.len() <= NAME_MAX_CHARS, "{name}");
+            }
+        }
+        // A long group: one part, whatever the window's length.
+        let group = "g".repeat(39);
+        let text = format!("{group}\t{window}\t50%\t\n{group}\tWeekly Limit Remaining\t50%\t\n");
+        let parts: Vec<String> = read_usage(&text)
+            .iter()
+            .map(|r| group_part(&r.window))
+            .collect();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0], parts[1]);
     }
 
     #[test]

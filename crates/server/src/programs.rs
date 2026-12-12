@@ -1747,6 +1747,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn agys_default_model_is_its_manifests_and_its_key_note_is_one_cell() {
+        let bin = tempfile::TempDir::new().unwrap();
+        let manager = PluginManager::start(
+            Store::open_in_memory().await.unwrap(),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![bin.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let programs = ProgramService::new(manager);
+        assert_eq!(
+            programs.default_model(AgentProgram::Agy).as_deref(),
+            Some("gemini-3.8-flash-medium")
+        );
+        assert_eq!(programs.default_model(AgentProgram::ClaudeCode), None);
+        // Each call hands out the same cell: a run's note is the monitor's.
+        let (run, monitor) = (programs.agy_key_use(), programs.agy_key_use());
+        assert_eq!(monitor.on_key(), None);
+        run.record(true);
+        assert_eq!(monitor.on_key(), Some(true));
+    }
+
     #[test]
     fn a_program_s_debug_prints_the_names_of_its_variables_and_never_a_value() {
         let fixed = vec![("SA_FIXED_NAME".to_owned(), "fixed-value-7c1e".to_owned())];

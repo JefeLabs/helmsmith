@@ -1075,12 +1075,14 @@ async fn the_sampler_shuts_down_while_a_disk_read_hangs() {
     assert!(task.is_finished());
 }
 
-/// agy's default model, and one of its Claude models.
+/// agy's default model.
 const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
+/// One of agy's Claude models.
 const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
 
-/// agy's `/usage` text: four windows, then three of them and a `disabled` one.
+/// agy's `/usage` text: four windows.
 const AGY_USAGE: &str = include_str!("../../tests/fixtures/agy_usage.txt");
+/// agy's `/usage` text: three of those windows and a `disabled` one.
 const AGY_USAGE_DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
 
 impl Fx {

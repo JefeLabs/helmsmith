@@ -243,7 +243,8 @@ impl Store {
     }
 
     /// `program`'s windows become `readings` alone, in one transaction: its rows are
-    /// deleted, then each reading written; other programs' rows are untouched.
+    /// deleted, then each reading written; other programs' rows are untouched. A
+    /// reading of another program is skipped (a debug build stops on it).
     ///
     /// # Errors
     ///
@@ -253,14 +254,18 @@ impl Store {
         program: AgentProgram,
         readings: &[PlanWindow],
     ) -> Result<(), StoreError> {
-        let program = enum_to_str(&program)?;
+        let name = enum_to_str(&program)?;
         let mut tx = self.state.begin_write().await?;
         // On an error the transaction is rolled back as it drops.
         sqlx::query("DELETE FROM plan_windows WHERE program = ?")
-            .bind(program)
+            .bind(name)
             .execute(&mut *tx)
             .await?;
         for reading in readings {
+            debug_assert!(reading.program == program, "a reading of another program");
+            if reading.program != program {
+                continue;
+            }
             insert_plan_window(&mut *tx, reading).await?;
         }
         tx.commit().await?;
@@ -687,5 +692,24 @@ mod tests {
         };
         assert_eq!(of(AgentProgram::Agy), [one]);
         assert_eq!(of(AgentProgram::ClaudeCode), claude);
+    }
+
+    /// A reading of another program is a caller's mistake: a debug build
+    /// stops on it (a release build skips it).
+    #[cfg(debug_assertions)]
+    #[tokio::test]
+    #[should_panic(expected = "a reading of another program")]
+    async fn replacing_a_programs_windows_with_another_programs_reading_stops() {
+        let store = Store::open_in_memory().await.unwrap();
+        let claude = reading(
+            "five_hour",
+            PlanStatus::Allowed,
+            Some(0.2),
+            None,
+            "2026-11-28T14:00:00Z",
+        );
+        let _ = store
+            .replace_plan_windows(AgentProgram::Agy, std::slice::from_ref(&claude))
+            .await;
     }
 }
