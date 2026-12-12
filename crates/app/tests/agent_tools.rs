@@ -26,21 +26,25 @@ use gpui_kit::{
 };
 use smithagents_app::agent_tools_vm::{
     AgentTool, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL,
-    READ_FAILED, REFRESH,
+    OPEN_IN_INTENTS, READ_FAILED, REFRESH,
 };
+use smithagents_app::intent_vm::{intent_state_label, kind_label};
 use smithagents_app::layout_store::MIN_WINDOW_SIZE;
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::{Shell, ShellOptions, CHANGED_FILES_PANEL, FILES_PANEL};
+use smithagents_app::shell::{
+    Shell, ShellOptions, AGENT_INTENT_PANEL, CHANGED_FILES_PANEL, FILES_PANEL,
+};
 use smithagents_app::shell_state::{ShellServices, ShellState};
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use smithagents_app::tools_vm::tool_button_id;
 use smithagents_app::views::agent_tools::{
     tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
-    AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID,
-    CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID,
-    FILES_TITLE_ID,
+    AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID, AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID,
+    CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID,
+    FILES_REFRESH_ID, FILES_TITLE_ID,
 };
+use smithagents_app::views::intents::Screen;
 use smithagents_app::views::rail::{RailEntry, RAIL_TOOLS_ID};
 use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{
@@ -48,7 +52,7 @@ use smithagents_core::agent_files::{
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{Intent, IntentState, Phase};
+use smithagents_core::intent::{Intent, IntentKind, IntentState, Phase};
 use smithagents_core::palette::AgentColor;
 
 /// A repository under Git on `main`, or a plain folder.
@@ -88,7 +92,7 @@ struct World {
     /// On the Git repository too, working on no intent.
     venus: Agent,
     /// Mercury's intent, the one the model's intent list holds.
-    zoom: Intent,
+    login: Intent,
     /// Answers the reads of the agent's folder.
     tools: Rc<FakeAgentTools>,
     /// The sequence number of the next event sent.
@@ -107,10 +111,10 @@ impl World {
 
     /// The world in a window of `size`.
     fn open_in(cx: &mut TestAppContext, size: (f32, f32)) -> World {
-        let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+        let login = intent("fix-login", IntentState::Sent, Phase::Review);
         let (git, plain) = (repo(true), repo(false));
         let mercury = Agent {
-            intent_id: Some(zoom.id),
+            intent_id: Some(login.id),
             ..agent_in("Mercury", 200., &git)
         };
         let mars = Agent {
@@ -120,7 +124,7 @@ impl World {
         };
         let venus = agent_in("Venus", 300., &git);
         let model = model_with(
-            vec![zoom.clone()],
+            vec![login.clone()],
             vec![mercury.clone(), mars.clone(), venus.clone()],
             vec![git, plain],
         );
@@ -140,7 +144,7 @@ impl World {
             mercury,
             mars,
             venus,
-            zoom,
+            login,
             tools,
             // The model's snapshot is at 1.
             seq: Cell::new(2),
@@ -363,6 +367,23 @@ impl World {
 
     fn is_drawn(&self, cx: &mut TestAppContext, id: &'static str) -> bool {
         self.with_window(cx, |window, _| window.try_find(id).is_some())
+    }
+
+    /// Of the texts drawn in the Intent panel, top to bottom, those among `wanted`.
+    fn intent_texts(&self, cx: &mut TestAppContext, wanted: &[&str]) -> Vec<String> {
+        let panel = ElementId::from(AGENT_INTENT_PANEL);
+        self.with_window(cx, |window, _| {
+            texts_within(window, &panel)
+                .into_iter()
+                .filter(|text| wanted.contains(&text.as_str()))
+                .collect()
+        })
+    }
+
+    /// The Intent panel shown on Mercury's tab.
+    fn show_intent(&self, cx: &mut TestAppContext) {
+        self.open_tab(cx, self.mercury.id);
+        self.click(cx, RailEntry::Agent(AgentTool::Intent).element_id());
     }
 
     /// `agent` in `state`, as the daemon tells it.
@@ -845,7 +866,7 @@ fn the_intent_tool_follows_the_intents_list_alone(cx: &mut TestAppContext) {
     w.open_tab(cx, w.mercury.id);
     let intent = RailEntry::Agent(AgentTool::Intent).element_id();
     let known =
-        |known: bool| Action::IntentsLoaded(known.then(|| w.zoom.clone()).into_iter().collect());
+        |known: bool| Action::IntentsLoaded(known.then(|| w.login.clone()).into_iter().collect());
 
     // On the rail, with no panel shown: only the intents list changes.
     let (rail, _) = w.dispatch_counting(cx, known(false));
@@ -1696,4 +1717,98 @@ fn the_rail_keeps_room_for_the_plugins_tools_at_the_smallest_window(cx: &mut Tes
         group.size.height >= button.size.height,
         "the plugins' group {group:?} is not one tool button {button:?} tall"
     );
+}
+
+#[gpui_kit::test]
+fn the_intent_panel_shows_the_agent_s_intent_read_only(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_intent(cx);
+
+    let wanted = [
+        intent_state_label(&w.login),
+        "fix-login",
+        kind_label(IntentKind::Enhancement),
+        "Fix login",
+        "Seed of fix-login",
+    ];
+    assert_eq!(
+        w.intent_texts(cx, &wanted),
+        wanted,
+        "the state, the slug, the kind, the title, then the body"
+    );
+    // A button's label is its accessible name, not a text the harness records.
+    assert_eq!(
+        w.text_of(cx, AGENT_INTENT_OPEN_ID).as_deref(),
+        Some(OPEN_IN_INTENTS)
+    );
+    assert!(w.enabled(cx, ElementId::from(AGENT_INTENT_OPEN_ID)));
+    let (body, open) = w.with_window(cx, |window, _| {
+        (
+            window.find(AGENT_INTENT_BODY_ID).bounds(),
+            window.find(AGENT_INTENT_OPEN_ID).bounds(),
+        )
+    });
+    assert!(body.size.height > px(0.), "the body takes no room");
+    assert!(
+        open.top() >= body.bottom(),
+        "the button is not below the body"
+    );
+    assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
+}
+
+#[gpui_kit::test]
+fn a_finished_intent_still_lights_the_tool_and_says_it_is_finished(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let resolved = Intent {
+        state: IntentState::Resolved,
+        resolved_at: w.login.sent_at,
+        ..w.login.clone()
+    };
+    w.dispatch(cx, Action::IntentsLoaded(vec![resolved.clone()]));
+    w.show_intent(cx);
+
+    let tool = RailEntry::Agent(AgentTool::Intent).element_id();
+    assert_ne!(w.disabled(cx, tool.clone()), Some(true), "the tool is lit");
+    assert!(w.enabled(cx, tool));
+    let label = intent_state_label(&resolved);
+    assert_ne!(label, intent_state_label(&w.login));
+    assert_eq!(
+        w.intent_texts(cx, &[label]),
+        [label],
+        "it says it is finished"
+    );
+    assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
+}
+
+#[gpui_kit::test]
+fn open_in_intents_shows_the_intents_pane_on_that_intent(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_intent(cx);
+
+    w.click(cx, ElementId::from(AGENT_INTENT_OPEN_ID));
+    assert_eq!(w.rail_active(cx), Some(RailEntry::Intents));
+    let screen = w
+        .shell
+        .read_with(cx, |shell, cx| *shell.intents_pane().read(cx).screen());
+    assert_eq!(screen, Screen::Detail(w.login.id));
+}
+
+#[gpui_kit::test]
+fn the_intent_panel_follows_the_active_agent(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_intent(cx);
+    assert_eq!(w.intent_texts(cx, &["Fix login"]), ["Fix login"]);
+
+    w.open_tab(cx, w.mars.id);
+    assert_eq!(
+        w.text_of(cx, AGENT_INTENT_SENTENCE_ID).as_deref(),
+        Some(NO_INTENT)
+    );
+    assert_eq!(w.intent_texts(cx, &["Fix login"]), Vec::<String>::new());
+    assert!(!w.is_drawn(cx, AGENT_INTENT_BODY_ID));
+    assert!(!w.is_drawn(cx, AGENT_INTENT_OPEN_ID));
+
+    w.open_tab(cx, w.mercury.id);
+    assert_eq!(w.intent_texts(cx, &["Fix login"]), ["Fix login"]);
+    assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
 }

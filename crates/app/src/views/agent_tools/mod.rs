@@ -126,6 +126,10 @@ pub const AGENT_INTENT_SENTENCE_ID: &str = "agent-intent-sentence";
 pub const FILES_SENTENCE_ID: &str = "files-sentence";
 /// Element id of the Changed files panel's sentence while its tool is muted.
 pub const CHANGED_FILES_SENTENCE_ID: &str = "changed-files-sentence";
+/// Element id of the Intent panel's body, the intent's Markdown.
+pub const AGENT_INTENT_BODY_ID: &str = "agent-intent-body";
+/// Element id of the Intent panel's button that shows the intent in the Intents pane.
+pub const AGENT_INTENT_OPEN_ID: &str = "agent-intent-open";
 
 /// The light of `tool` for the active agent: its repository and whether the app knows its
 /// intent, read from the state, then the tool's own rule.

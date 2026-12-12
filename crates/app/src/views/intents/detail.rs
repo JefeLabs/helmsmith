@@ -34,7 +34,7 @@ use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Ic
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, rems, AnyElement, App, AppContext as _, Context, ElementId, Entity, Focusable as _,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
 use smithagents_core::ids::IntentId;
@@ -171,7 +171,7 @@ impl IntentsPane {
                     .pb_3()
                     .gap_3()
                     .children(self.polish_state(intent, paint, cx))
-                    .child(body(intent, paint))
+                    .child(intent_body(DETAIL_BODY_ID, intent, paint.foreground))
                     .children(self.detail_sections(intent, paint, cx)),
             )
             // A refused Send whose start error says the same: that line only.
@@ -547,23 +547,30 @@ fn back_button(paint: &Paint, cx: &Context<IntentsPane>) -> impl IntoElement {
         .on_click(cx.listener(|this, _, window, cx| this.open_screen(Screen::List, window, cx)))
 }
 
-/// The body as Markdown, read-only, in a frame the tests can find. Its
-/// images are not drawn ([`no_image`]); its links open only over HTTP
-/// ([`open_body_link`]) and show where they point on hover.
-fn body(intent: &Intent, paint: &Paint) -> impl IntoElement {
+/// The intent's body ([`body_text`]) as Markdown, read-only, in `color`, in a
+/// frame the tests can find by `id` (the Markdown view takes the same id).
+/// Its images are not drawn ([`no_image`]); its links open only over HTTP
+/// ([`open_body_link`]) and show where they point on hover. The detail and
+/// the Intent panel draw it, each with its own id.
+pub(crate) fn intent_body(
+    id: impl Into<ElementId>,
+    intent: &Intent,
+    color: Hsla,
+) -> impl IntoElement {
+    let id = id.into();
     div()
-        .id(DETAIL_BODY_ID)
+        .id(id.clone())
         .test_support()
         .w_full()
         .min_w_0()
         .text_sm()
         .child(
-            TextView::markdown(DETAIL_BODY_ID, body_text(intent).to_owned())
+            TextView::markdown(id, body_text(intent).to_owned())
                 .selectable(true)
                 .image_source(no_image)
                 .on_link_click(open_body_link)
                 .link_tooltip(|url, window, cx| Tooltip::new(url.clone()).build(window, cx))
-                .text_color(paint.foreground),
+                .text_color(color),
         )
 }
 
