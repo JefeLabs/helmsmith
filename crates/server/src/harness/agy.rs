@@ -26,7 +26,7 @@ use super::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
     TurnRequest,
 };
-use crate::child_env::{agent_process_env, set_agent_env_from};
+use crate::child_env::{agent_process_env, set_sandbox_env};
 use crate::paths::{ensure_private_real_dir, Paths};
 use crate::programs::{names_of, not_shown_to_polish, ProgramRun};
 use crate::secrets::AgentEnv;
@@ -233,7 +233,7 @@ impl AgyHarness {
         // spawn, never at the run's end: a long turn begun before a key was
         // added must not overwrite a newer answer.
         let env = agent_process_env(
-            snapshot.iter().cloned(),
+            snapshot,
             &req.env,
             AgentProgram::Agy,
             &self.rules,
@@ -243,14 +243,8 @@ impl AgyHarness {
         self.key_use.record(on_key);
         let args = self.turn_args(&req, &log, on_key);
         let mut cmd = run::command(&self.bin, args, &req.cwd);
-        set_agent_env_from(
-            &mut cmd,
-            snapshot,
-            &req.env,
-            AgentProgram::Agy,
-            &self.rules,
-            &self.fixed_env,
-        );
+        // The process gets the very environment the key answer was read from.
+        set_sandbox_env(&mut cmd, &env);
         let line = input_line(&req);
         let child = run::spawn(cmd, &req.cwd, WORD).await?;
         let parser = AgyLines::turn().with_first_step(FirstStep {

@@ -46,6 +46,15 @@ impl Env {
             .collect()
     }
 
+    /// The names of agy's environment in its last run, never a value.
+    fn names(&self) -> Vec<String> {
+        std::fs::read_to_string(self.file("env-names"))
+            .unwrap_or_else(|e| panic!("agy recorded no names: {e}"))
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
     /// The run's own log, from its `--log-file`.
     fn log_of(&self, args: &[String]) -> PathBuf {
         let at = args
@@ -88,6 +97,7 @@ fn setup(vars: &[(&str, &str)]) -> Env {
         ("FAKE_AGY_ARGS_FILE", "args"),
         ("FAKE_AGY_STDIN_FILE", "stdin"),
         ("FAKE_AGY_ENV_VALUES_FILE", "env-values"),
+        ("FAKE_AGY_ENV_NAMES_FILE", "env-names"),
         ("FAKE_AGY_TERM_FILE", "term"),
     ] {
         body.push_str(&format!(
@@ -261,7 +271,10 @@ async fn a_resumed_turn_adds_its_conversation() {
     r.resume_session_id = Some(RESUMED_ID.to_owned());
     run(&env, r).await;
     let args = env.args();
-    assert_eq!(args[args.len() - 2..], ["--conversation", RESUMED_ID]);
+    assert!(
+        args.ends_with(&["--conversation".to_owned(), RESUMED_ID.to_owned()]),
+        "{args:?}"
+    );
     // A new turn has none.
     run(&env, req(&env, "first")).await;
     assert!(!env.args().iter().any(|arg| arg == "--conversation"));
@@ -283,20 +296,22 @@ async fn the_prompt_is_one_stream_json_line_on_stdin() {
 async fn the_append_opens_only_the_first_message() {
     let (name, value) = fixture("agy_stream_hello.jsonl");
     let env = setup(&[(name, &value)]);
-    let content = |env: &Env| -> String {
-        let line = std::fs::read_to_string(env.file("stdin")).unwrap();
-        let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
-        value["message"]["content"].as_str().unwrap().to_owned()
+    // What stdin holds, read without a panic of its own: a run that wrote
+    // nothing or something else gives `None`, and the assertion fails on that.
+    let content = |env: &Env| -> Option<String> {
+        let line = std::fs::read_to_string(env.file("stdin")).ok()?;
+        let value: serde_json::Value = serde_json::from_str(line.trim_end()).ok()?;
+        Some(value["message"]["content"].as_str()?.to_owned())
     };
     let mut r = req(&env, "hello");
     r.system_prompt_append = Some("Be brief.".to_owned());
     run(&env, r).await;
-    assert_eq!(content(&env), "Be brief.\n\nhello");
+    assert_eq!(content(&env).as_deref(), Some("Be brief.\n\nhello"));
     let mut r = req(&env, "hello");
     r.system_prompt_append = Some("Be brief.".to_owned());
     r.resume_session_id = Some(RESUMED_ID.to_owned());
     run(&env, r).await;
-    assert_eq!(content(&env), "hello");
+    assert_eq!(content(&env).as_deref(), Some("hello"));
 }
 
 #[tokio::test]
@@ -342,6 +357,58 @@ async fn an_inherited_gemini_key_counts() {
         settings_of(&env.args()),
         json!({"artifactReviewPolicy": "always-proceed", "modelProvider": "gemini"})
     );
+    assert_eq!(env.harness.key_use.on_key(), Some(true));
+}
+
+/// Sets a variable of this process's own environment and removes it when
+/// dropped, also when an assertion fails first.
+struct Unset(&'static str);
+
+impl Unset {
+    fn set(name: &'static str, value: &str) -> Unset {
+        std::env::set_var(name, value);
+        Unset(name)
+    }
+}
+
+impl Drop for Unset {
+    fn drop(&mut self) {
+        std::env::remove_var(self.0);
+    }
+}
+
+/// The adapter runs in the daemon's process (this test's, here) and is handed
+/// that process's environment as a snapshot: agy is given what is built from
+/// the snapshot and nothing else. A key in the process's own environment that
+/// the snapshot does not hold never reaches agy; a key reaches it only when
+/// the person's stored key is chosen. Only names are recorded, never a value.
+#[tokio::test]
+async fn a_key_in_the_process_environment_never_reaches_agy_unless_the_stored_key_is_chosen() {
+    let _gemini = Unset::set("GEMINI_API_KEY", "made-up-daemon-gemini-key");
+    let _google = Unset::set("GOOGLE_API_KEY", "made-up-daemon-google-key");
+    let (name, value) = fixture("agy_stream_hello.jsonl");
+    let mut env = setup(&[(name, &value)]);
+    env.harness.rules = agy_rules();
+    // A failure names the variable alone: the list would be this machine's.
+    let has = |env: &Env, key: &str| env.names().iter().any(|name| name == key);
+    run(&env, req(&env, "hello")).await;
+    assert!(has(&env, "PATH"), "the snapshot's PATH did not reach agy");
+    for key in ["GEMINI_API_KEY", "GOOGLE_API_KEY"] {
+        assert!(!has(&env, key), "{key} reached agy");
+    }
+    assert_eq!(env.harness.key_use.on_key(), Some(false));
+
+    let mut r = req(&env, "hello");
+    r.env = AgentEnv::new(vec![(
+        "GEMINI_API_KEY".to_owned(),
+        Secret::new("made-up-stored-key"),
+    )]);
+    run(&env, r).await;
+    assert!(
+        has(&env, "GEMINI_API_KEY"),
+        "the stored key did not reach agy"
+    );
+    assert!(!has(&env, "GOOGLE_API_KEY"), "GOOGLE_API_KEY reached agy");
     assert_eq!(env.harness.key_use.on_key(), Some(true));
 }
 

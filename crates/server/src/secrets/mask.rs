@@ -1899,7 +1899,9 @@ mod tests {
     fn colliding_keys_pair_the_same_whatever_the_insertion_order() {
         // The suffixes are assigned in the sorted order of the keys as they
         // were, so a map that keeps insertion order (serde_json's
-        // `preserve_order`) pairs them as one that sorts does.
+        // `preserve_order`) pairs them as one that sorts does. This guards
+        // only in a build with that feature on, as the workspace's is (the
+        // app turns it on); a per-package build sorts the map anyway.
         let first = "[GH_TOKEN]ghx-12345-5ecret";
         let second = "ghx-12345-5ecret[GH_TOKEN]";
         let pairs = |order: [(&str, i64); 2]| {
