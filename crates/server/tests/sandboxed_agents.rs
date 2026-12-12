@@ -19,6 +19,7 @@ use axum::http::{header, Request, StatusCode};
 use chrono::Utc;
 use futures::stream::{self, BoxStream, StreamExt};
 use http_body_util::BodyExt;
+use serde_json::json;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
     KEY_SOURCE_NOTICE,
@@ -30,6 +31,7 @@ use smithagents_core::intent::{
     IsolationSettings, Item, ItemStatus, Phase, Seed, SeedInput, SeedSource, VersionAuthor,
 };
 use smithagents_core::limits::{PlanStatus, RateLimitReading};
+use smithagents_core::parts::PartKind;
 use smithagents_core::program::{HoldReason, ProgramHold};
 use smithagents_core::sandbox::{
     self, AgentSandbox, BoxPolicy, BoxSettings, RecordState, RouteHeader, RouteKind, SandboxChoice,
@@ -4686,6 +4688,71 @@ async fn what_the_tool_says_after_a_turn_is_a_tool_message_of_the_conversation()
     let messages = sx.messages_of(agent.id).await;
     let last = messages.last().unwrap_or_else(|| panic!("no message"));
     assert_eq!(last, &(Role::Tool, said.to_owned()));
+}
+
+#[tokio::test]
+async fn what_the_tool_says_after_a_turn_is_a_notice() {
+    let harness = Arc::new(FakeHarness::scripted(vec![completes()]));
+    let sx = Sx::new(harness).await;
+    let said = "This computer's agent/mercury-1a2b3c4d has changed.";
+    sx.fake.saying(said);
+    let agent = sx
+        .create_folder_agent()
+        .await
+        .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
+    sx.send(agent.id, "hello")
+        .await
+        .unwrap_or_else(|e| panic!("a turn was not placed: {e}"));
+    sx.until_idle(agent.id).await;
+    let last = sx
+        .store
+        .list_messages(agent.id, 0, 1000)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (last.role, last.kind, last.text.as_str(), last.open),
+        (Role::Tool, Some(PartKind::Notice), said, false)
+    );
+    assert_eq!(
+        last.part,
+        Some(
+            json!({"title": said, "severity": "info", "_meta": {"source": "sandbox", "more": false}})
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_sentence_past_a_notice_s_bound_is_cut_with_an_ellipsis() {
+    let harness = Arc::new(FakeHarness::scripted(vec![completes()]));
+    let sx = Sx::new(harness).await;
+    sx.fake.saying(&"The branch moved. ".repeat(100));
+    let agent = sx
+        .create_folder_agent()
+        .await
+        .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
+    sx.send(agent.id, "hello")
+        .await
+        .unwrap_or_else(|e| panic!("a turn was not placed: {e}"));
+    sx.until_idle(agent.id).await;
+    let mut messages = sx
+        .store
+        .list_messages(agent.id, 0, 1000)
+        .await
+        .unwrap_or_else(|e| panic!("the messages could not be read: {e}"));
+    let last = messages.pop().unwrap_or_else(|| panic!("no message"));
+    let text = last.text.as_str();
+    assert_eq!(last.role, Role::Tool);
+    assert!(text.starts_with("The branch moved. "), "{text}");
+    // ASCII cut at 1,021 bytes, then the ellipsis's three: the bound exactly.
+    assert!(
+        text.len() == 1024 && text.ends_with('…'),
+        "a sentence of {} bytes",
+        text.len()
+    );
+    let title = last.part.as_ref().map(|part| &part["title"]);
+    assert_eq!(title, Some(&json!(text)), "the part's title is its line");
 }
 
 #[tokio::test]

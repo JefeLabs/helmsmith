@@ -1,4 +1,6 @@
-use smithagents_server::ui_stream::{golden_transcript, Chunk, DONE_SSE, STREAM_HEADER};
+use smithagents_server::ui_stream::{
+    cards_transcript, golden_transcript, Chunk, DONE_SSE, STREAM_HEADER,
+};
 
 #[test]
 fn chunks_serialize_to_exact_lines() {
@@ -71,6 +73,21 @@ fn golden_matches_fixture() {
         "/tests/fixtures/ui_stream_golden.sse"
     );
     let got = golden_transcript();
+    if std::env::var("UPDATE_GOLDEN").as_deref() == Ok("1") {
+        std::fs::write(path, &got).unwrap();
+        return;
+    }
+    let want = std::fs::read_to_string(path).unwrap();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn cards_golden_matches_fixture() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/ui_stream_cards_golden.sse"
+    );
+    let got = cards_transcript();
     if std::env::var("UPDATE_GOLDEN").as_deref() == Ok("1") {
         std::fs::write(path, &got).unwrap();
         return;

@@ -374,6 +374,18 @@ pub(super) async fn chat(
 pub(super) const KEEP_ALIVE: Duration = Duration::from_secs(15);
 pub(super) const KEEP_ALIVE_SSE: &str = ": keep-alive\n\n";
 
+/// The most bytes one `text-delta` or `reasoning-delta` carries: a longer
+/// text is sent as several of the same id, each cut at a character's
+/// boundary.
+pub(super) const DELTA_MAX: usize = 64 * 1024;
+
+/// What a chat stream has open: a text or a thought, by its row's id.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    Text(MessageId),
+    Thought(MessageId),
+}
+
 /// Observes the event bus and per-agent delta hub for one chat turn and yields SSE strings.
 pub(super) struct ChatStream {
     agent: AgentId,
@@ -382,7 +394,7 @@ pub(super) struct ChatStream {
     deltas_closed: bool,
     in_flight: Box<dyn Fn() -> bool + Send>,
     pub(super) pending: VecDeque<String>,
-    text_open: bool,
+    open: Option<Open>,
     /// Id of the user message that started this turn. Events of this agent
     /// published before it were published by an earlier turn (it publishes
     /// everything before releasing the agent, and our message is appended
@@ -407,7 +419,7 @@ impl ChatStream {
             deltas_closed: false,
             in_flight,
             pending: VecDeque::new(),
-            text_open: false,
+            open: None,
             fence,
             fenced: false,
             finished: false,
@@ -424,10 +436,7 @@ impl ChatStream {
     }
 
     fn finish(&mut self, error: Option<&str>) {
-        if self.text_open {
-            self.push(&Chunk::TextEnd { id: TEXT_ID.into() });
-            self.text_open = false;
-        }
+        self.end_open();
         if let Some(error) = error {
             self.push(&Chunk::Error {
                 error_text: error.into(),
@@ -439,18 +448,94 @@ impl ChatStream {
         self.finished = true;
     }
 
-    fn on_delta(&mut self, delta: TurnDelta) {
-        if delta.agent_id != self.agent || delta.message_id != self.fence || delta.text.is_empty() {
+    /// Ends the text or thought that is open, if one is.
+    fn end_open(&mut self) {
+        match self.open.take() {
+            Some(Open::Text(id)) => self.push(&Chunk::TextEnd { id: id.to_string() }),
+            Some(Open::Thought(id)) => self.push(&Chunk::ReasoningEnd { id: id.to_string() }),
+            None => {}
+        }
+    }
+
+    /// Opens `open`, ending what else is open; nothing when it is open.
+    fn open(&mut self, open: Open) {
+        if self.open == Some(open) {
             return;
         }
-        if !self.text_open {
-            self.push(&Chunk::TextStart { id: TEXT_ID.into() });
-            self.text_open = true;
+        self.end_open();
+        match open {
+            Open::Text(id) => self.push(&Chunk::TextStart { id: id.to_string() }),
+            Open::Thought(id) => self.push(&Chunk::ReasoningStart { id: id.to_string() }),
         }
-        self.push(&Chunk::TextDelta {
-            id: TEXT_ID.into(),
-            delta: delta.text,
+        self.open = Some(open);
+    }
+
+    /// More of the text or thought `open`, opened first if it is not.
+    fn delta(&mut self, open: Open, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.open(open);
+        for piece in pieces(text) {
+            let chunk = match open {
+                Open::Text(id) => Chunk::TextDelta {
+                    id: id.to_string(),
+                    delta: piece.to_owned(),
+                },
+                Open::Thought(id) => Chunk::ReasoningDelta {
+                    id: id.to_string(),
+                    delta: piece.to_owned(),
+                },
+            };
+            self.push(&chunk);
+        }
+    }
+
+    /// A part row; one with no kind or no part sends nothing. A new card
+    /// (`rev` 0) ends what is open first; a change of one written while a
+    /// text or a thought is open leaves it open, so its next delta goes on
+    /// under the same id.
+    fn part(&mut self, row: ChatMessage) {
+        let (Some(kind), Some(part)) = (row.kind, row.part) else {
+            return;
+        };
+        if row.rev == 0 {
+            self.end_open();
+        }
+        let data = PartData {
+            seq: row.seq,
+            rev: row.rev,
+            kind,
+            part,
+        };
+        self.push(&Chunk::DataPart {
+            id: row.id.to_string(),
+            data,
         });
+    }
+
+    fn on_delta(&mut self, delta: TurnDelta) {
+        if delta.agent_id != self.agent || delta.message_id != self.fence {
+            return;
+        }
+        match delta.item {
+            DeltaItem::Text { id, text } => self.delta(Open::Text(id), &text),
+            DeltaItem::ThoughtStarted { id } => self.open(Open::Thought(id)),
+            DeltaItem::Thought { id, text } => self.delta(Open::Thought(id), &text),
+            DeltaItem::ThoughtTokens { id, estimated } => self.push(&Chunk::DataThinking {
+                id: id.to_string(),
+                data: ThinkingData {
+                    estimated_tokens: estimated,
+                },
+                transient: true,
+            }),
+            DeltaItem::Ended { id } => {
+                if matches!(self.open, Some(Open::Text(open) | Open::Thought(open)) if open == id) {
+                    self.end_open();
+                }
+            }
+            DeltaItem::Part(row) => self.part(*row),
+        }
     }
 
     fn drain_deltas(&mut self) {
@@ -492,7 +577,23 @@ impl ChatStream {
     }
 }
 
-pub(super) const TEXT_ID: &str = "t1";
+/// `text` in pieces of at most [`DELTA_MAX`] bytes, each cut at a
+/// character's boundary.
+fn pieces(mut text: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut end = text.len().min(DELTA_MAX);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (piece, rest) = text.split_at(end);
+        text = rest;
+        Some(piece)
+    })
+}
+
 pub(super) const LAGGED: &str =
     "The stream fell behind; the full reply will appear when the agent finishes.";
 pub(super) const STOPPED: &str = "The agent stopped unexpectedly.";
@@ -570,4 +671,32 @@ pub(super) async fn list_messages(
         .ok_or(ServiceError::AgentNotFound)?;
     let limit = q.limit.clamp(1, MAX_MESSAGE_LIMIT);
     Ok(Json(s.store.list_messages(id, q.after, limit).await?))
+}
+
+/// The refusal of a message's number that is not digits alone.
+const MESSAGE_NOT_A_NUMBER: &str = "a message's number is a whole number";
+
+/// `GET /v1/agents/{id}/messages/{seq}`: one message of the agent with its
+/// part whole, where a listing folds it. A number that names no message of
+/// the agent (0, or one too large for any) is a 404.
+pub(super) async fn get_message(
+    State(s): State<AppState>,
+    ApiPath((id, seq)): ApiPath<(String, String)>,
+) -> Result<Json<ChatMessage>, ApiError> {
+    let id = agent_id(&id)?;
+    if seq.is_empty() || !seq.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ApiError::bad_request(MESSAGE_NOT_A_NUMBER));
+    }
+    s.store
+        .get_agent(id)
+        .await?
+        .ok_or(ServiceError::AgentNotFound)?;
+    // Digits alone fail to parse only when they are too many.
+    let Ok(seq) = seq.parse::<u64>() else {
+        return Err(not_found().await);
+    };
+    match s.store.get_message(id, seq).await? {
+        Some(message) => Ok(Json(message)),
+        None => Err(not_found().await),
+    }
 }

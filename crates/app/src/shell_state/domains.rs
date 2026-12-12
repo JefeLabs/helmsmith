@@ -2863,7 +2863,8 @@ impl ShellDispatcher {
                             plugins_changed = true;
                         }
                     }
-                    EventKind::TurnDelta { .. }
+                    EventKind::MessageUpdated(_)
+                    | EventKind::TurnDelta { .. }
                     | EventKind::SecretsUpdated {}
                     | EventKind::SignInsUpdated {}
                     | EventKind::ProgramsUpdated {} => {}

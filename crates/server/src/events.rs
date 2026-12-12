@@ -8,6 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use chrono::Utc;
+use smithagents_core::agent::ChatMessage;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, MessageId};
 use tokio::sync::broadcast;
@@ -154,12 +155,36 @@ impl EventBus {
 /// Per-agent `TurnDelta` ring capacity.
 pub const DELTA_CAPACITY: usize = 512;
 
-/// A streamed token delta for one agent turn, isolated from the control-plane [`EventBus`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What one agent turn streams, isolated from the control-plane [`EventBus`].
+///
+/// Its derived `Debug` prints a text and a whole part: never format one
+/// outside tests.
+#[derive(Debug, Clone, PartialEq)]
 pub struct TurnDelta {
     pub agent_id: AgentId,
+    /// The turn's fence: the id of the message that started it.
     pub message_id: MessageId,
-    pub text: String,
+    pub item: DeltaItem,
+}
+
+/// One thing a turn streams: its text and thoughts as they come, each under
+/// the id of the row it is stored as, and each part row as it is written.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeltaItem {
+    /// More of the reply's text `id`, the blank line before a new block
+    /// included.
+    Text { id: MessageId, text: String },
+    /// The thought `id` begins.
+    ThoughtStarted { id: MessageId },
+    /// More of the thought `id`'s text.
+    Thought { id: MessageId, text: String },
+    /// The program's estimate of the running thought's tokens.
+    ThoughtTokens { id: MessageId, estimated: u64 },
+    /// The text or thought `id` is stored.
+    Ended { id: MessageId },
+    /// A part row inserted, changed or closed, its part folded; never a
+    /// text or a thought.
+    Part(Box<ChatMessage>),
 }
 
 /// Per-agent broadcast hub for high-frequency `TurnDelta` streaming.
@@ -232,14 +257,15 @@ impl DeltaHub {
         }
     }
 
-    /// Publishes a delta to any active subscribers of `agent_id`.
-    pub fn publish(&self, agent_id: AgentId, message_id: MessageId, text: String) {
+    /// Publishes `item` of the turn fenced by `message_id` to any active
+    /// subscribers of `agent_id`.
+    pub fn publish(&self, agent_id: AgentId, message_id: MessageId, item: DeltaItem) {
         let map = self.lock();
         if let Some(tx) = map.get(&agent_id) {
             let _ = tx.send(TurnDelta {
                 agent_id,
                 message_id,
-                text,
+                item,
             });
         }
     }
@@ -489,10 +515,16 @@ mod tests {
         assert_eq!(hub.channel_count(), 2);
 
         // Flood Agent A beyond DELTA_CAPACITY (1024); Agent B and EventBus must stay untouched.
+        let (text_a, text_b) = (MessageId::new(), MessageId::new());
         for i in 0..10_000 {
-            hub.publish(agent_a, msg_a, format!("chunk-{i}"));
+            let text = format!("chunk-{i}");
+            hub.publish(agent_a, msg_a, DeltaItem::Text { id: text_a, text });
         }
-        hub.publish(agent_b, msg_b, "hello-b".into());
+        let hello = DeltaItem::Text {
+            id: text_b,
+            text: "hello-b".into(),
+        };
+        hub.publish(agent_b, msg_b, hello.clone());
 
         // EventBus received zero deltas and suffered no lag.
         assert!(matches!(
@@ -504,7 +536,7 @@ mod tests {
         let recv_b = rx_b.recv().await.unwrap();
         assert_eq!(recv_b.agent_id, agent_b);
         assert_eq!(recv_b.message_id, msg_b);
-        assert_eq!(recv_b.text, "hello-b");
+        assert_eq!(recv_b.item, hello);
 
         // Dropping receivers & pruning returns channel_count() to zero.
         drop(rx_a);

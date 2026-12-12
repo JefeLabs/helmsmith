@@ -61,7 +61,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 19: an agent's folder and changes: GET /v1/agents/{id}/files (one folder,
 /// ?path=) and GET /v1/agents/{id}/changes, with the errors invalid_path,
 /// agent_files_unavailable and agent_files_timeout.
-pub const PROTOCOL: u32 = 19;
+/// 20: a chat message's part: kind, part (folded), open, rev and updated_at;
+/// the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat
+/// stream's reasoning, data-part and data-thinking chunks, and each text's id
+/// its message's.
+pub const PROTOCOL: u32 = 20;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -82,6 +86,7 @@ pub mod limits;
 pub mod monitor;
 pub mod overrides;
 pub mod palette;
+pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod sandbox;

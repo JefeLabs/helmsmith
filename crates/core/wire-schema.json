@@ -1,5 +1,5 @@
 {
-  "protocol": 19,
+  "protocol": 20,
   "routes": [
     {
       "method": "POST",
@@ -64,6 +64,10 @@
     {
       "method": "POST",
       "path": "/v1/agents/{id}/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/messages/{seq}"
     },
     {
       "method": "GET",
@@ -3810,6 +3814,19 @@
           "description": "Identifies a chat message.",
           "type": "string"
         },
+        "PartKind": {
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "enum": [
+            "text",
+            "thought",
+            "tool_call",
+            "plan",
+            "todo",
+            "artifact",
+            "notice"
+          ],
+          "type": "string"
+        },
         "Role": {
           "enum": [
             "user",
@@ -3851,6 +3868,18 @@
         "id": {
           "$ref": "#/$defs/MessageId"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the message is; `None` for a row stored before parts."
+        },
         "mode": {
           "anyOf": [
             {
@@ -3863,6 +3892,22 @@
           "default": null,
           "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
         },
+        "open": {
+          "default": false,
+          "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+          "type": "boolean"
+        },
+        "part": {
+          "default": null,
+          "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+        },
+        "rev": {
+          "default": 0,
+          "description": "The part's revision: 0 when it is stored, one more with each change.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "role": {
           "$ref": "#/$defs/Role"
         },
@@ -3873,6 +3918,15 @@
         },
         "text": {
           "type": "string"
+        },
+        "updated_at": {
+          "default": null,
+          "description": "When the part last changed.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5360,6 +5414,18 @@
             "id": {
               "$ref": "#/$defs/MessageId"
             },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "What the message is; `None` for a row stored before parts."
+            },
             "mode": {
               "anyOf": [
                 {
@@ -5372,6 +5438,22 @@
               "default": null,
               "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
             },
+            "open": {
+              "default": false,
+              "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+              "type": "boolean"
+            },
+            "part": {
+              "default": null,
+              "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+            },
+            "rev": {
+              "default": 0,
+              "description": "The part's revision: 0 when it is stored, one more with each change.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "role": {
               "$ref": "#/$defs/Role"
             },
@@ -5382,6 +5464,15 @@
             },
             "text": {
               "type": "string"
+            },
+            "updated_at": {
+              "default": null,
+              "description": "When the part last changed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -5666,6 +5757,23 @@
                 },
                 "type": {
                   "const": "message_appended",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A message's part changed (its `rev` is one more), or the message was\nclosed. It carries the message with its part folded.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/ChatMessage"
+                },
+                "type": {
+                  "const": "message_updated",
                   "type": "string"
                 }
               },
@@ -6966,6 +7074,19 @@
               "type": "object"
             }
           ]
+        },
+        "PartKind": {
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "enum": [
+            "text",
+            "thought",
+            "tool_call",
+            "plan",
+            "todo",
+            "artifact",
+            "notice"
+          ],
+          "type": "string"
         },
         "PeriodUsage": {
           "description": "The runs of one period, from `from` to `to`.",
@@ -8683,6 +8804,18 @@
             "id": {
               "$ref": "#/$defs/MessageId"
             },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "What the message is; `None` for a row stored before parts."
+            },
             "mode": {
               "anyOf": [
                 {
@@ -8695,6 +8828,22 @@
               "default": null,
               "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
             },
+            "open": {
+              "default": false,
+              "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+              "type": "boolean"
+            },
+            "part": {
+              "default": null,
+              "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+            },
+            "rev": {
+              "default": 0,
+              "description": "The part's revision: 0 when it is stored, one more with each change.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "role": {
               "$ref": "#/$defs/Role"
             },
@@ -8705,6 +8854,15 @@
             },
             "text": {
               "type": "string"
+            },
+            "updated_at": {
+              "default": null,
+              "description": "When the part last changed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -9955,6 +10113,19 @@
             }
           ]
         },
+        "PartKind": {
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "enum": [
+            "text",
+            "thought",
+            "tool_call",
+            "plan",
+            "todo",
+            "artifact",
+            "notice"
+          ],
+          "type": "string"
+        },
         "PeriodUsage": {
           "description": "The runs of one period, from `from` to `to`.",
           "properties": {
@@ -11129,6 +11300,23 @@
             },
             "type": {
               "const": "message_appended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A message's part changed (its `rev` is one more), or the message was\nclosed. It carries the message with its part folded.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/ChatMessage"
+            },
+            "type": {
+              "const": "message_updated",
               "type": "string"
             }
           },

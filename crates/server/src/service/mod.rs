@@ -353,6 +353,10 @@ impl TurnRecorder {
 /// Text is saved as its own message whenever a tool call follows it, so the
 /// transcript keeps the order in which things happened. Separate text blocks
 /// within one saved message are joined by a blank line.
+///
+/// The text has its row's id from the first text after the last take that
+/// holds more than white space, so what streams of it and the row it is
+/// saved as share one id.
 #[derive(Default)]
 pub(super) struct Reply {
     pub(super) pending: String,
@@ -360,6 +364,22 @@ pub(super) struct Reply {
     pub(super) new_block: bool,
     /// Some assistant text of this turn has been taken for saving.
     pub(super) taken_any: bool,
+    /// The id of the pending text's row.
+    id: Option<MessageId>,
+    /// The bytes of the pending text [`Reply::push`] has given.
+    given: usize,
+}
+
+/// A reply's text taken for saving, with the id of its row.
+pub(super) struct ReplyText {
+    pub(super) id: MessageId,
+    pub(super) text: String,
+}
+
+/// What [`Reply::push`] appended, with the id of the text it is part of.
+pub(super) struct Pushed {
+    pub(super) id: MessageId,
+    pub(super) text: String,
 }
 
 impl Reply {
@@ -367,31 +387,44 @@ impl Reply {
         self.new_block = !self.pending.is_empty();
     }
 
-    /// Appends `text` and returns what was appended: the blank line that
-    /// starts a new block comes first, so the streamed text reads as the
-    /// saved one does.
-    pub(super) fn push(&mut self, text: &str) -> String {
+    /// Appends `text`: the text's id and what of it was not given yet, the
+    /// blank line before a new block included. `None` for an empty `text`,
+    /// and while the pending text is white space alone, which [`Reply::take`]
+    /// drops: it is given with the first text that holds more, so no id is
+    /// given that no row will have.
+    pub(super) fn push(&mut self, text: &str) -> Option<Pushed> {
         if text.is_empty() {
-            return String::new();
+            return None;
         }
-        let appended = if std::mem::take(&mut self.new_block) {
-            format!("\n\n{text}")
-        } else {
-            text.to_owned()
-        };
-        self.pending.push_str(&appended);
-        appended
+        if std::mem::take(&mut self.new_block) {
+            self.pending.push_str("\n\n");
+        }
+        self.pending.push_str(text);
+        if self.pending.trim().is_empty() {
+            return None;
+        }
+        let start = std::mem::replace(&mut self.given, self.pending.len());
+        Some(Pushed {
+            id: *self.id.get_or_insert_with(MessageId::new),
+            text: self.pending[start..].to_owned(),
+        })
     }
 
-    /// The pending text, if there is any worth saving; empties the buffer.
-    pub(super) fn take(&mut self) -> Option<String> {
+    /// The pending text, if there is any worth saving, with its id; empties
+    /// the buffer, and the next text has an id of its own.
+    pub(super) fn take(&mut self) -> Option<ReplyText> {
         self.new_block = false;
+        self.given = 0;
         let text = std::mem::take(&mut self.pending);
+        let id = self.id.take();
         if text.trim().is_empty() {
             return None;
         }
         self.taken_any = true;
-        Some(text)
+        Some(ReplyText {
+            id: id.unwrap_or_default(),
+            text,
+        })
     }
 }
 
@@ -539,6 +572,7 @@ mod agents;
 mod containers;
 mod error;
 mod key_source;
+mod parts;
 mod repos;
 mod sandboxes;
 mod turn;
@@ -555,6 +589,7 @@ pub use containers::{
 };
 pub use error::ServiceError;
 pub(crate) use error::{refusal_sentence, PROGRAM_HELD_CLASS, PROGRAM_UNAVAILABLE_CLASS};
+use parts::TurnParts;
 use repos::discard_unsaved;
 pub use sandboxes::{
     program_unsupported as sandbox_program_unsupported, sign_in_not_carried,

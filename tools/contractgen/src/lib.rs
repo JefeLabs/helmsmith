@@ -39,6 +39,7 @@ use smithagents_core::limits::{Limits, LimitsStatus};
 use smithagents_core::monitor::{Alert, Monitor, Mute, NewMonitor, ShapeRecords};
 use smithagents_core::overrides::{PluginVocabulary, VocabularyOverrides};
 use smithagents_core::palette::AgentColor;
+use smithagents_core::parts::PartKind;
 use smithagents_core::plugin::{
     Catalog, InstallAnswer, InstallPlan, ItemsPage, ItemsQuery, PluginStatus, RecordLinks,
     RecordLinksQuery, ResourceItem, ToolInfo, ValuesPage, ValuesQuery,
@@ -89,6 +90,8 @@ const ALL_AGENT_STATES: [AgentState; 8] = [
 ];
 
 const ALL_ROLES: [Role; 3] = [Role::User, Role::Assistant, Role::Tool];
+
+const ALL_PART_KINDS: [PartKind; 7] = PartKind::ALL;
 
 fn agent_state_wire(state: AgentState) -> &'static str {
     match state {
@@ -406,6 +409,11 @@ fn build_wire_ts(schema_hash: &str) -> String {
         .map(agent_state_wire)
         .collect();
     let role_words: Vec<&str> = ALL_ROLES.iter().copied().map(role_wire).collect();
+    let part_kind_words: Vec<&str> = ALL_PART_KINDS
+        .iter()
+        .copied()
+        .map(PartKind::as_str)
+        .collect();
     let program_words: Vec<&str> = AgentProgram::ALL
         .iter()
         .copied()
@@ -426,6 +434,7 @@ fn build_wire_ts(schema_hash: &str) -> String {
         .replace("__SCHEMA_HASH__", schema_hash)
         .replace("__STATES__", &format_ts_union(&state_words))
         .replace("__ROLES__", &format_ts_union(&role_words))
+        .replace("__PART_KINDS__", &format_ts_union(&part_kind_words))
         .replace("__PROGRAMS__", &format_ts_union(&program_words))
         .replace("__ISOLATIONS__", &format_ts_union(&isolation_words))
         .replace("__EVENTS__", &format_ts_union(&event_types))
@@ -459,6 +468,18 @@ const ROLE_SET: ReadonlySet<string> = new Set(ROLES);
 
 export function isRole(value: unknown): value is Role {
   return typeof value === "string" && ROLE_SET.has(value);
+}
+
+export const PART_KINDS = [
+__PART_KINDS__
+] as const;
+
+export type PartKind = (typeof PART_KINDS)[number];
+
+const PART_KIND_SET: ReadonlySet<string> = new Set(PART_KINDS);
+
+export function isPartKind(value: unknown): value is PartKind {
+  return typeof value === "string" && PART_KIND_SET.has(value);
 }
 
 export const AGENT_PROGRAMS = [
@@ -537,6 +558,11 @@ export interface ChatMessage {
   text: string;
   created_at: string;
   mode?: TurnMode | null;
+  kind?: PartKind | null;
+  part?: unknown;
+  open?: boolean;
+  rev?: number;
+  updated_at?: string | null;
 }
 
 export type EventKind =
@@ -544,6 +570,7 @@ export type EventKind =
   | { type: "agent_updated"; data: Agent }
   | { type: "agent_closed"; data: { agent_id: string } }
   | { type: "message_appended"; data: ChatMessage }
+  | { type: "message_updated"; data: ChatMessage }
   | { type: "turn_delta"; data: { agent_id: string; text: string } }
   | { type: string; data: unknown };
 
@@ -658,6 +685,11 @@ fn build_golden_messages(agent_id: AgentId) -> Result<Vec<ChatMessage>, String> 
                 text: format!("message for {}", role_wire(*role)),
                 created_at: fixed_time(offset + 10)?,
                 mode: None,
+                kind: None,
+                part: None,
+                open: false,
+                rev: 0,
+                updated_at: None,
             })
         })
         .collect()
@@ -985,8 +1017,11 @@ mod tests {
             ts.contains("export type TurnMode = \"ask\" | \"plan\" | \"agent\";"),
             "{ts}"
         );
+        // a message's mode follows its time, and its part's members end it
         assert!(
-            ts.contains("  created_at: string;\n  mode?: TurnMode | null;\n}"),
+            ts.contains(
+                "  created_at: string;\n  mode?: TurnMode | null;\n  kind?: PartKind | null;\n  part?: unknown;\n  open?: boolean;\n  rev?: number;\n  updated_at?: string | null;\n}"
+            ),
             "{ts}"
         );
     }

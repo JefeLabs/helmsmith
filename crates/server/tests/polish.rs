@@ -1019,6 +1019,11 @@ fn msg(seq: u64, role: Role, text: &str) -> ChatMessage {
         text: text.into(),
         created_at: Utc::now(),
         mode: None,
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     }
 }
 
