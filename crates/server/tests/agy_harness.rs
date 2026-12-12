@@ -590,7 +590,13 @@ async fn a_folder_that_cannot_be_made_fails_with_fixed_words() {
 
 const PROMPT: &str = "Return the title probe, kind task, current behavior none, and no questions.";
 
-/// A structured run with pass 1's schema and a 10-second limit.
+/// A structured run's own limit in these tests, which is not a polish pass's:
+/// roomy, since one run of fake-agy has taken seconds on a busy machine, and
+/// under [`PATIENCE`], so a run that hangs is ended by its limit and not by
+/// the test's wait. A test of the limit itself sets a short one.
+const RUN_LIMIT: Duration = Duration::from_secs(40);
+
+/// A structured run with pass 1's schema and the tests' limit.
 fn structured_req(env: &Env) -> StructuredRequest {
     StructuredRequest {
         program: AgentProgram::Agy,
@@ -600,7 +606,7 @@ fn structured_req(env: &Env) -> StructuredRequest {
         model: None,
         effort: None,
         system_prompt_append: None,
-        timeout: Duration::from_secs(10),
+        timeout: RUN_LIMIT,
         env: AgentEnv::default(),
     }
 }
