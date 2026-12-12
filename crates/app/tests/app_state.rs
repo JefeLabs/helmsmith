@@ -7,7 +7,7 @@ use smithagents_app::app_state::{AppState, AppStateKey, AppStateStore};
 use smithagents_app::view_models::SettingsSection;
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::workspaces::{RuntimeId, WorkspaceId};
-use smithagents_core::ids::RepoId;
+use smithagents_core::ids::{AgentId, RepoId};
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const GPU: &str = "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
@@ -732,6 +732,92 @@ fn a_tab_layout_that_is_not_an_object_loads_as_none() {
             loaded.last_repo_id.map(|id| id.to_string()).as_deref(),
             Some(REPO),
             "{layout}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_order_is_kept_in_its_runtimes_place() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join("app-state.json"),
+        format!(
+            r#"{{"zoom": 2, "last_repo_id": "{REPO}", "runtimes": {{"{GPU}": {{"pinned": true, "bottom_tool": "github:issues"}}}}, "shown_runtime": "all"}}"#
+        ),
+    )
+    .unwrap();
+    let before = file(home.path());
+    let (mercury, venus) = (AgentId::new(), AgentId::new());
+
+    // A runtime of its own: under its id in `runtimes`, after its other keys, as ids' texts.
+    let gpu = AppStateStore::for_runtime(home.path(), &studio(), &runtime(GPU));
+    let state = AppState {
+        agent_order: Some(vec![venus, mercury]),
+        ..gpu.load()
+    };
+    gpu.save_key(&state, AppStateKey::AgentOrder).unwrap();
+    let written = file(home.path());
+    assert_eq!(
+        written["runtimes"][GPU]["agent_order"],
+        json!([venus.to_string(), mercury.to_string()])
+    );
+    assert_eq!(
+        keys(&written["runtimes"][GPU]),
+        ["pinned", "bottom_tool", "agent_order"]
+    );
+    assert_eq!(keys(&written), keys(&before), "no key at the top is added");
+    for key in ["zoom", "last_repo_id", "shown_runtime"] {
+        assert_eq!(written[key], before[key], "{key}");
+    }
+    assert_eq!(gpu.load().agent_order, Some(vec![venus, mercury]));
+
+    // The runtime whose id is the Workspace's: at the top.
+    let first_store = AppStateStore::for_runtime(home.path(), &studio(), &first());
+    assert_eq!(first_store.load().agent_order, None, "not the other's");
+    let state = AppState {
+        agent_order: Some(vec![mercury]),
+        ..first_store.load()
+    };
+    first_store
+        .save_key(&state, AppStateKey::AgentOrder)
+        .unwrap();
+    let written = file(home.path());
+    assert_eq!(written["agent_order"], json!([mercury.to_string()]));
+    assert_eq!(
+        written["runtimes"][GPU]["agent_order"],
+        json!([venus.to_string(), mercury.to_string()]),
+        "the other runtime's stays"
+    );
+}
+
+#[test]
+fn an_agent_order_skips_what_is_not_an_agent_id_and_names_each_once() {
+    let home = tempfile::tempdir().unwrap();
+    let store = AppStateStore::new(home.path());
+    let path = home.path().join("app-state.json");
+    let write = |order: Value| {
+        let text = json!({"last_repo_id": REPO, "agent_order": order});
+        fs::write(&path, serde_json::to_vec(&text).unwrap()).unwrap();
+    };
+    let venus = AgentId::new();
+    let text = venus.to_string();
+    write(json!([text, "junk", text, 7]));
+    assert_eq!(store.load().agent_order, Some(vec![venus]));
+
+    // Anything but a list is nothing remembered, and the other keys still load.
+    for (what, order) in [
+        ("an object", json!({ "0": text })),
+        ("a text", json!(text)),
+        ("a number", json!(7)),
+        ("null", json!(null)),
+    ] {
+        write(order);
+        let loaded = store.load();
+        assert_eq!(loaded.agent_order, None, "{what}");
+        assert_eq!(
+            loaded.last_repo_id.map(|id| id.to_string()).as_deref(),
+            Some(REPO),
+            "{what}"
         );
     }
 }

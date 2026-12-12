@@ -12,8 +12,8 @@
 //!   runtime whose id is its Workspace's id (every older file has them
 //!   there, and an older app reads them there); every other runtime's are
 //!   in `runtimes`, an object keyed by runtime id. `tab_layout`, how the
-//!   runtime's tabs were arranged, is a runtime's value too, in the same
-//!   places.
+//!   runtime's tabs were arranged, and `agent_order`, the order the person
+//!   gave its agents list, are a runtime's values too, in the same places.
 //! - `shown_runtime` is the id of the runtime the shell showed last.
 //!
 //! A store writes over what the file holds, key by key: every key it does
@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
-use smithagents_core::ids::RepoId;
+use smithagents_core::ids::{AgentId, RepoId};
 
 use crate::view_models::SettingsSection;
 use crate::views::rail::RailEntry;
@@ -86,6 +86,11 @@ pub struct AppState {
     /// reads it when it puts the arrangement back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_layout: Option<Value>,
+    /// The order the person gave the runtime's agents list, by agent id
+    /// (each once). It may name agents that have since closed; the list
+    /// shows only those present, and the next move writes the list anew.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_order: Option<Vec<AgentId>>,
 }
 
 /// One value of [`AppState`]: what a save names when one value changed, so
@@ -97,6 +102,7 @@ pub enum AppStateKey {
     RightPane,
     BottomTool,
     TabLayout,
+    AgentOrder,
 }
 
 impl AppStateKey {
@@ -108,6 +114,7 @@ impl AppStateKey {
             Self::RightPane => "right_pane",
             Self::BottomTool => "bottom_tool",
             Self::TabLayout => "tab_layout",
+            Self::AgentOrder => "agent_order",
         }
     }
 
@@ -115,7 +122,10 @@ impl AppStateKey {
     /// every runtime but the one whose id is the Workspace's), not the
     /// Workspace's.
     fn is_the_runtimes(self) -> bool {
-        matches!(self, Self::LastRepoId | Self::BottomTool | Self::TabLayout)
+        matches!(
+            self,
+            Self::LastRepoId | Self::BottomTool | Self::TabLayout | Self::AgentOrder
+        )
     }
 
     /// Its value in `state`, as the file holds it.
@@ -135,6 +145,9 @@ impl AppStateKey {
                 .map_or(Value::Null, |entry| Value::from(entry.as_str())),
             Self::BottomTool => state.bottom_tool.clone().map_or(Value::Null, Value::from),
             Self::TabLayout => state.tab_layout.clone().unwrap_or(Value::Null),
+            Self::AgentOrder => {
+                serde_json::to_value(&state.agent_order).map_err(io::Error::other)?
+            }
         })
     }
 }
@@ -181,6 +194,32 @@ fn tab_layout_in(own: Option<&Value>) -> Option<Value> {
     }
 }
 
+/// The `agent_order` of a runtime's own values: of a list, the entries that
+/// are agents' ids, each once where it is first named; null or absent is
+/// nothing remembered, and so is anything else (with a warning that holds
+/// none of it).
+fn agent_order_in(own: Option<&Value>) -> Option<Vec<AgentId>> {
+    match own?.get("agent_order")? {
+        Value::Null => None,
+        Value::Array(entries) => {
+            let mut order = Vec::new();
+            for id in entries
+                .iter()
+                .filter_map(|entry| entry.as_str()?.parse::<AgentId>().ok())
+            {
+                if !order.contains(&id) {
+                    order.push(id);
+                }
+            }
+            Some(order)
+        }
+        _ => {
+            tracing::warn!("ignoring an agent_order that is not a list");
+            None
+        }
+    }
+}
+
 /// Sets `key` to `value`: in its place when the map has the key, else at the
 /// end.
 fn set_key(map: &mut Map<String, Value>, key: &str, value: Value) {
@@ -206,9 +245,9 @@ fn object_at<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Stri
 #[derive(Debug, Clone)]
 pub struct AppStateStore {
     home: PathBuf,
-    /// Whose `last_repo_id`, `bottom_tool` and `tab_layout` the store keeps:
-    /// `None` for the keys at the top, else a runtime's id (its place in
-    /// `runtimes`).
+    /// Whose `last_repo_id`, `bottom_tool`, `tab_layout` and `agent_order`
+    /// the store keeps: `None` for the keys at the top, else a runtime's id
+    /// (its place in `runtimes`).
     runtime: Option<String>,
 }
 
@@ -225,9 +264,9 @@ impl AppStateStore {
     /// The store of the shell that shows `runtime` of Workspace `workspace`,
     /// whose folder is `home`. When the runtime's id is the Workspace's, it
     /// is `new(home)`: the runtime's keys at the top are that runtime's. For
-    /// any other runtime, `last_repo_id`, `bottom_tool` and `tab_layout` are
-    /// read from and written to `runtimes.<runtime id>`, and those keys at
-    /// the top are neither read nor changed.
+    /// any other runtime, `last_repo_id`, `bottom_tool`, `tab_layout` and
+    /// `agent_order` are read from and written to `runtimes.<runtime id>`,
+    /// and those keys at the top are neither read nor changed.
     pub fn for_runtime(home: &Path, workspace: &WorkspaceId, runtime: &RuntimeId) -> Self {
         if runtime.as_str() == workspace.as_str() {
             return Self::new(home);
@@ -334,6 +373,7 @@ impl AppStateStore {
             right_pane,
             bottom_tool,
             tab_layout: tab_layout_in(own),
+            agent_order: agent_order_in(own),
         }
     }
 

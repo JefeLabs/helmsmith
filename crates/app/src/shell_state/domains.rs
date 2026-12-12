@@ -1104,10 +1104,48 @@ impl WorkspaceAgentsState {
         self.compat = Some(compat);
     }
 
+    /// The agents in the order the person gave the list: those the saved order names, in its
+    /// order, then the rest by when they were created. An agent the order names twice comes
+    /// where it is first named; an id of no present agent is passed over.
     pub fn agents(&self) -> Vec<&Agent> {
-        let mut agents: Vec<&Agent> = self.agents.iter().collect();
-        agents.sort_by_key(|a| (a.created_at, a.id.0));
+        let mut rest: Vec<&Agent> = self.agents.iter().collect();
+        rest.sort_by_key(|a| (a.created_at, a.id.0));
+        let holder = self.app_state.borrow();
+        let Some(order) = &holder.state.agent_order else {
+            return rest;
+        };
+        let mut agents = Vec::with_capacity(rest.len());
+        for id in order {
+            if let Some(at) = rest.iter().position(|a| a.id == *id) {
+                agents.push(rest.remove(at));
+            }
+        }
+        agents.extend(rest);
         agents
+    }
+
+    /// Moves `agent` to place `to` of the list (the last place at most), and saves the whole
+    /// list as it then is, so an agent that has closed leaves the saved order. Nothing changes
+    /// when the agent is not in the list or is already there. Only a move writes the order: a
+    /// snapshot never does, since the list is empty before the first one.
+    pub fn move_agent(&mut self, agent: AgentId, to: usize, cx: &mut Context<Self>) {
+        let mut order: Vec<AgentId> = self.agents().into_iter().map(|a| a.id).collect();
+        let Some(from) = order.iter().position(|id| *id == agent) else {
+            return;
+        };
+        let to = to.min(order.len() - 1);
+        if from == to {
+            return;
+        }
+        order.remove(from);
+        order.insert(to, agent);
+        tracing::debug!(%agent, from, to, "agent moved in the list");
+        {
+            let mut holder = self.app_state.borrow_mut();
+            holder.state.agent_order = Some(order);
+            holder.save(AppStateKey::AgentOrder);
+        }
+        cx.notify();
     }
 
     pub fn agent(&self, id: AgentId) -> Option<&Agent> {
