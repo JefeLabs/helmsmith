@@ -24,7 +24,7 @@ use serde_json::json;
 use smithagents_core::agent::{Agent, AgentProgram, AgentState, Effort, Isolation, INVALID_MODEL};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
-use smithagents_core::intent::Phase;
+use smithagents_core::intent::{AgentDefaults, Phase};
 use smithagents_core::monitor::{MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::palette::palette;
 use smithagents_core::program::HoldReason;
@@ -2061,4 +2061,156 @@ async fn an_intent_that_cannot_be_made_fails_its_call_and_says_so() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("reason=\"database\""), "{said:?}");
     assert!(!said[0].contains("sekrit"), "{said:?}");
+}
+
+/// An `intent` operation on the ticket view of `fx`, made, with polish
+/// passes recorded and never run.
+async fn intent_op(fx: &operations_support::OpsFx) -> String {
+    fx.state
+        .intents
+        .set_polish_runner(Arc::new(PolishStarts::default()));
+    fx.operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..dataset_op("Plan", "Plan the work for these {count} tickets.")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the operation was not made: {e}"))
+        .id
+}
+
+#[tokio::test]
+async fn an_intent_operation_naming_no_program_gives_its_intent_this_daemon_s_default() {
+    let fx = ops_fixture().await;
+    let defaults = AgentDefaults {
+        program: AgentProgram::Codex,
+        ..AgentDefaults::default()
+    };
+    fx.state
+        .store
+        .set_setting("agent_defaults", &defaults)
+        .await
+        .unwrap();
+    let op = intent_op(&fx).await;
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op, view_call_in(&fx, false))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    let intent = fx.state.intents.get(call.intent_id.unwrap()).await.unwrap();
+    // The program read at the call, not one read again when its agent starts.
+    assert_eq!(intent.program, Some(AgentProgram::Codex));
+}
+
+#[tokio::test]
+async fn an_intent_made_whose_call_cannot_be_written_started_is_kept_and_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap();
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap();
+    let fx = ops_fixture_on(store).await;
+    let op = intent_op(&fx).await;
+    // The database refuses to write a call `started`, and only that.
+    sqlx::query(
+        "CREATE TRIGGER no_started BEFORE UPDATE ON operation_calls \
+         WHEN NEW.state = 'started' BEGIN SELECT RAISE(ABORT, 'sekrit row text'); END",
+    )
+    .execute(&raw)
+    .await
+    .unwrap();
+    let e = fx
+        .operations()
+        .call(&op, view_call_in(&fx, false))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (e.code(), e.message()),
+        ("internal", "internal error".into())
+    );
+    let calls = fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    let made = call
+        .intent_id
+        .unwrap_or_else(|| panic!("the call lost its intent"));
+    assert_eq!((call.state, call.agent_id), (CallState::Failed, None));
+    assert_eq!(
+        call.reason.as_deref(),
+        Some("the operation's intent was made, but its call could not be recorded")
+    );
+    // The intent stays, for the person to find.
+    fx.state.intents.get(made).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_intent_operation_by_hand_asks_nothing_of_the_program() {
+    // Its polish and its start ask, as for every intent: neither a refused sign-in nor a held
+    // program stops the intent being made.
+    let refused = ops_fixture_with_env(Err(REFUSED_ENV.to_owned())).await;
+    let held = ops_fixture_with_programs().await;
+    held.programs()
+        .set_hold(AgentProgram::ClaudeCode, HoldReason::Refused, None, None)
+        .await
+        .unwrap();
+    for fx in [&refused, &held] {
+        let op = intent_op(fx).await;
+        let answer = fx.operations().call(&op, view_call_in(fx, false)).await;
+        let Ok(CallAnswer::Started(call)) = answer else {
+            panic!("the intent was not made: {:?}", answer.err())
+        };
+        assert_eq!(
+            (call.agent_id.is_some(), call.intent_id.is_some()),
+            (false, true)
+        );
+        assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_intent_on_records_past_the_message_s_bound_says_how_many_are_not_given() {
+    let fx = ops_fixture_with_big_items(3).await;
+    fx.state
+        .intents
+        .set_polish_runner(Arc::new(PolishStarts::default()));
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..big_dataset_op()
+        })
+        .await
+        .unwrap();
+    let req = |preview| OperationCallRequest {
+        target: big_view(),
+        repository: Some(fx.repo.id),
+        preview,
+    };
+    let CallAnswer::Preview(preview) = fx.operations().call(&op.id, req(true)).await.unwrap()
+    else {
+        panic!("a preview")
+    };
+    let CallAnswer::Started(call) = fx.operations().call(&op.id, req(false)).await.unwrap() else {
+        panic!("started")
+    };
+    let intent = fx.state.intents.get(call.intent_id.unwrap()).await.unwrap();
+    // The seed is the message, its left-out line counted inside an intent's seed.
+    assert_eq!(intent.seed.text, preview.message);
+    assert!(
+        intent
+            .seed
+            .text
+            .ends_with("The message holds at most 200 KiB, so the last 3 records are not given."),
+        "{}",
+        intent.seed.text.len()
+    );
 }

@@ -3,8 +3,9 @@
 //! row, and one new agent sent the message (`start_chat`), or, for the
 //! `intent` outcome, one new intent seeded with it (`start_intent`). A
 //! refusal before the row is written leaves nothing; one after it closes
-//! what was made, removes the records folder and marks the call failed. No
-//! log line here holds a prompt, a record's text, a label, a path or a model.
+//! the agent made, removes the records folder and marks the call failed. An
+//! intent that was made is never discarded: its call names it. No log line
+//! here holds a prompt, a record's text, a label, a path or a model.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -27,7 +28,7 @@ use super::files::{remove_call_dir, write_records};
 use super::records::{gather, Gather, Gathered};
 use super::service::OperationService;
 use super::OperationError;
-use crate::intents::CreateExtras;
+use crate::intents::{CreateExtras, IntentError};
 use crate::programs::{ProgramService, Use};
 use crate::repo_identity::source_repo_for;
 use crate::secrets::AgentEnv;
@@ -40,6 +41,10 @@ const NOT_STARTED: &str = "the operation's agent could not be started: ";
 /// The same for the `intent` outcome; the intent service's sentence
 /// follows.
 const NOT_MADE: &str = "the operation's intent could not be made: ";
+/// The reason of a call whose intent was made but which could not then be
+/// written `started`.
+const INTENT_NOT_RECORDED: &str =
+    "the operation's intent was made, but its call could not be recorded";
 
 /// Everything a call needs once its records and repository are known.
 pub(crate) struct Prepared {
@@ -295,10 +300,12 @@ pub(crate) async fn start_chat(
 }
 
 /// Creates the intent (records always in the message:
-/// `RecordsPlace::Message`), its origin the call, its program the
-/// operation's; marks the call started with the intent. Nothing of the
-/// program is asked first: the intent's polish and its start ask, as for
-/// every intent. A refusal marks the call failed.
+/// `RecordsPlace::Message`), its origin the call, its program the one read
+/// at the call (the operation's, else this daemon's default); marks the
+/// call started with the intent. Nothing of the program is asked first: the
+/// intent's polish and its start ask, as for every intent. A refusal marks
+/// the call failed; an intent made whose call cannot be written `started`
+/// is kept, and the call, failed, names it.
 ///
 /// # Errors
 ///
@@ -322,21 +329,20 @@ pub(crate) async fn start_intent(
             records: prepared.call.records.clone(),
             record_count: prepared.call.record_count,
         })),
-        program: prepared.op.program,
+        program: Some(prepared.program),
         ..CreateExtras::default()
     };
-    let made = match svc.intents.create_with(req, extras).await {
-        Ok(intent) => {
-            prepared.call.intent_id = Some(intent.id);
-            mark_started(svc, &mut prepared.call).await
-        }
-        Err(e) => Err(e.into()),
+    let dir = prepared.dir(svc);
+    let intent = match svc.intents.create_with(req, extras).await {
+        Ok(intent) => intent,
+        Err(e) => return Err(fail(svc, prepared.call, None, &dir, e.into()).await),
     };
-    match made {
+    prepared.call.intent_id = Some(intent.id);
+    match mark_started(svc, &mut prepared.call).await {
         Ok(()) => Ok(called(svc, prepared)),
         Err(e) => {
-            let dir = prepared.dir(svc);
-            Err(fail(svc, prepared.call, None, &dir, e).await)
+            let reason = INTENT_NOT_RECORDED.to_owned();
+            Err(fail_as(svc, prepared.call, None, &dir, e, reason).await)
         }
     }
 }
@@ -435,16 +441,28 @@ async fn mark_started(
     Ok(svc.store.update_call(call).await?)
 }
 
-/// Closes the agent `made` (if one was), removes the call's folder, marks
-/// the call failed with `e`'s sentence (after [`NOT_STARTED`], or
-/// [`NOT_MADE`] for the `intent` outcome), publishes it and logs it by its
-/// id and `e`'s fixed code; `e` back.
+/// [`fail_as`] with [`failed_reason`]'s sentence.
 async fn fail(
+    svc: &OperationService,
+    call: OperationCall,
+    made: Option<AgentId>,
+    dir: &std::path::Path,
+    e: OperationError,
+) -> OperationError {
+    let reason = failed_reason(call.outcome, &e);
+    fail_as(svc, call, made, dir, e, reason).await
+}
+
+/// Closes the agent `made` (if one was), removes the call's folder, marks
+/// the call failed with `reason`, publishes it and logs it by its id and
+/// `e`'s fixed code; `e` back. An intent the call names is kept.
+async fn fail_as(
     svc: &OperationService,
     mut call: OperationCall,
     made: Option<AgentId>,
     dir: &std::path::Path,
     e: OperationError,
+    reason: String,
 ) -> OperationError {
     if let Some(agent) = made {
         svc.intents.discard_agent(agent).await;
@@ -453,13 +471,9 @@ async fn fail(
         not_removed(Some(call.id), removed.kind());
     }
     failed(call.id, e.reason());
-    let lead = match call.outcome {
-        OperationOutcome::Chat => NOT_STARTED,
-        OperationOutcome::Intent => NOT_MADE,
-    };
     call.state = CallState::Failed;
     call.agent_id = made;
-    call.reason = Some(format!("{lead}{}", e.message()));
+    call.reason = Some(reason);
     call.updated_at = Utc::now();
     match svc.store.update_call(&call).await {
         Ok(()) => {
@@ -468,6 +482,27 @@ async fn fail(
         Err(stored) => failed(call.id, stored.class()),
     }
     e
+}
+
+/// A failed call's reason: [`NOT_STARTED`] and the agent service's
+/// sentence, or, for the `intent` outcome, [`NOT_MADE`] and only a sentence
+/// making an intent from a message gives (an empty or too long seed, a
+/// repository gone, the store's fixed ones); any other is `internal error`,
+/// since its text can name a file or carry another service's words.
+fn failed_reason(outcome: OperationOutcome, e: &OperationError) -> String {
+    match outcome {
+        OperationOutcome::Chat => format!("{NOT_STARTED}{}", e.message()),
+        OperationOutcome::Intent => {
+            let sentence = match e {
+                OperationError::Intent(
+                    IntentError::Invalid(_) | IntentError::RepoNotFound | IntentError::Panicked,
+                )
+                | OperationError::Store(_) => e.message(),
+                _ => "internal error".to_owned(),
+            };
+            format!("{NOT_MADE}{sentence}")
+        }
+    }
 }
 
 /// Logs that `call` failed, by a fixed code.
@@ -569,4 +604,44 @@ fn records_identity(g: &Gathered) -> Option<String> {
     named
         .all(|other| other.as_ref() == Some(&first))
         .then_some(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_intent_call_s_reason_keeps_only_the_sentences_making_an_intent_gives() {
+        let reason = |e: OperationError| failed_reason(OperationOutcome::Intent, &e);
+        let said = |sentence: &str| format!("{NOT_MADE}{sentence}");
+        assert_eq!(
+            reason(IntentError::Invalid("seed text is empty".into()).into()),
+            said("seed text is empty")
+        );
+        assert_eq!(
+            reason(IntentError::RepoNotFound.into()),
+            said("repo not found")
+        );
+        assert_eq!(reason(IntentError::Panicked.into()), said("internal error"));
+        assert_eq!(
+            reason(StoreError::Sqlx(sqlx::Error::PoolTimedOut).into()),
+            said("internal error")
+        );
+        // Any other is said as an internal error: its own text can name a file a
+        // flag gave, or carry another service's words.
+        for other in [
+            IntentError::ProgramUnavailable("/path/to/claude cannot run".into()),
+            IntentError::ProgramHeld("/path/to/claude is held".into()),
+            IntentError::Service(ServiceError::ProgramUnavailable(
+                "/path/to/claude cannot run".into(),
+            )),
+        ] {
+            assert_eq!(reason(other.into()), said("internal error"));
+        }
+        // A chat call's reason is the agent service's sentence, as it was.
+        assert_eq!(
+            failed_reason(OperationOutcome::Chat, &OperationError::NoRepository),
+            format!("{NOT_STARTED}{}", OperationError::NoRepository.message())
+        );
+    }
 }

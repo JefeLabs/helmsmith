@@ -61,8 +61,8 @@ impl fmt::Debug for LinkKeys {
 ///
 /// # Errors
 ///
-/// [`StoreError`] when the agents, a repository or the intents cannot be
-/// read.
+/// [`StoreError`] when the calls of operations made on the record, the
+/// agents, a repository or the intents cannot be read.
 pub async fn links(
     store: &Store,
     record: &RecordRef,
@@ -85,8 +85,8 @@ pub async fn links(
 
 /// The intents made from the record and those its operations' calls made,
 /// newest first (the id settles two made at the same moment), without
-/// repeats, at most [`MAX_LINKS`]. With no call's intent, `from_record` as it
-/// is.
+/// repeats, at most [`MAX_LINKS`], read by id and time alone. With no call's
+/// intent, `from_record` as it is.
 async fn newest_intents(
     store: &Store,
     from_record: Vec<IntentId>,
@@ -95,16 +95,14 @@ async fn newest_intents(
     if made.is_empty() {
         return Ok(from_record);
     }
-    let ids: BTreeSet<IntentId> = from_record.into_iter().chain(made).collect();
-    let mut dated = Vec::with_capacity(ids.len());
-    for id in ids {
-        if let Some(intent) = store.get_intent(id).await? {
-            dated.push((intent.created_at, id));
-        }
-    }
-    dated.sort_by(|a, b| b.cmp(a));
-    dated.truncate(MAX_LINKS);
-    Ok(dated.into_iter().map(|(_, id)| id).collect())
+    let ids: Vec<IntentId> = from_record
+        .into_iter()
+        .chain(made)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let limit = u32::try_from(MAX_LINKS).unwrap_or(u32::MAX);
+    store.newest_intents(&ids, limit).await
 }
 
 /// The agents part of [`links`]: the open agents the keys name, and those

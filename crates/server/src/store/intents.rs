@@ -8,7 +8,7 @@ use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Intent, IntentFilter, IntentOrigin, IntentVersion};
 use smithagents_core::plugin::RecordRef;
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqliteConnection};
+use sqlx::{QueryBuilder, Row, Sqlite, SqliteConnection};
 
 use super::{
     corrupt, enum_from_str, enum_to_str, opt_ts, parse_id, parse_ts, ts, Store, StoreError,
@@ -598,6 +598,35 @@ impl Store {
         .fetch_all(self.state.reader())
         .await?;
         ids.iter().map(|id| parse_id(id)).collect()
+    }
+
+    /// Those of `ids` that have a row, newest first (the id settles two made
+    /// at the same moment), at most `limit`, in one read of ids and times
+    /// only: a row this build cannot read is listed all the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    pub async fn newest_intents(
+        &self,
+        ids: &[IntentId],
+        limit: u32,
+    ) -> Result<Vec<IntentId>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = QueryBuilder::<Sqlite>::new("SELECT id FROM intents WHERE id IN (");
+        let mut listed = query.separated(", ");
+        for id in ids {
+            listed.push_bind(id.to_string());
+        }
+        query.push(") ORDER BY created_at DESC, id DESC LIMIT ");
+        query.push_bind(i64::from(limit));
+        let found: Vec<String> = query
+            .build_query_scalar()
+            .fetch_all(self.state.reader())
+            .await?;
+        Ok(found.iter().filter_map(|id| id.parse().ok()).collect())
     }
 }
 
