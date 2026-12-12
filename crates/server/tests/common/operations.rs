@@ -13,6 +13,7 @@
 #![allow(dead_code)]
 
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,13 +22,13 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::Utc;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::{Repo, SourceControl};
+use smithagents_core::agent::{Agent, Repo, SourceControl};
 use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
 use smithagents_core::ids::RepoId;
 use smithagents_core::prompt_operation::{
-    CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome,
-    OperationScope, OperationTarget, PromptOperation,
+    CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallRequest,
+    OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
 use smithagents_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, StaticSecrets};
 use smithagents_plugin_protocol::{
@@ -37,6 +38,7 @@ use smithagents_server::api::{router, AppState};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::harness::fake::FakeHarness;
+use smithagents_server::harness::TurnRequest;
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::SystemClock;
 use smithagents_server::monitors::MonitorService;
@@ -47,7 +49,7 @@ use smithagents_server::plugins::{
 };
 use smithagents_server::programs::{ProgramService, ProgramServiceHandle};
 use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::secrets::SecretsService;
+use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use smithagents_server::service::{AgentService, AgentServiceConfig};
 use smithagents_server::store::Store;
 use smithagents_server::tasks::TaskScope;
@@ -212,22 +214,40 @@ pub struct OpsFx {
     pub state: AppState,
     pub harness: FakeHarness,
     pub events: Mutex<broadcast::Receiver<Event>>,
-    /// The git repository the fixture added, whose `origin` is [`ORIGIN`].
+    /// The git repository the fixture made, whose `origin` is [`ORIGIN`]:
+    /// added to the daemon but by [`ops_fixture_without_repos`].
     pub repo: Repo,
     ops: OperationService,
     seen: Mutex<Vec<Event>>,
     _programs: Option<ProgramServiceHandle>,
 }
 
+/// The sign-in's refusal of [`ops_fixture_with_env`]'s tests.
+pub const REFUSED_ENV: &str =
+    "the agent's environment could not be put together: TOKEN (no such secret). See Settings, Secrets.";
+
+/// What a fixture is built with besides its store.
+#[derive(Default)]
+struct Setup {
+    /// A program service whose holds are kept.
+    programs: bool,
+    /// Big tickets in place of the synced plugins.
+    big: Option<usize>,
+    /// The repository made but not added.
+    no_repos: bool,
+    /// The agent service's environments, else none connected.
+    env: Option<Result<AgentEnv, String>>,
+}
+
 /// The fixture over a program service with no holds kept and none to find.
 pub async fn ops_fixture() -> OpsFx {
-    build(false, memory().await, None).await
+    build(Setup::default(), memory().await).await
 }
 
 /// The same over a store the test opened (one on a file, for a test that
 /// writes a row of its own through a second pool).
 pub async fn ops_fixture_on(store: Store) -> OpsFx {
-    build(false, store, None).await
+    build(Setup::default(), store).await
 }
 
 /// The same, but no plugin is on, and the store holds only `count` tickets `B00`,
@@ -235,7 +255,48 @@ pub async fn ops_fixture_on(store: Store) -> OpsFx {
 /// sync never gives a record's fields more than 64 KiB, so these are written to
 /// the store as a page the runtime already validated.
 pub async fn ops_fixture_with_big_items(count: usize) -> OpsFx {
-    build(false, memory().await, Some(count)).await
+    let setup = Setup {
+        big: Some(count),
+        ..Setup::default()
+    };
+    build(setup, memory().await).await
+}
+
+/// The same with no repository added to the daemon.
+pub async fn ops_fixture_without_repos() -> OpsFx {
+    let setup = Setup {
+        no_repos: true,
+        ..Setup::default()
+    };
+    build(setup, memory().await).await
+}
+
+/// The same with the agent service's environments answered by `env`, as the
+/// daemon connects its secrets service.
+pub async fn ops_fixture_with_env(env: Result<AgentEnv, String>) -> OpsFx {
+    let setup = Setup {
+        env: Some(env),
+        ..Setup::default()
+    };
+    build(setup, memory().await).await
+}
+
+/// A source of agent environments that answers one fixed answer.
+struct FixedEnv(Result<AgentEnv, String>);
+
+#[async_trait::async_trait]
+impl AgentEnvSource for FixedEnv {
+    async fn container_git(&self) -> Result<Option<GitCredential>, String> {
+        Ok(None)
+    }
+
+    async fn container_git_host(&self) -> Option<String> {
+        None
+    }
+
+    async fn agent_env(&self) -> Result<AgentEnv, String> {
+        self.0.clone()
+    }
 }
 
 async fn memory() -> Store {
@@ -249,7 +310,11 @@ async fn memory() -> Store {
 /// through `smithagents_test_support`), found by a `CommandFinder` of the
 /// test's own folder.
 pub async fn ops_fixture_with_programs() -> OpsFx {
-    build(true, memory().await, None).await
+    let setup = Setup {
+        programs: true,
+        ..Setup::default()
+    };
+    build(setup, memory().await).await
 }
 
 /// `count` tickets with a 1 MiB `body` each, `B00` the oldest.
@@ -271,12 +336,12 @@ fn big_tickets(count: usize) -> Vec<Item> {
         .collect()
 }
 
-/// A git repository at `<tmp>/repo` with one commit and `origin` at
-/// [`ORIGIN`], added to `store`.
-async fn add_repo(store: &Store, tmp: &TempDir) -> Repo {
-    let dir = tmp.path().join("repo");
+/// A git repository at `<tmp>/<name>` with one commit and `origin` at
+/// `origin`, added to `store` when `added`.
+async fn make_repo(store: &Store, tmp: &TempDir, name: &str, origin: &str, added: bool) -> Repo {
+    let dir = tmp.path().join(name);
     crate::common::init_repo(&dir);
-    crate::common::git(&dir, &["remote", "add", "origin", ORIGIN]);
+    crate::common::git(&dir, &["remote", "add", "origin", origin]);
     let repo = Repo {
         id: RepoId::new(),
         path: dir,
@@ -285,10 +350,12 @@ async fn add_repo(store: &Store, tmp: &TempDir) -> Repo {
         }),
         created_at: Utc::now(),
     };
-    store
-        .insert_repo(&repo)
-        .await
-        .unwrap_or_else(|e| panic!("the repository was not added: {e}"));
+    if added {
+        store
+            .insert_repo(&repo)
+            .await
+            .unwrap_or_else(|e| panic!("the repository was not added: {e}"));
+    }
     repo
 }
 
@@ -343,7 +410,8 @@ async fn ticket_plugins(store: &Store, bus: &EventBus) -> PluginManager {
 }
 
 /// The agent and intent services over `harness`, and the coordinator of the
-/// repositories they share.
+/// repositories they share; `connected`, the program service and the
+/// environments' answer, each if any.
 fn agent_services(
     store: &Store,
     bus: &EventBus,
@@ -351,8 +419,9 @@ fn agent_services(
     tasks: &TaskScope,
     paths: &Paths,
     harness: &FakeHarness,
-    programs: Option<ProgramService>,
+    connected: (Option<ProgramService>, Option<Result<AgentEnv, String>>),
 ) -> (AgentService, IntentService, RepoCoordinator) {
+    let (programs, env) = connected;
     let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
@@ -365,7 +434,7 @@ fn agent_services(
         repo_coord: repo_coord.clone(),
         limits: None,
         programs,
-        agent_env: None,
+        agent_env: env.map(|env| Arc::new(FixedEnv(env)) as Arc<dyn AgentEnvSource>),
     });
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
@@ -379,7 +448,7 @@ fn agent_services(
     (service, intents, repo_coord)
 }
 
-async fn build(with_programs: bool, store: Store, big: Option<usize>) -> OpsFx {
+async fn build(setup: Setup, store: Store) -> OpsFx {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let bus = EventBus::new(1024);
     let events = bus
@@ -394,8 +463,8 @@ async fn build(with_programs: bool, store: Store, big: Option<usize>) -> OpsFx {
     paths
         .ensure_dirs()
         .unwrap_or_else(|e| panic!("no home: {e}"));
-    let repo = add_repo(&store, &tmp).await;
-    let (programs, handle) = if with_programs {
+    let repo = make_repo(&store, &tmp, "repo", ORIGIN, !setup.no_repos).await;
+    let (programs, handle) = if setup.programs {
         let (service, handle) = program_service(&store, &bus, &tmp).await;
         (Some(service), Some(handle))
     } else {
@@ -409,7 +478,7 @@ async fn build(with_programs: bool, store: Store, big: Option<usize>) -> OpsFx {
         &tasks,
         &paths,
         &harness,
-        programs.clone(),
+        (programs.clone(), setup.env),
     );
     let plugins = ticket_plugins(&store, &bus).await;
     let secrets = SecretsService::new(
@@ -437,6 +506,7 @@ async fn build(with_programs: bool, store: Store, big: Option<usize>) -> OpsFx {
         intents.clone(),
         Some(monitors.clone()),
     );
+    ops.start_housekeeping(&tasks).await;
     let state = AppState {
         service,
         intents,
@@ -466,7 +536,7 @@ async fn build(with_programs: bool, store: Store, big: Option<usize>) -> OpsFx {
         seen: Mutex::new(Vec::new()),
         _programs: handle,
     };
-    match big {
+    match setup.big {
         Some(count) => fx.seed_big_tickets(count).await,
         None => fx.synced().await,
     }
@@ -477,6 +547,50 @@ impl OpsFx {
     /// The operation service the fixture built, shared by every call.
     pub fn operations(&self) -> OperationService {
         self.ops.clone()
+    }
+
+    /// This daemon's home folder.
+    pub fn home(&self) -> PathBuf {
+        self.tmp.path().join("home")
+    }
+
+    /// The program service of [`ops_fixture_with_programs`].
+    pub fn programs(&self) -> &ProgramService {
+        self.state
+            .programs
+            .as_ref()
+            .unwrap_or_else(|| panic!("this fixture has no program service"))
+    }
+
+    /// A second git repository, `<tmp>/<name>`, with the made-up `origin`
+    /// `https://example.com/octo/<name>.git`, added to the daemon.
+    pub async fn add_repo(&self, name: &str) -> Repo {
+        let origin = format!("https://example.com/octo/{name}.git");
+        make_repo(&self.state.store, &self.tmp, name, &origin, true).await
+    }
+
+    /// A new agent of `repo`: this daemon's newest.
+    pub async fn agent_in(&self, repo: RepoId) -> Agent {
+        self.state
+            .service
+            .create_agent(repo)
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not made: {e}"))
+    }
+
+    /// The identity of [`ORIGIN`], as `T3`'s `repository` names it.
+    pub fn repo_identity(&self) -> String {
+        remote_identity(ORIGIN).unwrap_or_else(|| panic!("the origin names no host"))
+    }
+
+    /// Writes ticket `id` again, as the plugin gave it, with `title`.
+    pub async fn retitle(&self, id: &str, title: &str) {
+        let mut item = tickets(&self.repo_identity())
+            .into_iter()
+            .find(|item| item.id == id)
+            .unwrap_or_else(|| panic!("no ticket {id}"));
+        title.clone_into(&mut item.title);
+        self.seed(TICKETS, "ticket", vec![item]).await;
     }
 
     /// The records `target` names for `op`, as the operations part reads them at
@@ -693,4 +807,72 @@ pub fn ids(got: &Gathered) -> Vec<&str> {
         .iter()
         .map(|(_, item)| item.id.as_str())
         .collect()
+}
+
+/// A call on these `tickets:ticket` records, that starts what it makes.
+pub fn records_call(ids: &[&str]) -> OperationCallRequest {
+    OperationCallRequest {
+        target: records_target(ids),
+        repository: None,
+        preview: false,
+    }
+}
+
+/// The same, answered with its preview.
+pub fn records_preview(ids: &[&str]) -> OperationCallRequest {
+    OperationCallRequest {
+        preview: true,
+        ..records_call(ids)
+    }
+}
+
+/// A call on the `ticket` view, with no filter, newest first.
+pub fn view_call(preview: bool) -> OperationCallRequest {
+    OperationCallRequest {
+        target: CallTarget::View {
+            plugin_id: "tickets".into(),
+            resource: "ticket".into(),
+            q: None,
+            sort: Some("updated_at:desc".into()),
+            filter: None,
+            parent: None,
+        },
+        repository: None,
+        preview,
+    }
+}
+
+/// The first `n` requests `harness` was given, waiting for them by looking
+/// every 10 ms for up to 10 seconds.
+pub async fn wait_for_requests(harness: &FakeHarness, n: usize) -> Vec<TurnRequest> {
+    let began = Instant::now();
+    loop {
+        let requests = harness.requests();
+        if requests.len() >= n {
+            return requests;
+        }
+        assert!(
+            began.elapsed() < WAIT,
+            "{} of {n} requests within {WAIT:?}",
+            requests.len()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Waits until `done` says so, looking every 10 ms for up to 10 seconds.
+pub async fn wait_until(done: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < WAIT, "not done within {WAIT:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Whether the folder `dir` holds nothing.
+pub fn dir_is_empty(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("the folder cannot be read: {e}"))
+        .next()
+        .is_none()
 }

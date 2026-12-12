@@ -8,6 +8,7 @@ mod compose;
 mod files;
 mod records;
 mod rules;
+mod runner;
 mod service;
 
 use std::fmt;
@@ -22,7 +23,12 @@ use crate::store::StoreError;
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};
 pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};
 pub use records::{gather, gather_for_alert, record_line, AlertContext, Gather, Gathered, Source};
-pub use service::OperationService;
+pub use service::{CallAnswer, OperationService};
+
+/// The reason of a call a previous daemon left `starting`, marked failed at
+/// a start.
+pub const STOPPED_BEFORE_START: &str =
+    "the daemon stopped before the operation's agent was started";
 
 const NOT_FOUND: &str = "no such prompt-based operation";
 const NOT_EDITABLE: &str = "a prompt-based operation a plugin ships cannot be changed or deleted";

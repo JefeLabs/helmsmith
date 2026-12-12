@@ -43,7 +43,7 @@ pub struct Swept {
 ///
 /// # Errors
 ///
-/// The file system's, but `NotFound`.
+/// The file system's, but `NotFound` and `NotADirectory` (nothing there).
 pub fn remove_call_dir(dir: &Path) -> io::Result<()> {
     remove(dir).map(|_| ())
 }
@@ -121,11 +121,19 @@ async fn names_a_call(store: &Store, name: &OsStr) -> Result<bool, StoreError> {
     }
 }
 
-/// Removes `dir` and everything in it; whether there was one to remove.
+/// Removes `dir` and everything in it; whether there was one to remove (a
+/// path under something that is not a folder holds none).
 fn remove(dir: &Path) -> io::Result<bool> {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
         Err(e) => Err(e),
     }
 }

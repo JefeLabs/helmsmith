@@ -652,6 +652,69 @@ async fn a_stored_model_that_is_not_a_model_name_warns_once_until_it_changes() {
 }
 
 #[tokio::test]
+async fn an_agent_s_own_model_wins_over_its_program_s_default_and_a_bad_one_is_none() {
+    use crate::store::AgentTurnSettings;
+    use smithagents_core::agent::Effort;
+    let fx = fixture(vec![
+        vec![completed("s1", Some("one"))],
+        vec![completed("s1", Some("two"))],
+        vec![completed("s1", Some("three"))],
+    ])
+    .await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    fx.store
+        .set_setting(
+            crate::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("sonnet", Effort::Low),
+        )
+        .await
+        .unwrap();
+    let (log, _capturing) = Log::capture();
+    for own in [
+        AgentTurnSettings {
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+        },
+        // Each member on its own: the other is the program's default.
+        AgentTurnSettings {
+            model: None,
+            effort: Some(Effort::Max),
+        },
+        AgentTurnSettings {
+            model: Some("--own flag".into()),
+            effort: None,
+        },
+    ] {
+        fx.store
+            .set_agent_turn_settings(agent.id, &own)
+            .await
+            .unwrap();
+        run_one_turn(&fx, &fx.svc, agent.id).await;
+    }
+    let seen: Vec<_> = fx
+        .harness
+        .requests()
+        .iter()
+        .map(|r| (r.model.clone(), r.effort))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some("opus".into()), Some(Effort::High)),
+            (Some("sonnet".into()), Some(Effort::Max)),
+            // Not a model name: no model, not the default's.
+            (None, Some(Effort::Low)),
+        ]
+    );
+    assert_eq!(
+        log.lines("a model that is not a model name was left out of a turn's request")
+            .len(),
+        1
+    );
+    assert!(log.lines("flag").is_empty(), "the value was logged");
+}
+
+#[tokio::test]
 async fn existing_branch_is_branch_exists_and_leaves_nothing_behind() {
     let fx = fixture(vec![]).await;
     git(&fx.repo_dir, &["branch", "intent/taken"]);

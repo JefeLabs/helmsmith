@@ -123,6 +123,9 @@ Every sentence a person or a client reads that this plan adds, and every log lin
 | A follow-up (Task 10), 400 `invalid_on_alert` | `no such prompt-based operation` · `an each monitor runs an operation on one record` · `a count monitor runs an operation on the records of a view` · `this operation does not apply to what this monitor watches` · `a run cap is 1 to 1000` |
 | Log, `info` (Task 7), fields `operation`, `call`, `scope`, `outcome`, `records`, `left_out` | `a prompt-based operation was called` |
 | Log, `warn` (Task 7), fields `call`, `reason` (a fixed code) | `a call of a prompt-based operation failed` |
+| Log, `warn` (Task 7), fields `call` (none for a folder that names no call, or the operations folder itself), `kind` (the file system error's kind) | `a records folder of a call could not be removed` |
+| Log, `warn` (Task 7), fields `reason` (the store error's class), and `agent_id` after an agent's close | `finished calls of prompt-based operations could not be swept` |
+| Log, `error` (Task 7, a start), the bus's refusal (sequence numbers only) | `records folders of calls cannot follow closed agents, so they are removed at the next start: {error}` |
 | Log, `info` (Tasks 11 and 12), fields `monitor`, `alert`, `call`, `reason` (a fixed code) | `a monitor's operation was not run` |
 | Log, `info` (Task 12), fields `monitor`, `alert`, `call` | `a monitor's operation started` |
 | Log, `warn` (Tasks 11 and 12), fields `monitor`, `alert`, `reason` (the error's `reason()`) | `a monitor's operation could not be recorded` |

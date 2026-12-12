@@ -20,7 +20,7 @@ use smithagents_core::agent::{
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
 };
-use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, RepoId};
+use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, OperationCallId, RepoId};
 use smithagents_core::intent::{
     AgentDefaults, Content, Intent, IntentKind, IntentState, IntentVersion, Item, ItemStatus,
     Phase, Seed, SeedSource, VersionAuthor,
@@ -28,6 +28,8 @@ use smithagents_core::intent::{
 use smithagents_core::limits::{PlanStatus, PlanWindow};
 use smithagents_core::palette::palette;
 use smithagents_core::plugin::{PluginState, PluginStatus};
+use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
+use smithagents_server::operations::STOPPED_BEFORE_START;
 use smithagents_server::paths::Paths;
 use smithagents_server::store::{RunKind, Store};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -1548,6 +1550,64 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
     assert_eq!(agents[0].id, agent.id);
     assert_eq!(agents[0].state, AgentState::Dead);
     assert_eq!(agents[0].harness_session_id.as_deref(), Some("s1"));
+}
+
+#[tokio::test]
+async fn calls_left_starting_fail_and_finished_calls_lose_their_folders_at_a_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let paths = Paths { home: home.clone() };
+    paths.ensure_dirs().unwrap();
+    let call = |state| OperationCall {
+        id: OperationCallId::new(),
+        operation_id: "made-up-operation".into(),
+        label: "Triage".into(),
+        started_by: CallStarter::Person,
+        state,
+        outcome: OperationOutcome::Chat,
+        agent_id: None,
+        intent_id: None,
+        records: Vec::new(),
+        record_count: 0,
+        left_out: 0,
+        reason: None,
+        created_at: Utc::now(),
+        updated_at: Utc::now(),
+    };
+    let starting = call(CallState::Starting);
+    let failed = call(CallState::Failed);
+    {
+        let store = Store::open(&paths.db_path()).await.unwrap();
+        for made in [&starting, &failed] {
+            assert!(store.insert_call(made, &[], false).await.unwrap());
+            let dir = paths.operation_call_dir(made.id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("records.jsonl"), b"{}\n").unwrap();
+        }
+    }
+
+    let mut daemon = Daemon::spawn(tmp.path(), "daemon", &home, &[], None);
+    daemon.wait_for_lockfile(&home).await;
+    let log = daemon.log_text();
+    drop(daemon);
+    let store = Store::open(&paths.db_path()).await.unwrap();
+    let marked = store.call(starting.id).await.unwrap().unwrap();
+    assert_eq!(marked.state, CallState::Failed);
+    assert_eq!(marked.reason.as_deref(), Some(STOPPED_BEFORE_START));
+    for gone in [&starting, &failed] {
+        assert!(
+            !paths.operation_call_dir(gone.id).exists(),
+            "a finished call kept its folder"
+        );
+    }
+    assert!(
+        log.contains("calls of prompt-based operations left starting were marked failed"),
+        "{log}"
+    );
+    assert!(
+        log.contains("records folders of finished calls were removed"),
+        "{log}"
+    );
 }
 
 /// The code a refused client call was answered with.

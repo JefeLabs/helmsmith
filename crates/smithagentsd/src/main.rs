@@ -40,6 +40,7 @@ use smithagents_server::lifecycle::{
 };
 use smithagents_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
 use smithagents_server::monitors::{MonitorEngine, MonitorService};
+use smithagents_server::operations::{OperationService, STOPPED_BEFORE_START};
 use smithagents_server::paths::{ensure_private_real_dir, Paths};
 use smithagents_server::plugins::{
     builtin_plugins_dir, discover, embedded_first, guard_command_plugin_lookup,
@@ -517,6 +518,27 @@ async fn run(
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;
     tracing::info!(count = recovered, "recovered intents left polishing");
+    // Calls of prompt-based operations the last daemon left starting never
+    // sent their agent its message; then the records folders of finished
+    // calls go, and each call's goes when its agent is closed.
+    let failed = store
+        .fail_starting_calls(STOPPED_BEFORE_START, chrono::Utc::now())
+        .await?;
+    if failed > 0 {
+        tracing::info!(
+            count = failed,
+            "calls of prompt-based operations left starting were marked failed"
+        );
+    }
+    let operations = OperationService::new(
+        store.clone(),
+        bus.clone(),
+        plugins.clone(),
+        service.clone(),
+        intents.clone(),
+        Some(monitors.clone()),
+    );
+    operations.start_housekeeping(&tasks).await;
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(

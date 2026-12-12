@@ -9,25 +9,30 @@ mod operations_support;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::time::Duration;
 
 use chrono::Utc;
 use operations_support::{
-    big_dataset_op, big_view, dataset_op, ids, ops_fixture, ops_fixture_on,
-    ops_fixture_with_big_items, records_target, row_op, selection_op, shape_dataset_op,
+    big_dataset_op, big_view, dataset_op, dir_is_empty, ids, ops_fixture, ops_fixture_on,
+    ops_fixture_with_big_items, ops_fixture_with_env, ops_fixture_with_programs,
+    ops_fixture_without_repos, records_call, records_preview, records_target, row_op, selection_op,
+    shape_dataset_op, view_call, wait_for_requests, wait_until, REFUSED_ENV,
 };
 use serde_json::json;
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, INVALID_MODEL};
+use smithagents_core::agent::{Agent, AgentProgram, AgentState, Effort, Isolation, INVALID_MODEL};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, AlertId, OperationCallId, RepoId};
 use smithagents_core::monitor::{MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::palette::palette;
+use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
     CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationCall,
-    OperationOutcome, OperationTarget, PromptOperationOrigin,
+    OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationTarget,
+    PromptOperationOrigin,
 };
 use smithagents_server::operations::{
-    gather, record_line, remove_call_dir, sweep_call_dirs, write_records, Gather, OperationError,
-    RecordsFile,
+    gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
+    OperationError, RecordsFile,
 };
 use smithagents_server::paths::Paths;
 use smithagents_server::store::AlertsQuery;
@@ -1260,4 +1265,397 @@ async fn the_sweep_keeps_the_folder_of_a_call_it_cannot_read_that_is_not_finishe
         folder.is_dir(),
         "the folder of a call still starting was removed"
     );
+}
+
+#[tokio::test]
+async fn a_call_on_one_record_starts_one_agent_with_the_message() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(row_op("Triage", "Triage {row.reference}: {row.title}"))
+        .await
+        .unwrap();
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, records_call(&["T3"]))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    assert_eq!(call.state, CallState::Started);
+    let agent = fx
+        .state
+        .store
+        .get_agent(call.agent_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(agent.repo_id, fx.repo.id);
+    let sent = wait_for_requests(&fx.harness, 1).await;
+    assert!(
+        sent[0].prompt.starts_with("Triage REF-3: Third ticket"),
+        "{}",
+        sent[0].prompt
+    );
+    assert!(sent[0].prompt.contains("BEGIN RECORDS FROM Tickets"));
+    assert!(fx.published().iter().any(|e| matches!(
+        &e.kind,
+        EventKind::OperationCallUpdated(c) if c.id == call.id && c.state == CallState::Started
+    )));
+    let kept = fx
+        .state
+        .store
+        .calls(&OperationCallsQuery {
+            agent: call.agent_id,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(kept[0].records[0].id, "T3");
+    // A call on one record has its record in the message, never in a folder.
+    let dir = fx.home().join("operations").join(call.id.to_string());
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn preview_starts_nothing() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "Sort {count} tickets."))
+        .await
+        .unwrap();
+    let CallAnswer::Preview(p) = fx.operations().call(&op.id, view_call(true)).await.unwrap()
+    else {
+        panic!("preview")
+    };
+    assert_eq!((p.records, p.left_out, p.records_in_file), (5, 0, true));
+    assert!(p.message.starts_with("Sort 5 tickets."), "{}", p.message);
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+    let folders = fx.home().join("operations");
+    assert!(!folders.exists() || dir_is_empty(&folders));
+}
+
+#[tokio::test]
+async fn a_dataset_call_hands_its_records_in_a_file_outside_the_worktree() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "Sort {count} tickets."))
+        .await
+        .unwrap();
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, view_call(false))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    let dir = fx.home().join("operations").join(call.id.to_string());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("records.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        5
+    );
+    let agent = fx
+        .state
+        .store
+        .get_agent(call.agent_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!dir.starts_with(&agent.worktree_path));
+    let sent = wait_for_requests(&fx.harness, 1).await;
+    assert!(sent[0]
+        .prompt
+        .contains(&format!("{}/records.jsonl", dir.display())));
+}
+
+#[tokio::test]
+async fn the_repository_is_the_call_s_then_the_operation_s_then_the_record_s_then_the_last_used() {
+    // T3's `repository` is the identity of the fixture repository's made-up
+    // `origin` (`fx.repo_identity()`); T1 names none.
+    let fx = ops_fixture().await;
+    assert!(!fx.repo_identity().is_empty());
+    let other = fx.add_repo("other").await;
+    let plain = fx
+        .operations()
+        .create(row_op("Plain", "{row.title}"))
+        .await
+        .unwrap();
+    let own = fx
+        .operations()
+        .create(NewPromptOperation {
+            repository: Some(other.id),
+            ..row_op("Own", "{row.title}")
+        })
+        .await
+        .unwrap();
+    let repo_of = |a: CallAnswer| match a {
+        CallAnswer::Preview(p) => p.repository,
+        CallAnswer::Started(_) => panic!("a preview"),
+    };
+    let asked = OperationCallRequest {
+        repository: Some(fx.repo.id),
+        ..records_preview(&["T3"])
+    };
+    let ops = fx.operations();
+    assert_eq!(repo_of(ops.call(&own.id, asked).await.unwrap()), fx.repo.id);
+    assert_eq!(
+        repo_of(ops.call(&own.id, records_preview(&["T3"])).await.unwrap()),
+        other.id
+    );
+    assert_eq!(
+        repo_of(ops.call(&plain.id, records_preview(&["T3"])).await.unwrap()),
+        fx.repo.id
+    );
+    // The call's own repository that is not added is the agent service's
+    // refusal.
+    let missing = OperationCallRequest {
+        repository: Some(RepoId::new()),
+        ..records_preview(&["T3"])
+    };
+    assert_eq!(
+        ops.call(&plain.id, missing).await.unwrap_err().code(),
+        "repo_not_found"
+    );
+    fx.agent_in(other.id).await; // this daemon's newest agent works in `other`
+    assert_eq!(
+        repo_of(ops.call(&plain.id, records_preview(&["T1"])).await.unwrap()),
+        other.id
+    );
+    // No route removes a repository today; a stored operation naming one not
+    // added stands in.
+    let stale = NewPromptOperation {
+        repository: Some(RepoId::new()),
+        ..row_op("Stale", "{row.title}")
+    };
+    fx.state
+        .store
+        .insert_user_operation("stale", &stale, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(
+        ops.call("stale", records_preview(&["T1"]))
+            .await
+            .unwrap_err()
+            .code(),
+        "operation_repository_gone"
+    );
+    let bare = ops_fixture_without_repos().await;
+    let op = bare
+        .operations()
+        .create(row_op("Plain", "{row.title}"))
+        .await
+        .unwrap();
+    assert_eq!(
+        bare.operations()
+            .call(&op.id, records_preview(&["T1"]))
+            .await
+            .unwrap_err()
+            .code(),
+        "no_repository"
+    );
+}
+
+#[tokio::test]
+async fn a_held_program_makes_nothing_and_says_why() {
+    let fx = ops_fixture_with_programs().await;
+    fx.programs()
+        .set_hold(AgentProgram::ClaudeCode, HoldReason::Refused, None, None)
+        .await
+        .unwrap();
+    let op = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    let e = fx
+        .operations()
+        .call(&op.id, records_call(&["T3"]))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "program_held");
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_call_waits_for_its_program_s_start_gate() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    let ops = fx.operations();
+    let id = op.id.clone();
+    let call = tokio::spawn(async move { ops.call(&id, records_call(&["T3"])).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!call.is_finished());
+    // Nothing is made under a closed gate.
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+    drop(held);
+    assert!(matches!(
+        call.await.unwrap().unwrap(),
+        CallAnswer::Started(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_makes_nothing_and_says_why() {
+    let fx = ops_fixture_with_env(Err(REFUSED_ENV.to_owned())).await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "{count}"))
+        .await
+        .unwrap();
+    let e = fx
+        .operations()
+        .call(&op.id, view_call(false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "agent_env_unresolved");
+    assert_eq!(e.message(), REFUSED_ENV);
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+    let folders = fx.home().join("operations");
+    assert!(!folders.exists() || dir_is_empty(&folders));
+}
+
+#[tokio::test]
+async fn an_operation_s_model_and_thinking_level_reach_each_turn() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            program: Some(AgentProgram::ClaudeCode),
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .call(&op.id, records_call(&["T3"]))
+        .await
+        .unwrap();
+    let sent = wait_for_requests(&fx.harness, 1).await;
+    assert_eq!(
+        (sent[0].model.as_deref(), sent[0].effort),
+        (Some("opus"), Some(Effort::High))
+    );
+}
+
+#[tokio::test]
+async fn a_closed_agent_s_records_folder_is_removed() {
+    let fx = ops_fixture().await; // its housekeeping started
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "{count}"))
+        .await
+        .unwrap();
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, view_call(false))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    let dir = fx.home().join("operations").join(call.id.to_string());
+    assert!(dir.exists());
+    wait_for_requests(&fx.harness, 1).await;
+    // The fake's turn ends at once; an agent is closed once it has.
+    let agent = call.agent_id.unwrap();
+    wait_until(|| !fx.state.service.turn_in_flight(agent)).await;
+    fx.state.service.close_agent(agent).await.unwrap();
+    wait_until(|| !dir.exists()).await;
+}
+
+#[tokio::test]
+async fn an_agent_whose_records_cannot_be_written_is_closed_and_its_call_failed() {
+    let logs = common::logs::logs();
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "Sort {count} tickets."))
+        .await
+        .unwrap();
+    // A file where the records' folders go.
+    let operations = fx.home().join("operations");
+    if operations.exists() {
+        std::fs::remove_dir_all(&operations).unwrap();
+    }
+    std::fs::write(&operations, b"").unwrap();
+    let e = fx
+        .operations()
+        .call(&op.id, view_call(false))
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "internal");
+    let calls = fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_eq!(call.state, CallState::Failed);
+    assert_eq!(
+        call.reason.as_deref(),
+        Some("the operation's agent could not be started: internal error")
+    );
+    let agent = fx
+        .state
+        .store
+        .get_agent(call.agent_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(agent.closed_at.is_some(), "the agent was left open");
+    assert!(fx.harness.requests().is_empty(), "a message was sent");
+    assert!(fx.published().iter().any(|e| matches!(
+        &e.kind,
+        EventKind::OperationCallUpdated(c) if c.id == call.id && c.state == CallState::Failed
+    )));
+    // Said by the call's id and a fixed code.
+    let said = logs.lines_with(&[
+        "a call of a prompt-based operation failed",
+        &call.id.to_string(),
+    ]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("reason=\"io\""), "{said:?}");
 }

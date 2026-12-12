@@ -82,14 +82,9 @@ impl AgentService {
             .ok_or(ServiceError::RepoNotFound)?;
         let defaults = self.inner.store.agent_defaults().await?;
         let program = program.unwrap_or(defaults.program);
-        let isolation = new_agent_isolation(
-            isolation,
-            repo.is_plain(),
-            base.is_some(),
-            defaults.isolation.default,
-        )?;
+        let (isolation, sandbox) =
+            agent_place(&repo, base.is_some(), (isolation, sandbox), &defaults)?;
         let in_container = isolation == Isolation::Container;
-        let sandbox = new_agent_sandbox(sandbox, isolation, defaults.isolation.sandbox.default)?;
         if !in_container {
             if let Some(programs) = self.programs() {
                 // A sandbox that brings its own program needs none on this
@@ -125,6 +120,21 @@ impl AgentService {
             }
             None => self.create_agent_with(repo_id, opts).await,
         }
+    }
+
+    /// The isolation and sandbox a new agent of `repo` gets with none asked
+    /// for, as [`Self::create_agent_with_sandbox`] decides them.
+    ///
+    /// # Errors
+    ///
+    /// As `create_agent_with_sandbox`'s isolation and sandbox refusals; a
+    /// store failure.
+    pub(crate) async fn new_agent_place(
+        &self,
+        repo: &Repo,
+    ) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
+        let defaults = self.inner.store.agent_defaults().await?;
+        agent_place(repo, false, (None, None), &defaults)
     }
 
     /// [`Self::create_agent_with`]; with `commit` (a commit id: what a
@@ -452,6 +462,16 @@ impl AgentService {
         self.inner.start_gates.of(program)
     }
 
+    /// The tests' hold of `program`'s start gate: every start of it waits
+    /// until the guard is dropped, as during a change of its sign-in.
+    #[cfg(feature = "test-util")]
+    pub async fn hold_starts(
+        &self,
+        program: AgentProgram,
+    ) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.gate_of(program).write_owned().await
+    }
+
     /// Closes `program`'s start gate and reserves every open host agent of it
     /// with [`Slot::SignInChange`], for a change of its sign-in folder (a
     /// container agent, which does not use this machine's sign-in folder and
@@ -568,6 +588,25 @@ pub(super) fn new_agent_isolation(
             other => other,
         }),
     }
+}
+
+/// The isolation and the sandbox of a new agent of `repo`: those `asked`
+/// for, else `defaults`' (the isolation first, then the sandbox, which a
+/// container agent never has).
+fn agent_place(
+    repo: &Repo,
+    from_branch: bool,
+    asked: (Option<Isolation>, Option<SandboxChoice>),
+    defaults: &smithagents_core::intent::AgentDefaults,
+) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
+    let isolation = new_agent_isolation(
+        asked.0,
+        repo.is_plain(),
+        from_branch,
+        defaults.isolation.default,
+    )?;
+    let sandbox = new_agent_sandbox(asked.1, isolation, defaults.isolation.sandbox.default)?;
+    Ok((isolation, sandbox))
 }
 
 /// `agent/<lowercase name, spaces as dashes>-<first 8 hex digits of the id>`.
