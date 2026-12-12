@@ -211,13 +211,12 @@ impl Cards {
     }
 
     /// Whether a Plan turn holds the start of a call of `tool` for its
-    /// input, whose path says whether the call is of a file in the
-    /// configuration folder's `plans`, which makes no card: a Write's, and,
-    /// when that folder is known, an Edit's, a MultiEdit's and a Read's.
+    /// input, whose path says whether the call is of the configuration
+    /// folder's `plans`, which makes no card: a Write's, and, when that
+    /// folder is known, each other file tool's ([`path_key`]).
     fn holds_start(&self, tool: &str) -> bool {
         let plans_known = self.facts.config_dir.is_some();
-        self.plan_turn
-            && (tool == "Write" || (plans_known && matches!(tool, "Edit" | "MultiEdit" | "Read")))
+        self.plan_turn && (tool == "Write" || (plans_known && path_key(tool).is_some()))
     }
 
     /// A `thinking_delta`'s text, when it has any; a `signature_delta` and
@@ -258,10 +257,10 @@ impl Cards {
 
     /// A `tool_use` block's input: a to-do call is kept for its result,
     /// save a TodoWrite, whose list is given now; the plan is kept for its
-    /// result or given now; a Plan turn's Edit, MultiEdit or Read of a file
-    /// in the configuration folder's `plans` makes no card, and its result
-    /// gives nothing; any other call runs, a Plan turn's Write of its plan
-    /// outside that folder too.
+    /// result or given now; a Plan turn's other file tool's call of the
+    /// configuration folder's `plans` ([`Cards::of_plans`]) makes no card,
+    /// and its result gives nothing; any other call runs, a Plan turn's
+    /// Write of its plan outside that folder too.
     fn tool_use(&mut self, block: &Value) -> Option<PartEvent> {
         let (id, tool) = (str_at(block, "id")?, str_at(block, "name")?);
         let input = block.get("input").unwrap_or(&Value::Null);
@@ -278,7 +277,7 @@ impl Cards {
                 return Some(self.plan(id, content));
             }
             "Write" if self.plan_turn => return self.plan_turn_write(block, id, input),
-            "Edit" | "MultiEdit" | "Read" if self.plan_turn && self.in_plans(input) => return None,
+            _ if self.plan_turn && self.of_plans(tool, input) => return None,
             _ => return self.call_input(block),
         };
         self.held.insert(id.to_owned(), held);
@@ -316,7 +315,7 @@ impl Cards {
     /// folder unknown, every Markdown file is shown so.
     fn plan_file(&self, input: &Value) -> Option<PlanFile> {
         let path = Path::new(str_at(input, "file_path")?);
-        if self.in_plans(input) {
+        if self.in_plans(input, "file_path") {
             Some(PlanFile::InPlans)
         } else if is_markdown(path) {
             Some(PlanFile::Elsewhere)
@@ -325,10 +324,17 @@ impl Cards {
         }
     }
 
-    /// Whether the file `input` names is in the configuration folder's
-    /// `plans`; never when that folder is not known.
-    fn in_plans(&self, input: &Value) -> bool {
-        let Some(path) = str_at(input, "file_path") else {
+    /// Whether a call of `tool` with `input`, a file tool other than a
+    /// Write, is of the configuration folder's `plans` ([`Cards::in_plans`],
+    /// at its [`path_key`]).
+    fn of_plans(&self, tool: &str, input: &Value) -> bool {
+        tool != "Write" && path_key(tool).is_some_and(|key| self.in_plans(input, key))
+    }
+
+    /// Whether the path `input` gives at `key` is the configuration
+    /// folder's `plans` or inside it; never when that folder is not known.
+    fn in_plans(&self, input: &Value, key: &str) -> bool {
+        let Some(path) = str_at(input, key) else {
             return false;
         };
         self.facts
@@ -571,6 +577,18 @@ fn link_of(path: &str, folder: &Path, content: Option<&str>) -> Option<ResourceL
             more: false,
         },
     })
+}
+
+/// The input key holding the path a file tool's call is of: a Write's, an
+/// Edit's, a MultiEdit's and a Read's file, at `file_path`; a Grep's, a
+/// Glob's and an LS's folder or file, at `path`. `None` for any other tool:
+/// a command or a prompt that names a path is shown as written.
+fn path_key(tool: &str) -> Option<&'static str> {
+    match tool {
+        "Write" | "Edit" | "MultiEdit" | "Read" => Some("file_path"),
+        "Grep" | "Glob" | "LS" => Some("path"),
+        _ => None,
+    }
 }
 
 /// Whether `path` is inside `folder`, read by path component, so
@@ -1396,6 +1414,80 @@ mod tests {
         assert!(events
             .iter()
             .all(|e| !format!("{:?}", part_json(e)).contains("/config")));
+    }
+
+    /// A Plan turn in `/work/app` that searches the folder `/config/plans`
+    /// with a Grep, lists it with an LS, finds a file in it with a Glob, then
+    /// searches `/work/app`.
+    fn plans_folder_searched() -> Vec<Value> {
+        let mut lines = vec![init_line("/work/app", "plan")];
+        for (id, tool, input, result) in [
+            (
+                "toolu_fx_103",
+                "Grep",
+                json!({"pattern": "Step", "path": "/config/plans"}),
+                json!({"mode": "files_with_matches", "filenames": ["/config/plans/p.md"],
+                    "numFiles": 1}),
+            ),
+            (
+                "toolu_fx_104",
+                "LS",
+                json!({"path": "/config/plans"}),
+                json!("- /config/plans/\n  - p.md\n"),
+            ),
+            (
+                "toolu_fx_105",
+                "Glob",
+                json!({"pattern": "*.md", "path": "/config/plans/p.md"}),
+                json!({"filenames": ["/config/plans/p.md"], "durationMs": 1, "numFiles": 1,
+                    "truncated": false}),
+            ),
+            (
+                "toolu_fx_106",
+                "Grep",
+                json!({"pattern": "Step", "path": "/work/app"}),
+                json!({"mode": "files_with_matches", "filenames": [], "numFiles": 0}),
+            ),
+        ] {
+            lines.extend(call_lines(id, tool, input, result));
+        }
+        lines
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_search_and_listing_of_the_plans_folder_make_no_card() {
+        // written here: the folder known, a Grep, an LS and a Glob whose path is the plans
+        // folder or a file in it make no card from their start on; the search elsewhere does
+        let events = cards_of_with_lines(&plans_folder_searched(), config());
+        let ids: Vec<String> = tool_calls(&events)
+            .map(|call| call.tool_call_id.clone())
+            .collect();
+        for id in ["toolu_fx_103", "toolu_fx_104", "toolu_fx_105"] {
+            assert!(!ids.iter().any(|kept| kept == id), "{id} made a card");
+        }
+        assert_eq!(tools_of(&events), ["Grep"]);
+        assert_eq!(paths_of(&last_call_by_id(&events)[0]), ["/work/app"]);
+        assert!(events
+            .iter()
+            .all(|e| !format!("{:?}", part_json(e)).contains("/config")));
+    }
+
+    #[test]
+    fn unrecorded_where_the_folder_is_unknown_a_plan_turn_s_searches_are_cards() {
+        // written here: the same lines with no configuration folder known show every call
+        let events = cards_of_with_lines(&plans_folder_searched(), TurnFacts::default());
+        assert_eq!(
+            last_call_by_id(&events)
+                .iter()
+                .map(|c| (c.meta.tool.as_str(), c.status, paths_of(c)))
+                .collect::<Vec<_>>(),
+            [
+                ("Grep", ToolStatus::Completed, vec!["/config/plans"]),
+                ("LS", ToolStatus::Completed, vec!["/config/plans"]),
+                ("Glob", ToolStatus::Completed, vec!["/config/plans/p.md"]),
+                ("Grep", ToolStatus::Completed, vec!["/work/app"]),
+            ]
+        );
     }
 
     #[test]
