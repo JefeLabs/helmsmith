@@ -290,6 +290,8 @@ the co-author trailer the session gives. Never push, open a pull request, run `g
 | 400 `effort_unsupported` (`smithagents_core::agent::EFFORT_UNSUPPORTED`) | `This agent's program has no thinking levels.` |
 | 400 `invalid_model` | the existing `INVALID_MODEL` |
 | A manifest whose `[provides.agent] modes` breaks the rule (`ManifestError::AgentModes`, its `Display` and `rule()`) | `an agent provider's modes must be 1 to 8 words, name agent, and name each of ask, plan and agent at most once` |
+| A manifest whose `[[provides.agent.models]]` break the rule (`ManifestError::AgentModels`, its `Display` and `rule()`) | `an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once` |
+| A manifest whose `[provides.agent] efforts` breaks the rule (`ManifestError::AgentEfforts`, its `Display` and `rule()`) | `an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once` |
 | A manifest note for a mode word this build does not know (`ManifestNote::UnknownAgentMode`) | `[provides.agent] modes holds "{word}", which this build does not know, so it is ignored`; `{word}` is one line of at most 32 characters, the last an ellipsis when cut |
 
 Each dropdown's button reads as its chosen item. The header's detail keeps its form,
