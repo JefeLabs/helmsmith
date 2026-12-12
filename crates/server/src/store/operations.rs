@@ -197,6 +197,29 @@ async fn write_records(
     Ok(())
 }
 
+/// Writes `call`'s state, agent, intent, counts, reason and `updated_at`
+/// over its row.
+async fn write_call<'e, E>(executor: E, call: &OperationCall) -> Result<(), StoreError>
+where
+    E: sqlx::Executor<'e, Database = Sqlite>,
+{
+    sqlx::query(
+        "UPDATE operation_calls SET state = ?, agent_id = ?, intent_id = ?, \
+         record_count = ?, left_out = ?, reason = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind(enum_to_str(&call.state)?)
+    .bind(call.agent_id.map(|id| id.to_string()))
+    .bind(call.intent_id.map(|id| id.to_string()))
+    .bind(stored_count(call.record_count))
+    .bind(stored_count(call.left_out))
+    .bind(call.reason.as_deref())
+    .bind(ts(call.updated_at))
+    .bind(call.id.to_string())
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 impl Store {
     /// Warns that the stored operation `id` cannot be read and is left out,
     /// naming it by its id only, once while the store is open.
@@ -539,20 +562,29 @@ impl Store {
     ///
     /// [`StoreError::Sqlx`] on a database failure.
     pub async fn update_call(&self, call: &OperationCall) -> Result<(), StoreError> {
-        sqlx::query(
-            "UPDATE operation_calls SET state = ?, agent_id = ?, intent_id = ?, \
-             record_count = ?, left_out = ?, reason = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(enum_to_str(&call.state)?)
-        .bind(call.agent_id.map(|id| id.to_string()))
-        .bind(call.intent_id.map(|id| id.to_string()))
-        .bind(stored_count(call.record_count))
-        .bind(stored_count(call.left_out))
-        .bind(call.reason.as_deref())
-        .bind(ts(call.updated_at))
-        .bind(call.id.to_string())
-        .execute(self.state.writer())
-        .await?;
+        write_call(self.state.writer(), call).await
+    }
+
+    /// [`Store::update_call`], and the call's records replaced by up to
+    /// 2,000 of `records`, in one transaction: a call composed again for
+    /// another place.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    pub async fn update_call_with_records(
+        &self,
+        call: &OperationCall,
+        records: &[RecordRef],
+    ) -> Result<(), StoreError> {
+        let mut tx = self.state.begin_write().await?;
+        write_call(&mut *tx, call).await?;
+        sqlx::query("DELETE FROM operation_call_records WHERE call_id = ?")
+            .bind(call.id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        write_records(&mut tx, call.id, records).await?;
+        tx.commit().await?;
         Ok(())
     }
 

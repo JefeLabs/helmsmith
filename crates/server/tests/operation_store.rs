@@ -613,6 +613,42 @@ async fn a_call_reads_back_as_written() {
 }
 
 #[tokio::test]
+async fn a_call_written_again_with_its_records_holds_only_the_new_ones() {
+    let (_dir, store, raw) = on_disk().await;
+    let agent = stored_agent(&store).await;
+    let mut c = call_of(AlertId::new(), CallState::Starting);
+    c.started_by = CallStarter::Person;
+    c.record_count = 2;
+    let first = [record("T1"), record("T2")];
+    store.insert_call(&c, &first, false).await.unwrap();
+    // Composed again for another place: one record, and the call's agent.
+    c.agent_id = Some(agent);
+    c.record_count = 1;
+    c.left_out = 1;
+    c.records = vec![record("T3")];
+    store
+        .update_call_with_records(&c, &[record("T3")])
+        .await
+        .unwrap();
+    assert_eq!(store.call(c.id).await.unwrap().unwrap(), c);
+    assert!(raw_has_record(&raw, &record("T3")).await);
+    for gone in &first {
+        assert!(!raw_has_record(&raw, gone).await, "{gone:?} was kept");
+    }
+    // The records the call is found by are the new ones.
+    assert_eq!(
+        store.calls_on_record(&record("T3"), 20).await.unwrap().0,
+        [agent]
+    );
+    assert!(store
+        .calls_on_record(&record("T1"), 20)
+        .await
+        .unwrap()
+        .0
+        .is_empty());
+}
+
+#[tokio::test]
 async fn calls_are_listed_by_agent_alert_and_monitor() {
     let store = memory().await;
     let agent = stored_agent(&store).await;

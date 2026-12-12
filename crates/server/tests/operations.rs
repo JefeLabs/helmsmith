@@ -15,9 +15,10 @@ use std::time::Duration;
 use chrono::Utc;
 use operations_support::{
     big_dataset_op, big_view, dataset_op, dir_is_empty, ids, ops_fixture, ops_fixture_on,
-    ops_fixture_with_big_items, ops_fixture_with_env, ops_fixture_with_programs,
-    ops_fixture_without_repos, records_call, records_preview, records_target, row_op, selection_op,
-    shape_dataset_op, view_call, wait_for_requests, wait_until, REFUSED_ENV,
+    ops_fixture_with_big_items, ops_fixture_with_containers, ops_fixture_with_env,
+    ops_fixture_with_programs, ops_fixture_without_repos, records_call, records_preview,
+    records_target, row_op, selection_op, shape_dataset_op, view_call, wait_for_requests,
+    wait_until, REFUSED_ENV, WAIT,
 };
 use serde_json::json;
 use smithagents_core::agent::{Agent, AgentProgram, AgentState, Effort, Isolation, INVALID_MODEL};
@@ -35,7 +36,7 @@ use smithagents_core::prompt_operation::{
 use smithagents_server::intents::PolishRunner;
 use smithagents_server::operations::{
     gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
-    OperationError, RecordsFile,
+    OperationError, RecordsFile, STOPPED_BEFORE_START,
 };
 use smithagents_server::paths::Paths;
 use smithagents_server::store::AlertsQuery;
@@ -1230,6 +1231,48 @@ async fn the_records_folder_is_never_reached_through_a_link() {
 }
 
 #[tokio::test]
+async fn nothing_is_removed_through_a_link_at_the_operations_folder() {
+    let fx = ops_fixture().await;
+    let store = &fx.state.store;
+    let paths = Paths {
+        home: fx.tmp.path().join("home"),
+    };
+    let finished = person_call(CallState::Failed, None);
+    assert!(store.insert_call(&finished, &[], false).await.unwrap());
+    // A folder of the test's own, holding one that names no call and one named as the
+    // finished call's, and a link to it at the operations folder.
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    let keep = elsewhere.join("keep");
+    let named = elsewhere.join(finished.id.to_string());
+    for dir in [&keep, &named] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    assert!(!paths.operations_dir().exists(), "no call made it yet");
+    std::os::unix::fs::symlink(&elsewhere, paths.operations_dir()).unwrap();
+
+    let swept = sweep_call_dirs(store, &paths).await.unwrap();
+    let refused = remove_call_dir(&paths.operation_call_dir(finished.id));
+    assert!(keep.is_dir(), "a folder was removed through the link");
+    assert!(
+        named.is_dir(),
+        "a call's folder was removed through the link"
+    );
+    assert_eq!(swept.removed, 0);
+    // Said once, with no call; a call's own removal is refused the same way.
+    assert_eq!(swept.failed, [(None, ErrorKind::NotADirectory)]);
+    assert_eq!(refused.map_err(|e| e.kind()), Err(ErrorKind::NotADirectory));
+    // A file there is no folder either; nothing there is no error.
+    std::fs::remove_file(paths.operations_dir()).unwrap();
+    std::fs::write(paths.operations_dir(), b"x").unwrap();
+    let swept = sweep_call_dirs(store, &paths).await.unwrap();
+    assert_eq!(swept.failed, [(None, ErrorKind::NotADirectory)]);
+    std::fs::remove_file(paths.operations_dir()).unwrap();
+    let swept = sweep_call_dirs(store, &paths).await.unwrap();
+    assert_eq!((swept.removed, swept.failed.len()), (0, 0));
+    remove_call_dir(&paths.operation_call_dir(finished.id)).unwrap();
+}
+
+#[tokio::test]
 async fn the_sweep_keeps_the_folder_of_a_call_it_cannot_read_that_is_not_finished() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("smithagents.db");
@@ -1644,6 +1687,159 @@ async fn a_closed_agent_s_records_folder_is_removed() {
     wait_until(|| !fx.state.service.turn_in_flight(agent)).await;
     fx.state.service.close_agent(agent).await.unwrap();
     wait_until(|| !dir.exists()).await;
+}
+
+/// Ends the process whose id `pid_file` holds.
+fn kill_pid(pid_file: &Path) {
+    let pid = std::fs::read_to_string(pid_file)
+        .unwrap_or_else(|e| panic!("no process id: {e}"))
+        .trim()
+        .to_owned();
+    let _ = std::process::Command::new("kill")
+        .args(["-9", &pid])
+        .status();
+}
+
+// The program's start gate is held while a container call's environment is resolved only, so a
+// change of the program's sign-in made while the clone runs (up to ten minutes) is not refused.
+#[tokio::test]
+async fn a_sign_in_change_is_not_refused_while_a_container_call_s_clone_runs() {
+    let fx = ops_fixture_with_containers().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "{count}"))
+        .await
+        .unwrap();
+    let fake = fx.fake();
+    fake.set("hang", "run");
+    let calling = tokio::spawn({
+        let ops = fx.operations();
+        let req = view_call_in(&fx, false);
+        async move { ops.call(&op.id, req).await }
+    });
+    let held = fake.dir().join("hang.pid");
+    wait_until(|| held.exists() || calling.is_finished()).await;
+    assert!(held.exists(), "the call ended before its clone");
+    let quiet = tokio::time::timeout(
+        Duration::from_secs(2),
+        fx.state.service.quiet_program(AgentProgram::ClaudeCode),
+    )
+    .await
+    .map(|quiet| {
+        quiet
+            .map(drop)
+            .map_err(|e| e.status_and_code().1.to_owned())
+    });
+    // The clone is let go, and the call ends with it, before anything is asserted.
+    fake.set("hang", "");
+    kill_pid(&fake.dir().join("hang.child.pid"));
+    let answer = tokio::time::timeout(WAIT, calling)
+        .await
+        .unwrap_or_else(|_| panic!("the call did not end"))
+        .unwrap_or_else(|e| panic!("the call's task failed: {e}"));
+    assert_eq!(
+        quiet,
+        Ok(Ok(())),
+        "the sign-in change waited or was refused"
+    );
+    let Ok(CallAnswer::Started(call)) = answer else {
+        panic!("the call did not start: {:?}", answer.err())
+    };
+    let agent = fx
+        .state
+        .store
+        .get_agent(call.agent_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(agent.isolation, Isolation::Container);
+    // The records are in the message: a container agent reads no folder of this computer.
+    let dir = fx.home().join("operations").join(call.id.to_string());
+    assert!(!dir.exists());
+}
+
+#[tokio::test]
+async fn a_call_names_its_agent_before_the_message_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap();
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap();
+    // The call's row as each message of an agent is written, first the one the call sends.
+    sqlx::query("CREATE TABLE seen_at_send (call_id TEXT, state TEXT, agent_id TEXT)")
+        .execute(&raw)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER note_at_send AFTER INSERT ON messages BEGIN \
+         INSERT INTO seen_at_send SELECT id, state, agent_id FROM operation_calls; END",
+    )
+    .execute(&raw)
+    .await
+    .unwrap();
+    let fx = ops_fixture_on(store).await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "{count}"))
+        .await
+        .unwrap();
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, view_call_in(&fx, false))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    let agent = call.agent_id.unwrap();
+    let (at_send, state, named): (String, String, Option<String>) =
+        sqlx::query_as("SELECT call_id, state, agent_id FROM seen_at_send ORDER BY rowid LIMIT 1")
+            .fetch_one(&raw)
+            .await
+            .unwrap();
+    assert_eq!(
+        (at_send.as_str(), state.as_str(), named.as_deref()),
+        (
+            call.id.to_string().as_str(),
+            "starting",
+            Some(agent.to_string().as_str())
+        )
+    );
+    // A daemon that stops there leaves the row so; the next start marks it failed, and its
+    // records folder stays while its agent is open.
+    wait_for_requests(&fx.harness, 1).await;
+    wait_until(|| !fx.state.service.turn_in_flight(agent)).await;
+    sqlx::query("UPDATE operation_calls SET state = ?, agent_id = ? WHERE id = ?")
+        .bind(&state)
+        .bind(&named)
+        .bind(call.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let store = &fx.state.store;
+    assert_eq!(
+        store
+            .fail_starting_calls(STOPPED_BEFORE_START, Utc::now())
+            .await
+            .unwrap(),
+        1
+    );
+    let paths = Paths { home: fx.home() };
+    sweep_call_dirs(store, &paths).await.unwrap();
+    let folder = paths.operation_call_dir(call.id);
+    assert!(
+        folder.is_dir(),
+        "the folder of an open agent's call was removed"
+    );
+    let back = store.call(call.id).await.unwrap().unwrap();
+    assert_eq!(
+        (back.state, back.agent_id, back.reason.as_deref()),
+        (CallState::Failed, Some(agent), Some(STOPPED_BEFORE_START))
+    );
+    // It goes once the agent is closed.
+    fx.state.service.close_agent(agent).await.unwrap();
+    wait_until(|| !folder.exists()).await;
 }
 
 #[tokio::test]

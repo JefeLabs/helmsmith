@@ -28,10 +28,10 @@ use super::records::{gather, Gather, Gathered};
 use super::service::OperationService;
 use super::OperationError;
 use crate::intents::CreateExtras;
-use crate::programs::{NotAdmitted, ProgramService, Use};
+use crate::programs::{ProgramService, Use};
 use crate::repo_identity::source_repo_for;
 use crate::secrets::AgentEnv;
-use crate::service::{ServiceError, StartGate, PROGRAM_HELD_CLASS};
+use crate::service::{refusal_sentence, ServiceError, StartGate};
 use crate::store::{AgentTurnSettings, StoreError};
 
 /// The start of a failed call's reason; the agent service's sentence
@@ -103,7 +103,7 @@ impl Prepared {
 
 /// What `admit` gives `start_chat`: the agent's environment, resolved under
 /// `gate`, the program's start gate on its shared side, held until the
-/// message is sent.
+/// message is sent; a container agent's until its making begins.
 pub(crate) struct Admitted {
     pub env: AgentEnv,
     pub gate: StartGate,
@@ -231,14 +231,8 @@ fn not_held(
     program: AgentProgram,
     automatic: bool,
 ) -> Result<(), OperationError> {
-    match programs.admit(program, Use::Message) {
-        Ok(_) => {}
-        Err(NotAdmitted::Held { sentence, .. }) => {
-            return Err(ServiceError::ProgramHeld(sentence).into())
-        }
-        Err(NotAdmitted::ProbeBusy) => {
-            return Err(ServiceError::ProgramHeld(PROGRAM_HELD_CLASS.to_owned()).into())
-        }
+    if let Err(refused) = programs.admit(program, Use::Message) {
+        return Err(ServiceError::ProgramHeld(refusal_sentence(program, refused)).into());
     }
     if automatic && programs.hold_record(program).is_some() {
         let sentence = format!(
@@ -272,10 +266,10 @@ pub(crate) async fn record(
         .await?)
 }
 
-/// Makes the agent, writes its own model and thinking level and the
-/// records file, and sends the message; the call is then `started`. On any
-/// failure after the agent is made, closes it, removes the folder and marks
-/// the call failed.
+/// Makes the agent and writes it on the call's row, writes its own model
+/// and thinking level and the records file, and sends the message; the
+/// call is then `started`. On any failure after the agent is made, closes
+/// it, removes the folder and marks the call failed.
 ///
 /// # Errors
 ///
@@ -288,10 +282,7 @@ pub(crate) async fn start_chat(
 ) -> Result<OperationCall, OperationError> {
     let mut made = None;
     let sent = match send(svc, &mut prepared, admitted, &mut made).await {
-        Ok(agent) => {
-            prepared.call.agent_id = Some(agent);
-            mark_started(svc, &mut prepared.call).await
-        }
+        Ok(()) => mark_started(svc, &mut prepared.call).await,
         Err(e) => Err(e),
     };
     match sent {
@@ -368,15 +359,25 @@ fn called(svc: &OperationService, prepared: Prepared) -> OperationCall {
 }
 
 /// The agent made at the place decided, its message sent with `admitted`'s
-/// environment; `made` is its id once it is made. The start gate is given
-/// back when this returns, on every path.
+/// environment; `made` is its id once it is made, and the call's row names
+/// it before the message is sent (with its records, when composed again).
+/// The start gate is given back when this returns, on every path; for a
+/// container agent, whose environment is resolved already, before it is
+/// made, so its clone never holds the gate.
 async fn send(
     svc: &OperationService,
     p: &mut Prepared,
     admitted: Admitted,
     made: &mut Option<AgentId>,
-) -> Result<AgentId, OperationError> {
+) -> Result<(), OperationError> {
     let Admitted { env, gate } = admitted;
+    let gate = match p.isolation {
+        Isolation::Container => {
+            drop(gate);
+            None
+        }
+        Isolation::Folder | Isolation::Worktree => Some(gate),
+    };
     let choice = match p.sandbox {
         Some(SandboxKind::StrandsBox) => SandboxChoice::StrandsBox,
         Some(SandboxKind::DockerSandboxes) => SandboxChoice::DockerSandboxes,
@@ -393,12 +394,19 @@ async fn send(
         )
         .await?;
     *made = Some(agent.id);
+    p.call.agent_id = Some(agent.id);
+    p.call.updated_at = Utc::now();
     let place = agent_place(&agent);
-    if place != p.place {
+    if place == p.place {
+        svc.store.update_call(&p.call).await?;
+    } else {
         // The repository decided another place: composed again for it.
         p.composed = compose(&p.op, &p.gathered, place, p.cap, &p.dir(svc))?;
         p.place = place;
         counted(&mut p.call, &p.composed);
+        svc.store
+            .update_call_with_records(&p.call, &p.composed.handed)
+            .await?;
     }
     if p.op.model.is_some() || p.op.effort.is_some() {
         let own = AgentTurnSettings {
@@ -414,7 +422,7 @@ async fn send(
         .send_message_with(agent.id, p.composed.message.clone(), env)
         .await?;
     drop(gate);
-    Ok(agent.id)
+    Ok(())
 }
 
 /// Writes the call `started`, with the agent or the intent it was given.

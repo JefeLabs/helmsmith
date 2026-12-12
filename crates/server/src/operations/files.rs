@@ -40,11 +40,20 @@ pub struct Swept {
 }
 
 /// Removes `dir` and everything in it; a missing folder is not an error.
+/// Nothing is removed unless `dir`'s parent, the operations folder, is a
+/// real folder: never through a link.
 ///
 /// # Errors
 ///
-/// The file system's, but `NotFound` and `NotADirectory` (nothing there).
+/// `NotADirectory` when the operations folder is a link or a file; else
+/// the file system's, but `NotFound` and `NotADirectory` for `dir` itself
+/// (nothing there).
 pub fn remove_call_dir(dir: &Path) -> io::Result<()> {
+    if let Some(parent) = dir.parent() {
+        if !real_folder(parent)? {
+            return Ok(());
+        }
+    }
     remove(dir).map(|_| ())
 }
 
@@ -52,13 +61,22 @@ pub fn remove_call_dir(dir: &Path) -> io::Result<()> {
 /// and every folder under `operations_dir` that names no call. A call that
 /// is not finished keeps its folder even when this build cannot read its
 /// row. A folder that cannot be removed does not stop the sweep: it is in
-/// [`Swept::failed`].
+/// [`Swept::failed`]. An operations folder that is a link or a file is in
+/// it too, with no call, and nothing is removed.
 ///
 /// # Errors
 ///
 /// The store's.
 pub async fn sweep_call_dirs(store: &Store, paths: &Paths) -> Result<Swept, StoreError> {
     let mut swept = Swept::default();
+    match real_folder(&paths.operations_dir()) {
+        Ok(true) => {}
+        Ok(false) => return Ok(swept),
+        Err(e) => {
+            swept.failed.push((None, e.kind()));
+            return Ok(swept);
+        }
+    }
     for id in store.finished_call_ids().await? {
         swept.note(Some(id), remove(&paths.operation_call_dir(id)));
     }
@@ -85,6 +103,24 @@ impl Swept {
             Ok(removed) => self.removed += u64::from(removed),
             Err(e) => self.failed.push((call, e.kind())),
         }
+    }
+}
+
+/// Whether `dir` is a real folder (`true`) or nothing is there (`false`),
+/// read without following a link.
+///
+/// # Errors
+///
+/// `NotADirectory` for a link or a file at `dir`, and the file system's.
+fn real_folder(dir: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "not a real folder",
+        )),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
     }
 }
 

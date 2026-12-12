@@ -126,7 +126,7 @@ pub fn compose(
     dir: &Path,
 ) -> Result<Composed, OperationError> {
     if op.applies_to.scope == OperationScope::Row {
-        return one_record(op, gathered, place);
+        return one_record(op, gathered);
     }
     match place {
         RecordsPlace::File => Ok(in_file(op, gathered, cap, dir)),
@@ -160,12 +160,9 @@ pub fn record_text(line: &Value) -> String {
 
 /// One record (`row`): its members in the message, one a line, left out
 /// from the last one up so that the message stays within 200 KiB wherever
-/// the agent works: the record is in the message in every place.
-fn one_record(
-    op: &PromptOperation,
-    g: &Gathered,
-    place: RecordsPlace,
-) -> Result<Composed, OperationError> {
+/// the agent works: the record is in the message in every place, so records
+/// left out for their size are said by the message's bound.
+fn one_record(op: &PromptOperation, g: &Gathered) -> Result<Composed, OperationError> {
     let record = g.records.first().map(|(at, item)| (&g.sources[*at], item));
     let handed = usize::from(record.is_some());
     let services = services(g, handed);
@@ -174,13 +171,10 @@ fn one_record(
     let mut members = record.map_or_else(Vec::new, |(source, item)| members(source, item));
     let mut left = LeftOut {
         cap: g.past_cap,
+        message: g.past_size,
         missing: g.missing,
         ..LeftOut::default()
     };
-    match place {
-        RecordsPlace::File => left.size = g.past_size,
-        RecordsPlace::Message => left.message = g.past_size,
-    }
     let mut parts = Parts {
         prompt: prompt_text(op, record, handed),
         note: data_note(&services),
@@ -1394,6 +1388,25 @@ mod tests {
             .ends_with("The message holds at most 200 KiB, so the last 3 records are not given."));
         assert!(!c.message.contains("records file"));
         assert_eq!(c.left_out, 3);
+    }
+
+    #[test]
+    fn a_row_call_s_records_left_out_for_their_size_are_said_by_the_message_in_every_place() {
+        let mut g = one(item_with("T1", "One"));
+        g.past_size = 3;
+        // A row call writes no file wherever its agent works: the message bounds it.
+        for place in [RecordsPlace::Message, RecordsPlace::File] {
+            let c = compose(&row_op_wire("Look."), &g, place, None, Path::new("/x")).unwrap();
+            assert!(
+                c.message.ends_with(
+                    "The message holds at most 200 KiB, so the last 3 records are not given."
+                ),
+                "{place:?}: {}",
+                c.message
+            );
+            assert!(!c.message.contains("records file"), "{place:?}");
+            assert!(c.file.is_none(), "{place:?}");
+        }
     }
 
     #[test]

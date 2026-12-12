@@ -22,19 +22,23 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::Utc;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, Repo, SourceControl};
+use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
 use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
 use smithagents_core::ids::RepoId;
+use smithagents_core::intent::{AgentDefaults, IsolationSettings};
 use smithagents_core::prompt_operation::{
     CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallRequest,
     OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
-use smithagents_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, StaticSecrets};
+use smithagents_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, Secret, StaticSecrets};
 use smithagents_plugin_protocol::{
     HostApi, Item, Manifest, Plugin, PluginError, SyncPage, SyncRequest,
 };
 use smithagents_server::api::{router, AppState};
+use smithagents_server::engine::check::BUILT_IMAGE;
+use smithagents_server::engine::lookup::EngineLookup;
+use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::harness::fake::FakeHarness;
@@ -53,6 +57,7 @@ use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, Secre
 use smithagents_server::service::{AgentService, AgentServiceConfig};
 use smithagents_server::store::Store;
 use smithagents_server::tasks::TaskScope;
+use smithagents_test_support::FakeDocker;
 use tempfile::TempDir;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -220,6 +225,8 @@ pub struct OpsFx {
     ops: OperationService,
     seen: Mutex<Vec<Event>>,
     _programs: Option<ProgramServiceHandle>,
+    /// The engine of [`ops_fixture_with_containers`].
+    fake: Option<FakeDocker>,
 }
 
 /// The sign-in's refusal of [`ops_fixture_with_env`]'s tests.
@@ -237,6 +244,9 @@ struct Setup {
     no_repos: bool,
     /// The agent service's environments, else none connected.
     env: Option<Result<AgentEnv, String>>,
+    /// An engine on a copy of fake-docker, and a container the default
+    /// place of a new agent.
+    containers: bool,
 }
 
 /// The fixture over a program service with no holds kept and none to find.
@@ -317,6 +327,60 @@ pub async fn ops_fixture_with_programs() -> OpsFx {
     build(setup, memory().await).await
 }
 
+/// The same over an engine on a copy of fake-docker (its image present,
+/// [`ORIGIN`] reached as a bare repository of the test's own folder through
+/// its `remotes`), a new agent's default place a container, and an
+/// environment that holds a made-up Claude Code sign-in. No real `docker`
+/// runs, and the fake runs no program in a container: turns are the fake
+/// harness's.
+pub async fn ops_fixture_with_containers() -> OpsFx {
+    let env = AgentEnv::new(vec![(
+        "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
+        Secret::new("sa-oauth-4e1d"),
+    )]);
+    let setup = Setup {
+        programs: true,
+        env: Some(Ok(env)),
+        containers: true,
+        ..Setup::default()
+    };
+    build(setup, memory().await).await
+}
+
+/// When `wanted`, a fake engine under `<tmp>/engine` whose image is present
+/// and whose `remotes` reach [`ORIGIN`] as `<tmp>/remote.git`, holding
+/// `repo`'s `main`, with a container the default place of a new agent.
+async fn fake_engine(
+    wanted: bool,
+    store: &Store,
+    tmp: &TempDir,
+    repo: &Repo,
+) -> Option<FakeDocker> {
+    if !wanted {
+        return None;
+    }
+    let defaults = AgentDefaults {
+        isolation: IsolationSettings {
+            default: Isolation::Container,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    };
+    store
+        .set_setting("agent_defaults", &defaults)
+        .await
+        .unwrap_or_else(|e| panic!("the defaults were not saved: {e}"));
+    let fake = FakeDocker::new(&tmp.path().join("engine"));
+    fake.set("images", &format!("{BUILT_IMAGE}\n"));
+    let bare = tmp.path().join("remote.git");
+    std::fs::create_dir_all(&bare).unwrap_or_else(|e| panic!("no remote folder: {e}"));
+    crate::common::git(&bare, &["init", "--bare", "-b", "main"]);
+    fake.set("remotes", &format!("{ORIGIN} {}\n", bare.display()));
+    let bare = bare.to_string_lossy();
+    crate::common::git(&repo.path, &["push", "--force", bare.as_ref(), "main"]);
+    Some(fake)
+}
+
 /// `count` tickets with a 1 MiB `body` each, `B00` the oldest.
 fn big_tickets(count: usize) -> Vec<Item> {
     (0..count)
@@ -360,11 +424,12 @@ async fn make_repo(store: &Store, tmp: &TempDir, name: &str, origin: &str, added
 }
 
 /// A program service over a stand-in `claude` in `<tmp>/program-bin`, its
-/// holds kept in `store`.
+/// holds kept in `store`, over an engine on `fake` when one is given.
 async fn program_service(
     store: &Store,
     bus: &EventBus,
     tmp: &TempDir,
+    fake: Option<&FakeDocker>,
 ) -> (ProgramService, ProgramServiceHandle) {
     let bin = tmp.path().join("program-bin");
     std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
@@ -387,7 +452,14 @@ async fn program_service(
     )
     .await
     .unwrap_or_else(|e| panic!("the programs' manager did not start: {e}"));
-    let service = ProgramService::new(manager)
+    let service = match fake {
+        Some(fake) => ProgramService::new(manager).with_engine(ContainerEngine::new(
+            EngineLookup::flagged(fake.file()),
+            store.clone(),
+        )),
+        None => ProgramService::new(manager),
+    };
+    let service = service
         .with_holds(store.clone(), Arc::new(SystemClock))
         .await
         .unwrap_or_else(|e| panic!("the holds did not open: {e}"));
@@ -464,8 +536,9 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         .ensure_dirs()
         .unwrap_or_else(|e| panic!("no home: {e}"));
     let repo = make_repo(&store, &tmp, "repo", ORIGIN, !setup.no_repos).await;
+    let fake = fake_engine(setup.containers, &store, &tmp, &repo).await;
     let (programs, handle) = if setup.programs {
-        let (service, handle) = program_service(&store, &bus, &tmp).await;
+        let (service, handle) = program_service(&store, &bus, &tmp, fake.as_ref()).await;
         (Some(service), Some(handle))
     } else {
         (None, None)
@@ -535,6 +608,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         ops,
         seen: Mutex::new(Vec::new()),
         _programs: handle,
+        fake,
     };
     match setup.big {
         Some(count) => fx.seed_big_tickets(count).await,
@@ -560,6 +634,13 @@ impl OpsFx {
             .programs
             .as_ref()
             .unwrap_or_else(|| panic!("this fixture has no program service"))
+    }
+
+    /// The engine of [`ops_fixture_with_containers`].
+    pub fn fake(&self) -> &FakeDocker {
+        self.fake
+            .as_ref()
+            .unwrap_or_else(|| panic!("this fixture has no engine"))
     }
 
     /// A second git repository, `<tmp>/<name>`, with the made-up `origin`
