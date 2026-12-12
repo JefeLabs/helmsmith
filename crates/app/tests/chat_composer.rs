@@ -2,8 +2,9 @@
 //! headless shell, with [`FakeChat`] standing in for the daemon's chat: Enter
 //! sends and empties the box, Shift+Enter breaks the line, the send button
 //! follows the chat and the agent, a text the daemon did not take comes back,
-//! typed text outlives its tab, and the mode dropdown offers the agent's
-//! modes and sends the one it shows. Tabs open as `tests/chat_ui.rs` opens
+//! typed text outlives its tab, the mode dropdown offers the agent's modes
+//! and sends the one it shows, and the model and thinking dropdowns send a
+//! choice and follow its answer. Tabs open as `tests/chat_ui.rs` opens
 //! them, on a recording host with a fake connection seam, on a model seeded
 //! connected. No daemon, no real window.
 //!
@@ -21,9 +22,10 @@ use std::rc::Rc;
 use chrono::Utc;
 use common::chat::{message, turn_in_progress, FakeChat};
 use common::page::choose_in_menu;
-use common::programs::programs_with_modes;
-use common::steps::{click, disabled, frame, label_of, name_of, type_into, with_window};
+use common::programs::{programs_with_models, programs_with_modes};
+use common::steps::{click, disabled, drawn, frame, label_of, name_of, type_into, with_window};
 use common::ui::{agent, fake_connection, open_shell_options};
+use futures::channel::oneshot;
 use gpui_kit::base::Root;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
@@ -32,21 +34,24 @@ use gpui_kit::{
     Pixels, Point, Render, Role, Styled as _, Subscription, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use smithagents_app::chat_vm::STILL_WORKING;
+use smithagents_app::chat_vm::{status_sentence, STILL_WORKING};
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::tabs::SharedHost;
 use smithagents_app::views::chat::{
-    CHAT_NOTICE_LINE_ID, COMPOSER_INPUT_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
+    CHAT_DETAIL_ID, CHAT_NOTICE_LINE_ID, CHAT_STATUS_ID, COMPOSER_EFFORT_ID, COMPOSER_INPUT_ID,
+    COMPOSER_MODEL_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
 };
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::{ClientError, ReplyChunk};
 use smithagents_core::agent::{
-    Agent, AgentProgram, AgentState, Role as MessageRole, TurnMode, MODE_UNAVAILABLE,
+    Agent, AgentPatch, AgentProgram, AgentState, Effort, Role as MessageRole, TurnMode,
+    INVALID_MODEL, MODE_UNAVAILABLE,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 
 /// A shell with the fake chat.
@@ -140,6 +145,33 @@ impl Chat {
     /// lists every mode, agy Agent alone.
     fn load_programs(&self, cx: &mut TestAppContext) {
         self.act(cx, Action::ProgramsLoaded(programs_with_modes()));
+    }
+
+    /// The daemon's programs status with Claude Code's models and thinking
+    /// levels, and the runtime's defaults: Claude Code on `opus`, with no
+    /// thinking level.
+    fn load_models(&self, cx: &mut TestAppContext) {
+        self.act(cx, Action::ProgramsLoaded(programs_with_models()));
+        let mut defaults = AgentDefaults::default();
+        defaults.programs.claude_code = ProgramDefaults {
+            model: Some("opus".to_owned()),
+            effort: None,
+        };
+        self.act(cx, Action::AgentDefaultsLoaded(defaults));
+    }
+
+    /// Chooses `item` in the dropdown `id`.
+    fn pick(&self, cx: &mut TestAppContext, id: &'static str, item: &str) {
+        click(cx, self.window, id);
+        choose_in_menu(cx, self.window, item);
+    }
+
+    /// What the row's model dropdown and the header's detail say.
+    fn model_and_header(&self, cx: &mut TestAppContext) -> (Option<String>, Option<String>) {
+        (
+            label_of(cx, self.window, COMPOSER_MODEL_ID),
+            label_of(cx, self.window, CHAT_DETAIL_ID),
+        )
     }
 
     /// Gives `agent`'s box the focus as the kit does, without a click that
@@ -253,6 +285,42 @@ fn mode_shown(cx: &mut TestAppContext, window: WindowHandle<Root>) -> (Option<St
         label_of(cx, window, COMPOSER_MODE_ID),
         disabled(cx, window, COMPOSER_MODE_ID),
     )
+}
+
+/// A choice of the model `id`; `None` is the runtime's.
+fn model(id: Option<&str>) -> AgentPatch {
+    AgentPatch {
+        model: Some(id.map(str::to_owned)),
+        effort: None,
+    }
+}
+
+/// A choice of the thinking level `effort`.
+fn thinking(effort: Effort) -> AgentPatch {
+    AgentPatch {
+        model: None,
+        effort: Some(Some(effort)),
+    }
+}
+
+/// Sends a late choice's answer, and draws a frame.
+fn release(cx: &mut TestAppContext, window: WindowHandle<Root>, answer: oneshot::Sender<()>) {
+    assert!(answer.send(()).is_ok(), "the choice no longer waits");
+    frame(cx, window);
+}
+
+/// Both texts as `Some`, for comparing with what is drawn.
+fn both(first: &str, second: &str) -> (Option<String>, Option<String>) {
+    (Some(first.to_owned()), Some(second.to_owned()))
+}
+
+/// What the daemon answers a model it does not take, with its own sentence.
+fn invalid_model() -> LinkError {
+    LinkError::Client(ClientError::Api {
+        status: 400,
+        code: "invalid_model".to_owned(),
+        message: INVALID_MODEL.to_owned(),
+    })
 }
 
 /// What the daemon answers a message in a mode its agent's sandbox cannot
@@ -724,4 +792,248 @@ fn a_refused_mode_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
         Some(MODE_UNAVAILABLE)
     );
     assert_eq!(box_text(cx, h.window), "hello");
+}
+
+#[gpui_kit::test]
+fn choosing_a_model_sends_the_patch_and_the_row_follows_the_answer(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Default (Claude Opus)", "Claude Code · opus")
+    );
+    h.fake.hold(earth.clone());
+    let answer = h.fake.later_choice();
+    click(cx, h.window, COMPOSER_MODEL_ID);
+    assert_eq!(
+        menu_checks(cx, h.window),
+        [Some(true), None, None, None, None, None],
+        "the runtime's model is checked"
+    );
+    choose_in_menu(cx, h.window, "Claude Sonnet");
+    assert_eq!(h.fake.chosen(), [(earth.id, model(Some("sonnet")))]);
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · opus"),
+        "the row shows the choice from the click, and the header waits for the answer"
+    );
+
+    release(cx, h.window, answer);
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · sonnet"),
+        "the answer, with no event"
+    );
+
+    h.pick(cx, COMPOSER_MODEL_ID, "Default (Claude Opus)");
+    assert_eq!(h.fake.chosen().last(), Some(&(earth.id, model(None))));
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Default (Claude Opus)", "Claude Code · opus"),
+        "back to the runtime's model"
+    );
+}
+
+/// Chooses Sonnet, then Haiku, before either answer comes, then answers
+/// Haiku's choice first or last: the row ends on Haiku each time, and never
+/// shows the stale Sonnet answer.
+fn two_model_choices(cx: &mut TestAppContext, haiku_answered_first: bool) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let (sonnet, haiku) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    assert_eq!(
+        h.fake.chosen(),
+        [
+            (earth.id, model(Some("sonnet"))),
+            (earth.id, model(Some("haiku")))
+        ]
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Haiku", "Claude Code · opus"),
+        "the last choice, before either answer"
+    );
+    if haiku_answered_first {
+        release(cx, h.window, haiku);
+        assert_eq!(
+            h.model_and_header(cx),
+            both("Claude Haiku", "Claude Code · haiku"),
+            "Haiku's answer"
+        );
+        release(cx, h.window, sonnet);
+        assert_eq!(
+            h.model_and_header(cx),
+            both("Claude Haiku", "Claude Code · haiku"),
+            "Sonnet's answer, after Haiku's"
+        );
+    } else {
+        release(cx, h.window, sonnet);
+        assert_eq!(
+            h.model_and_header(cx),
+            both("Claude Haiku", "Claude Code · opus"),
+            "Sonnet's answer, which Haiku's choice superseded"
+        );
+        release(cx, h.window, haiku);
+        assert_eq!(
+            h.model_and_header(cx),
+            both("Claude Haiku", "Claude Code · haiku"),
+            "Haiku's answer"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn two_model_choices_end_on_the_last_when_it_answers_first(cx: &mut TestAppContext) {
+    two_model_choices(cx, true);
+}
+
+#[gpui_kit::test]
+fn two_model_choices_end_on_the_last_when_it_answers_last(cx: &mut TestAppContext) {
+    two_model_choices(cx, false);
+}
+
+#[gpui_kit::test]
+fn a_model_and_a_thinking_choice_in_flight_both_stay(cx: &mut TestAppContext) {
+    for model_answered_first in [true, false] {
+        let earth = agent("Earth");
+        let h = reading(cx, &earth);
+        h.load_models(cx);
+        h.fake.hold(earth.clone());
+        let (first, second) = (h.fake.later_choice(), h.fake.later_choice());
+        h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+        h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+        assert_eq!(
+            h.fake.chosen(),
+            [
+                (earth.id, model(Some("sonnet"))),
+                (earth.id, thinking(Effort::High))
+            ]
+        );
+        let row = |cx: &mut TestAppContext| {
+            (
+                label_of(cx, h.window, COMPOSER_MODEL_ID),
+                label_of(cx, h.window, COMPOSER_EFFORT_ID),
+            )
+        };
+        assert_eq!(row(cx), both("Claude Sonnet", "High thinking"), "chosen");
+        let (one, other) = if model_answered_first {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        release(cx, h.window, one);
+        assert_eq!(
+            row(cx),
+            both("Claude Sonnet", "High thinking"),
+            "after one answer, the model's first: {model_answered_first}"
+        );
+        release(cx, h.window, other);
+        assert_eq!(
+            row(cx),
+            both("Claude Sonnet", "High thinking"),
+            "after both answers, the model's first: {model_answered_first}"
+        );
+        assert_eq!(
+            label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+            Some("Claude Code · sonnet · thinking high")
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn an_answer_never_undoes_a_newer_event(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let answer = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.set_state(cx, &earth, AgentState::Working, 2);
+    let working = status_sentence(AgentState::Working);
+    assert_eq!(label_of(cx, h.window, CHAT_STATUS_ID).as_deref(), working);
+
+    release(cx, h.window, answer);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_STATUS_ID).as_deref(),
+        working,
+        "the answer's older state is not put back"
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · sonnet"),
+        "the answer's model is taken"
+    );
+}
+
+#[gpui_kit::test]
+fn an_agy_agent_has_no_thinking_dropdown(cx: &mut TestAppContext) {
+    let mercury = Agent {
+        program: AgentProgram::Agy,
+        ..agent("Mercury")
+    };
+    let earth = agent("Earth");
+    let h = open(cx, &[mercury.clone(), earth.clone()], FakeChat::new());
+    h.load_models(cx);
+    h.open_tab(cx, mercury.id);
+    assert!(
+        !drawn(cx, h.window, COMPOSER_EFFORT_ID),
+        "agy lists no thinking level"
+    );
+    assert_eq!(
+        label_of(cx, h.window, COMPOSER_MODEL_ID).as_deref(),
+        Some("Default"),
+        "agy lists a model, and the runtime names none for it"
+    );
+    h.open_tab(cx, earth.id);
+    assert_eq!(
+        label_of(cx, h.window, COMPOSER_EFFORT_ID).as_deref(),
+        Some("Default thinking"),
+        "Claude Code lists its levels"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_choice_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
+    let earth = Agent {
+        model: Some("haiku".to_owned()),
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.refuse_choice(invalid_model());
+    let answer = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert_eq!(h.fake.chosen(), [(earth.id, model(Some("sonnet")))]);
+    assert_eq!(
+        label_of(cx, h.window, COMPOSER_MODEL_ID).as_deref(),
+        Some("Claude Sonnet"),
+        "the choice, until the answer"
+    );
+
+    release(cx, h.window, answer);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL)
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Haiku", "Claude Code · haiku"),
+        "the row puts back the agent's stored choice"
+    );
+
+    h.fake.hold(earth.clone());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert!(
+        !drawn(cx, h.window, CHAT_NOTICE_LINE_ID),
+        "a choice the daemon takes clears the refusal's notice"
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · sonnet")
+    );
 }

@@ -8,7 +8,9 @@ use chrono::{DateTime, Utc};
 use sign_ins_fixture::{one_row, overview, PRIVATE_VALUES};
 use smithagents_app::model::{Action, Connection, Effect, ShellModel};
 use smithagents_client::remote::{ForwardReason, PathInUse};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{
+    Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
+};
 use smithagents_core::daemon::HostInfo;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -293,6 +295,50 @@ fn updated_with_closed_at_acts_like_closed() {
     let fx = m.apply(ev(2, EventKind::AgentUpdated(closed)));
     assert_eq!(fx, [Effect::CloseCenterTab(a.id)]);
     assert!(m.agents().is_empty() && m.tabs().is_empty());
+}
+
+#[test]
+fn an_answered_agent_changes_only_its_model_and_thinking() {
+    let earth = agent("Earth", 1);
+    let mut m = with(&[&earth]);
+    let mut working = earth.clone();
+    working.state = AgentState::Working;
+    m.apply(ev(2, EventKind::AgentUpdated(working)));
+    let revision = m.revision();
+
+    // An older copy of the agent, with the choice the daemon took.
+    let mut answered = earth.clone();
+    answered.name = "Mars".into();
+    answered.model = Some("sonnet".into());
+    answered.effort = Some(Effort::High);
+    let fx = m.apply(Action::AgentAnswered(answered.clone()));
+    assert!(fx.is_empty());
+    let held = m.agent(earth.id).unwrap();
+    assert_eq!(
+        (
+            held.model.as_deref(),
+            held.effort,
+            held.state,
+            held.name.as_str()
+        ),
+        (
+            Some("sonnet"),
+            Some(Effort::High),
+            AgentState::Working,
+            "Earth"
+        )
+    );
+    assert_eq!(m.revision(), revision + 1);
+    assert_eq!(m.last_seq(), Some(2), "an answer has no seq");
+
+    m.apply(Action::AgentAnswered(answered));
+    assert_eq!(m.revision(), revision + 1, "the same answer again");
+    m.apply(Action::AgentAnswered(agent("Venus", 3)));
+    assert_eq!(
+        names(&m),
+        ["Earth"],
+        "an answer for an agent the model does not hold adds none"
+    );
 }
 
 #[test]

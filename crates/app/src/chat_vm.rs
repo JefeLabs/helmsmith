@@ -19,7 +19,7 @@ use std::ops::Bound;
 
 use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
 use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::ProgramsStatus;
+use smithagents_core::program::{ModelOption, ProgramStatus, ProgramsStatus};
 use smithagents_core::sandbox::SandboxKind;
 
 /// The live reply before any of its text has come.
@@ -402,30 +402,40 @@ pub fn empty_lines(agent: &Agent) -> (String, String) {
 }
 
 /// What an agent runs with: its program, then the model and the thinking
-/// effort that `defaults` set for that program. The chat's header and the
-/// agents list's card both read it here, so they never disagree.
+/// effort, each the agent's own or else the one `defaults` set for that
+/// program. The chat's header and the agents list's card both read it here,
+/// so they never disagree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunSettings {
     /// The program's name (`AgentProgram::name`).
     pub program: &'static str,
-    /// The model `defaults` set for the program; `None`: none is set.
+    /// The agent's own model, else the one `defaults` set for the program;
+    /// `None`: neither is set.
     pub model: Option<String>,
-    /// The thinking effort's word ([`Effort::word`]); `None`: none is set.
+    /// The thinking effort's word ([`Effort::word`]), the agent's own or
+    /// the program's default; `None`: neither is set.
     pub effort: Option<&'static str>,
 }
 
 /// The [`RunSettings`] of `agent` under `defaults`.
 pub fn run_settings(agent: &Agent, defaults: Option<&AgentDefaults>) -> RunSettings {
-    let own = defaults.map(|defaults| defaults.programs.of(agent.program));
+    let program = defaults.map(|defaults| defaults.programs.of(agent.program));
     RunSettings {
         program: agent.program.name(),
-        model: own.and_then(|own| own.model.clone()),
-        effort: own.and_then(|own| own.effort).map(Effort::word),
+        model: agent
+            .model
+            .clone()
+            .or_else(|| program.and_then(|program| program.model.clone())),
+        effort: agent
+            .effort
+            .or_else(|| program.and_then(|program| program.effort))
+            .map(Effort::word),
     }
 }
 
 /// The header's detail: the agent's program, then the model and the
-/// thinking effort that `defaults` set for that program ([`run_settings`]).
+/// thinking effort it runs with, its own before the program's defaults
+/// ([`run_settings`]).
 pub fn header_detail(agent: &Agent, defaults: Option<&AgentDefaults>) -> String {
     let settings = run_settings(agent, defaults);
     let mut detail = settings.program.to_owned();
@@ -438,6 +448,129 @@ pub fn header_detail(agent: &Agent, defaults: Option<&AgentDefaults>) -> String 
         detail.push_str(effort);
     }
     detail
+}
+
+/// A dropdown of the composer: the button's text, and the items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu<T> {
+    /// The button's text: the chosen item's.
+    pub shown: String,
+    /// Each item's value and text; `None` is "Default (…)", first.
+    pub items: Vec<(Option<T>, String)>,
+    pub chosen: Option<T>,
+}
+
+impl<T: PartialEq> Menu<T> {
+    /// The menu of `items`, `chosen` shown on its button.
+    fn of(items: Vec<(Option<T>, String)>, chosen: Option<T>) -> Self {
+        let shown = items
+            .iter()
+            .find(|(value, _)| *value == chosen)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
+        Self {
+            shown,
+            items,
+            chosen,
+        }
+    }
+}
+
+/// "Default (…)" then the program's list; a stored model outside the list is added after it, as its id.
+///
+/// `status` is the agent's program's entry of the programs status, and `defaults` the runtime's: "Default" names
+/// the runtime's model for the program by its label, by its id when the list does not hold it, and alone when the
+/// runtime names none. `None` (hidden) when the program lists no model and the agent stores none.
+pub fn model_menu(
+    agent: &Agent,
+    status: Option<&ProgramStatus>,
+    defaults: Option<&AgentDefaults>,
+) -> Option<Menu<String>> {
+    let listed = status.map_or(&[][..], |status| status.models.as_slice());
+    if listed.is_empty() && agent.model.is_none() {
+        return None;
+    }
+    let runtime =
+        defaults.and_then(|defaults| defaults.programs.of(agent.program).model.as_deref());
+    let first = match runtime {
+        Some(id) => {
+            let named = listed.iter().find(|option| option.id == id);
+            format!(
+                "Default ({})",
+                named.map_or(id, |option| option.label.as_str())
+            )
+        }
+        None => "Default".to_owned(),
+    };
+    let mut items = vec![(None, first)];
+    items.extend(
+        listed
+            .iter()
+            .map(|option| (Some(option.id.clone()), model_item(option))),
+    );
+    if let Some(stored) = agent
+        .model
+        .as_ref()
+        .filter(|stored| !listed.iter().any(|option| option.id == **stored))
+    {
+        items.push((Some(stored.clone()), stored.clone()));
+    }
+    Some(Menu::of(items, agent.model.clone()))
+}
+
+/// A listed model's item: its label, and its note after a dot when it has one.
+fn model_item(option: &ModelOption) -> String {
+    match &option.note {
+        Some(note) => format!("{} · {note}", option.label),
+        None => option.label.clone(),
+    }
+}
+
+/// "Default (…)" then the program's thinking levels, from least to most; a stored level the program does not
+/// list is added after them.
+///
+/// `status` and `defaults` are as for [`model_menu`]: "Default" names the runtime's level for the program, and is
+/// "Default thinking" when the runtime names none. `None` (hidden) when the program lists no effort words.
+pub fn effort_menu(
+    agent: &Agent,
+    status: Option<&ProgramStatus>,
+    defaults: Option<&AgentDefaults>,
+) -> Option<Menu<Effort>> {
+    let listed = status.map_or(&[][..], |status| status.efforts.as_slice());
+    if listed.is_empty() {
+        return None;
+    }
+    let runtime = defaults.and_then(|defaults| defaults.programs.of(agent.program).effort);
+    let first = match runtime {
+        Some(effort) => format!("Default ({})", effort_item(effort)),
+        None => "Default thinking".to_owned(),
+    };
+    let mut items = vec![(None, first)];
+    items.extend(
+        listed
+            .iter()
+            .map(|effort| (Some(*effort), effort_item(*effort))),
+    );
+    if let Some(stored) = agent.effort.filter(|stored| !listed.contains(stored)) {
+        items.push((Some(stored), effort_item(stored)));
+    }
+    Some(Menu::of(items, agent.effort))
+}
+
+/// A thinking level's item: "Low thinking", "Extra high thinking".
+fn effort_item(effort: Effort) -> String {
+    format!("{} thinking", effort_label(effort))
+}
+
+/// A thinking level's name: "Low", "Medium", "High", "Extra high", "Max".
+pub fn effort_label(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Low => "Low",
+        Effort::Medium => "Medium",
+        Effort::High => "High",
+        Effort::Xhigh => "Extra high",
+        Effort::Max => "Max",
+    }
 }
 
 /// The modes `agent`'s turns may run in, in [`TurnMode::ALL`]'s order: Agent

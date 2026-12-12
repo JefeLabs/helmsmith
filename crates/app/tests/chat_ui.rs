@@ -1,7 +1,8 @@
 //! The chat view in the center tab ([`ChatView`]) on a headless shell, with
 //! [`FakeChat`] standing in for the daemon's chat: its header, its rows, the
 //! live reply and its swap for the stored one, the mark under the person's
-//! Ask and Plan messages, the status sentence and what its text may open or
+//! Ask and Plan messages, the composer's model and thinking as the agent's
+//! events change them, the status sentence and what its text may open or
 //! fetch. Tabs open as `tests/chats_state.rs` opens them, on a recording host
 //! with a fake connection seam, on a model seeded connected. No daemon, no
 //! real window.
@@ -21,6 +22,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::chat::{message, message_as, FakeChat};
+use common::programs::programs_with_models;
 use common::steps::{drawn, frame, label_of, with_window};
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
 use futures::channel::mpsc::UnboundedSender;
@@ -41,6 +43,7 @@ use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
     message_row_id, mode_mark_id, ChatView, CHAT_DETAIL_ID, CHAT_EMPTY_FIRST_ID,
     CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID, CHAT_TITLE_ID, CHAT_WORKING_ID,
+    COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
@@ -941,5 +944,39 @@ fn the_person_s_ask_and_plan_messages_are_marked(cx: &mut TestAppContext) {
     assert!(
         !drawn(cx, h.window, mode_mark_id(3)),
         "the Agent message is marked"
+    );
+}
+
+#[gpui_kit::test]
+fn a_late_agent_updated_keeps_the_row_in_step(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    h.act(cx, Action::ProgramsLoaded(programs_with_models()));
+    let row = |cx: &mut TestAppContext| {
+        (
+            label_of(cx, h.window, COMPOSER_MODEL_ID),
+            label_of(cx, h.window, COMPOSER_EFFORT_ID),
+        )
+    };
+    assert_eq!(
+        row(cx),
+        (
+            Some("Default".to_owned()),
+            Some("Default thinking".to_owned())
+        )
+    );
+    let updated = Agent {
+        model: Some("haiku".to_owned()),
+        effort: Some(Effort::Low),
+        ..earth.clone()
+    };
+    let action = h.event(EventKind::AgentUpdated(updated));
+    h.act(cx, action);
+    assert_eq!(
+        row(cx),
+        (
+            Some("Claude Haiku".to_owned()),
+            Some("Low thinking".to_owned())
+        )
     );
 }

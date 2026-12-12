@@ -1,7 +1,8 @@
 //! The chat's transcript and its texts (`chat_vm`): which stored messages
 //! are drawn while the chat's own reply streams beside them, how a turn of
 //! the chat is settled by a read, the `seq` up to which the transcript holds
-//! every message, and the sentences the chat says. Pure, but for one
+//! every message, the sentences the chat says, and the composer's model and
+//! thinking menus and the header that follows them. Pure, but for one
 //! headless parse of the person's own markdown (`#[gpui_kit::test]`).
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
@@ -10,13 +11,15 @@
 mod common;
 
 use common::chat::{message, message_as};
+use common::programs::{entry_of, programs_with_models};
 use common::ui::agent;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{AppContext as _, TestAppContext};
 use smithagents_app::chat_vm::{
-    empty_lines, given_back, header_detail, mine_markdown, mode_label, mode_meaning, offered_modes,
-    opening_mode, placeholder, send_allowed, status_sentence, ChatItem, Settled, Transcript, LOST,
-    NO_ANSWER, SEND_LABEL, STILL_WORKING, WORKING,
+    effort_label, effort_menu, empty_lines, given_back, header_detail, mine_markdown, mode_label,
+    mode_meaning, model_menu, offered_modes, opening_mode, placeholder, send_allowed,
+    status_sentence, ChatItem, Menu, Settled, Transcript, LOST, NO_ANSWER, SEND_LABEL,
+    STILL_WORKING, WORKING,
 };
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
@@ -435,6 +438,230 @@ fn the_header_detail_is_the_program_then_the_defaults() {
     assert_eq!(
         header_detail(&earth, Some(&defaults)),
         "Claude Code · thinking max"
+    );
+}
+
+/// Agent defaults whose Claude Code entry names `model` and `effort`.
+fn runtime(model: Option<&str>, effort: Option<Effort>) -> AgentDefaults {
+    let mut defaults = AgentDefaults::default();
+    defaults.programs.claude_code = ProgramDefaults {
+        model: model.map(str::to_owned),
+        effort,
+    };
+    defaults
+}
+
+/// A menu's items' texts, top to bottom.
+fn texts<T>(menu: &Menu<T>) -> Vec<&str> {
+    menu.items.iter().map(|(_, text)| text.as_str()).collect()
+}
+
+/// A menu's first item's text.
+fn first_text<T>(menu: Option<Menu<T>>) -> Option<String> {
+    menu.and_then(|menu| menu.items.into_iter().next())
+        .map(|(_, text)| text)
+}
+
+#[test]
+fn the_model_menu_starts_with_the_runtime_s_default() {
+    let earth = agent("Earth");
+    let claude_code = entry_of(&programs_with_models(), AgentProgram::ClaudeCode);
+    let menu = model_menu(
+        &earth,
+        Some(&claude_code),
+        Some(&runtime(Some("opus"), None)),
+    )
+    .unwrap_or_else(|| panic!("a Claude Code agent has no model menu"));
+    assert_eq!(
+        texts(&menu),
+        [
+            "Default (Claude Opus)",
+            "Claude Opus",
+            "Claude Sonnet",
+            "Claude Haiku",
+            "Claude Opus · 1M context",
+            "Claude Sonnet · 1M context",
+        ]
+    );
+    let values: Vec<Option<&str>> = menu
+        .items
+        .iter()
+        .map(|(value, _)| value.as_deref())
+        .collect();
+    assert_eq!(
+        values,
+        [
+            None,
+            Some("opus"),
+            Some("sonnet"),
+            Some("haiku"),
+            Some("opus[1m]"),
+            Some("sonnet[1m]"),
+        ]
+    );
+    assert_eq!(
+        (menu.shown.as_str(), menu.chosen),
+        ("Default (Claude Opus)", None)
+    );
+
+    let first = |defaults: Option<&AgentDefaults>| {
+        first_text(model_menu(&earth, Some(&claude_code), defaults))
+    };
+    assert_eq!(
+        first(Some(&runtime(Some("claude-opus-5-5"), None))).as_deref(),
+        Some("Default (claude-opus-5-5)"),
+        "a runtime model outside the list"
+    );
+    assert_eq!(
+        first(Some(&runtime(None, Some(Effort::High)))).as_deref(),
+        Some("Default"),
+        "no runtime model"
+    );
+    assert_eq!(first(None).as_deref(), Some("Default"), "no defaults");
+
+    let mut unlisted = claude_code.clone();
+    unlisted.models.clear();
+    assert_eq!(
+        model_menu(&earth, Some(&unlisted), None),
+        None,
+        "no model listed and none stored"
+    );
+    assert_eq!(model_menu(&earth, None, None), None, "no programs status");
+}
+
+#[test]
+fn a_stored_model_outside_the_list_shows_as_itself() {
+    let claude_code = entry_of(&programs_with_models(), AgentProgram::ClaudeCode);
+    let defaults = runtime(Some("opus"), None);
+    let earth = Agent {
+        model: Some("claude-opus-5-5".to_owned()),
+        ..agent("Earth")
+    };
+    let menu = model_menu(&earth, Some(&claude_code), Some(&defaults))
+        .unwrap_or_else(|| panic!("an agent with a model of its own has no model menu"));
+    assert_eq!(menu.shown, "claude-opus-5-5");
+    assert_eq!(menu.chosen.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(menu.items.len(), 7, "the list, then the stored model");
+    assert_eq!(
+        menu.items.last(),
+        Some(&(
+            Some("claude-opus-5-5".to_owned()),
+            "claude-opus-5-5".to_owned()
+        )),
+        "the stored model is the last item"
+    );
+
+    let listed = Agent {
+        model: Some("sonnet".to_owned()),
+        ..agent("Mercury")
+    };
+    let menu = model_menu(&listed, Some(&claude_code), Some(&defaults))
+        .unwrap_or_else(|| panic!("an agent with a listed model has no model menu"));
+    assert_eq!(
+        (menu.shown.as_str(), menu.items.len()),
+        ("Claude Sonnet", 6),
+        "a listed model is its item"
+    );
+
+    let menu = model_menu(&earth, None, None)
+        .unwrap_or_else(|| panic!("a stored model with no list hides the menu"));
+    assert_eq!(texts(&menu), ["Default", "claude-opus-5-5"]);
+}
+
+#[test]
+fn the_thinking_menu_is_hidden_for_a_program_without_levels() {
+    let status = programs_with_models();
+    let defaults = runtime(Some("opus"), Some(Effort::High));
+    let mars = Agent {
+        program: AgentProgram::Agy,
+        ..agent("Mars")
+    };
+    let agy = entry_of(&status, AgentProgram::Agy);
+    assert_eq!(effort_menu(&mars, Some(&agy), Some(&defaults)), None, "agy");
+    let earth = agent("Earth");
+    assert_eq!(
+        effort_menu(&earth, None, Some(&defaults)),
+        None,
+        "no programs status"
+    );
+
+    let claude_code = entry_of(&status, AgentProgram::ClaudeCode);
+    let menu = effort_menu(&earth, Some(&claude_code), Some(&defaults))
+        .unwrap_or_else(|| panic!("a Claude Code agent has no thinking menu"));
+    assert_eq!(
+        texts(&menu),
+        [
+            "Default (High thinking)",
+            "Low thinking",
+            "Medium thinking",
+            "High thinking",
+            "Extra high thinking",
+            "Max thinking",
+        ]
+    );
+    let values: Vec<Option<Effort>> = menu.items.iter().map(|(value, _)| *value).collect();
+    let mut every = vec![None];
+    every.extend(Effort::ALL.map(Some));
+    assert_eq!(values, every);
+    assert_eq!(
+        (menu.shown.as_str(), menu.chosen),
+        ("Default (High thinking)", None)
+    );
+    assert_eq!(
+        first_text(effort_menu(
+            &earth,
+            Some(&claude_code),
+            Some(&runtime(Some("opus"), None))
+        ))
+        .as_deref(),
+        Some("Default thinking"),
+        "no runtime level"
+    );
+    assert_eq!(
+        first_text(effort_menu(&earth, Some(&claude_code), None)).as_deref(),
+        Some("Default thinking"),
+        "no defaults"
+    );
+
+    let venus = Agent {
+        effort: Some(Effort::Xhigh),
+        ..agent("Venus")
+    };
+    let menu = effort_menu(&venus, Some(&claude_code), Some(&defaults))
+        .unwrap_or_else(|| panic!("an agent with a level of its own has no thinking menu"));
+    assert_eq!(
+        (menu.shown.as_str(), menu.chosen),
+        ("Extra high thinking", Some(Effort::Xhigh))
+    );
+    assert_eq!(
+        Effort::ALL.map(effort_label),
+        ["Low", "Medium", "High", "Extra high", "Max"]
+    );
+}
+
+#[test]
+fn the_header_follows_the_agent_s_own_choice() {
+    let defaults = runtime(Some("opus"), Some(Effort::High));
+    let earth = Agent {
+        model: Some("sonnet".to_owned()),
+        ..agent("Earth")
+    };
+    assert_eq!(
+        header_detail(&earth, Some(&defaults)),
+        "Claude Code · sonnet · thinking high"
+    );
+    let mercury = Agent {
+        effort: Some(Effort::Low),
+        ..agent("Mercury")
+    };
+    assert_eq!(
+        header_detail(&mercury, Some(&defaults)),
+        "Claude Code · opus · thinking low"
+    );
+    assert_eq!(
+        header_detail(&earth, None),
+        "Claude Code · sonnet",
+        "with no defaults"
     );
 }
 

@@ -4,9 +4,10 @@
 //! [`Transcript`], the reads it owes and makes, the reply it streams, and the
 //! sentence it shows under the chat. It takes the stored messages the agents
 //! domain's events bring. It also keeps, by agent and for the app's run, the
-//! text a closed tab leaves behind, for that agent's next tab, and the mode
-//! the person chose in the agent's composer; both are dropped with an agent
-//! the agents domain no longer holds.
+//! text a closed tab leaves behind, for that agent's next tab, the mode the
+//! person chose in the agent's composer, and the model and thinking choices
+//! sent from it (how many, and those not yet answered); all three are
+//! dropped with an agent the agents domain no longer holds.
 //!
 //! **One rule for reads.**
 //! - A read is owed when the session is made, at each `Connected`, when the
@@ -30,7 +31,7 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
 use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{Agent, ChatMessage, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
 use smithagents_core::ids::AgentId;
 
 use super::domains::{
@@ -49,7 +50,7 @@ use crate::view_models::command_error_text;
 const TAIL_KEEP: usize = 1000;
 
 /// The chats of the open agent tabs, the drafts closed tabs left, and the
-/// modes the person chose.
+/// modes, models and thinking levels the person chose.
 pub struct ChatsState {
     connection: WeakEntity<ConnectionState>,
     agents: WeakEntity<WorkspaceAgentsState>,
@@ -57,6 +58,8 @@ pub struct ChatsState {
     drafts: HashMap<AgentId, String>,
     /// The mode the person chose in each agent's composer.
     modes: HashMap<AgentId, TurnMode>,
+    /// The model and thinking choices sent for each agent.
+    choices: HashMap<AgentId, Choices>,
     /// The tab the agents domain showed when it was last seen.
     shown: Option<AgentId>,
     _subscriptions: Vec<Subscription>,
@@ -80,6 +83,16 @@ pub enum ChatsEvent {
     /// The daemon did not take a text the person did not type (a go-ahead):
     /// the turn leaves no trace, and the box is left as it is.
     Dropped { agent: AgentId },
+}
+
+/// The model and thinking choices sent for one agent.
+#[derive(Default)]
+struct Choices {
+    /// How many were sent: an answer to any but the last is dropped.
+    sent: u64,
+    /// Those not yet answered, each laid over the ones before it: what the
+    /// composer's row shows over the agent until the last is answered.
+    shown: AgentPatch,
 }
 
 /// The sentence under a chat.
@@ -108,12 +121,15 @@ impl ChatNotice {
 }
 
 /// Where the shown notice came from: a read's failure gives way to the
-/// send's and the stream's, and a read's answer clears only its own.
+/// send's, the stream's and a choice's, and a read's answer clears only its
+/// own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoticeFrom {
     Send,
     Stream,
     Read,
+    /// A choice of the agent's model or thinking level.
+    Choice,
 }
 
 /// One open tab's chat.
@@ -156,11 +172,14 @@ impl Session {
         self.notice = Some((notice, from));
     }
 
-    /// Whether the shown notice is the send's or the stream's.
+    /// Whether the shown notice is the send's, the stream's or a choice's.
     fn says_send_or_stream(&self) -> bool {
         matches!(
             self.notice,
-            Some((_, NoticeFrom::Send | NoticeFrom::Stream))
+            Some((
+                _,
+                NoticeFrom::Send | NoticeFrom::Stream | NoticeFrom::Choice
+            ))
         )
     }
 
@@ -257,6 +276,7 @@ impl ChatsState {
             sessions: tabs.into_iter().map(|id| (id, Session::new())).collect(),
             drafts: HashMap::new(),
             modes: HashMap::new(),
+            choices: HashMap::new(),
             shown,
             _subscriptions: subscriptions,
         }
@@ -368,6 +388,101 @@ impl ChatsState {
         cx.notify();
     }
 
+    /// Sends the patch and gives the answered agent to `answered`, so the row follows even when the event is
+    /// late; a refusal is said as the chat's notice (`ChatNotice::Daemon`).
+    ///
+    /// From the call until its answer the row shows the choice ([`Self::shown_agent`]). Only the last choice
+    /// sent for the agent is answered: an answer to one a later choice superseded is dropped. A refusal puts back
+    /// what the agent holds. With no connection the chat says so and nothing is sent.
+    pub fn choose(
+        &mut self,
+        agent: AgentId,
+        patch: AgentPatch,
+        answered: impl FnOnce(Agent, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let sent = patch.clone();
+        let Some(answer) = with_commands(&self.connection, cx, |c| c.choose(agent, sent)) else {
+            self.choice_refused(agent, &LinkError::NotConnected, cx);
+            return;
+        };
+        let choices = self.choices.entry(agent).or_default();
+        choices.sent += 1;
+        let number = choices.sent;
+        lay_over(&mut choices.shown, patch);
+        tracing::debug!(agent = %agent, kind = "chose", "a chat's choice");
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let taken = this.update(cx, |this, cx| {
+                this.choice_answered(agent, number, answer, cx)
+            });
+            if let Ok(Some(taken)) = taken {
+                cx.update(|cx| answered(taken, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// `agent` as its composer's row shows it: the choices sent for it and
+    /// not yet answered laid over what it holds.
+    pub fn shown_agent(&self, agent: &Agent) -> Agent {
+        let mut shown = agent.clone();
+        if let Some(choices) = self.choices.get(&agent.id) {
+            if let Some(model) = &choices.shown.model {
+                shown.model.clone_from(model);
+            }
+            if let Some(effort) = choices.shown.effort {
+                shown.effort = effort;
+            }
+        }
+        shown
+    }
+
+    /// The answer to `agent`'s choice `number`: the agent for `answered`, when it is the last choice sent and the
+    /// daemon took it. An answer to an earlier choice is dropped, refusal or agent: the last one's answer settles
+    /// the row. Otherwise the row shows the agent again, and a refusal is said; a taken answer clears a choice's
+    /// notice.
+    fn choice_answered(
+        &mut self,
+        agent: AgentId,
+        number: u64,
+        answer: Result<Agent, LinkError>,
+        cx: &mut Context<Self>,
+    ) -> Option<Agent> {
+        let choices = self.choices.get_mut(&agent)?;
+        if number != choices.sent {
+            tracing::debug!(agent = %agent, kind = "superseded", "a chat's choice");
+            return None;
+        }
+        choices.shown = AgentPatch::default();
+        cx.notify();
+        match answer {
+            Ok(taken) => {
+                tracing::debug!(agent = %agent, kind = "answered", "a chat's choice");
+                if let Some(session) = self.sessions.get_mut(&agent) {
+                    if matches!(session.notice, Some((_, NoticeFrom::Choice))) {
+                        session.notice = None;
+                    }
+                }
+                Some(taken)
+            }
+            Err(error) => {
+                self.choice_refused(agent, &error, cx);
+                None
+            }
+        }
+    }
+
+    /// The daemon did not take a choice for `agent`: the chat says why.
+    fn choice_refused(&mut self, agent: AgentId, error: &LinkError, cx: &mut Context<Self>) {
+        tracing::debug!(agent = %agent, kind = "refused", error = %error.logged(), "a chat's choice");
+        if let Some(session) = self.sessions.get_mut(&agent) {
+            session.say(failure_notice(error), NoticeFrom::Choice);
+            cx.notify();
+        }
+    }
+
     /// The mode `agent`'s composer shows: the person's choice when it is
     /// one of `offered`, else [`opening_mode`] over the chat's transcript.
     pub fn mode(&self, agent: &Agent, offered: &[TurnMode]) -> TurnMode {
@@ -451,6 +566,7 @@ impl ChatsState {
             let agents = agents.read(cx);
             self.drafts.retain(|id, _| agents.has_agent(*id));
             self.modes.retain(|id, _| agents.has_agent(*id));
+            self.choices.retain(|id, _| agents.has_agent(*id));
             (agents.tabs().to_vec(), agents.active_agent())
         };
         let closed: Vec<AgentId> = self
@@ -743,6 +859,16 @@ impl ChatsState {
             session.settle_after = Some(session.reads_started);
         }
         self.owe(agent, cx);
+    }
+}
+
+/// Lays `patch` over `shown`: each member `patch` names replaces `shown`'s.
+fn lay_over(shown: &mut AgentPatch, patch: AgentPatch) {
+    if patch.model.is_some() {
+        shown.model = patch.model;
+    }
+    if patch.effort.is_some() {
+        shown.effort = patch.effort;
     }
 }
 
