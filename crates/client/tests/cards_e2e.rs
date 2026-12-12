@@ -339,6 +339,17 @@ impl Daemon {
     /// `/chat` and its stream read whole, while the events socket, opened
     /// first, is read until the agent's turn ends, which must be Done.
     async fn turn(&self, agent: AgentId, name: &str) -> Turn {
+        self.posted(agent, name, json!({ "text": "go" })).await
+    }
+
+    /// As [`Daemon::turn`], "go" sent in the composer's mode `mode`.
+    async fn turn_in_mode(&self, agent: AgentId, name: &str, mode: &str) -> Turn {
+        self.posted(agent, name, json!({ "text": "go", "mode": mode }))
+            .await
+    }
+
+    /// As [`Daemon::turn`], `body` posted to `/chat`.
+    async fn posted(&self, agent: AgentId, name: &str, body: Value) -> Turn {
         self.fake.replay(name);
         let seq = self
             .client
@@ -355,7 +366,7 @@ impl Daemon {
             reqwest::Client::new()
                 .post(self.url(&format!("/v1/agents/{agent}/chat")))
                 .bearer_auth(&self.token)
-                .json(&json!({ "text": "go" }))
+                .json(&body)
                 .send()
                 .await
                 .unwrap_or_else(|e| panic!("{name}: the chat was refused: {e}"))
@@ -499,6 +510,53 @@ fn names_the_folder(v: &Value) -> bool {
         Value::Array(items) => items.iter().any(names_the_folder),
         Value::Object(map) => map.values().any(names_the_folder),
         _ => false,
+    }
+}
+
+/// The plan turn of `agent`, `turn`, whose reload is `rows`, names the
+/// folder in none of the daemon's fields: no `data-part` or
+/// `data-thinking` chunk, no part row listed, read whole or published. The
+/// plan's row is among them.
+async fn assert_names_no_folder(
+    daemon: &Daemon,
+    agent: AgentId,
+    name: &str,
+    turn: &Turn,
+    rows: &[ChatMessage],
+) {
+    let chunks: Vec<&Value> = turn
+        .chunks
+        .iter()
+        .filter(|c| c["type"] == "data-part" || c["type"] == "data-thinking")
+        .collect();
+    assert!(!chunks.is_empty(), "{name}: no part streamed");
+    for chunk in chunks {
+        assert!(
+            !names_the_folder(chunk),
+            "{name}: a {} chunk",
+            chunk["type"]
+        );
+    }
+    let part_rows: Vec<&ChatMessage> = rows.iter().filter(|m| m.part.is_some()).collect();
+    assert!(
+        part_rows.iter().any(|m| m.kind == Some(PartKind::Plan)),
+        "{name}: the plan's row"
+    );
+    for row in part_rows {
+        assert!(
+            !names_the_folder(row.part.as_ref().unwrap_or(&Value::Null)),
+            "{name}: a listed row"
+        );
+        let whole = daemon.whole_part(agent, row.seq, name).await;
+        assert!(!names_the_folder(&whole), "{name}: a row read whole");
+    }
+    let published: Vec<&ChatMessage> = turn.published.iter().filter(|m| m.part.is_some()).collect();
+    assert!(!published.is_empty(), "{name}: no part row was published");
+    for message in published {
+        assert!(
+            !names_the_folder(message.part.as_ref().unwrap_or(&Value::Null)),
+            "{name}: a published row"
+        );
     }
 }
 
@@ -728,37 +786,7 @@ async fn the_plan_file_s_folder_is_in_none_of_the_daemon_s_fields() {
         assert!(recorded
             .lines()
             .any(|line| names_the_folder(&serde_json::from_str(line).unwrap())));
-        let chunks: Vec<&Value> = turn
-            .chunks
-            .iter()
-            .filter(|c| c["type"] == "data-part" || c["type"] == "data-thinking")
-            .collect();
-        assert!(!chunks.is_empty(), "no part streamed");
-        for chunk in chunks {
-            assert!(!names_the_folder(chunk), "a {} chunk", chunk["type"]);
-        }
-        let part_rows: Vec<&ChatMessage> = rows.iter().filter(|m| m.part.is_some()).collect();
-        assert!(
-            part_rows.iter().any(|m| m.kind == Some(PartKind::Plan)),
-            "the plan's row"
-        );
-        for row in part_rows {
-            assert!(
-                !names_the_folder(row.part.as_ref().unwrap()),
-                "a listed row"
-            );
-            let whole = daemon.whole_part(agent, row.seq, name).await;
-            assert!(!names_the_folder(&whole), "a row read whole");
-        }
-        let published: Vec<&ChatMessage> =
-            turn.published.iter().filter(|m| m.part.is_some()).collect();
-        assert!(!published.is_empty(), "no part row was published");
-        for message in published {
-            assert!(
-                !names_the_folder(message.part.as_ref().unwrap()),
-                "a published row"
-            );
-        }
+        assert_names_no_folder(&daemon, agent, name, &turn, &rows).await;
         // the reply's text row keeps the model's own words, "/config/plans/" among them
         let reply = rows
             .iter()
@@ -770,6 +798,38 @@ async fn the_plan_file_s_folder_is_in_none_of_the_daemon_s_fields() {
         let daemon_log = home.log();
         assert!(!daemon_log.is_empty(), "the daemon wrote no log");
         assert!(!daemon_log.contains("/config/plans"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_turn_sent_in_plan_mode_makes_the_plan_s_cards() {
+    let bin = daemon_bin();
+    let home = TestHome::new();
+    bounded(async {
+        let name = "claude_cards_plan.jsonl";
+        let daemon = Daemon::start(&home, bin).await;
+        let agent = daemon.agent(home.scratch(), name).await;
+        let turn = daemon.turn_in_mode(agent, name, "plan").await;
+        // the composer's Plan line and the host's options, in one argv
+        let args = daemon.fake.last_args();
+        for pair in [
+            ["--permission-mode", "plan"],
+            ["--thinking-display", "summarized"],
+        ] {
+            assert!(
+                args.windows(2).any(|w| w == pair),
+                "the argv holds {}",
+                pair.join(" ")
+            );
+        }
+        let rows = daemon.rows(agent, name).await;
+        let drawn = DRAWN
+            .iter()
+            .find(|(fixture, _)| *fixture == name)
+            .map_or(&[][..], |(_, cards)| *cards);
+        assert_eq!(cards(&rows), owned(drawn), "{name}");
+        assert_names_no_folder(&daemon, agent, name, &turn, &rows).await;
     })
     .await;
 }
