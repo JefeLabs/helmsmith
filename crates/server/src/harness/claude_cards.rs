@@ -1503,6 +1503,11 @@ mod tests {
                 ("Grep", ToolStatus::Completed, vec!["/work/app"]),
             ]
         );
+        assert_eq!(
+            first_statuses(&events),
+            [ToolStatus::Pending; 4],
+            "no start held"
+        );
     }
 
     #[test]
@@ -1530,6 +1535,26 @@ mod tests {
                 ("Read", ToolStatus::Completed, vec!["/work/app/notes.md"]),
             ]
         );
+        // no start held but the Write's, whose file may be the plan's
+        use ToolStatus::{InProgress, Pending};
+        assert_eq!(
+            first_statuses(&events),
+            [InProgress, Pending, Pending, Pending, Pending, Pending]
+        );
+    }
+
+    /// The status of the first event of each tool call of `events`, in the
+    /// order their ids first came: `pending` for a call begun at its start.
+    fn first_statuses(events: &[HarnessEvent]) -> Vec<ToolStatus> {
+        let mut seen: Vec<&str> = Vec::new();
+        tool_calls(events)
+            .filter(|call| {
+                let first = !seen.contains(&call.tool_call_id.as_str());
+                seen.push(&call.tool_call_id);
+                first
+            })
+            .map(|call| call.status)
+            .collect()
     }
 
     #[test]

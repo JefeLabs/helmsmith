@@ -2890,6 +2890,36 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_to_do_list_s_words_are_masked() {
+        // a TodoWrite's whole list
+        let entry = PlanEntry {
+            content: "use npm-5ecret-longer".into(),
+            priority: Priority::Medium,
+            status: EntryStatus::Pending,
+            meta: EntryMeta {
+                active_form: Some("using ghx-12345-5ecret".into()),
+                task_id: None,
+            },
+        };
+        let out = masked(
+            masker(),
+            vec![HarnessEvent::Part(PartEvent::Todo(TodoChange::Replaced(
+                vec![entry],
+            )))],
+        );
+        let [HarnessEvent::Part(PartEvent::Todo(TodoChange::Replaced(entries)))] = &out[..] else {
+            panic!("one list replaced");
+        };
+        assert_eq!(
+            [
+                entries[0].content.as_str(),
+                entries[0].meta.active_form.as_deref().unwrap_or_default(),
+            ],
+            ["use [NPM_TOKEN]", "using [GH_TOKEN]"]
+        );
+    }
+
+    #[test]
     fn a_key_line_in_an_added_task_s_words_is_masked() {
         // a task's words are a to-do tool's input: masked by lines, as a list's entries are
         let m = Masker::new(&env_of(&[(
