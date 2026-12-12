@@ -193,9 +193,15 @@ impl World {
         self.frame(cx);
     }
 
-    /// The link connects (the world opens before it has).
-    fn connect(&self, cx: &mut TestAppContext) {
-        self.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    /// Checks that the world opens connected, so a `Connected` told now changes nothing:
+    /// a test's return of the connection is a drop and then `Connected`.
+    fn opens_connected(&self, cx: &mut TestAppContext) {
+        let connection = self.services(cx).connection;
+        let (now, connects) = connection.read_with(cx, |connection, _| {
+            (connection.connection(), connection.connects())
+        });
+        assert_eq!(now, Connection::Connected, "the world opens connected");
+        assert_eq!(connects, 0, "no return is counted yet");
     }
 
     /// The connection lost, then back, each told on its own.
@@ -1532,7 +1538,7 @@ fn the_reading_panels_follow_the_connection(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_folder_is_read_again_each_time_the_connection_returns(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.tools
         .answer_files(w.mercury.id, "", Err(LinkError::NotConnected));
     w.open_tab(cx, w.mercury.id);
@@ -1581,7 +1587,7 @@ fn the_folder_is_read_again_each_time_the_connection_returns(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn the_changes_are_read_again_each_time_the_connection_returns(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.tools
         .answer_changes(w.mercury.id, Err(LinkError::NotConnected));
     w.open_tab(cx, w.mercury.id);
@@ -1628,7 +1634,7 @@ fn the_changes_are_read_again_each_time_the_connection_returns(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_reconnect_told_in_one_batch_reads_the_folder_again(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.tools
         .answer_files(w.mercury.id, "", Err(LinkError::NotConnected));
     w.open_tab(cx, w.mercury.id);
@@ -1650,7 +1656,7 @@ fn a_reconnect_told_in_one_batch_reads_the_folder_again(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_reconnect_told_in_one_batch_reads_the_changes_again(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.tools
         .answer_changes(w.mercury.id, Err(LinkError::NotConnected));
     w.open_tab(cx, w.mercury.id);
@@ -1672,7 +1678,7 @@ fn a_reconnect_told_in_one_batch_reads_the_changes_again(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_folder_read_that_fails_after_the_reconnect_never_stays(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.tools.hold_files();
     w.open_tab(cx, w.mercury.id);
     w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
@@ -1693,7 +1699,7 @@ fn a_folder_read_that_fails_after_the_reconnect_never_stays(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn a_changes_read_that_fails_after_the_reconnect_never_stays(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.tools.hold_changes();
     w.open_tab(cx, w.mercury.id);
     w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
@@ -1717,7 +1723,7 @@ fn a_changes_read_that_fails_after_the_reconnect_never_stays(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_turn_wholly_inside_an_outage_reads_the_folder_again(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.connect(cx);
+    w.opens_connected(cx);
     w.show_files(cx, &w.mercury, root());
     let read = files_of(&w.mercury, "");
     assert_eq!(w.files_calls(), std::slice::from_ref(&read));
@@ -1732,6 +1738,26 @@ fn a_turn_wholly_inside_an_outage_reads_the_folder_again(cx: &mut TestAppContext
         [read.clone(), read],
         "read once on the return"
     );
+}
+
+#[gpui_kit::test]
+fn a_repeated_connected_is_one_return_and_one_read(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.opens_connected(cx);
+    w.show_files(cx, &w.mercury, root());
+    let read = files_of(&w.mercury, "");
+    let connection = w.services(cx).connection;
+    let connects = |cx: &mut TestAppContext| connection.read_with(cx, |c, _| c.connects());
+
+    w.tools.answer_files(w.mercury.id, "", Ok(root()));
+    w.reconnect(cx);
+    assert_eq!(connects(cx), 1, "the return is counted");
+    assert_eq!(w.files_calls(), [read.clone(), read], "read on the return");
+
+    // The link tells Connected again with no drop between: no return, nothing read.
+    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(connects(cx), 1, "a second Connected is no return");
+    assert_eq!(w.files_calls().len(), 2, "read again");
 }
 
 #[gpui_kit::test]
