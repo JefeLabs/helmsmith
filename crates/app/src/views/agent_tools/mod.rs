@@ -5,10 +5,8 @@
 //! and a refresh button where the tool has one, while the tool applies), then, while its tool
 //! is muted, the sentence that says why. With no active agent there is no header, only the
 //! sentence. A shown panel follows the active agent and never switches the dock by itself.
-//! Which agent is active is [`WorkspaceAgentsState::active_agent`]'s to say, and whether a
-//! tool applies is [`AgentTool::light`]'s.
-//!
-//! [`WorkspaceAgentsState::active_agent`]: crate::shell_state::WorkspaceAgentsState::active_agent
+//! Which agent is active is [`WorkspaceAgentsState::active_agent`]'s to say (read through
+//! [`active_agent`]), and whether a tool applies is [`AgentTool::light`]'s.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,8 +22,8 @@ use smithagents_core::ids::AgentId;
 use smithagents_theme::native::NativeTheme;
 
 use crate::agent_tools_vm::{AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
-use crate::shell_state::{RightView, ShellServices};
-use crate::theme_adapter::{agent_accent, region_paint, srgb_to_hsla, token_paint, Region};
+use crate::shell_state::{RightView, ShellServices, WorkspaceAgentsState};
+use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 
@@ -134,7 +132,7 @@ pub const AGENT_INTENT_OPEN_ID: &str = "agent-intent-open";
 /// intent, read from the state, then the tool's own rule.
 pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight {
     let agents = services.agents.read(cx);
-    let Some(agent) = agents.active_agent() else {
+    let Some(agent) = active_agent(agents) else {
         return tool.light(None);
     };
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
@@ -146,6 +144,13 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
         repo,
         intent_known,
     }))
+}
+
+/// The active agent ([`WorkspaceAgentsState::active_agent`]) as the app holds it: `None`
+/// with no tab open or when that agent is gone. The rail's agent tools and their panels ask
+/// it and nothing else.
+pub(crate) fn active_agent(agents: &WorkspaceAgentsState) -> Option<&Agent> {
+    agents.agent(agents.active_agent()?)
 }
 
 /// `agent`'s colour, as its tabs and its row's bar draw it; `None` without a native theme.
@@ -208,7 +213,7 @@ pub(crate) fn follow_on<V: Follows>(
 /// such a panel reads the light and the active agent.
 pub(crate) fn seen(tool: AgentTool, services: &ShellServices, cx: &App) -> Seen {
     let agents = services.agents.read(cx);
-    let agent = agents.active_agent().map(|agent| agent.id);
+    let agent = active_agent(agents).map(|agent| agent.id);
     Seen {
         shown: tool_shown(tool, services, cx),
         applies: active_tool_light(tool, services, cx) == ToolLight::Bright,
@@ -239,7 +244,7 @@ impl RowPaint {
     /// The colours of the theme now shown.
     pub(crate) fn new(services: &ShellServices, cx: &App) -> Self {
         let native = services.appearance.read(cx).shared_native_theme();
-        let token = |name: &str| token_paint(native.as_deref(), name, cx);
+        let token = |name: &str| region_token_paint(native.as_deref(), Region::RightPane, name, cx);
         Self {
             muted: token("muted-foreground"),
             selected: token("accent"),
@@ -294,9 +299,9 @@ pub(crate) fn panel(
     let native = services.appearance.read(cx).shared_native_theme();
     let native = native.as_deref();
     let (surface, foreground) = region_paint(native, Region::RightPane, cx);
-    let muted = token_paint(native, "muted-foreground", cx);
+    let muted = region_token_paint(native, Region::RightPane, "muted-foreground", cx);
     let light = active_tool_light(tool, services, cx);
-    let agent = services.agents.read(cx).active_agent();
+    let agent = active_agent(services.agents.read(cx));
     let header = agent.map(|agent| {
         let colour = agent_colour(agent, native);
         h_flex()

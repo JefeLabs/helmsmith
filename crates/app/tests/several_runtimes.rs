@@ -32,8 +32,9 @@ use common::root::{
 };
 use common::secrets::api_error;
 use common::sign_ins::{held, one_row, sign_ins_overview, SignInReply};
+use common::tab_groups::{drag, TabsShell};
 use common::ui::{agent, allow_link_threads};
-use gpui_kit::base::{test_support, Root};
+use gpui_kit::base::{test_support, Placement, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
 use serde_json::{json, Value};
@@ -44,6 +45,7 @@ use smithagents_app::install_vm::NOT_FOLLOWED_RUNTIME_TEXT;
 use smithagents_app::link::AssignError;
 use smithagents_app::model::Action;
 use smithagents_app::view_models::LeftPaneMode;
+use smithagents_app::views::agents::agent_row_id;
 use smithagents_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
@@ -75,6 +77,7 @@ use smithagents_app::workspaces::{
 };
 use smithagents_center_host::{HostCall, RecordingHost};
 use smithagents_client::remote::{BinFolder, DaemonFound, Destination, RemoteError};
+use smithagents_core::agent::Agent;
 use smithagents_core::daemon::{DaemonInfo, DaemonToken, DaemonVersion};
 use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::limits::LimitsStatus;
@@ -500,6 +503,112 @@ fn each_runtime_keeps_its_own_remembered_values(cx: &mut TestAppContext) {
         at_build_box.load().bottom_tool.as_deref(),
         Some("linear:issues")
     );
+}
+
+/// The shell the root shows, as the tests of its tabs drive it.
+fn tabs_shell(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    root: &Entity<AppRoot>,
+) -> TabsShell {
+    TabsShell {
+        window,
+        shell: current_shell(cx, root),
+        state: shell_state(cx, root),
+    }
+}
+
+/// Hands `shell` a snapshot of `agents` from the daemon; at a shell's first, its saved tabs come
+/// back.
+fn give_snapshot(cx: &mut TestAppContext, shell: &TabsShell, agents: &[Agent]) {
+    shell.dispatch(
+        cx,
+        Action::Snapshot {
+            agents: agents.to_vec(),
+            repos: Vec::new(),
+            latest_seq: 2,
+        },
+    );
+}
+
+/// The names of `agents`, by where their rows in the agents list are drawn, top to bottom.
+fn agent_rows(cx: &mut TestAppContext, shell: &TabsShell, agents: &[Agent]) -> Vec<String> {
+    let mut found: Vec<(f32, String)> = Vec::new();
+    for agent in agents {
+        if let Some(bounds) = shell.try_bounds(cx, agent_row_id(agent.id)) {
+            found.push((f32::from(bounds.top()), agent.name.clone()));
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.into_iter().map(|(_, name)| name).collect()
+}
+
+/// Drags the row of `moved` onto the row of `onto`, in the agents list of `shell`.
+fn drag_row(cx: &mut TestAppContext, shell: &TabsShell, moved: &Agent, onto: &Agent) {
+    let from = shell.bounds(cx, agent_row_id(moved.id)).center();
+    let to = shell.bounds(cx, agent_row_id(onto.id)).center();
+    drag(cx, shell.window, from, to);
+}
+
+#[gpui_kit::test]
+fn a_runtime_switch_and_back_brings_the_agents_order_and_the_tabs_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_owned();
+    let planets: Vec<Agent> = ["Mercury", "Venus", "Mars", "Ceres"].map(agent).into();
+    let listed = planets.clone();
+    let (shells, _) = offline_shells_at(&home, move |_| listed.clone());
+    let (window, root) = open_with(cx, &home, two_runtimes(), no_remote(&home), shells, false);
+    let at_laptop = tabs_shell(cx, window, &root);
+    give_snapshot(cx, &at_laptop, &planets);
+    let first = agent_rows(cx, &at_laptop, &planets);
+    let named = |name: &str| {
+        let Some(found) = planets.iter().find(|agent| agent.name == name) else {
+            panic!("no agent is named so");
+        };
+        found
+    };
+    let [a, b, c, d] = [0, 1, 2, 3].map(|ix| named(&first[ix]));
+
+    // At Laptop: the third row moved to the top, and two groups of tabs, not yet saved.
+    drag_row(cx, &at_laptop, c, a);
+    let laptop_order = agent_rows(cx, &at_laptop, &planets);
+    assert_eq!(
+        laptop_order,
+        [&c, &a, &b, &d].map(|agent| agent.name.clone())
+    );
+    for agent in [a, b, c] {
+        at_laptop.dispatch(cx, Action::OpenTab(agent.id));
+    }
+    at_laptop.split(cx, c, 0, Placement::Right);
+    let laptop_tabs = at_laptop.text(cx);
+    assert_eq!(
+        laptop_tabs,
+        format!("H([{},{}*] | [{}*])", a.name, b.name, c.name)
+    );
+
+    // At build box: its own list and tabs, changed in another way.
+    show(cx, window, &root, &build_box());
+    let at_build_box = tabs_shell(cx, window, &root);
+    give_snapshot(cx, &at_build_box, &planets);
+    assert_eq!(
+        at_build_box.text(cx),
+        "",
+        "build box has no tabs of its own"
+    );
+    assert_eq!(agent_rows(cx, &at_build_box, &planets), first);
+    drag_row(cx, &at_build_box, d, a);
+    at_build_box.dispatch(cx, Action::OpenTab(d.id));
+    assert_eq!(at_build_box.text(cx), format!("[{}*]", d.name));
+
+    show(cx, window, &root, &laptop());
+    let back = tabs_shell(cx, window, &root);
+    give_snapshot(cx, &back, &planets);
+    assert_eq!(
+        agent_rows(cx, &back, &planets),
+        laptop_order,
+        "Laptop's order comes back"
+    );
+    assert_eq!(back.text(cx), laptop_tabs, "Laptop's tabs come back");
 }
 
 #[gpui_kit::test]

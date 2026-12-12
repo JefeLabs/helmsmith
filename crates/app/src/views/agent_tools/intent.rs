@@ -13,14 +13,14 @@ use gpui_kit::{
 };
 use smithagents_core::intent::Intent;
 
-use super::{active_tool_light, panel, redraw_on, FrameIds};
+use super::{active_agent, active_tool_light, panel, redraw_on, FrameIds};
 use super::{AGENT_INTENT_BAR_ID, AGENT_INTENT_SENTENCE_ID, AGENT_INTENT_TITLE_ID};
 use super::{AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID};
 use crate::agent_tools_vm::{AgentTool, ToolLight, OPEN_IN_INTENTS};
 use crate::intent_vm::{intent_state_label, kind_label};
 use crate::shell::AGENT_INTENT_PANEL;
 use crate::shell_state::ShellServices;
-use crate::theme_adapter::{region_paint, token_paint, Region};
+use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::intents::intent_body;
 
 const IDS: FrameIds = FrameIds {
@@ -55,7 +55,7 @@ impl IntentToolPanel {
         if active_tool_light(AgentTool::Intent, &self.services, cx) != ToolLight::Bright {
             return None;
         }
-        let id = self.services.agents.read(cx).active_agent()?.intent_id?;
+        let id = active_agent(self.services.agents.read(cx))?.intent_id?;
         self.services.intents.read(cx).intent(id)
     }
 
@@ -66,8 +66,8 @@ impl IntentToolPanel {
         let native = self.services.appearance.read(cx).shared_native_theme();
         let native = native.as_deref();
         let (_, foreground) = region_paint(native, Region::RightPane, cx);
-        let muted = token_paint(native, "muted-foreground", cx);
-        let secondary = token_paint(native, "secondary-foreground", cx);
+        let muted = region_token_paint(native, Region::RightPane, "muted-foreground", cx);
+        let secondary = region_token_paint(native, Region::RightPane, "secondary-foreground", cx);
         let slug = Tag::secondary()
             .small()
             .min_w_0()

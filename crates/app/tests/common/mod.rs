@@ -6,6 +6,7 @@
 //! tools.
 //! [`secrets`] has the daemon's secrets overviews, for the Secrets section's tests.
 //! [`page`] works the start page, for the tests of its operations on another machine.
+//! [`tab_groups`] opens a tabs' area of chat panels and describes its groups.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -23,6 +24,7 @@ pub mod root;
 pub mod secrets;
 pub mod sign_ins;
 pub mod steps;
+pub mod tab_groups;
 pub mod tools;
 pub mod ui;
 pub mod vocabulary;

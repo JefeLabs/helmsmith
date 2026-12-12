@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use common::ui::{
     agent, allow_link_threads, dark_native, open_shell, open_shell_options, painted_at,
-    theme_state, token_background,
+    painted_at_centre_of, theme_state, todays_surface, token_background,
 };
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::{
@@ -34,18 +34,19 @@ use smithagents_app::shell::{
     Shell, ShellOptions, LEFT_PANE_ID, LEFT_PANE_RESIZE_ID, SETTINGS_PANEL,
 };
 use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::{region_tokens, Region};
+use smithagents_app::theme_adapter::{srgb_to_hsla, Region};
 use smithagents_app::view_models::{LeftPaneMode, StatusKind};
 use smithagents_app::views::agents::{EXPANDED_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID};
 use smithagents_app::views::banner::BANNER_ID;
 use smithagents_app::views::center::{CENTER_PANEL_ID, EMPTY_HINT_ID};
 use smithagents_app::views::rail::{RailEntry, RAIL_ID, RAIL_WIDTH};
 use smithagents_app::views::status_bar::STATUS_BAR_ID;
-use smithagents_app::views::tabs::{close_button_id, TOGGLE_AGENTS_ID};
+use smithagents_app::views::tab_strip::{close_button_id, tab_id, TOGGLE_AGENTS_ID};
 use smithagents_app::views::title_bar::TITLE_BAR_ID;
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{Agent, AgentState};
 use smithagents_core::event::{Event, EventKind};
+use smithagents_theme::regions::Part;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
 use smithagents_theme::tokens::{Appearance, ThemeSet};
 
@@ -99,7 +100,7 @@ fn the_close_button_closes_the_tab(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find(BANNER_ID).is_none(), "connected: no banner");
         assert!(window.try_find(EMPTY_HINT_ID).is_none(), "a tab is open");
-        window.click(close_button_id(0), cx);
+        window.click(close_button_id(mercury.id), cx);
     })
     .unwrap();
 
@@ -244,7 +245,7 @@ fn clicking_a_tab_activates_it(cx: &mut TestAppContext) {
 
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.within("center-tabs").click(0usize, cx);
+        window.click(tab_id(mercury.id), cx);
     })
     .unwrap();
 
@@ -1303,7 +1304,7 @@ struct Painted {
     active_tab: Background,
 }
 
-fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Painted {
+fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>, agent: &Agent) -> Painted {
     let mut painted = None;
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -1314,7 +1315,7 @@ fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Paint
         let right = bounds(SETTINGS_PANEL, window);
         let rail = bounds(RAIL_ID, window);
         let center = bounds(CENTER_PANEL_ID, window);
-        let tab = window.within("center-tabs").find(0usize).bounds();
+        let tab = window.find(tab_id(agent.id)).bounds();
         painted = Some(Painted {
             title_bar: painted_at(window, near_bottom_left(title, 3.)),
             left_pane: painted_at(window, near_bottom_left(left, 20.)),
@@ -1364,7 +1365,7 @@ fn the_shell_regions_draw_no_divider(cx: &mut TestAppContext) {
         let right = window.find(SETTINGS_PANEL.to_string()).bounds();
         let center = window.find(CENTER_PANEL_ID.to_string()).bounds();
         let status = window.find(STATUS_BAR_ID.to_string()).bounds();
-        let tab = window.within("center-tabs").find(0usize).bounds();
+        let tab = window.find(tab_id(mercury.id)).bounds();
         let toggle = window.find(TOGGLE_AGENTS_ID.to_string()).bounds();
         let edges = [
             (
@@ -1391,18 +1392,26 @@ fn the_shell_regions_draw_no_divider(cx: &mut TestAppContext) {
                 Region::TitleBar,
             ),
             (
-                // The framework draws its line on the bar's own last row;
-                // the bar is clipped there, so the center shows instead.
-                "tab strip, the framework line's row, empty end",
+                // A tab is as tall as its strip, so the strip's own last
+                // row is the tab's last row: it shows the strip's surface,
+                // not a line along the strip's bottom.
+                "tab strip, last row, empty end",
                 point(center.right() - px(6.), tab.bottom() - half),
-                Region::Center,
+                Region::TabStrip,
             ),
             (
-                "tab strip, the framework line's row, under the toggle",
+                "tab strip, last row, under the toggle",
                 point(
                     toggle.origin.x + toggle.size.width / 2.,
                     tab.bottom() - half,
                 ),
+                Region::TabStrip,
+            ),
+            (
+                // And the row under the strip is the center's, so no line
+                // lies between the strip and the center either.
+                "center, first row under the strip",
+                point(center.right() - px(6.), tab.bottom() + half),
                 Region::Center,
             ),
             (
@@ -1417,7 +1426,7 @@ fn the_shell_regions_draw_no_divider(cx: &mut TestAppContext) {
         for (name, at, region) in edges {
             assert_eq!(
                 painted_at(window, at),
-                token_background(&native, region_tokens(region).0),
+                todays_surface(&native, region),
                 "a divider at {name}"
             );
         }
@@ -1434,23 +1443,24 @@ fn every_region_paints_its_token_color(cx: &mut TestAppContext) {
         .native(&theme_state(Appearance::Dark).theme)
         .unwrap()
         .unwrap();
-    let painted = painted_regions(cx, window);
+    let painted = painted_regions(cx, window, &mercury);
 
+    // The right pane the default layout shows is the Settings pane.
     for (region, got) in [
         (Region::TitleBar, painted.title_bar),
         (Region::LeftPane, painted.left_pane),
-        (Region::RightPane, painted.right_pane),
+        (Region::Settings, painted.right_pane),
         (Region::Rail, painted.rail),
         (Region::Center, painted.center),
         (Region::TabStrip, painted.tab_strip),
     ] {
-        let want = token_background(&native, region_tokens(region).0);
+        let want = todays_surface(&native, region);
         assert_eq!(got, want, "{region:?}");
     }
     // The active tab is part of the content: the center surface.
     assert_eq!(
         painted.active_tab,
-        token_background(&native, region_tokens(Region::Center).0),
+        todays_surface(&native, Region::Center),
         "active tab"
     );
     // The two card surfaces.
@@ -1466,7 +1476,7 @@ fn switching_the_theme_repaints_the_regions(cx: &mut TestAppContext) {
     let (window, shell) = open_shell(cx, connected_with_tab(&mercury));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let set = ThemeSet::embedded();
-    let dark = painted_regions(cx, window);
+    let dark = painted_regions(cx, window, &mercury);
 
     let light_state = theme_state(Appearance::Light);
     // The user's choice, through the state's ThemeController.
@@ -1479,33 +1489,67 @@ fn switching_the_theme_repaints_the_regions(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let light = painted_regions(cx, window);
+    let light = painted_regions(cx, window, &mercury);
 
     let native = set.native(&light_state.theme).unwrap().unwrap();
     for (region, got) in [
         (Region::LeftPane, light.left_pane),
         (Region::Rail, light.rail),
-        (Region::RightPane, light.right_pane),
+        (Region::Settings, light.right_pane),
         (Region::TitleBar, light.title_bar),
         (Region::Center, light.center),
         (Region::TabStrip, light.tab_strip),
     ] {
-        assert_eq!(
-            got,
-            token_background(&native, region_tokens(region).0),
-            "{region:?}"
-        );
+        assert_eq!(got, todays_surface(&native, region), "{region:?}");
     }
     // The active tab is part of the content: the center surface.
     assert_eq!(
         light.active_tab,
-        token_background(&native, region_tokens(Region::Center).0),
+        todays_surface(&native, Region::Center),
         "active tab"
     );
     assert_ne!(dark.left_pane, light.left_pane);
     assert_ne!(dark.rail, light.rail);
     assert_ne!(dark.tab_strip, light.tab_strip);
     assert_ne!(dark.active_tab, light.active_tab);
+}
+
+#[gpui_kit::test]
+fn the_selected_rail_tile_paints_its_part(cx: &mut TestAppContext) {
+    let (window, shell) = open_shell(cx, ShellModel::new());
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    // The default layout shows the Settings pane, its entry selected.
+    assert_eq!(
+        shell.read_with(cx, |shell, cx| shell.rail_active(cx)),
+        Some(RailEntry::Settings)
+    );
+    let dark = dark_native().regions.get(Part::RailSelectedTile).unwrap();
+    assert_eq!(
+        painted_at_centre_of(cx, window, RailEntry::Settings.element_id()),
+        Background::from(srgb_to_hsla(dark))
+    );
+
+    state.update(cx, |state, cx| {
+        state.set_appearance(
+            AppearanceSettings {
+                theme: ThemeChoice::Id("smith-light".into()),
+                ..AppearanceSettings::default()
+            },
+            cx,
+        )
+    });
+    let light = ThemeSet::embedded()
+        .native("smith-light")
+        .unwrap()
+        .unwrap()
+        .regions
+        .get(Part::RailSelectedTile)
+        .unwrap();
+    assert_ne!(light, dark);
+    assert_eq!(
+        painted_at_centre_of(cx, window, RailEntry::Settings.element_id()),
+        Background::from(srgb_to_hsla(light))
+    );
 }
 
 #[gpui_kit::test]
@@ -1562,7 +1606,7 @@ fn the_center_pane_paints_its_own_token_not_the_background(cx: &mut TestAppConte
         .native(&theme_state(Appearance::Dark).theme)
         .unwrap()
         .unwrap();
-    let painted = painted_regions(cx, window);
+    let painted = painted_regions(cx, window, &mercury);
     assert_eq!(painted.center, token_background(&native, "selection"));
     assert_ne!(painted.center, token_background(&native, "background"));
 }

@@ -27,11 +27,12 @@ use gpui_kit::{
 };
 use smithagents_core::monitor::AlertLevel;
 use smithagents_theme::native::NativeTheme;
+use smithagents_theme::regions::Part;
 
 use crate::action_runs_vm::changes_button_label;
 use crate::agent_tools_vm::{AgentTool, ToolLight};
 use crate::alerts_vm::{alerts_button_label, level_token};
-use crate::theme_adapter::{region_paint, token_paint, Region};
+use crate::theme_adapter::{part_paint, region_paint, region_token_paint, Region};
 use crate::tool_icons::icon_element;
 use crate::tools_vm::{tool_button_id, tool_dot_id, RailToolVm};
 
@@ -132,34 +133,47 @@ impl RailEntry {
     }
 }
 
-/// The button the rail draws for `entry`, without its click: an icon in
-/// `foreground`, named and described by the entry's label.
-pub(crate) fn rail_button(entry: RailEntry, selected: bool, foreground: Hsla) -> Button {
-    Button::new(entry.element_id())
-        .icon(Icon::new(entry.icon()).text_color(foreground))
+/// A ghost button of the rail, drawn selected when `selected`, its fill then
+/// `tile` (the Selected tile part). The fill is set only then: a fill set on
+/// the button is its normal state's, so set always it would paint every
+/// unselected button with the tile.
+fn rail_ghost(id: impl Into<ElementId>, selected: bool, tile: Hsla) -> Button {
+    Button::new(id)
         .ghost()
         .small()
         .selected(selected)
+        .when(selected, |button| button.bg(tile))
+}
+
+/// The button the rail draws for `entry`, without its click: an icon in
+/// `foreground` on `tile` while `selected`, named and described by the
+/// entry's label.
+pub(crate) fn rail_button(
+    entry: RailEntry,
+    selected: bool,
+    foreground: Hsla,
+    tile: Hsla,
+) -> Button {
+    rail_ghost(entry.element_id(), selected, tile)
+        .icon(Icon::new(entry.icon()).text_color(foreground))
         .tooltip(entry.label())
         .accessibility_label(entry.label())
 }
 
-/// A plugin tool's button: its icon in `foreground`, named and described by
-/// its accessible label, a click calling `on_click`; with its mark's dot in
-/// `mark` over its top right corner.
+/// A plugin tool's button: its icon in `foreground` on `tile` while
+/// selected, named and described by its accessible label, a click calling
+/// `on_click`; with its mark's dot in `mark` over its top right corner.
 fn tool_button(
     tool: RailToolVm,
     foreground: Hsla,
+    tile: Hsla,
     mark: Option<Hsla>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = tool.accessible_label();
     let dot_id = tool_dot_id(&tool.id);
-    let button = Button::new(tool_button_id(&tool.id))
+    let button = rail_ghost(tool_button_id(&tool.id), tool.selected, tile)
         .icon(icon_element(&tool.icon, foreground))
-        .ghost()
-        .small()
-        .selected(tool.selected)
         .tooltip(label.clone())
         .accessibility_label(label)
         .on_click(on_click);
@@ -203,21 +217,19 @@ pub struct ChangesButton {
     pub awaiting: usize,
 }
 
-/// The Changes button: its icon in `foreground`, named by
-/// [`changes_button_label`], with the dot the tools' buttons carry, in
-/// `dot`, over its top right corner while `changes.awaiting` is above 0.
+/// The Changes button: its icon in `foreground` on `tile` while selected,
+/// named by [`changes_button_label`], with the dot the tools' buttons carry,
+/// in `dot`, over its top right corner while `changes.awaiting` is above 0.
 fn changes_button(
     changes: ChangesButton,
     foreground: Hsla,
+    tile: Hsla,
     dot: Hsla,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = changes_button_label(changes.awaiting);
-    let button = Button::new(RAIL_CHANGES_ID)
+    let button = rail_ghost(RAIL_CHANGES_ID, changes.selected, tile)
         .icon(Icon::new(IconName::ListChecks).text_color(foreground))
-        .ghost()
-        .small()
-        .selected(changes.selected)
         .tooltip(label.clone())
         .accessibility_label(label)
         .on_click(move |_, window, cx| on_click(window, cx));
@@ -240,29 +252,27 @@ pub struct AlertsButton {
     pub tone: Option<AlertLevel>,
 }
 
-/// The Alerts button: a bell in `foreground`, named by
-/// [`alerts_button_label`], with a dot over its top right corner in the
+/// The Alerts button: a bell in `foreground` on `tile` while selected, named
+/// by [`alerts_button_label`], with a dot over its top right corner in the
 /// token of the worst open alert that is not muted, while there is one.
 fn alerts_button(
     alerts: AlertsButton,
     foreground: Hsla,
+    tile: Hsla,
     native: Option<&NativeTheme>,
     cx: &App,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label = alerts_button_label(alerts.open);
-    let button = Button::new(RAIL_ALERTS_ID)
+    let button = rail_ghost(RAIL_ALERTS_ID, alerts.selected, tile)
         .icon(Icon::new(IconName::Bell).text_color(foreground))
-        .ghost()
-        .small()
-        .selected(alerts.selected)
         .tooltip(label.clone())
         .accessibility_label(label)
         .on_click(move |_, window, cx| on_click(window, cx));
     let dot = alerts
         .tone
         .filter(|_| alerts.open > 0)
-        .map(|tone| token_paint(native, level_token(tone), cx));
+        .map(|tone| region_token_paint(native, Region::Rail, level_token(tone), cx));
     with_dot(button, dot, Some(RAIL_ALERTS_DOT_ID.into()))
 }
 
@@ -280,7 +290,7 @@ pub struct AgentToolButton {
 /// One of the agent's tools in its frame, whose 2 px left border is the
 /// agent's colour while the tool is bright and transparent otherwise, so the
 /// icons keep their places. Bright: the icon in `foreground`, the tool's name
-/// as its tooltip, drawn selected while `active`, a click calling
+/// as its tooltip, drawn selected (on `tile`) while `active`, a click calling
 /// `on_select`. Muted: the icon in `muted` and its sentence as its tooltip;
 /// it never opens its panel, so it is disabled, except while `active`: then
 /// its click calls `on_close`, which closes the dock its panel is shown in
@@ -288,20 +298,20 @@ pub struct AgentToolButton {
 fn agent_tool_button(
     tool: AgentToolButton,
     active: bool,
-    (foreground, muted): (Hsla, Hsla),
+    (foreground, muted, tile): (Hsla, Hsla, Hsla),
     on_select: impl Fn(RailEntry, &mut Window, &mut App) + 'static,
     on_close: impl Fn(RailEntry, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let entry = tool.entry;
     let (button, border) = match tool.light {
         ToolLight::Bright => (
-            rail_button(entry, active, foreground)
+            rail_button(entry, active, foreground, tile)
                 .on_click(move |_, window, cx| on_select(entry, window, cx)),
             tool.accent.unwrap_or_else(transparent_black),
         ),
         ToolLight::Muted(sentence) => {
             // The sentence replaces the label as the tooltip; the label stays its name.
-            let button = rail_button(entry, false, muted).tooltip(sentence);
+            let button = rail_button(entry, false, muted, tile).tooltip(sentence);
             let button = if active {
                 button.on_click(move |_, window, cx| on_close(entry, window, cx))
             } else {
@@ -330,16 +340,16 @@ fn divider(color: Hsla) -> AnyElement {
 }
 
 /// Draws the rail. `active` is the entry whose view is on screen (it draws
-/// selected); clicking an entry calls `on_select` with it. `feedback` is
-/// drawn in place of the plain button for [`RailEntry::Feedback`]. The
-/// Changes button follows the entries, and `on_changes` is called by its
-/// click; the Alerts button follows it, and `on_alerts` is called by its
-/// click. The agent's tools follow, between two dividers, in
-/// `agent_tools`' order: a bright one calls `on_select` with its entry, a
-/// muted one is dimmed and answers no click unless it is `active`, when its
-/// click calls `on_close` with its entry (closing its dock, never showing
-/// anything). `tools` follow, each drawn selected while its pane is on
-/// screen; clicking one calls `on_tool` with its full id.
+/// selected, on the Selected tile part); clicking an entry calls
+/// `on_select` with it. `feedback` is drawn in place of the plain button
+/// for [`RailEntry::Feedback`]. The Changes button follows the entries, and
+/// `on_changes` is called by its click; the Alerts button follows it, and
+/// `on_alerts` is called by its click. The agent's tools follow, between two
+/// dividers, in `agent_tools`' order: a bright one calls `on_select` with its
+/// entry, a muted one is dimmed and answers no click unless it is `active`,
+/// when its click calls `on_close` with its entry (closing its dock, never
+/// showing anything). `tools` follow, each drawn selected while its pane is
+/// on screen; clicking one calls `on_tool` with its full id.
 #[allow(clippy::too_many_arguments)]
 pub fn rail(
     active: Option<RailEntry>,
@@ -360,7 +370,8 @@ pub fn rail(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let (surface, foreground) = region_paint(native, Region::Rail, cx);
-    let muted = token_paint(native, "muted-foreground", cx);
+    let tile = part_paint(native, Part::RailSelectedTile, cx);
+    let muted = region_token_paint(native, Region::Rail, "muted-foreground", cx);
     let agent_buttons: Vec<AnyElement> = agent_tools
         .into_iter()
         .map(|tool| {
@@ -368,7 +379,7 @@ pub fn rail(
             agent_tool_button(
                 tool,
                 selected,
-                (foreground, muted),
+                (foreground, muted, tile),
                 on_select.clone(),
                 on_close.clone(),
             )
@@ -379,10 +390,12 @@ pub fn rail(
     let tool_buttons: Vec<AnyElement> = tools
         .into_iter()
         .map(|tool| {
-            let mark = tool.mark.map(|token| token_paint(native, token, cx));
+            let mark = tool
+                .mark
+                .map(|token| region_token_paint(native, Region::Rail, token, cx));
             let on_tool = on_tool.clone();
             let id = tool.id.clone();
-            tool_button(tool, foreground, mark, move |_, window, cx| {
+            tool_button(tool, foreground, tile, mark, move |_, window, cx| {
                 on_tool(&id, window, cx)
             })
         })
@@ -403,17 +416,20 @@ pub fn rail(
                 return feedback.take();
             }
             let on_select = on_select.clone();
-            let button = rail_button(entry, active == Some(entry), foreground)
+            let button = rail_button(entry, active == Some(entry), foreground, tile)
                 .on_click(move |_, window, cx| on_select(entry, window, cx));
             Some(button.into_any_element())
         }))
         .child(changes_button(
             changes,
             foreground,
-            token_paint(native, "status-warn", cx),
+            tile,
+            region_token_paint(native, Region::Rail, "status-warn", cx),
             on_changes,
         ))
-        .child(alerts_button(alerts, foreground, native, cx, on_alerts))
+        .child(alerts_button(
+            alerts, foreground, tile, native, cx, on_alerts,
+        ))
         .child(divider(theme.border))
         .children(agent_buttons)
         .when(has_tools, |this| {

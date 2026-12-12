@@ -1,9 +1,10 @@
 //! The chat view in the center tab ([`ChatView`]) on a headless shell, with
 //! [`FakeChat`] standing in for the daemon's chat: its header, its rows, the
-//! live reply and its swap for the stored one, the status sentence and what
-//! its text may open or fetch. Tabs open as `tests/chats_state.rs` opens them,
-//! on a recording host with a fake connection seam, on a model seeded
-//! connected. No daemon, no real window.
+//! live reply and its swap for the stored one, the mark under the person's
+//! Ask and Plan messages, the status sentence and what its text may open or
+//! fetch. Tabs open as `tests/chats_state.rs` opens them, on a recording host
+//! with a fake connection seam, on a model seeded connected. No daemon, no
+//! real window.
 //!
 //! A frame-by-frame check runs the tasks one at a time and draws a frame
 //! after each. Only the test of the swap's one-second bound moves the clock,
@@ -19,31 +20,36 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::Utc;
-use common::chat::{message, FakeChat};
+use common::chat::{message, message_as, FakeChat};
 use common::steps::{drawn, frame, label_of, with_window};
-use common::ui::{agent, fake_connection, open_shell_options};
+use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::base::Root;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{point, px, App, Entity, Subscription, TestAppContext, Window, WindowHandle};
+use gpui_kit::{
+    point, px, App, Background, Entity, Subscription, TestAppContext, Window, WindowHandle,
+};
 use smithagents_app::chat_vm::{status_sentence, WORKING};
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ChatsEvent, ChatsState};
 use smithagents_app::tabs::SharedHost;
-use smithagents_app::views::center::{CONTENT_ID, EMPTY_HINT_ID};
+use smithagents_app::theme_adapter::srgb_to_hsla;
+use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
-    message_row_id, ChatView, CHAT_DETAIL_ID, CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID,
-    CHAT_LIVE_ID, CHAT_STATUS_ID, CHAT_TITLE_ID, CHAT_WORKING_ID,
+    message_row_id, mode_mark_id, ChatView, CHAT_DETAIL_ID, CHAT_EMPTY_FIRST_ID,
+    CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID, CHAT_TITLE_ID, CHAT_WORKING_ID,
 };
+use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::ReplyChunk;
-use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role};
+use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
+use smithagents_theme::regions::Part;
 
 /// A reply's chunks, as the test sends them.
 type Reply = UnboundedSender<Result<ReplyChunk, LinkError>>;
@@ -169,7 +175,7 @@ impl Chat {
     fn view(&self, cx: &mut TestAppContext, agent: AgentId) -> Entity<ChatView> {
         self.shell
             .read_with(cx, |shell, cx| {
-                shell.center_panel().read(cx).chat(agent).cloned()
+                shell.center_panel().read(cx).chat(agent, cx)
             })
             .unwrap_or_else(|| panic!("the open tab has no chat view"))
     }
@@ -259,7 +265,7 @@ fn an_open_tab_draws_its_chat_in_the_center_content(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);
     with_window(cx, h.window, |window, _| {
-        let content = window.find(CONTENT_ID).bounds();
+        let content = window.find(chat_content_id(earth.id)).bounds();
         let chat = window.try_find(CHAT_ID).map(|chat| chat.bounds());
         assert!(chat.is_some(), "the open tab's chat is drawn");
         let chat = chat.unwrap_or(content);
@@ -891,4 +897,49 @@ fn a_streamed_chunk_wakes_the_chat_and_not_the_panes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(chat_wakes.get() > 0, "the chat wakes for its reply");
     assert_eq!(panes.get(), 0, "no pane wakes for a reply's chunk");
+}
+
+#[gpui_kit::test]
+fn the_persons_message_paints_your_messages_colours(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![message(earth.id, 1, Role::User, "first")]);
+    let native = dark_native();
+    let bubble = native.regions.get(Part::MessageBackground).unwrap();
+    assert_eq!(bubble, native.colors["muted"], "today's muted bubble");
+    let painted = with_window(cx, h.window, |window, _| {
+        // The bubble sits at the row's trailing edge; its text is no quad.
+        let row = window.find(message_row_id(1)).bounds();
+        painted_at(window, point(row.right() - px(4.), row.center().y))
+    });
+    assert_eq!(painted, Background::from(srgb_to_hsla(bubble)));
+}
+
+#[gpui_kit::test]
+fn the_person_s_ask_and_plan_messages_are_marked(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let stored = vec![
+        message_as(earth.id, 1, "What does it do?", TurnMode::Ask),
+        message(earth.id, 2, Role::Assistant, "It counts."),
+        message_as(earth.id, 3, "Count to three.", TurnMode::Agent),
+        message(earth.id, 4, Role::Assistant, "Done."),
+        message_as(earth.id, 5, "How would you count on?", TurnMode::Plan),
+        message(earth.id, 6, Role::Assistant, "Like this."),
+    ];
+    let h = reading(cx, &earth, stored);
+    assert_eq!(
+        label_of(cx, h.window, mode_mark_id(1)).as_deref(),
+        Some("Ask")
+    );
+    assert_eq!(
+        label_of(cx, h.window, mode_mark_id(5)).as_deref(),
+        Some("Plan")
+    );
+    assert!(
+        drawn(cx, h.window, message_row_id(3)),
+        "the Agent message is drawn"
+    );
+    assert!(
+        !drawn(cx, h.window, mode_mark_id(3)),
+        "the Agent message is marked"
+    );
 }

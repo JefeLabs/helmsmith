@@ -356,12 +356,9 @@ impl World {
 
     fn active_agent(&self, cx: &mut TestAppContext) -> Option<String> {
         self.shell.read_with(cx, |shell, cx| {
-            shell
-                .services()
-                .agents
-                .read(cx)
-                .active_agent()
-                .map(|agent| agent.name.clone())
+            let agents = shell.services().agents.read(cx);
+            let active = agents.active_agent()?;
+            agents.agent(active).map(|agent| agent.name.clone())
         })
     }
 
