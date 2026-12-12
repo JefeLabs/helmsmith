@@ -966,24 +966,19 @@ fn usage_fixture() -> String {
         .unwrap_or_else(|e| panic!("agy_usage.txt: {e}"))
 }
 
-/// Whether the process still runs. One of this process's children that has
-/// ended and is not yet reaped does not; it is looked at without reaping it.
-fn pid_alive(pid: i32) -> bool {
-    use rustix::process::{test_kill_process, waitid, Pid, WaitId, WaitIdOptions};
-    let Some(pid) = Pid::from_raw(pid) else {
-        return false;
-    };
-    let peek = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    match waitid(WaitId::Pid(pid), peek) {
-        Ok(ended) => ended.is_none(),
-        Err(_) => test_kill_process(pid).is_ok(),
-    }
+/// Whether a process of the group `leader` leads still runs: the leader
+/// itself, or one it started in the background.
+fn group_alive(leader: i32) -> bool {
+    rustix::process::Pid::from_raw(leader)
+        .is_some_and(|pid| rustix::process::test_kill_process_group(pid).is_ok())
 }
 
 #[tokio::test]
 async fn a_plan_run_reads_the_usage_lines() {
+    // The product's limit; the run below has the room every other test's has.
+    assert_eq!(PLAN_RUN_TIMEOUT, Duration::from_secs(15));
     let env = setup(&[]);
-    let got = plan(&env, PLAN_RUN_TIMEOUT).await;
+    let got = plan(&env, RUN_LIMIT).await;
     assert!(
         matches!(&got, PlanRunAnswer::Read(readings) if readings.len() == 4),
         "{got:?}"
@@ -1089,8 +1084,10 @@ async fn text_without_a_window_or_a_run_past_the_limit_is_pinned() {
         PlanRunAnswer::Unknown { pinned: true }
     );
 
-    // Past its limit it is killed. On a busy machine 300 ms may end it before
-    // it wrote its pid: then a longer limit is tried, until one did.
+    // Past its limit its whole group is killed, the `sleep` it left running
+    // in the background too. The pid is written once that `sleep` runs; on a
+    // busy machine 300 ms may end agy before: then a longer limit is tried,
+    // until one did.
     let env = setup(&[("FAKE_AGY_USAGE_SLEEP", "30")]);
     let pid_file = env.file("pid");
     for limit in [300, 2_000, 10_000].map(Duration::from_millis) {
@@ -1105,8 +1102,11 @@ async fn text_without_a_window_or_a_run_past_the_limit_is_pinned() {
             continue;
         };
         let start = std::time::Instant::now();
-        while pid_alive(pid) {
-            assert!(start.elapsed() < Duration::from_secs(2), "agy still runs");
+        while group_alive(pid) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "agy's group still runs"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         return;
@@ -1128,10 +1128,11 @@ async fn the_plan_run_logs_no_line_of_agy() {
         text.contains("agy's plan run was read"),
         "the run's own line was captured"
     );
-    let home = env.home.display().to_string();
+    // The test's folder holds the home, the program and the usage files.
+    let dir = env.dir.path().display().to_string();
     for line in text.lines() {
         assert!(!line.contains("Gemini Models"), "{line}");
-        assert!(!line.contains(&home), "{line}");
+        assert!(!line.contains(&dir), "{line}");
     }
 }
 

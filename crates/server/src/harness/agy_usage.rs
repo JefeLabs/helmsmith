@@ -274,7 +274,7 @@ mod tests {
     use super::*;
 
     const USAGE: &str = include_str!("../../tests/fixtures/agy_usage.txt");
-    const DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
+    const USAGE_DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
     /// A line that reads, to put the others between.
     const GOOD: &str = "Gemini Models\tWeekly Limit Remaining\t50%\t2026-12-04T18:00:00Z";
 
@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_disabled_window_is_no_reading() {
-        let readings = read_usage(DISABLED);
+        let readings = read_usage(USAGE_DISABLED);
         assert_eq!(readings.len(), 3, "{readings:?}");
         assert!(!readings
             .iter()
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn usage_lines_counts_usages_own_lines() {
         assert_eq!(usage_lines(USAGE), 4);
-        assert_eq!(usage_lines(DISABLED), 4, "its disabled line counts");
+        assert_eq!(usage_lines(USAGE_DISABLED), 4, "its disabled line counts");
         assert_eq!(usage_lines(&four_disabled()), 4);
         assert!(read_usage(&four_disabled()).is_empty());
         assert_eq!(usage_lines("a made-up answer of the model\n"), 0);

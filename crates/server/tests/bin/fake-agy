@@ -40,7 +40,8 @@
 #   FAKE_AGY_USAGE_EXIT      the exit code of `-p /usage` (default 0)
 #   FAKE_AGY_USAGE_SLEEP     seconds `-p /usage` sleeps after printing, in a child
 #                            it waits for (TERM ends it, FAKE_AGY_TERM_FILE and
-#                            FAKE_AGY_PID_FILE apply)
+#                            FAKE_AGY_PID_FILE apply; the pid is written once the
+#                            child runs)
 #   FAKE_AGY_USAGE_LOG       each `-p /usage` run appends "$*", one line
 #   FAKE_AGY_REFUSE_GEMINI_DIR  with --gemini_dir in argv: an agy that does not know
 #                            the flag (an error on stderr, exit 1)
@@ -108,10 +109,11 @@ if [ "$prompt" = "/usage" ]; then
   cat "$usage_file"
   if [ -n "$FAKE_AGY_USAGE_SLEEP" ]; then
     set_term_trap
+    sleep "$FAKE_AGY_USAGE_SLEEP" >/dev/null 2>&1 </dev/null &
+    # Once the sleep runs: a test that reads the pid knows the group holds it.
     if [ -n "$FAKE_AGY_PID_FILE" ]; then
       echo "$$" > "$FAKE_AGY_PID_FILE"
     fi
-    sleep "$FAKE_AGY_USAGE_SLEEP" >/dev/null 2>&1 </dev/null &
     wait $!
   fi
   exit "${FAKE_AGY_USAGE_EXIT:-0}"

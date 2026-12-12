@@ -1642,14 +1642,22 @@ mod tests {
         );
     }
 
-    /// The lines `cmd` printed, run to its end with stdin closed.
+    /// The lines `cmd` printed, run to its end with stdin closed. A start that
+    /// fails with "text file busy" (the file's writer has not closed it yet)
+    /// is tried again, up to 5 times, 50 ms apart.
     #[cfg(unix)]
     async fn printed(mut cmd: tokio::process::Command) -> Vec<String> {
-        let out = cmd
-            .stdin(std::process::Stdio::null())
-            .output()
-            .await
-            .unwrap();
+        cmd.stdin(std::process::Stdio::null());
+        let mut tries = 0;
+        let out = loop {
+            match cmd.output().await {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 5 => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                other => break other.unwrap(),
+            }
+        };
         assert!(out.status.success(), "{:?}", out.status);
         String::from_utf8_lossy(&out.stdout)
             .lines()
