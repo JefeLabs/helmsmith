@@ -5028,10 +5028,12 @@ source control answers `{"git": false, "base": null, "files": [],
   holding a NUL, a backslash, an empty segment (an absolute path, `a//b`, a
   trailing `/`), `.`, `..` or `.git`, and for one that is not there, is not a
   folder, passes through a link or cannot be listed, the agent's folder
-  included, also when the agent removes it while git runs there; 504
+  included, also when the agent removes it before one of the read's git
+  commands starts; 504
   `agent_files_timeout` (`reading the agent's folder took too long`); 400
   `git_not_installed` when git cannot be started; 500 `git_error` when it
-  fails otherwise; and 400 `bad_request` (`a key of the query is given
+  fails otherwise (a folder removed while a git command runs in it, too); and
+  400 `bad_request` (`a key of the query is given
   twice`) for `path` given twice.
 - **When the app reads:** only while a panel is shown, and for the active
   agent alone: when the panel is shown, when another agent becomes active, at

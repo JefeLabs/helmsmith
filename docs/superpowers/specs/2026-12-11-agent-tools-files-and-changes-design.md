@@ -54,8 +54,9 @@ a later part adds a tool and its rule and nothing else.
   2 px left border in the agent's colour (the same colour as its row's bar and its tabs' top border).
 - **Muted:** with no active agent, or for a tool that does not apply to it, the tool is drawn muted, without the
   border, and does not respond to a click; its hover text says why (the Texts table). The one exception is a muted
-  tool whose panel is still shown (the active agent changed under it): it keeps its selected tile, and a click
-  closes the dock, as a bright tool's second click does; it never opens anything. Which tools apply:
+  tool whose panel is still shown (the active agent changed under it, or, at a start that shows the tool the last
+  run left open, no agent is active yet): it keeps its selected tile, and a click closes the dock, as a bright
+  tool's second click does; it never opens anything. Which tools apply:
   - `Files` and `Changed files`: not for an agent in a container, in Docker Sandboxes or in a Strands Box (their work
     is not in a folder the daemon reads; my call: reaching them needs a command run through the engine, a part of
     its own);
