@@ -2097,7 +2097,9 @@ fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
 }
 
 /// A daemon over `<tmp>/home` whose agy is `agy` (`--agy-bin`), given no
-/// Codex and no git (files that do not exist), with `env`.
+/// Codex and no git (files that do not exist), with `env`. It is given no
+/// `GEMINI_API_KEY` or `GOOGLE_API_KEY` unless `env` gives one, so a key in
+/// the shell that runs the tests never reaches it or its agy.
 #[cfg(unix)]
 fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Daemon {
     let text = |path: &OsStr| {
@@ -2116,7 +2118,12 @@ fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Dae
         text(tmp.join("no-such-git").as_os_str()),
     ]);
     let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
-    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, env)
+    // Removed first: a pair of `env` that names one of them comes later, and
+    // the later of two pairs for one name is the one the daemon gets.
+    let mut vars: Vec<(&str, Option<&OsStr>)> =
+        vec![("GEMINI_API_KEY", None), ("GOOGLE_API_KEY", None)];
+    vars.extend_from_slice(env);
+    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, &vars)
 }
 
 /// The daemon's client, and a new agent of agy on the plain folder
