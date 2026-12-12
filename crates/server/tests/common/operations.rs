@@ -560,6 +560,12 @@ impl OpsFx {
         self.seed(DESK, "case", vec![case]).await;
     }
 
+    /// Writes one open case `id` of `desk` with no time, outside any sync.
+    pub async fn seed_case_without_time(&self, id: &str) {
+        let case = Item::new(id, "Case with no time").with_fields(json!({ "state": "open" }));
+        self.seed(DESK, "case", vec![case]).await;
+    }
+
     /// Writes `items` to `resource` of the plugin `manifest` declares, as a page
     /// its runtime already validated.
     async fn seed(&self, manifest: &str, resource: &str, items: Vec<Item>) {

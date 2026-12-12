@@ -17,7 +17,7 @@ use operations_support::{
 use serde_json::json;
 use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, INVALID_MODEL};
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, OperationCallId, RepoId};
+use smithagents_core::ids::{AgentId, AlertId, OperationCallId, RepoId};
 use smithagents_core::monitor::{MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::palette::palette;
 use smithagents_core::prompt_operation::{
@@ -25,7 +25,8 @@ use smithagents_core::prompt_operation::{
     OperationOutcome, OperationTarget, PromptOperationOrigin,
 };
 use smithagents_server::operations::{
-    record_line, remove_call_dir, sweep_call_dirs, write_records, OperationError, RecordsFile,
+    gather, record_line, remove_call_dir, sweep_call_dirs, write_records, Gather, OperationError,
+    RecordsFile,
 };
 use smithagents_server::paths::Paths;
 use smithagents_server::store::AlertsQuery;
@@ -344,6 +345,59 @@ async fn a_selection_keeps_its_order_and_counts_what_is_gone() {
 }
 
 #[tokio::test]
+async fn a_selection_gives_a_repeated_id_once_in_its_first_place() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(selection_op("Sort", "{count}"))
+        .await
+        .unwrap();
+    let got = fx
+        .gather(
+            &op,
+            records_target(&["T4", "T1", "T4", "gone", "gone", "T1"]),
+            Some(2000),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (ids(&got), got.missing, got.past_cap),
+        (vec!["T4", "T1"], 1, 0)
+    );
+    // A repeat past the cap is not counted past it a second time.
+    let capped = fx
+        .gather(&op, records_target(&["T4", "T1", "T2", "T4"]), Some(2))
+        .await
+        .unwrap();
+    assert_eq!((ids(&capped), capped.past_cap), (vec!["T4", "T1"], 1));
+}
+
+#[tokio::test]
+async fn a_selection_stopped_by_size_splits_what_it_leaves_out() {
+    // 60 tickets of 1 MiB each, selected with a cap of 55: the reading stops
+    // before the cap, so what it did not read up to the cap is left out for
+    // its size and the rest for the cap.
+    let fx = ops_fixture_with_big_items(60).await;
+    let op = fx
+        .operations()
+        .create(selection_op("Read", "{count}"))
+        .await
+        .unwrap();
+    let all: Vec<String> = (0..60).map(|n| format!("B{n:02}")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let got = fx
+        .gather(&op, records_target(&all), Some(55))
+        .await
+        .unwrap();
+    let handed = u64::try_from(got.records.len()).unwrap();
+    assert!(handed < 55, "{handed}");
+    assert_eq!(
+        (got.past_size, got.past_cap, got.missing),
+        (55 - handed, 5, 0)
+    );
+}
+
+#[tokio::test]
 async fn a_view_s_records_come_in_its_order_up_to_the_cap() {
     let fx = ops_fixture().await;
     let op = fx
@@ -413,6 +467,8 @@ async fn reading_stops_at_50_mib() {
     assert!(bytes <= 50 * 1024 * 1024);
     assert!(bytes > 49 * 1024 * 1024, "stopped early: {bytes} bytes");
     assert_eq!(got.records.len() as u64 + got.past_size, 60);
+    // No cap: nothing is left out for one.
+    assert_eq!(got.past_cap, 0);
 }
 
 #[tokio::test]
@@ -440,6 +496,83 @@ async fn a_shape_view_stops_at_the_first_record_past_50_mib() {
     );
     assert_eq!(got.records.len() as u64 + got.past_size, 61);
     assert_eq!(got.past_cap, 0);
+}
+
+#[tokio::test]
+async fn a_shape_view_by_time_puts_a_record_with_none_last_either_way() {
+    // The cases C1 and C2, a case with no time, and the tickets T1 to T5:
+    // the store lists a record with no time last whichever the way, and the
+    // merge orders them the same.
+    let fx = ops_fixture().await;
+    fx.seed_case_without_time("C0").await;
+    let stored = fx.state.store.get_item("desk", "case", "C0").await.unwrap();
+    assert!(stored.is_some_and(|c| c.updated_at.is_none()));
+    let op = fx
+        .operations()
+        .create(shape_dataset_op("Sweep all", "{count}"))
+        .await
+        .unwrap();
+    let by_time = |sort: &str| CallTarget::ShapeView {
+        shape: "ticket".into(),
+        filter: None,
+        sort: Some(sort.into()),
+    };
+    let oldest_first = fx
+        .gather(&op, by_time("updated_at"), Some(4))
+        .await
+        .unwrap();
+    assert_eq!(
+        (ids(&oldest_first), oldest_first.past_cap),
+        (vec!["C1", "T1", "C2", "T2"], 4)
+    );
+    let every = fx.gather(&op, by_time("updated_at"), None).await.unwrap();
+    assert_eq!(
+        ids(&every),
+        ["C1", "T1", "C2", "T2", "T3", "T4", "T5", "C0"]
+    );
+    let newest_first = fx
+        .gather(&op, by_time("updated_at:desc"), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&newest_first),
+        ["T5", "T4", "T3", "C2", "T2", "C1", "T1", "C0"]
+    );
+}
+
+#[tokio::test]
+async fn a_resource_operation_takes_a_shape_view_whose_records_are_all_its_own() {
+    let fx = ops_fixture().await;
+    let dataset = fx
+        .operations()
+        .create(dataset_op("D", "{count}"))
+        .await
+        .unwrap();
+    // Only tickets changed after 3 December: no case matches.
+    let recent = CallTarget::ShapeView {
+        shape: "ticket".into(),
+        filter: Some(json!({"updated_at": {"after": "2026-12-03T00:00:00Z"}})),
+        sort: Some("updated_at:desc".into()),
+    };
+    let got = match fx.gather(&dataset, recent, None).await {
+        Ok(got) => got,
+        Err(e) => panic!("a view of tickets only was refused: {e:?}"),
+    };
+    assert_eq!(ids(&got), ["T5", "T4", "T3"]);
+    // The cases, which the operation does not take, are no source of it.
+    assert_eq!(got.sources.len(), 1);
+    assert_eq!(got.sources[0].decl.kind, "ticket");
+    // Every record that matches counts, not only those the cap lets through:
+    // the first two are tickets, but cases match further down.
+    let newest_first = CallTarget::ShapeView {
+        shape: "ticket".into(),
+        filter: None,
+        sort: Some("updated_at:desc".into()),
+    };
+    assert!(matches!(
+        fx.gather(&dataset, newest_first, Some(2)).await,
+        Err(OperationError::InvalidCall(s)) if s == "this operation does not apply to these records"
+    ));
 }
 
 #[tokio::test]
@@ -498,7 +631,8 @@ async fn the_target_must_fit_the_scope_and_the_operation() {
         refused(fx.gather(&row, cases, None).await),
         "this operation does not apply to these records"
     );
-    // A view over the shape is the shape operation's, not a resource operation's.
+    // A view over the shape holds cases too, which an operation on tickets
+    // does not take.
     let shaped = CallTarget::ShapeView {
         shape: "ticket".into(),
         filter: None,
@@ -749,6 +883,137 @@ async fn an_alert_of_what_the_operation_does_not_take_is_refused() {
     };
     let got = fx.gather(&shaped, shape_alert, None).await.unwrap();
     assert_eq!(ids(&got), ["T5", "T4", "T3", "C2", "T2", "C1", "T1"]);
+}
+
+/// The first alert of `monitor_id` on the record `id`.
+async fn alert_on(fx: &operations_support::OpsFx, monitor_id: &str, id: &str) -> AlertId {
+    let alerts = alerts_of(fx, monitor_id).await;
+    let Some(alert) = alerts
+        .iter()
+        .find(|a| a.record.as_ref().is_some_and(|r| r.id == id))
+    else {
+        panic!("no alert on {id}");
+    };
+    alert.id
+}
+
+#[tokio::test]
+async fn an_alert_with_no_monitor_service_is_no_such_alert() {
+    let fx = ops_fixture().await;
+    let monitors = fx.state.monitors.as_ref().unwrap();
+    let tickets = MonitorTarget::Resource {
+        plugin_id: "tickets".into(),
+        resource: "ticket".into(),
+    };
+    let each = monitors
+        .create(monitor_of(MonitorKind::Each, tickets))
+        .await
+        .unwrap();
+    let alert_id = alert_on(&fx, &each.id, "T3").await;
+    let row = fx
+        .operations()
+        .create(row_op("R", "{row.title}"))
+        .await
+        .unwrap();
+    let g = Gather {
+        store: &fx.state.store,
+        plugins: &fx.state.plugins,
+        monitors: None,
+        now: Utc::now(),
+    };
+    let got = gather(&g, &row, &CallTarget::Alert { alert_id }, None).await;
+    assert!(matches!(got, Err(OperationError::AlertNotFound)), "{got:?}");
+}
+
+#[tokio::test]
+async fn an_each_alert_whose_record_is_gone_is_no_such_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap();
+    // The records are in the plugins' cache, beside the database.
+    let cache = Store::cache_db_path(&db);
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&cache))
+        .await
+        .unwrap();
+    let fx = ops_fixture_on(store).await;
+    let monitors = fx.state.monitors.as_ref().unwrap();
+    let tickets = MonitorTarget::Resource {
+        plugin_id: "tickets".into(),
+        resource: "ticket".into(),
+    };
+    let each = monitors
+        .create(monitor_of(MonitorKind::Each, tickets))
+        .await
+        .unwrap();
+    let alert_id = alert_on(&fx, &each.id, "T3").await;
+    sqlx::query(
+        "DELETE FROM resource_items WHERE plugin_id = 'tickets' AND resource = 'ticket' \
+         AND item_id = 'T3'",
+    )
+    .execute(&raw)
+    .await
+    .unwrap();
+    let row = fx
+        .operations()
+        .create(row_op("R", "{row.title}"))
+        .await
+        .unwrap();
+    let got = fx.gather(&row, CallTarget::Alert { alert_id }, None).await;
+    assert!(
+        matches!(got, Err(OperationError::RecordNotFound)),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_each_alert_of_a_shape_monitor_is_taken_as_its_record_s_resource_allows() {
+    // An `each` monitor over the shape: one alert per open ticket and case. A
+    // row operation takes an alert's record when it applies to that record's
+    // resource.
+    let fx = ops_fixture().await;
+    let monitors = fx.state.monitors.as_ref().unwrap();
+    let shape = monitors
+        .create(NewMonitor {
+            filter: json!({"status": ["todo"]}),
+            ..monitor_of(
+                MonitorKind::Each,
+                MonitorTarget::Shape {
+                    shape: "ticket".into(),
+                },
+            )
+        })
+        .await
+        .unwrap();
+    let on_ticket = CallTarget::Alert {
+        alert_id: alert_on(&fx, &shape.id, "T3").await,
+    };
+    let on_case = CallTarget::Alert {
+        alert_id: alert_on(&fx, &shape.id, "C1").await,
+    };
+    let on_tickets = fx
+        .operations()
+        .create(row_op("R", "{row.title}"))
+        .await
+        .unwrap();
+    let on_the_shape = fx
+        .operations()
+        .create(with_target(
+            row_op("S", "{row.title}"),
+            OperationTarget::Shape {
+                shape: "ticket".into(),
+            },
+        ))
+        .await
+        .unwrap();
+    let got = fx.gather(&on_tickets, on_ticket, None).await.unwrap();
+    assert_eq!(ids(&got), ["T3"]);
+    assert!(matches!(
+        fx.gather(&on_tickets, on_case.clone(), None).await,
+        Err(OperationError::InvalidCall(s))
+            if s == "this operation does not apply to what this alert's monitor watches"
+    ));
+    let got = fx.gather(&on_the_shape, on_case, None).await;
+    assert!(got.as_ref().is_ok_and(|g| ids(g) == ["C1"]), "{got:?}");
 }
 
 #[tokio::test]

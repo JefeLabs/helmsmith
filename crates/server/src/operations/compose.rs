@@ -1357,6 +1357,12 @@ mod tests {
             plugin_name: "Forge".into(),
             decl: decl("issue", "Issues", vec![]),
         });
+        // A source no record of which is handed over is not named.
+        g.sources.push(Source {
+            plugin_id: "mail".into(),
+            plugin_name: "Mail".into(),
+            decl: decl("thread", "Threads", vec![]),
+        });
         g.records.insert(0, (3, item_with("I1", "Five")));
         g.records.push((2, item_with("E1", "Six")));
         let op = dataset_op_wire("Sort {count}.");
@@ -1367,6 +1373,9 @@ mod tests {
             "{}",
             c.message
         );
+        assert!(c
+            .message
+            .contains("The records below come from Forge, Tickets and Desk."));
         // None handed: the sources are named.
         let none = gathered(vec![tickets_source(), desk_source()], Vec::new());
         let c = compose(&op, &none, RecordsPlace::File, None, Path::new("/x")).unwrap();

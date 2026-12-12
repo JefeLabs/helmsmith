@@ -2,7 +2,7 @@
 //! many. Nothing here is logged, and no `Debug` here prints a record: its
 //! fields are a plugin's text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -27,7 +27,8 @@ use crate::plugins::{ItemsRequest, ManagerError, PluginManager};
 use crate::record_intent::MAX_RECORD_ID_BYTES;
 use crate::store::{ItemsQuery, Store};
 
-// The sentences of the `invalid_call` row. None quotes anything a client sent.
+// The sentences a call's `invalid_call` answers with. None quotes anything a
+// client sent.
 const TAKES_ONE: &str = "this operation takes one record";
 const TAKES_SELECTED: &str = "this operation takes selected records";
 const TAKES_VIEW: &str = "this operation takes the records of a view";
@@ -330,17 +331,47 @@ fn finish(out: &mut Gathered, total: u64, wanted: u64, stopped: bool) {
     }
 }
 
-/// A manager's refusal of a view's request, as a call's.
+/// A manager's refusal of a view's request, as a call's. Every variant is
+/// named, so one added to `ManagerError` is placed here before it builds.
 fn view_error(e: ManagerError) -> OperationError {
     match e {
         ManagerError::UnknownPlugin | ManagerError::UnknownResource => invalid(NOT_THESE),
+        ManagerError::InvalidSort(_) | ManagerError::InvalidFilter(_) => invalid(BAD_VIEW),
         ManagerError::Store(e) => OperationError::Store(e),
-        _ => invalid(BAD_VIEW),
+        // A listing and its count answer none of these.
+        ManagerError::Disabled
+        | ManagerError::Busy
+        | ManagerError::InvalidSettings(_)
+        | ManagerError::NotAllowed
+        | ManagerError::UnknownCommand
+        | ManagerError::UnknownTool
+        | ManagerError::NoIconFile
+        | ManagerError::InstallInProgress
+        | ManagerError::Install(_)
+        | ManagerError::Command(_)
+        | ManagerError::CommandSecret { .. }
+        | ManagerError::NotATicket
+        | ManagerError::UnknownRecord
+        | ManagerError::UnknownAction
+        | ManagerError::InvalidTargets(_)
+        | ManagerError::InvalidInputs(_)
+        | ManagerError::ActionInProgress
+        | ManagerError::UnknownRun
+        | ManagerError::UnknownBatch
+        | ManagerError::NotCancellable
+        | ManagerError::NotApprovable
+        | ManagerError::PlanChanged
+        | ManagerError::BadApprovals(_)
+        | ManagerError::Panicked
+        | ManagerError::MiseTakenAway
+        | ManagerError::InvalidVocabulary(_)
+        | ManagerError::VocabularyNotRebuilt => invalid(BAD_VIEW),
     }
 }
 
 /// One record (`row`), or the selected ones in the order given (`selection`):
-/// a selected id no longer stored is counted, not read.
+/// an id named twice is read once, where it was first named, and a selected
+/// id no longer stored is counted, not read.
 async fn row_or_selection(
     g: &Gather<'_>,
     op: &PromptOperation,
@@ -368,7 +399,13 @@ async fn row_or_selection(
     let limit = limit_of(cap);
     let mut out = Gathered::new(vec![catalog.source(w)]);
     let mut budget = Budget::new();
-    for (i, id) in ids.iter().enumerate() {
+    let mut named = BTreeSet::new();
+    let ids: Vec<&str> = ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| named.insert(*id))
+        .collect();
+    for (i, id) in ids.iter().copied().enumerate() {
         let remaining = count(ids.len() - i);
         if out.records.len() >= limit {
             out.past_cap = remaining;
@@ -438,6 +475,9 @@ async fn view(
 }
 
 /// A view over a shape: every resource of it, its role filter and its sort.
+/// The operation takes it when it applies to the resource of every record
+/// that matches, whether or not the cap lets that record through; a
+/// resource it does not apply to and where nothing matches is left out.
 async fn shape_view(
     g: &Gather<'_>,
     op: &PromptOperation,
@@ -447,11 +487,6 @@ async fn shape_view(
     cap: Option<u32>,
 ) -> Result<Gathered, OperationError> {
     takes_a_view(op)?;
-    let is_this_shape =
-        matches!(&op.applies_to.target, OperationTarget::Shape { shape: s } if s == shape);
-    if !is_this_shape {
-        return Err(invalid(NOT_THESE));
-    }
     let sort = match sort {
         Some(raw) => ShapeSort::parse(raw).ok_or_else(|| invalid(BAD_VIEW))?,
         None => ShapeSort::UpdatedAt(SortDir::Desc),
@@ -465,7 +500,24 @@ async fn shape_view(
     if resolved.broken.is_some() {
         return Err(invalid(BAD_VIEW));
     }
-    merged(g, &catalog, resolved.sources, sort, cap).await
+    let mut sources = Vec::new();
+    for source in resolved.sources {
+        let WatchedFilter { watched, filter } = &source;
+        if applies(&op.applies_to.target, &watched.plugin_id, &watched.decl) {
+            sources.push(source);
+            continue;
+        }
+        // A resource whose filter matches nothing is not read.
+        let Some(filter) = filter else { continue };
+        let matching = g
+            .store
+            .count_matching(&watched.plugin_id, &watched.decl, Some(filter), g.now)
+            .await?;
+        if matching > 0 {
+            return Err(invalid(NOT_THESE));
+        }
+    }
+    merged(g, &catalog, sources, sort, cap).await
 }
 
 /// The records of `sources`, each listed in `sort`'s order up to the cap,
@@ -478,7 +530,8 @@ async fn merged(
     cap: Option<u32>,
 ) -> Result<Gathered, OperationError> {
     let limit = limit_of(cap);
-    let mut read = Vec::new();
+    // Each record read, with the index of its source in `listed`.
+    let mut read: Vec<(usize, ShapeRecord)> = Vec::new();
     let mut listed = Vec::new();
     let mut total = 0_u64;
     for WatchedFilter { watched, filter } in sources {
@@ -490,24 +543,23 @@ async fn merged(
             .count_matching(&watched.plugin_id, &watched.decl, Some(&filter), g.now)
             .await?;
         let items = list_resource(g, &source, &filter, sort, limit).await?;
-        read.extend(items.into_iter().map(|item| ShapeRecord {
-            plugin_id: source.plugin_id.clone(),
-            resource: source.decl.kind.clone(),
-            item,
+        let at = listed.len();
+        read.extend(items.into_iter().map(|item| {
+            let record = ShapeRecord {
+                plugin_id: source.plugin_id.clone(),
+                resource: source.decl.kind.clone(),
+                item,
+            };
+            (at, record)
         }));
         listed.push(source);
     }
-    read.sort_by(|a, b| compare(a, b, sort));
+    read.sort_by(|(_, a), (_, b)| compare(a, b, sort));
     read.truncate(limit);
     let mut out = Gathered::new(listed);
     let mut budget = Budget::new();
     let mut stopped = false;
-    for record in read {
-        let at = out
-            .sources
-            .iter()
-            .position(|s| s.plugin_id == record.plugin_id && s.decl.kind == record.resource)
-            .unwrap_or_default();
+    for (at, record) in read {
         if !budget.takes(&out.sources[at], &record.item) {
             stopped = true;
             break;
