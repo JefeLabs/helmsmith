@@ -508,6 +508,11 @@ fn the_model_menu_starts_with_the_runtime_s_default() {
         first_text(model_menu(&earth, Some(&claude_code), defaults))
     };
     assert_eq!(
+        first(Some(&runtime(Some("opus[1m]"), None))).as_deref(),
+        Some("Default (Claude Opus · 1M context)"),
+        "the runtime's model as its own row reads, so it differs from opus"
+    );
+    assert_eq!(
         first(Some(&runtime(Some("claude-opus-5-5"), None))).as_deref(),
         Some("Default (claude-opus-5-5)"),
         "a runtime model outside the list"
@@ -632,6 +637,31 @@ fn the_thinking_menu_is_hidden_for_a_program_without_levels() {
     assert_eq!(
         (menu.shown.as_str(), menu.chosen),
         ("Extra high thinking", Some(Effort::Xhigh))
+    );
+
+    // A program that lists two levels, and an agent on a third.
+    let mut two = claude_code.clone();
+    two.efforts = vec![Effort::Low, Effort::High];
+    let jupiter = Agent {
+        effort: Some(Effort::Max),
+        ..agent("Jupiter")
+    };
+    let menu = effort_menu(&jupiter, Some(&two), Some(&defaults))
+        .unwrap_or_else(|| panic!("an agent on an unlisted level has no thinking menu"));
+    assert_eq!(
+        texts(&menu),
+        [
+            "Default (High thinking)",
+            "Low thinking",
+            "High thinking",
+            "Max thinking"
+        ],
+        "the stored level after the program's"
+    );
+    assert_eq!(
+        (menu.shown.as_str(), menu.chosen),
+        ("Max thinking", Some(Effort::Max)),
+        "the button shows the stored level"
     );
     assert_eq!(
         Effort::ALL.map(effort_label),

@@ -6,8 +6,8 @@
 //! domain's events bring. It also keeps, by agent and for the app's run, the
 //! text a closed tab leaves behind, for that agent's next tab, the mode the
 //! person chose in the agent's composer, and the model and thinking choices
-//! sent from it (how many, and those not yet answered); all three are
-//! dropped with an agent the agents domain no longer holds.
+//! sent from it (how many of each, and those not yet answered); all three
+//! are dropped with an agent the agents domain no longer holds.
 //!
 //! **One rule for reads.**
 //! - A read is owed when the session is made, at each `Connected`, when the
@@ -31,7 +31,7 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
 use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Effort, TurnMode};
 use smithagents_core::ids::AgentId;
 
 use super::domains::{
@@ -85,14 +85,64 @@ pub enum ChatsEvent {
     Dropped { agent: AgentId },
 }
 
-/// The model and thinking choices sent for one agent.
+/// One value for each member of an agent a choice may name: its model and
+/// its thinking level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Members<T> {
+    model: T,
+    effort: T,
+}
+
+impl Members<bool> {
+    /// Whether one of the members is on.
+    fn any(self) -> bool {
+        self.model || self.effort
+    }
+
+    /// Whether every member on in `other` is on here too.
+    fn covers(self, other: Self) -> bool {
+        (self.model || !other.model) && (self.effort || !other.effort)
+    }
+}
+
+/// The choices sent for one member of one agent.
+#[derive(Default)]
+struct Member<T> {
+    /// How many named it: an answer settles it only for the last.
+    sent: u64,
+    /// The last one's value until it is answered: what the composer's row
+    /// shows for the member over the agent.
+    shown: Option<T>,
+}
+
+impl<T> Member<T> {
+    /// A choice that names the member as `value`, or not (`None`): its
+    /// number for the member, when it names it.
+    fn send(&mut self, value: Option<T>) -> Option<u64> {
+        let value = value?;
+        self.sent += 1;
+        self.shown = Some(value);
+        Some(self.sent)
+    }
+
+    /// The answer to the choice numbered `number` for the member: whether it
+    /// settles the member (it was the last to name it). The row then shows
+    /// the agent's own again.
+    fn settle(&mut self, number: Option<u64>) -> bool {
+        let last = number == Some(self.sent);
+        if last {
+            self.shown = None;
+        }
+        last
+    }
+}
+
+/// The model and thinking choices sent for one agent, counted per member:
+/// a choice of the thinking level never supersedes one of the model.
 #[derive(Default)]
 struct Choices {
-    /// How many were sent: an answer to any but the last is dropped.
-    sent: u64,
-    /// Those not yet answered, each laid over the ones before it: what the
-    /// composer's row shows over the agent until the last is answered.
-    shown: AgentPatch,
+    model: Member<Option<String>>,
+    effort: Member<Option<Effort>>,
 }
 
 /// The sentence under a chat.
@@ -121,15 +171,16 @@ impl ChatNotice {
 }
 
 /// Where the shown notice came from: a read's failure gives way to the
-/// send's, the stream's and a choice's, and a read's answer clears only its
-/// own.
+/// send's, the stream's and a choice's, a read's answer clears only its own,
+/// and a choice's answer only a choice's refusal of the members it settles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoticeFrom {
     Send,
     Stream,
     Read,
-    /// A choice of the agent's model or thinking level.
-    Choice,
+    /// A choice of the agent's model or thinking level, refused for the
+    /// members on.
+    Choice(Members<bool>),
 }
 
 /// One open tab's chat.
@@ -172,15 +223,26 @@ impl Session {
         self.notice = Some((notice, from));
     }
 
-    /// Whether the shown notice is the send's, the stream's or a choice's.
-    fn says_send_or_stream(&self) -> bool {
+    /// Whether the shown notice is one a read's failure gives way to: the
+    /// send's, the stream's or a choice's.
+    fn says_over_reads(&self) -> bool {
         matches!(
             self.notice,
             Some((
                 _,
-                NoticeFrom::Send | NoticeFrom::Stream | NoticeFrom::Choice
+                NoticeFrom::Send | NoticeFrom::Stream | NoticeFrom::Choice(_)
             ))
         )
+    }
+
+    /// A choice's answer settled the members on in `settled`: a choice's
+    /// refusal said only for those is no longer true, and is cleared.
+    fn clear_choice_notice(&mut self, settled: Members<bool>) {
+        if let Some((_, NoticeFrom::Choice(refused))) = self.notice {
+            if settled.covers(refused) {
+                self.notice = None;
+            }
+        }
     }
 
     /// One wake's items of the reply: their text joined, and how the reply
@@ -391,9 +453,11 @@ impl ChatsState {
     /// Sends the patch and gives the answered agent to `answered`, so the row follows even when the event is
     /// late; a refusal is said as the chat's notice (`ChatNotice::Daemon`).
     ///
-    /// From the call until its answer the row shows the choice ([`Self::shown_agent`]). Only the last choice
-    /// sent for the agent is answered: an answer to one a later choice superseded is dropped. A refusal puts back
-    /// what the agent holds. With no connection the chat says so and nothing is sent.
+    /// From the call until its answer the row shows the choice ([`Self::shown_agent`]). Choices are counted per
+    /// agent and per member (the model, the thinking level): an answer settles only the members its patch named
+    /// and for which it is still the last choice, and is dropped when it settles none. The agent given to
+    /// `answered` is the one held with only the settled members taken from the answer. A refusal puts back only
+    /// the members it settles, and is said. With no connection the chat says so and nothing is sent.
     pub fn choose(
         &mut self,
         agent: AgentId,
@@ -401,21 +465,26 @@ impl ChatsState {
         answered: impl FnOnce(Agent, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
+        let named = Members {
+            model: patch.model.is_some(),
+            effort: patch.effort.is_some(),
+        };
         let sent = patch.clone();
         let Some(answer) = with_commands(&self.connection, cx, |c| c.choose(agent, sent)) else {
-            self.choice_refused(agent, &LinkError::NotConnected, cx);
+            self.choice_refused(agent, &LinkError::NotConnected, named, cx);
             return;
         };
         let choices = self.choices.entry(agent).or_default();
-        choices.sent += 1;
-        let number = choices.sent;
-        lay_over(&mut choices.shown, patch);
+        let numbers = Members {
+            model: choices.model.send(patch.model),
+            effort: choices.effort.send(patch.effort),
+        };
         tracing::debug!(agent = %agent, kind = "chose", "a chat's choice");
         cx.notify();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let taken = this.update(cx, |this, cx| {
-                this.choice_answered(agent, number, answer, cx)
+                this.choice_answered(agent, numbers, answer, cx)
             });
             if let Ok(Some(taken)) = taken {
                 cx.update(|cx| answered(taken, cx));
@@ -425,60 +494,73 @@ impl ChatsState {
     }
 
     /// `agent` as its composer's row shows it: the choices sent for it and
-    /// not yet answered laid over what it holds.
+    /// not yet answered laid over what it holds, member by member.
     pub fn shown_agent(&self, agent: &Agent) -> Agent {
         let mut shown = agent.clone();
         if let Some(choices) = self.choices.get(&agent.id) {
-            if let Some(model) = &choices.shown.model {
+            if let Some(model) = &choices.model.shown {
                 shown.model.clone_from(model);
             }
-            if let Some(effort) = choices.shown.effort {
+            if let Some(effort) = choices.effort.shown {
                 shown.effort = effort;
             }
         }
         shown
     }
 
-    /// The answer to `agent`'s choice `number`: the agent for `answered`, when it is the last choice sent and the
-    /// daemon took it. An answer to an earlier choice is dropped, refusal or agent: the last one's answer settles
-    /// the row. Otherwise the row shows the agent again, and a refusal is said; a taken answer clears a choice's
-    /// notice.
+    /// The answer to `agent`'s choice, numbered for each member it named (`numbers`). It settles the members it
+    /// is still the last choice of, and is dropped, refusal or agent, when it settles none. Taken, it clears a
+    /// choice's refusal of those members, and gives back for `answered` the agent held with those members taken
+    /// from the answer; refused, it is said for them.
     fn choice_answered(
         &mut self,
         agent: AgentId,
-        number: u64,
+        numbers: Members<Option<u64>>,
         answer: Result<Agent, LinkError>,
         cx: &mut Context<Self>,
     ) -> Option<Agent> {
         let choices = self.choices.get_mut(&agent)?;
-        if number != choices.sent {
+        let settled = Members {
+            model: choices.model.settle(numbers.model),
+            effort: choices.effort.settle(numbers.effort),
+        };
+        if !settled.any() {
             tracing::debug!(agent = %agent, kind = "superseded", "a chat's choice");
             return None;
         }
-        choices.shown = AgentPatch::default();
         cx.notify();
-        match answer {
-            Ok(taken) => {
-                tracing::debug!(agent = %agent, kind = "answered", "a chat's choice");
-                if let Some(session) = self.sessions.get_mut(&agent) {
-                    if matches!(session.notice, Some((_, NoticeFrom::Choice))) {
-                        session.notice = None;
-                    }
-                }
-                Some(taken)
-            }
+        let taken = match answer {
+            Ok(taken) => taken,
             Err(error) => {
-                self.choice_refused(agent, &error, cx);
-                None
+                self.choice_refused(agent, &error, settled, cx);
+                return None;
             }
+        };
+        tracing::debug!(agent = %agent, kind = "answered", "a chat's choice");
+        if let Some(session) = self.sessions.get_mut(&agent) {
+            session.clear_choice_notice(settled);
         }
+        let mut given = self.agents.upgrade()?.read(cx).agent(agent)?.clone();
+        if settled.model {
+            given.model = taken.model;
+        }
+        if settled.effort {
+            given.effort = taken.effort;
+        }
+        Some(given)
     }
 
-    /// The daemon did not take a choice for `agent`: the chat says why.
-    fn choice_refused(&mut self, agent: AgentId, error: &LinkError, cx: &mut Context<Self>) {
+    /// The daemon did not take a choice of `refused` members for `agent`: the chat says why.
+    fn choice_refused(
+        &mut self,
+        agent: AgentId,
+        error: &LinkError,
+        refused: Members<bool>,
+        cx: &mut Context<Self>,
+    ) {
         tracing::debug!(agent = %agent, kind = "refused", error = %error.logged(), "a chat's choice");
         if let Some(session) = self.sessions.get_mut(&agent) {
-            session.say(failure_notice(error), NoticeFrom::Choice);
+            session.say(failure_notice(error), NoticeFrom::Choice(refused));
             cx.notify();
         }
     }
@@ -781,7 +863,7 @@ impl ChatsState {
         session.reading = false;
         session.owed = true;
         session.gave_up |= give_up;
-        if !session.says_send_or_stream() {
+        if !session.says_over_reads() {
             session.say(failure_notice(error), NoticeFrom::Read);
         }
         let again = std::mem::take(&mut session.read_again) && !session.gave_up;
@@ -859,16 +941,6 @@ impl ChatsState {
             session.settle_after = Some(session.reads_started);
         }
         self.owe(agent, cx);
-    }
-}
-
-/// Lays `patch` over `shown`: each member `patch` names replaces `shown`'s.
-fn lay_over(shown: &mut AgentPatch, patch: AgentPatch) {
-    if patch.model.is_some() {
-        shown.model = patch.model;
-    }
-    if patch.effort.is_some() {
-        shown.effort = patch.effort;
     }
 }
 

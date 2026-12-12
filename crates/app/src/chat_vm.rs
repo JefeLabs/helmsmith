@@ -457,6 +457,8 @@ pub struct Menu<T> {
     pub shown: String,
     /// Each item's value and text; `None` is "Default (…)", first.
     pub items: Vec<(Option<T>, String)>,
+    /// The value of the item shown and checked: the agent's own, or `None`
+    /// for "Default (…)".
     pub chosen: Option<T>,
 }
 
@@ -479,8 +481,9 @@ impl<T: PartialEq> Menu<T> {
 /// "Default (…)" then the program's list; a stored model outside the list is added after it, as its id.
 ///
 /// `status` is the agent's program's entry of the programs status, and `defaults` the runtime's: "Default" names
-/// the runtime's model for the program by its label, by its id when the list does not hold it, and alone when the
-/// runtime names none. `None` (hidden) when the program lists no model and the agent stores none.
+/// the runtime's model for the program as that model's own item reads (its label, and its note when it has one),
+/// by its id when the list does not hold it, and stands alone when the runtime names none. `None` (hidden) when
+/// the program lists no model and the agent stores none.
 pub fn model_menu(
     agent: &Agent,
     status: Option<&ProgramStatus>,
@@ -497,7 +500,7 @@ pub fn model_menu(
             let named = listed.iter().find(|option| option.id == id);
             format!(
                 "Default ({})",
-                named.map_or(id, |option| option.label.as_str())
+                named.map_or_else(|| id.to_owned(), model_item)
             )
         }
         None => "Default".to_owned(),
@@ -526,8 +529,8 @@ fn model_item(option: &ModelOption) -> String {
     }
 }
 
-/// "Default (…)" then the program's thinking levels, from least to most; a stored level the program does not
-/// list is added after them.
+/// "Default (…)" then the program's thinking levels, in the order its programs status lists them; a stored level
+/// the program does not list is added after them.
 ///
 /// `status` and `defaults` are as for [`model_menu`]: "Default" names the runtime's level for the program, and is
 /// "Default thinking" when the runtime names none. `None` (hidden) when the program lists no effort words.
