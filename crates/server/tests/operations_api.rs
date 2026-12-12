@@ -360,8 +360,12 @@ async fn every_refusal_has_its_status_code_and_sentence() {
             .route(Method::POST, "/v1/prompt-operations", Some(body))
             .await;
         assert_eq!(
-            (status, answer["error"].as_str()),
-            (StatusCode::BAD_REQUEST, Some("invalid_operation")),
+            (status, answer["error"].as_str(), answer["message"].as_str()),
+            (
+                StatusCode::BAD_REQUEST,
+                Some("invalid_operation"),
+                Some(NOT_AN_OPERATION)
+            ),
             "{answer}"
         );
     }
@@ -394,6 +398,10 @@ const NOT_JSON: (StatusCode, &str, &str) = (
     "the body is not JSON",
 );
 
+/// What a body that is not an operation is answered with.
+const NOT_AN_OPERATION: &str = "the body is not a prompt-based operation: it has a key an \
+                                operation does not take, or lacks or mistypes one it needs";
+
 #[tokio::test]
 async fn a_body_a_route_cannot_read_is_answered_with_a_fixed_sentence() {
     let fx = ops_fixture().await;
@@ -406,11 +414,7 @@ async fn a_body_a_route_cannot_read_is_answered_with_a_fixed_sentence() {
     let calls = format!("{one}/calls");
     let caps = "/v1/settings/operation-caps";
     let refused = |code: &'static str, says: &'static str| (StatusCode::BAD_REQUEST, code, says);
-    let operation = refused(
-        "invalid_operation",
-        "the body is not a prompt-based operation: it has a key an operation does not take, \
-         or lacks or mistypes one it needs",
-    );
+    let operation = refused("invalid_operation", NOT_AN_OPERATION);
     let call = refused(
         "invalid_call",
         "the body is not a call of an operation: it has a key a call does not take, \

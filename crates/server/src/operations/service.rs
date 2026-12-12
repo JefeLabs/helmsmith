@@ -510,7 +510,9 @@ impl OperationService {
     /// message is `failed` ([`STOPPED_BEFORE_START`]) and its agent closed,
     /// on `tasks`, after this returns; one with no agent is `failed` by its
     /// outcome ([`STOPPED_BEFORE_START`] or [`STOPPED_BEFORE_INTENT`]). An
-    /// agent that cannot be closed is logged and fails nothing.
+    /// agent that cannot be closed is logged and fails nothing; one an
+    /// earlier start's close left open, never messaged since, is closed
+    /// again.
     ///
     /// # Errors
     ///

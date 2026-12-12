@@ -94,8 +94,8 @@ pub struct SettledCalls {
     pub started: u64,
     /// Calls marked `failed`.
     pub failed: u64,
-    /// The open agents of the calls marked `failed`, which were never sent
-    /// their message.
+    /// The open agents never sent their message: those of the calls marked
+    /// `failed` now, and those an earlier start's close left open.
     pub unsent: Vec<AgentId>,
 }
 
@@ -885,7 +885,10 @@ impl Store {
     /// was recorded (a `user` message of that agent), or that names its
     /// intent, becomes `started`; every other becomes `failed`, with
     /// `intent_reason` for an `intent` call and `agent_reason` for a `chat`
-    /// one. No call is left `starting`.
+    /// one. No call is left `starting`. Then lists the open agents of every
+    /// call `failed` with `agent_reason`, at this start or an earlier one
+    /// (whose close failed or was cut short), but for an agent with a `user`
+    /// message since: a person uses it.
     ///
     /// # Errors
     ///
@@ -920,12 +923,6 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
-        let unsent: Vec<String> = sqlx::query_scalar(
-            "SELECT c.agent_id FROM operation_calls c JOIN agents a ON a.id = c.agent_id \
-             WHERE c.state = 'starting' AND a.closed_at IS NULL ORDER BY c.created_at, c.id",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
         let failed = sqlx::query(
             "UPDATE operation_calls SET state = 'failed', \
              reason = CASE outcome WHEN 'intent' THEN ? ELSE ? END, updated_at = ? \
@@ -937,6 +934,15 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        let unsent: Vec<String> = sqlx::query_scalar(
+            "SELECT c.agent_id FROM operation_calls c JOIN agents a ON a.id = c.agent_id \
+             WHERE c.state = 'failed' AND c.reason = ? AND a.closed_at IS NULL \
+             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.agent_id = c.agent_id AND m.role = 'user') \
+             ORDER BY c.created_at, c.id",
+        )
+        .bind(agent_reason)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(SettledCalls {
             started,

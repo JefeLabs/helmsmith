@@ -8,7 +8,7 @@ mod operations_support;
 
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,9 @@ use operations_support::{
     wait_until, REFUSED_ENV, WAIT,
 };
 use serde_json::json;
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Effort, Isolation, INVALID_MODEL};
+use smithagents_core::agent::{
+    Agent, AgentProgram, AgentState, Effort, Isolation, CONTAINER_CLONE_TIMEOUT, INVALID_MODEL,
+};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Phase};
@@ -1690,14 +1692,60 @@ async fn a_closed_agent_s_records_folder_is_removed() {
 }
 
 /// Ends the process whose id `pid_file` holds.
-fn kill_pid(pid_file: &Path) {
-    let pid = std::fs::read_to_string(pid_file)
-        .unwrap_or_else(|e| panic!("no process id: {e}"))
-        .trim()
-        .to_owned();
-    let _ = std::process::Command::new("kill")
-        .args(["-9", &pid])
-        .status();
+/// The fake engine's control folder: [`LetGo::now`], and the guard's drop, end its hold.
+struct LetGo(PathBuf);
+
+impl LetGo {
+    /// Empties `hang` and kills the held call's `sleep`, whose process id file is removed first,
+    /// so a second time kills nothing. Never panics: it runs in a drop.
+    fn now(&self) {
+        let _ = std::fs::write(self.0.join("hang"), "");
+        let child = self.0.join("hang.child.pid");
+        if let Ok(pid) = std::fs::read_to_string(&child) {
+            let _ = std::fs::remove_file(&child);
+            let _ = std::process::Command::new("kill")
+                .args(["-9", pid.trim()])
+                .status();
+        }
+    }
+}
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.now();
+    }
+}
+
+// A test that gives up on a hold leaves no `sleep 600` behind.
+#[test]
+fn a_dropped_guard_ends_the_fake_engine_s_hold() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no folder: {e}"));
+    let write = |name: &str, text: &str| {
+        std::fs::write(dir.path().join(name), text).unwrap_or_else(|e| panic!("{name}: {e}"));
+    };
+    write("hang", "run");
+    let mut sleep = std::process::Command::new("sleep")
+        .arg("600")
+        .spawn()
+        .unwrap_or_else(|e| panic!("no sleep: {e}"));
+    write("hang.child.pid", &format!("{}\n", sleep.id()));
+    drop(LetGo(dir.path().to_owned()));
+    let began = Instant::now();
+    let ended = loop {
+        match sleep.try_wait() {
+            Ok(Some(_)) => break true,
+            _ if began.elapsed() >= WAIT => break false,
+            _ => std::thread::sleep(Duration::from_millis(10)),
+        }
+    };
+    if !ended {
+        let _ = sleep.kill();
+        let _ = sleep.wait();
+    }
+    assert!(ended, "the held sleep still runs");
+    let hang =
+        std::fs::read_to_string(dir.path().join("hang")).unwrap_or_else(|e| panic!("no hang: {e}"));
+    assert_eq!(hang, "", "the hold is still asked for");
 }
 
 // The program's start gate is held while a container call's environment is resolved only, so a
@@ -1711,6 +1759,7 @@ async fn a_sign_in_change_is_not_refused_while_a_container_call_s_clone_runs() {
         .await
         .unwrap();
     let fake = fx.fake();
+    let let_go = LetGo(fake.dir().to_owned());
     fake.set("hang", "run");
     let calling = tokio::spawn({
         let ops = fx.operations();
@@ -1718,11 +1767,15 @@ async fn a_sign_in_change_is_not_refused_while_a_container_call_s_clone_runs() {
         async move { ops.call(&op.id, req).await }
     });
     let held = fake.dir().join("hang.pid");
-    // No bound of time: the wait ends because the call either reaches its clone, which the
-    // engine holds, or ends. A loaded computer only makes it longer.
-    while !(held.exists() || calling.is_finished()) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    // The wait ends because the call either reaches its clone, which the engine holds, or ends;
+    // a loaded computer only makes it longer, so its one bound is the clone's own.
+    tokio::time::timeout(CONTAINER_CLONE_TIMEOUT, async {
+        while !(held.exists() || calling.is_finished()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the call neither reached its clone nor ended"));
     assert!(held.exists(), "the call ended before its clone");
     let quiet = tokio::time::timeout(
         Duration::from_secs(2),
@@ -1735,8 +1788,7 @@ async fn a_sign_in_change_is_not_refused_while_a_container_call_s_clone_runs() {
             .map_err(|e| e.status_and_code().1.to_owned())
     });
     // The clone is let go, and the call ends with it, before anything is asserted.
-    fake.set("hang", "");
-    kill_pid(&fake.dir().join("hang.child.pid"));
+    let_go.now();
     let answer = tokio::time::timeout(WAIT, calling)
         .await
         .unwrap_or_else(|_| panic!("the call did not end"))
@@ -1913,6 +1965,26 @@ async fn calls_left_starting_with_nothing_sent_are_failed_and_their_agent_closed
     );
 }
 
+// A close at an earlier start that failed, or that a stop cut short, left the agent open: the
+// next start closes it.
+#[tokio::test]
+async fn an_agent_left_open_by_an_earlier_start_is_closed_at_the_next() {
+    let fx = ops_fixture().await;
+    let agent = fx.agent_in(fx.repo.id).await.id;
+    let mut call = left_starting("made-up-operation", Some(agent));
+    (call.state, call.reason) = (CallState::Failed, Some(STOPPED_BEFORE_START.to_owned()));
+    let store = &fx.state.store;
+    assert!(store.insert_call(&call, &[], false).await.unwrap());
+    fx.operations()
+        .recover(&fx.state.tasks)
+        .await
+        .unwrap_or_else(|e| panic!("the start step failed: {e}"));
+    assert!(
+        closed_soon(store, agent).await,
+        "the agent left open is still open"
+    );
+}
+
 /// Whether `agent` is closed, looking every 10 ms for up to 10 seconds.
 async fn closed_soon(store: &Store, agent: AgentId) -> bool {
     let began = Instant::now();
@@ -1968,6 +2040,7 @@ async fn a_start_does_not_wait_for_the_close_of_an_agent_never_sent_its_message(
     assert!(store.insert_call(&call, &[], false).await.unwrap());
     // The engine holds the close where it first asks for the agent's volumes.
     let fake = fx.fake();
+    let let_go = LetGo(fake.dir().to_owned());
     fake.set("hang", "volume");
     let held = fake.dir().join("hang.pid");
     let recovering = tokio::spawn({
@@ -1980,8 +2053,7 @@ async fn a_start_does_not_wait_for_the_close_of_an_agent_never_sent_its_message(
     let returned_first = recovering.is_finished();
     wait_until(|| held.exists()).await;
     // The close is let go before anything is asserted.
-    fake.set("hang", "");
-    kill_pid(&fake.dir().join("hang.child.pid"));
+    let_go.now();
     assert!(
         returned_first,
         "the start step waited for the agent's close"

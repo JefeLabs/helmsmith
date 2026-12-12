@@ -810,14 +810,62 @@ async fn calls_left_starting_are_settled_by_what_was_made_at_a_start() {
         store.call(done.id).await.unwrap().unwrap().state,
         CallState::Started
     );
-    // Nothing is left starting, so a second start settles nothing.
+    // Nothing is left starting, so a second start settles nothing; the agent still open is
+    // listed again, so its close is tried again.
     assert_eq!(
         store
             .settle_starting_calls(agent_reason, intent_reason, Utc::now())
             .await
             .unwrap(),
-        SettledCalls::default()
+        SettledCalls {
+            unsent: vec![unsent],
+            ..SettledCalls::default()
+        }
     );
+}
+
+// A close made at a start can fail, or a stop can cut it short: each start lists again the open
+// agents of the calls failed because the daemon stopped before their agent was started. Never
+// one a person has messaged since, nor that of a call failed for another reason.
+#[tokio::test]
+async fn each_start_lists_again_the_open_agents_of_calls_failed_before_their_agent_started() {
+    let store = memory().await;
+    let repo = add_repo(&store, "/path/to/epsilon").await;
+    let now = Utc::now();
+    let open = add_agent(&store, repo, now, None).await;
+    let messaged = add_agent(&store, repo, now, None).await;
+    store
+        .append_message(messaged, Role::User, "Carry on.")
+        .await
+        .unwrap();
+    let closed = add_agent(&store, repo, now, Some(now)).await;
+    let other = add_agent(&store, repo, now, None).await;
+    let (agent_reason, intent_reason) = ("no agent message", "no intent");
+    let failed = |agent, reason: &str| {
+        let mut c = call_of(AlertId::new(), CallState::Failed);
+        (c.agent_id, c.reason) = (Some(agent), Some(reason.to_owned()));
+        c
+    };
+    for c in [
+        failed(open, agent_reason),
+        failed(messaged, agent_reason),
+        failed(closed, agent_reason),
+        failed(other, "the agent could not be made"),
+    ] {
+        assert!(store.insert_call(&c, &[], true).await.unwrap());
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            store
+                .settle_starting_calls(agent_reason, intent_reason, Utc::now())
+                .await
+                .unwrap(),
+            SettledCalls {
+                unsent: vec![open],
+                ..SettledCalls::default()
+            }
+        );
+    }
 }
 
 #[tokio::test]
