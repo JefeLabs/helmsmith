@@ -15,7 +15,8 @@ use hmac::{Hmac, Mac};
 use serde_json::json;
 use sha2::Sha256;
 use smithagents_client::{
-    ensure_daemon, Client, ClientError, EnsureError, EventStreamError, Health, SpawnOptions,
+    ensure_daemon, ensure_daemon_with, Client, ClientError, EnsureError, EventStreamError, Health,
+    SpawnOptions,
 };
 use smithagents_core::agent::{AddSourceControl, AgentState, ChatMessage, Role};
 use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo, HostInfo};
@@ -32,7 +33,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use common::{
     claude_fixture, daemon_bin, ensure_ready, fake_claude, init_repo,
-    seq_after_the_start_sign_in_check, shell_script, TestHome, K,
+    seq_after_the_start_sign_in_check, shell_script, without_shell_keys, TestHome, K,
 };
 
 /// Bounds each wait in these tests: a hang is a failure, not a stuck run.
@@ -62,11 +63,14 @@ async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("{what} did not finish within {PATIENCE:?}"))
 }
 
-/// `ensure_daemon` for this crate's version, panicking with the daemon log.
+/// `ensure_daemon` for this crate's version, panicking with the daemon log:
+/// `ensure_daemon_with` given no options but [`without_shell_keys`]'s, so
+/// the start's events a test counts do not depend on the shell.
 async fn ensure(home: &TestHome) -> Client {
+    let options = without_shell_keys(&SpawnOptions::default());
     within(
         "ensure_daemon",
-        ensure_daemon(home.path(), daemon_bin(), VERSION),
+        ensure_daemon_with(home.path(), daemon_bin(), VERSION, &options),
     )
     .await
     .unwrap_or_else(|e| panic!("ensure_daemon failed: {e}; daemon log:\n{}", home.log()))

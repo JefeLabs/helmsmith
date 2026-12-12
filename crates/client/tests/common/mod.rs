@@ -9,6 +9,7 @@
 //! re-exported here.
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::fs;
 use std::future::Future;
 use std::io;
@@ -44,15 +45,35 @@ pub use smithagents_test_support::{
     FakeRemote, FakeSsh, Forwards, ScriptedRemote, TestHome, READY_PATIENCE,
 };
 
-/// A client for the daemon of `home`, started from `bin` with `options` when
-/// none runs: `ensure_daemon_with` for this crate's version, asked again
-/// while it answers that no daemon became ready in time, for up to 60 s, as
-/// the app's link asks again. Each attempt is the product's own, with its
+/// `options` with `GEMINI_API_KEY` and `GOOGLE_API_KEY` given empty values
+/// first, so a key in the shell that runs the tests never reaches the daemon:
+/// on a key, agy's key use publishes one more `limits_updated` at the start,
+/// and the start's events counted here ([`K`]) would depend on the shell. A
+/// pair of `options` that names one comes later and wins. `SpawnOptions` can
+/// only add a variable, so an empty value stands for none: agy's key use
+/// reads an empty `GEMINI_API_KEY` as no key.
+pub fn without_shell_keys(options: &SpawnOptions) -> SpawnOptions {
+    let mut env: Vec<(OsString, OsString)> = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+        .into_iter()
+        .map(|name| (name.into(), OsString::new()))
+        .collect();
+    env.extend(options.env.iter().cloned());
+    SpawnOptions {
+        args: options.args.clone(),
+        env,
+    }
+}
+
+/// A client for the daemon of `home`, started from `bin` with `options`
+/// ([`without_shell_keys`]) when none runs: `ensure_daemon_with` for this
+/// crate's version, asked again while it answers that no daemon became ready
+/// in time, for up to 60 s, as the app's link asks again. Each attempt is the product's own, with its
 /// 5 s deadline, and a daemon an attempt started is found by the next one:
 /// a slow start (a cold build, a wasm plugin to compile, a busy machine) is
 /// not a failure. Panics, with the daemon's log, on any other error and when
 /// 60 s have passed.
 pub async fn ensure_ready(home: &TestHome, bin: &Path, options: &SpawnOptions) -> Client {
+    let options = &without_shell_keys(options);
     let deadline = Instant::now() + READY_PATIENCE;
     loop {
         match ensure_daemon_with(home.path(), bin, VERSION, options).await {

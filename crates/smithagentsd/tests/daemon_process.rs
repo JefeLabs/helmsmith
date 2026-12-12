@@ -65,7 +65,8 @@ impl Daemon {
     }
 
     /// [`Daemon::spawn`] with `env` as well: each variable set to its value,
-    /// or removed for `None`.
+    /// or removed for `None`. The daemon is given no `GEMINI_API_KEY` or
+    /// `GOOGLE_API_KEY` unless `env` gives one.
     fn spawn_with_env(
         dir: &Path,
         name: &str,
@@ -85,6 +86,11 @@ impl Daemon {
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);
+        // A key in the shell that runs the tests never reaches the daemon:
+        // it would make agy run on a key and publish one more event at the
+        // start. A pair of `env` below that names one comes later and wins.
+        cmd.env_remove("GEMINI_API_KEY")
+            .env_remove("GOOGLE_API_KEY");
         match env_home {
             Some(dir) => cmd.env("SMITHAGENTS_HOME", dir),
             None => cmd.env_remove("SMITHAGENTS_HOME"),
@@ -2097,9 +2103,10 @@ fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
 }
 
 /// A daemon over `<tmp>/home` whose agy is `agy` (`--agy-bin`), given no
-/// Codex and no git (files that do not exist), with `env`. It is given no
-/// `GEMINI_API_KEY` or `GOOGLE_API_KEY` unless `env` gives one, so a key in
-/// the shell that runs the tests never reaches it or its agy.
+/// Codex and no git (files that do not exist), with `env`. As every start of
+/// [`Daemon::spawn_with_env`], it is given no `GEMINI_API_KEY` or
+/// `GOOGLE_API_KEY` unless `env` gives one, so a key in the shell that runs
+/// the tests never reaches it or its agy.
 #[cfg(unix)]
 fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Daemon {
     let text = |path: &OsStr| {
@@ -2118,12 +2125,7 @@ fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Dae
         text(tmp.join("no-such-git").as_os_str()),
     ]);
     let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
-    // Removed first: a pair of `env` that names one of them comes later, and
-    // the later of two pairs for one name is the one the daemon gets.
-    let mut vars: Vec<(&str, Option<&OsStr>)> =
-        vec![("GEMINI_API_KEY", None), ("GOOGLE_API_KEY", None)];
-    vars.extend_from_slice(env);
-    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, &vars)
+    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, env)
 }
 
 /// The daemon's client, and a new agent of agy on the plain folder
