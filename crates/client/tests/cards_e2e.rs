@@ -49,6 +49,8 @@ const CARDS_FIXTURES: [&str; 8] = [
 const VERSION: &str = "2.1.341 (Claude Code)";
 /// The configuration folder the fixtures name.
 const CONFIG_DIR: &str = "/config";
+/// Its plans folder, where the plan fixture's plan is written.
+const PLANS_DIR: &str = "/config/plans";
 /// Bounds each wait: other checks may load this machine.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// Bounds each test as a whole.
@@ -503,12 +505,17 @@ fn cards(rows: &[ChatMessage]) -> Vec<(Role, Option<PartKind>, String)> {
         .collect()
 }
 
-/// Whether any string of `v`, at any depth, starts with [`CONFIG_DIR`].
+/// Whether any string of `v`, at any depth, starts with [`CONFIG_DIR`], or
+/// any `title` or `uri` holds [`PLANS_DIR`] anywhere in it.
 fn names_the_folder(v: &Value) -> bool {
     match v {
         Value::String(s) => s.starts_with(CONFIG_DIR),
         Value::Array(items) => items.iter().any(names_the_folder),
-        Value::Object(map) => map.values().any(names_the_folder),
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            let shown = matches!(key.as_str(), "title" | "uri");
+            names_the_folder(value)
+                || (shown && value.as_str().is_some_and(|s| s.contains(PLANS_DIR)))
+        }),
         _ => false,
     }
 }
@@ -584,7 +591,11 @@ async fn assert_reloads_as_streamed(
         let mine = parts_of(chunks, row.id);
         let revs: Vec<u64> = mine
             .iter()
-            .filter_map(|c| c["data"]["rev"].as_u64())
+            .map(|c| {
+                c["data"]["rev"]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("{name}: a data-part chunk without its rev"))
+            })
             .collect();
         assert_eq!(
             revs,
@@ -726,6 +737,44 @@ async fn assert_the_to_do_list_resumes(daemon: &Daemon, scratch: &Path) {
         Some(&entries(&done)[..]),
         "{second}: the list starts from the first turn's two done tasks"
     );
+}
+
+#[test]
+fn the_folder_scan_finds_the_plans_folder_in_a_title_or_a_uri() {
+    for named in [
+        json!({"title": "Edit: /config/plans/p.md"}),
+        json!([{"uri": "file:///config/plans/p.md"}]),
+        json!({"locations": [{"path": "/config/plans/p.md"}]}),
+    ] {
+        assert!(names_the_folder(&named), "{named}");
+    }
+    for clean in [
+        json!({"title": "Edit: /work/app/config/p.md"}),
+        json!({"uri": "file:///work/app/plans/p.md"}),
+        json!({"text": "Saved to /config/plans/p.md"}),
+    ] {
+        assert!(!names_the_folder(&clean), "{clean}");
+    }
+}
+
+#[test]
+fn the_fixtures_replayed_are_every_recorded_card_turn() {
+    let folder = fixture("");
+    let mut found: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap_or_else(|e| panic!("the fixtures folder could not be read: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("a fixture could not be read: {e}"))
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.starts_with("claude_cards_") && name.ends_with(".jsonl"))
+        .collect();
+    found.sort();
+    let mut listed = CARDS_FIXTURES.map(str::to_owned).to_vec();
+    listed.sort();
+    assert_eq!(listed, found);
 }
 
 #[tokio::test]
