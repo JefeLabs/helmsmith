@@ -156,7 +156,12 @@ impl From<ServiceError> for OperationError {
 
 impl From<IntentError> for OperationError {
     fn from(e: IntentError) -> Self {
-        OperationError::Intent(e)
+        match e {
+            // The store's own text can hold a row's text: answered as the
+            // store's failure, with its fixed sentence.
+            IntentError::Store(e) => OperationError::Store(e),
+            other => OperationError::Intent(other),
+        }
     }
 }
 

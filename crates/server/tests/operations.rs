@@ -9,6 +9,7 @@ mod operations_support;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -21,7 +22,8 @@ use operations_support::{
 use serde_json::json;
 use smithagents_core::agent::{Agent, AgentProgram, AgentState, Effort, Isolation, INVALID_MODEL};
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, AlertId, OperationCallId, RepoId};
+use smithagents_core::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
+use smithagents_core::intent::Phase;
 use smithagents_core::monitor::{MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::palette::palette;
 use smithagents_core::program::HoldReason;
@@ -30,6 +32,7 @@ use smithagents_core::prompt_operation::{
     OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationTarget,
     PromptOperationOrigin,
 };
+use smithagents_server::intents::PolishRunner;
 use smithagents_server::operations::{
     gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
     OperationError, RecordsFile,
@@ -1697,4 +1700,169 @@ async fn an_agent_whose_records_cannot_be_written_is_closed_and_its_call_failed(
     ]);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("reason=\"io\""), "{said:?}");
+}
+
+/// Polish passes started, recorded and never run: the intent stays where
+/// its creation left it.
+#[derive(Default)]
+struct PolishStarts(Mutex<Vec<(IntentId, u8)>>);
+
+impl PolishRunner for PolishStarts {
+    fn start(&self, id: IntentId, pass: u8) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((id, pass));
+    }
+}
+
+#[tokio::test]
+async fn the_intent_outcome_seeds_an_intent_with_the_message_and_begins_polish() {
+    let fx = ops_fixture().await;
+    let polish = Arc::new(PolishStarts::default());
+    fx.state.intents.set_polish_runner(polish.clone());
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            program: Some(AgentProgram::Codex),
+            ..dataset_op("Plan", "Plan the work for these {count} tickets.")
+        })
+        .await
+        .unwrap();
+    let CallAnswer::Preview(preview) = fx
+        .operations()
+        .call(&op.id, view_call_in(&fx, true))
+        .await
+        .unwrap()
+    else {
+        panic!("a preview")
+    };
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, view_call_in(&fx, false))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    assert_eq!(
+        (call.agent_id.is_some(), call.intent_id.is_some()),
+        (false, true),
+        "an intent operation runs as chat"
+    );
+    let intent = fx.state.intents.get(call.intent_id.unwrap()).await.unwrap();
+    assert!(intent
+        .seed
+        .text
+        .starts_with("Plan the work for these 5 tickets."));
+    assert!(intent.seed.text.contains("BEGIN RECORDS FROM Tickets"));
+    // The composed message, byte for byte: the records in it, no file.
+    assert_eq!(intent.seed.text, preview.message);
+    assert!(!preview.records_in_file);
+    let origin = intent.operation_origin().unwrap();
+    assert_eq!(
+        (origin.call_id, origin.record_count, origin.records.len()),
+        (call.id, 5, 5)
+    );
+    assert_eq!(intent.program, Some(AgentProgram::Codex));
+    assert_eq!(intent.repo_id, fx.repo.id);
+    assert_eq!(call.state, CallState::Started);
+    assert!(!fx
+        .home()
+        .join("operations")
+        .join(call.id.to_string())
+        .exists());
+    assert!(matches!(intent.phase, Phase::Polishing { pass: 1 }));
+    assert_eq!(
+        *polish.0.lock().unwrap_or_else(PoisonError::into_inner),
+        [(intent.id, 1)]
+    );
+    // No agent is made and no message sent: the intent's own start makes one.
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx.harness.requests().is_empty());
+    let stored = fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(
+        (stored[0].state, stored[0].intent_id, stored[0].agent_id),
+        (CallState::Started, Some(intent.id), None)
+    );
+    assert!(fx.published().iter().any(|e| matches!(
+        &e.kind,
+        EventKind::OperationCallUpdated(c) if c.id == call.id && c.intent_id == Some(intent.id)
+    )));
+}
+
+#[tokio::test]
+async fn an_intent_that_cannot_be_made_fails_its_call_and_says_so() {
+    let logs = common::logs::logs();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap();
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap();
+    let fx = ops_fixture_on(store).await;
+    fx.state
+        .intents
+        .set_polish_runner(Arc::new(PolishStarts::default()));
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..dataset_op("Plan", "Plan the work for these {count} tickets.")
+        })
+        .await
+        .unwrap();
+    // The database refuses every new intent, with a text of its own.
+    sqlx::query(
+        "CREATE TRIGGER no_intents BEFORE INSERT ON intents \
+         BEGIN SELECT RAISE(ABORT, 'sekrit row text'); END",
+    )
+    .execute(&raw)
+    .await
+    .unwrap();
+    let e = fx
+        .operations()
+        .call(&op.id, view_call_in(&fx, false))
+        .await
+        .unwrap_err();
+    // The store's own text stays out of the answer and the call.
+    assert_eq!(
+        (e.code(), e.message()),
+        ("internal", "internal error".into())
+    );
+    let calls = fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(calls.len(), 1);
+    let call = &calls[0];
+    assert_eq!(
+        (call.state, call.agent_id, call.intent_id),
+        (CallState::Failed, None, None)
+    );
+    assert_eq!(
+        call.reason.as_deref(),
+        Some("the operation's intent could not be made: internal error")
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx.published().iter().any(|e| matches!(
+        &e.kind,
+        EventKind::OperationCallUpdated(c) if c.id == call.id && c.state == CallState::Failed
+    )));
+    let said = logs.lines_with(&[
+        "a call of a prompt-based operation failed",
+        &call.id.to_string(),
+    ]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("reason=\"database\""), "{said:?}");
+    assert!(!said[0].contains("sekrit"), "{said:?}");
 }

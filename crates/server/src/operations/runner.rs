@@ -1,9 +1,10 @@
 //! A call's run, in the order of a start: what it needs once its records and
 //! repository are known (`prepare`), the program's checks (`admit`), its
-//! row, and one new agent sent the message (`start_chat`). A refusal before
-//! the row is written leaves nothing; one after it closes what was made,
-//! removes the records folder and marks the call failed. No log line here
-//! holds a prompt, a record's text, a label, a path or a model.
+//! row, and one new agent sent the message (`start_chat`), or, for the
+//! `intent` outcome, one new intent seeded with it (`start_intent`). A
+//! refusal before the row is written leaves nothing; one after it closes
+//! what was made, removes the records folder and marks the call failed. No
+//! log line here holds a prompt, a record's text, a label, a path or a model.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -13,9 +14,10 @@ use serde_json::Value;
 use smithagents_core::agent::{Agent, AgentProgram, Isolation, Repo};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, OperationCallId, RepoId};
+use smithagents_core::intent::{CreateIntentRequest, IntentOrigin, OperationCallOrigin, SeedInput};
 use smithagents_core::prompt_operation::{
-    CallPreview, CallStarter, CallState, CallTarget, CapSetting, OperationCall, PromptOperation,
-    MAX_CALL_RECORDS_SHOWN,
+    CallPreview, CallStarter, CallState, CallTarget, CapSetting, OperationCall, OperationOutcome,
+    PromptOperation, MAX_CALL_RECORDS_SHOWN,
 };
 use smithagents_core::sandbox::{SandboxChoice, SandboxKind};
 use smithagents_plugin_protocol::Role;
@@ -25,6 +27,7 @@ use super::files::{remove_call_dir, write_records};
 use super::records::{gather, Gather, Gathered};
 use super::service::OperationService;
 use super::OperationError;
+use crate::intents::CreateExtras;
 use crate::programs::{NotAdmitted, ProgramService, Use};
 use crate::repo_identity::source_repo_for;
 use crate::secrets::AgentEnv;
@@ -34,6 +37,9 @@ use crate::store::{AgentTurnSettings, StoreError};
 /// The start of a failed call's reason; the agent service's sentence
 /// follows.
 const NOT_STARTED: &str = "the operation's agent could not be started: ";
+/// The same for the `intent` outcome; the intent service's sentence
+/// follows.
+const NOT_MADE: &str = "the operation's intent could not be made: ";
 
 /// Everything a call needs once its records and repository are known.
 pub(crate) struct Prepared {
@@ -46,7 +52,7 @@ pub(crate) struct Prepared {
     pub sandbox: Option<SandboxKind>,
     pub composed: Composed,
     /// Where `composed` put the records, for an agent of `isolation` and
-    /// `sandbox`.
+    /// `sandbox`; for the `intent` outcome, always the message.
     pub place: RecordsPlace,
     /// The records, kept to compose again for another place.
     pub gathered: Gathered,
@@ -136,7 +142,12 @@ pub(crate) async fn prepare(
         None => svc.store.agent_defaults().await?.program,
     };
     let (isolation, sandbox) = svc.agents.new_agent_place(&repo).await?;
-    let place = records_place(isolation, sandbox);
+    // An intent's polish reads only inside the repository, and its agent's
+    // place is decided when it starts: its records are in the message.
+    let place = match op.outcome {
+        OperationOutcome::Chat => records_place(isolation, sandbox),
+        OperationOutcome::Intent => RecordsPlace::Message,
+    };
     let id = OperationCallId::new();
     let composed = compose(
         &op,
@@ -277,29 +288,83 @@ pub(crate) async fn start_chat(
 ) -> Result<OperationCall, OperationError> {
     let mut made = None;
     let sent = match send(svc, &mut prepared, admitted, &mut made).await {
-        Ok(agent) => mark_started(svc, &mut prepared.call, agent).await,
+        Ok(agent) => {
+            prepared.call.agent_id = Some(agent);
+            mark_started(svc, &mut prepared.call).await
+        }
         Err(e) => Err(e),
     };
     match sent {
-        Ok(()) => {
-            svc.bus
-                .publish(EventKind::OperationCallUpdated(prepared.call.clone()));
-            tracing::info!(
-                operation = %prepared.op.id,
-                call = %prepared.call.id,
-                scope = ?prepared.op.applies_to.scope,
-                outcome = ?prepared.op.outcome,
-                records = prepared.call.record_count,
-                left_out = prepared.call.left_out,
-                "a prompt-based operation was called"
-            );
-            Ok(prepared.call)
-        }
+        Ok(()) => Ok(called(svc, prepared)),
         Err(e) => {
             let dir = prepared.dir(svc);
             Err(fail(svc, prepared.call, made, &dir, e).await)
         }
     }
+}
+
+/// Creates the intent (records always in the message:
+/// `RecordsPlace::Message`), its origin the call, its program the
+/// operation's; marks the call started with the intent. Nothing of the
+/// program is asked first: the intent's polish and its start ask, as for
+/// every intent. A refusal marks the call failed.
+///
+/// # Errors
+///
+/// The intent service's refusals; the store's.
+pub(crate) async fn start_intent(
+    svc: &OperationService,
+    mut prepared: Prepared,
+) -> Result<OperationCall, OperationError> {
+    // The composed message unchanged: it already holds at most an intent's
+    // seed (`MAX_SEED_BYTES`).
+    let req = CreateIntentRequest {
+        repo_id: Some(prepared.repo.id),
+        kind: None,
+        seed: SeedInput::Text(prepared.composed.message.clone()),
+    };
+    let extras = CreateExtras {
+        origin: Some(IntentOrigin::Operation(OperationCallOrigin {
+            call_id: prepared.call.id,
+            operation_id: prepared.op.id.clone(),
+            label: prepared.op.label.clone(),
+            records: prepared.call.records.clone(),
+            record_count: prepared.call.record_count,
+        })),
+        program: prepared.op.program,
+        ..CreateExtras::default()
+    };
+    let made = match svc.intents.create_with(req, extras).await {
+        Ok(intent) => {
+            prepared.call.intent_id = Some(intent.id);
+            mark_started(svc, &mut prepared.call).await
+        }
+        Err(e) => Err(e.into()),
+    };
+    match made {
+        Ok(()) => Ok(called(svc, prepared)),
+        Err(e) => {
+            let dir = prepared.dir(svc);
+            Err(fail(svc, prepared.call, None, &dir, e).await)
+        }
+    }
+}
+
+/// Publishes the call, `started`, and logs it by its ids and counts; the
+/// call back.
+fn called(svc: &OperationService, prepared: Prepared) -> OperationCall {
+    svc.bus
+        .publish(EventKind::OperationCallUpdated(prepared.call.clone()));
+    tracing::info!(
+        operation = %prepared.op.id,
+        call = %prepared.call.id,
+        scope = ?prepared.op.applies_to.scope,
+        outcome = ?prepared.op.outcome,
+        records = prepared.call.record_count,
+        left_out = prepared.call.left_out,
+        "a prompt-based operation was called"
+    );
+    prepared.call
 }
 
 /// The agent made at the place decided, its message sent with `admitted`'s
@@ -352,20 +417,19 @@ async fn send(
     Ok(agent.id)
 }
 
-/// Writes the call `started` with `agent`.
+/// Writes the call `started`, with the agent or the intent it was given.
 async fn mark_started(
     svc: &OperationService,
     call: &mut OperationCall,
-    agent: AgentId,
 ) -> Result<(), OperationError> {
     call.state = CallState::Started;
-    call.agent_id = Some(agent);
     call.updated_at = Utc::now();
     Ok(svc.store.update_call(call).await?)
 }
 
 /// Closes the agent `made` (if one was), removes the call's folder, marks
-/// the call failed with `e`'s sentence, publishes it and logs it by its
+/// the call failed with `e`'s sentence (after [`NOT_STARTED`], or
+/// [`NOT_MADE`] for the `intent` outcome), publishes it and logs it by its
 /// id and `e`'s fixed code; `e` back.
 async fn fail(
     svc: &OperationService,
@@ -381,9 +445,13 @@ async fn fail(
         not_removed(Some(call.id), removed.kind());
     }
     failed(call.id, e.reason());
+    let lead = match call.outcome {
+        OperationOutcome::Chat => NOT_STARTED,
+        OperationOutcome::Intent => NOT_MADE,
+    };
     call.state = CallState::Failed;
     call.agent_id = made;
-    call.reason = Some(format!("{NOT_STARTED}{}", e.message()));
+    call.reason = Some(format!("{lead}{}", e.message()));
     call.updated_at = Utc::now();
     match svc.store.update_call(&call).await {
         Ok(()) => {

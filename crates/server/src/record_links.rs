@@ -5,7 +5,9 @@
 //! (the repository by the identity of its `origin`, as
 //! [`crate::repo_identity`] reads it). A container agent links by the
 //! second only: its folder is the daemon's own. It links to every intent made
-//! from it. A link is read when asked, never stored, and has no event.
+//! from it. It also links to the open agents and the intents that calls of
+//! prompt-based operations made on it. A link is read when asked, never
+//! stored, and has no event.
 //!
 //! The values come from the record's stored item, read by the manager
 //! through the plugin's effective declaration ([`LinkKeys`]); this module
@@ -17,7 +19,7 @@ use std::fmt;
 use std::time::Duration;
 
 use smithagents_core::agent::{Agent, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
-use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::plugin::{RecordLinks, RecordRef};
 
 use crate::repo_identity::{repos_named_within, ALL_REMOTES_TIMEOUT, REMOTE_READ_TIMEOUT};
@@ -66,24 +68,60 @@ pub async fn links(
     record: &RecordRef,
     keys: &LinkKeys,
 ) -> Result<RecordLinks, StoreError> {
-    let agents = agent_links(store, keys, REMOTE_READ_TIMEOUT, ALL_REMOTES_TIMEOUT).await?;
     let limit = u32::try_from(MAX_LINKS).unwrap_or(u32::MAX);
-    let intents = store.intents_from_record(record, limit).await?;
+    let (called, made) = store.calls_on_record(record, limit).await?;
+    let agents = agent_links(
+        store,
+        keys,
+        &called,
+        REMOTE_READ_TIMEOUT,
+        ALL_REMOTES_TIMEOUT,
+    )
+    .await?;
+    let from_record = store.intents_from_record(record, limit).await?;
+    let intents = newest_intents(store, from_record, made).await?;
     Ok(RecordLinks { agents, intents })
 }
 
-/// The agents part of [`links`], with the remote reads' limits given (for
-/// this module's own test of the time limits).
+/// The intents made from the record and those its operations' calls made,
+/// newest first (the id settles two made at the same moment), without
+/// repeats, at most [`MAX_LINKS`]. With no call's intent, `from_record` as it
+/// is.
+async fn newest_intents(
+    store: &Store,
+    from_record: Vec<IntentId>,
+    made: Vec<IntentId>,
+) -> Result<Vec<IntentId>, StoreError> {
+    if made.is_empty() {
+        return Ok(from_record);
+    }
+    let ids: BTreeSet<IntentId> = from_record.into_iter().chain(made).collect();
+    let mut dated = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(intent) = store.get_intent(id).await? {
+            dated.push((intent.created_at, id));
+        }
+    }
+    dated.sort_by(|a, b| b.cmp(a));
+    dated.truncate(MAX_LINKS);
+    Ok(dated.into_iter().map(|(_, id)| id).collect())
+}
+
+/// The agents part of [`links`]: the open agents the keys name, and those
+/// of `called` (the agents its operations' calls made) that are open, with
+/// the remote reads' limits given (for this module's own test of the time
+/// limits).
 async fn agent_links(
     store: &Store,
     keys: &LinkKeys,
+    called: &[AgentId],
     limit: Duration,
     overall: Duration,
 ) -> Result<Vec<AgentId>, StoreError> {
     let worktree = keys.worktree.as_deref().and_then(worktree_key);
     let by_branch = branch_key(keys);
-    // With no linking value the agents are not read.
-    if worktree.is_none() && by_branch.is_none() {
+    // With no linking value and no call's agent the agents are not read.
+    if worktree.is_none() && by_branch.is_none() && called.is_empty() {
         return Ok(Vec::new());
     }
     let open = store.list_agents(false).await?;
@@ -97,9 +135,11 @@ async fn agent_links(
     let mut linked: Vec<&Agent> = open
         .iter()
         .filter(|agent| {
-            // A container agent's folder is the daemon's own, never a
-            // record's: it links by repository and branch only.
-            (works_on_host(agent) && worktree.is_some_and(|w| on_worktree(agent, w)))
+            // A call's agent links whatever its folder. A container agent's
+            // folder is the daemon's own, never a record's: by the keys, it
+            // links by repository and branch only.
+            called.contains(&agent.id)
+                || (works_on_host(agent) && worktree.is_some_and(|w| on_worktree(agent, w)))
                 || (branch.is_some()
                     && agent.branch.as_deref() == branch
                     && named.contains(&agent.repo_id))
@@ -322,7 +362,13 @@ mod tests {
         // and does not hang the test binary.
         let found = tokio::time::timeout(
             Duration::from_secs(30),
-            agent_links(&store, &keys, Duration::from_secs(3), ALL_REMOTES_TIMEOUT),
+            agent_links(
+                &store,
+                &keys,
+                &[],
+                Duration::from_secs(3),
+                ALL_REMOTES_TIMEOUT,
+            ),
         )
         .await
         .unwrap_or_else(|_| panic!("the read of a remote that does not answer did not end"))
@@ -363,7 +409,7 @@ mod tests {
             repository: None,
             branch: None,
         };
-        let found = agent_links(&store, &keys, REMOTE_READ_TIMEOUT, ALL_REMOTES_TIMEOUT)
+        let found = agent_links(&store, &keys, &[], REMOTE_READ_TIMEOUT, ALL_REMOTES_TIMEOUT)
             .await
             .unwrap_or_else(|e| panic!("links: {e}"));
         assert_eq!(

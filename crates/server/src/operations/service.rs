@@ -11,7 +11,7 @@ use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::prompt_operation::{
     CallPreview, CallStarter, CallTarget, NewPromptOperation, OperationCall, OperationCallRequest,
-    OperationCallsQuery, PromptOperation, MAX_OPERATIONS,
+    OperationCallsQuery, OperationOutcome, PromptOperation, MAX_OPERATIONS,
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio_util::sync::CancellationToken;
@@ -197,13 +197,14 @@ impl OperationService {
     }
 
     /// Calls operation `id` as `req` says: its records, its repository, its
-    /// program and place, then one new agent with the message. With
-    /// `preview`, the message is answered and nothing is started.
+    /// program and place, then, by its outcome, one new agent with the
+    /// message or one new intent seeded with it. With `preview`, the message
+    /// is answered and nothing is started.
     ///
     /// # Errors
     ///
-    /// [`OperationError`]: the call's, the repository's, and the agent
-    /// service's refusals.
+    /// [`OperationError`]: the call's, the repository's, and the agent or
+    /// intent service's refusals.
     pub async fn call(
         &self,
         id: &str,
@@ -215,12 +216,22 @@ impl OperationService {
         if req.preview {
             return Ok(CallAnswer::Preview(prepared.preview()));
         }
-        let admitted =
-            runner::admit(self, prepared.program, prepared.host_program(), false).await?;
         // A call by hand is never an alert's automatic one, whose second
         // row alone is not written.
-        runner::record(self, &prepared).await?;
-        let call = runner::start_chat(self, prepared, admitted).await?;
+        let call = match prepared.op.outcome {
+            OperationOutcome::Chat => {
+                let admitted =
+                    runner::admit(self, prepared.program, prepared.host_program(), false).await?;
+                runner::record(self, &prepared).await?;
+                runner::start_chat(self, prepared, admitted).await?
+            }
+            // Nothing of the program is asked: the intent's polish and its
+            // start ask, as for every intent.
+            OperationOutcome::Intent => {
+                runner::record(self, &prepared).await?;
+                runner::start_intent(self, prepared).await?
+            }
+        };
         Ok(CallAnswer::Started(call))
     }
 

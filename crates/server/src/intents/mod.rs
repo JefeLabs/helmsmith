@@ -169,6 +169,9 @@ pub struct CreateExtras {
     /// An intent of the same repository this one depends on (an
     /// implementation intent's idea intent); the item's text is its title.
     pub fixed_dependency: Option<IntentId>,
+    /// The program its agent runs (a prompt-based operation's); none: the
+    /// default program when its agent is made.
+    pub program: Option<AgentProgram>,
 }
 
 /// The agent defaults as a request gives them
