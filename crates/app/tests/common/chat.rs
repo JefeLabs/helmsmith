@@ -1,7 +1,8 @@
 //! The chat commands for the tests: [`FakeChat`] stands in for the link's
 //! [`ChatCommands`]. It keeps the messages a test stores and answers the reads
-//! from them, records each call, and opens a chat when the test says so. Every
-//! value is made up but [`turn_in_progress`]'s sentence, which is the daemon's.
+//! from them, records each call, opens a chat when the test says so, and
+//! answers a choice with the agent it holds, changed. Every value is made up
+//! but [`turn_in_progress`]'s sentence, which is the daemon's.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -13,7 +14,7 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use smithagents_app::link::{ChatCommands, LinkError, ReplyChunks};
 use smithagents_client::{ClientError, ReplyChunk, MAX_ANSWER_BYTES};
-use smithagents_core::agent::{ChatMessage, Role, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Role, TurnMode};
 use smithagents_core::ids::{AgentId, MessageId};
 
 /// How the next chat is answered.
@@ -87,6 +88,9 @@ pub struct FakeChat {
     sent_modes: RefCell<Vec<TurnMode>>,
     reads: RefCell<Vec<(AgentId, u64)>>,
     tail_reads: RefCell<Vec<(AgentId, usize)>>,
+    held: RefCell<HashMap<AgentId, Agent>>,
+    chosen: RefCell<Vec<(AgentId, AgentPatch)>>,
+    choice_refusals: RefCell<VecDeque<LinkError>>,
 }
 
 impl FakeChat {
@@ -169,6 +173,21 @@ impl FakeChat {
     /// The agent and `keep` of every `last_messages` call, in order.
     pub fn tail_reads(&self) -> Vec<(AgentId, usize)> {
         self.tail_reads.borrow().clone()
+    }
+
+    /// The agent a choice for `agent.id` changes and answers with.
+    pub fn hold(&self, agent: Agent) {
+        self.held.borrow_mut().insert(agent.id, agent);
+    }
+
+    /// The next choice answers `error` and changes nothing.
+    pub fn refuse_choice(&self, error: LinkError) {
+        self.choice_refusals.borrow_mut().push_back(error);
+    }
+
+    /// The agent and patch of every choice, in order, refused ones too.
+    pub fn chosen(&self) -> Vec<(AgentId, AgentPatch)> {
+        self.chosen.borrow().clone()
     }
 
     /// A read's answer, decided now, given when reads are not paused.
@@ -258,6 +277,31 @@ impl ChatCommands for FakeChat {
             }
         }
         .boxed_local()
+    }
+
+    fn choose(
+        &self,
+        agent: AgentId,
+        patch: AgentPatch,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        self.chosen.borrow_mut().push((agent, patch.clone()));
+        let answer = match self.choice_refusals.borrow_mut().pop_front() {
+            Some(error) => Err(error),
+            None => {
+                let mut held = self.held.borrow_mut();
+                let Some(changed) = held.get_mut(&agent) else {
+                    panic!("a choice for agent {agent} was made and the fake holds no such agent");
+                };
+                if let Some(model) = patch.model {
+                    changed.model = model;
+                }
+                if let Some(effort) = patch.effort {
+                    changed.effort = effort;
+                }
+                Ok(changed.clone())
+            }
+        };
+        async move { answer }.boxed_local()
     }
 }
 

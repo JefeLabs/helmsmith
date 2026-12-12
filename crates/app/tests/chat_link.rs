@@ -1,9 +1,10 @@
 //! The link's chat commands against the real `smithagentsd`, with
 //! `crates/server/tests/bin/fake-claude` standing in for `claude`: a message
 //! sent and its reply streamed, a message's mode, a second message during a
-//! turn, and a reply stream dropped before it ends. The repository and the
-//! agent are made by a second client, as `tests/link.rs` makes them. The
-//! fake chat's record of each mode is checked here too.
+//! turn, a reply stream dropped before it ends, and the agent's model chosen.
+//! The repository and the agent are made by a second client, as
+//! `tests/link.rs` makes them. The fake chat's record of each mode and each
+//! choice is checked here too.
 //!
 //! One test runs a headless shell on the link, through a stand-in that
 //! answers its chats with the daemon's refusals of a mode: that one captures
@@ -42,7 +43,8 @@ use smithagents_app::tabs::SharedHost;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::{Client, ClientError, ReplyChunk, SpawnOptions};
 use smithagents_core::agent::{
-    AddSourceControl, Agent, ChatMessage, Role, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+    AddSourceControl, Agent, AgentPatch, ChatMessage, Effort, Role, TurnMode, INVALID_MODEL,
+    MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
 use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo};
 use smithagents_core::ids::AgentId;
@@ -254,6 +256,134 @@ fn the_fake_chat_records_each_message_s_mode() {
     drop(fake.chat(agent, "x".into(), TurnMode::Plan));
     assert_eq!(fake.sent_modes(), [TurnMode::Plan]);
     assert_eq!(fake.sent(), [(agent, "x".to_owned())]);
+}
+
+#[tokio::test]
+async fn the_link_s_choose_answers_the_agent() {
+    let home = TestHome::new();
+    let args_file = home.scratch().join("fake-claude-args");
+    let (link, _rx) = connected(&home, &[("FAKE_CLAUDE_ARGS_FILE", args_file.clone())]).await;
+    let agent = an_agent(&home).await;
+
+    let sonnet = AgentPatch {
+        model: Some(Some("sonnet".to_owned())),
+        effort: None,
+    };
+    let chosen = ok(
+        "the choice",
+        within("the choice's answer", link.choose(agent.id, sonnet)).await,
+    );
+    assert_eq!(chosen.id, agent.id);
+    assert_eq!(
+        chosen.model.as_deref(),
+        Some("sonnet"),
+        "the answer's model"
+    );
+
+    let chunks = ok(
+        "the chat",
+        within(
+            "the chat to open",
+            link.chat(agent.id, "hello".into(), TurnMode::Agent),
+        )
+        .await,
+    );
+    within("the reply", chunks.collect::<Vec<_>>()).await;
+    messages_until(&link, agent.id, 0, |m| m.len() == 2).await;
+    let args = std::fs::read_to_string(&args_file)
+        .unwrap_or_else(|e| panic!("fake-claude wrote no arguments: {:?}", e.kind()));
+    let args: Vec<&str> = args.lines().collect();
+    let model = args
+        .iter()
+        .position(|arg| *arg == "--model")
+        .and_then(|at| args.get(at + 1));
+    assert_eq!(model, Some(&"sonnet"), "the turn's --model");
+
+    let bad = AgentPatch {
+        model: Some(Some("-x".to_owned())),
+        effort: None,
+    };
+    match within("the bad choice's answer", link.choose(agent.id, bad)).await {
+        Err(LinkError::Client(ClientError::Api { status, code, .. })) => {
+            assert_eq!((status, code.as_str()), (400, "invalid_model"));
+        }
+        Err(e) => panic!(
+            "the bad model was refused for another reason: {}",
+            e.logged()
+        ),
+        Ok(_) => panic!("the bad model was taken"),
+    }
+}
+
+#[test]
+fn the_fake_chat_records_each_choice_and_answers_the_agent_changed() {
+    let fake = FakeChat::new();
+    let earth = common::ui::agent("Earth");
+    fake.hold(earth.clone());
+    let answer = |patch: &AgentPatch| {
+        let Some(answer) = fake.choose(earth.id, patch.clone()).now_or_never() else {
+            panic!("the fake's choice waits");
+        };
+        answer
+    };
+    let sonnet = AgentPatch {
+        model: Some(Some("sonnet".to_owned())),
+        effort: None,
+    };
+    let high = AgentPatch {
+        model: None,
+        effort: Some(Some(Effort::High)),
+    };
+    let back = AgentPatch {
+        model: Some(None),
+        effort: None,
+    };
+
+    let first = ok("a choice", answer(&sonnet));
+    assert_eq!(
+        (first.id, first.model.as_deref(), first.effort),
+        (earth.id, Some("sonnet"), None)
+    );
+    let second = ok("a choice", answer(&high));
+    assert_eq!(
+        (second.model.as_deref(), second.effort),
+        (Some("sonnet"), Some(Effort::High)),
+        "a member left out is kept"
+    );
+    fake.refuse_choice(LinkError::Client(ClientError::Api {
+        status: 400,
+        code: "invalid_model".to_owned(),
+        message: INVALID_MODEL.to_owned(),
+    }));
+    match answer(&back) {
+        Err(LinkError::Client(ClientError::Api { code, .. })) => {
+            assert_eq!(code, "invalid_model");
+        }
+        Err(e) => panic!("the choice was refused otherwise: {}", e.logged()),
+        Ok(_) => panic!("the refused choice was taken"),
+    }
+    let kept = ok("a choice", answer(&AgentPatch::default()));
+    assert_eq!(
+        (kept.model.as_deref(), kept.effort),
+        (Some("sonnet"), Some(Effort::High)),
+        "the refused choice changed nothing"
+    );
+    let third = ok("a choice", answer(&back));
+    assert_eq!(
+        (third.model, third.effort),
+        (None, Some(Effort::High)),
+        "null returns the model to the runtime's"
+    );
+    assert_eq!(
+        fake.chosen(),
+        [
+            (earth.id, sonnet),
+            (earth.id, high),
+            (earth.id, back.clone()),
+            (earth.id, AgentPatch::default()),
+            (earth.id, back),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -582,6 +712,14 @@ impl ChatCommands for Stoppable {
         mode: TurnMode,
     ) -> LocalBoxFuture<'static, Result<ReplyChunks, LinkError>> {
         self.ask(|link| link.chat(agent, text, mode))
+    }
+
+    fn choose(
+        &self,
+        agent: AgentId,
+        patch: AgentPatch,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        self.ask(|link| link.choose(agent, patch))
     }
 }
 

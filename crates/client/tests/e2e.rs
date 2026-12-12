@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 use futures::{Stream, StreamExt};
 use serde_json::Value;
 use smithagents_client::{Client, EventStreamError, ReplyChunk, SpawnOptions};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Role, TurnMode};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Role, TurnMode,
+};
 use smithagents_core::daemon::read_lockfile;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::hosts::OpenPullRequest;
@@ -448,6 +450,57 @@ async fn a_chat_carries_its_mode() {
             .map(|m| m.mode)
             .collect();
         assert_eq!(modes, [Some(TurnMode::Plan), Some(TurnMode::Ask)]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_patch_sets_the_agent_s_model() {
+    let bin = daemon_bin();
+    let home = TestHome::new();
+    bounded(TEST_DEADLINE, async {
+        let fake = FakeClaude::new(home.scratch());
+        let client = ensure(&home, bin, &fake.daemon_options(&[], &[])).await;
+        let agent = new_agent(&client, &home.scratch().join("repo")).await;
+
+        let sonnet = AgentPatch {
+            model: Some(Some("sonnet".to_owned())),
+            effort: None,
+        };
+        let patched = within("the patch", client.patch_agent(agent.id, &sonnet))
+            .await
+            .unwrap_or_else(|e| panic!("the patch was refused: {e}"));
+        assert_eq!(patched.id, agent.id);
+        assert_eq!(
+            patched.model.as_deref(),
+            Some("sonnet"),
+            "the answer's model"
+        );
+        assert_eq!(patched.effort, None, "the answer's effort");
+
+        // Opened after the patch, so its own agent_updated is not read here.
+        let mut events = client.events(None).await.unwrap();
+        let Ok(stream) = within(
+            "the chat to open",
+            client.chat(agent.id, "hi", TurnMode::Agent),
+        )
+        .await
+        else {
+            panic!("the chat did not open");
+        };
+        within("the streamed reply", stream.collect::<Vec<_>>()).await;
+        within("the turn's end", turn_end(&mut events, agent.id)).await;
+        let args = fake.last_args();
+        assert_eq!(arg_after(&args, "--model"), Some("sonnet"), "{args:?}");
+
+        let runtime_s = AgentPatch {
+            model: Some(None),
+            effort: None,
+        };
+        let back = within("the patch", client.patch_agent(agent.id, &runtime_s))
+            .await
+            .unwrap_or_else(|e| panic!("the patch was refused: {e}"));
+        assert_eq!(back.model, None, "null returns the model to the runtime's");
     })
     .await;
 }
