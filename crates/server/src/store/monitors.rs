@@ -653,13 +653,16 @@ impl Store {
         Ok(settled)
     }
 
-    /// In one transaction: first sets `seen_at = now` on the state row of
-    /// every id in `known` that has one; then removes recovered alerts
-    /// recovered before `now - 30 days`, then all but the newest 5,000
-    /// recovered alerts of each monitor, and the state rows, alerts and
-    /// follow-ups of monitors not in `known` whose `seen_at` is before
-    /// `now - 30 days`. A person's monitor (a row in `monitors`) is never
-    /// purged, even one whose row cannot be read and so is not in `known`.
+    /// In one transaction: first sets `seen_at = now` on the state row, and
+    /// `updated_at = now` on the follow-up, of every id in `known` that has
+    /// one; then removes recovered alerts recovered before `now - 30 days`,
+    /// then all but the newest 5,000 recovered alerts of each monitor, and
+    /// the state rows, alerts and follow-ups of monitors not in `known` whose
+    /// `seen_at` is before `now - 30 days`; then the follow-ups of monitors
+    /// not in `known` with no state row (a plugin's never turned on) whose
+    /// `updated_at` is before it. A person's monitor (a row in `monitors`) is
+    /// never purged, even one whose row cannot be read and so is not in
+    /// `known`.
     ///
     /// # Errors
     ///
@@ -673,6 +676,11 @@ impl Store {
         let mut tx = self.state.begin_write().await?;
         for id in known {
             sqlx::query("UPDATE monitor_state SET seen_at = ? WHERE monitor_id = ?")
+                .bind(ts(now))
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE monitor_follow_ups SET updated_at = ? WHERE monitor_id = ?")
                 .bind(ts(now))
                 .bind(id)
                 .execute(&mut *tx)
@@ -708,6 +716,20 @@ impl Store {
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();
+            sqlx::query("DELETE FROM monitor_follow_ups WHERE monitor_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let unseen = sqlx::query_scalar::<_, String>(
+            "SELECT monitor_id FROM monitor_follow_ups WHERE updated_at < ? \
+             AND monitor_id NOT IN (SELECT monitor_id FROM monitor_state) \
+             AND monitor_id NOT IN (SELECT id FROM monitors)",
+        )
+        .bind(&cutoff)
+        .fetch_all(&mut *tx)
+        .await?;
+        for id in unseen.iter().filter(|id| !known.contains(id.as_str())) {
             sqlx::query("DELETE FROM monitor_follow_ups WHERE monitor_id = ?")
                 .bind(id)
                 .execute(&mut *tx)

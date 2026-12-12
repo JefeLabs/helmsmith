@@ -257,6 +257,14 @@ impl Store {
         }
     }
 
+    /// Whether to warn now that the follow-up of monitor `id` is left out of
+    /// a list: the first time while the store is open, for every service
+    /// over it.
+    pub(crate) fn first_left_out_follow_up(&self, id: &str) -> bool {
+        self.unreadable_operations
+            .first_sight(&format!("left-out:{id}"))
+    }
+
     /// Warns that the call `id` cannot be read and is left out, by its id
     /// only, once while the store is open.
     fn warn_unreadable_call(&self, id: &str) {
@@ -483,17 +491,30 @@ impl Store {
             .collect())
     }
 
-    /// How many monitors run `operation_id`, readable rows or not.
+    /// How many monitors run `operation_id`, readable rows or not: a
+    /// person's (a row in `monitors`), and a plugin's in `declared`, the
+    /// monitors the plugins' manifests declare. The follow-up of a plugin's
+    /// monitor no longer declared counts for nothing.
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn monitors_running(&self, operation_id: &str) -> Result<u64, StoreError> {
-        let n: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM monitor_follow_ups WHERE operation_id = ?")
-                .bind(operation_id)
-                .fetch_one(self.state.reader())
-                .await?;
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
+    /// when `declared` cannot be written as JSON.
+    pub async fn monitors_running(
+        &self,
+        operation_id: &str,
+        declared: &[String],
+    ) -> Result<u64, StoreError> {
+        let declared = serde_json::to_string(declared).map_err(|_| unreadable_follow_up())?;
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM monitor_follow_ups f WHERE f.operation_id = ? \
+             AND (f.monitor_id IN (SELECT id FROM monitors) \
+              OR f.monitor_id IN (SELECT value FROM json_each(?)))",
+        )
+        .bind(operation_id)
+        .bind(declared)
+        .fetch_one(self.state.reader())
+        .await?;
         Ok(u64::try_from(n).unwrap_or(0))
     }
 

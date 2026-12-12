@@ -132,7 +132,7 @@ Every sentence a person or a client reads that this plan adds, and every log lin
 | Log, `warn` (Tasks 11 and 12), fields `monitor`, `alert`, `reason` (the error's `reason()`) | `a monitor's operation could not be recorded` |
 | Log, `warn` (Tasks 3 and 4), field `id` | `a stored prompt-based operation cannot be read, so it is left out` · `a stored follow-up of a monitor cannot be read, so it is left out` |
 | Log, `warn` (Task 9), field `reason` (the error's `reason()`) | `the catalog could not read the prompt-based operations` |
-| Log, `warn` (Task 10), field `monitor`: the list of follow-ups leaves out one whose operation's row cannot be read | `a monitor's operation cannot be read, so its follow-up is left out` |
+| Log, `warn` (Task 10), field `monitor`: the list of follow-ups leaves out one whose operation's row cannot be read; said once per monitor while the store is open | `a monitor's operation cannot be read, so its follow-up is left out` |
 | Log, `error` (Task 9), field `reason` (the store error's class) | `a request on prompt-based operations failed in the store` |
 | Log, `info` (Task 7, a start), field `count` | `calls of prompt-based operations left starting whose agent was sent its message or whose intent was made were marked started` · `calls of prompt-based operations left starting were marked failed` · `records folders of finished calls were removed` |
 | `PROTOCOL` history (Task 2) | `18: prompt-based operations: GET, POST, PUT, DELETE /v1/prompt-operations…, POST /v1/prompt-operations/{id}/calls, GET /v1/operation-calls, GET and PUT /v1/settings/operation-caps, a monitor's operation (GET, PUT, DELETE /v1/monitors/{id}/on-alert, GET /v1/monitor-follow-ups), the catalog's operations, an intent's origin operation, and the events prompt_operations_updated and operation_call_updated.` (`18`, or one more than `main`'s if `main` has moved past 17 by the merge) |
@@ -1660,7 +1660,7 @@ async fn the_intent_outcome_seeds_an_intent_with_the_message_and_begins_polish()
 
 **Files:**
 - Create: `crates/server/src/api/operations.rs`, `crates/client/src/api/operations.rs`
-- Modify: `crates/server/Cargo.toml` (a `[[test]]` entry for `operations_api`, `required-features = ["test-util"]`), `crates/server/src/api/mod.rs` (`mod operations;` and the routes below; `MAX_OPERATION_BODY_BYTES` = 64 KiB), `crates/server/src/api/plugins.rs` (`catalog` fills `catalog.operations` from `OperationService::list`, a failure leaving it empty and logged by its `reason()`, as for the monitors), `crates/client/src/api/mod.rs` (`pub mod operations;` and its re-exports), `tools/contractgen` output (the routes are read from `api/mod.rs`: generate again)
+- Modify: `crates/server/Cargo.toml` (a `[[test]]` entry for `operations_api`, `required-features = ["test-util"]`), `crates/server/src/api/mod.rs` (`mod operations;` and the routes below; `MAX_OPERATION_BODY_BYTES` = 128 KiB), `crates/server/src/api/plugins.rs` (`catalog` fills `catalog.operations` from `OperationService::list`, a failure leaving it empty and logged by its `reason()`, as for the monitors), `crates/client/src/api/mod.rs` (`pub mod operations;` and its re-exports), `tools/contractgen` output (the routes are read from `api/mod.rs`: generate again)
 - Test: `crates/server/tests/operations_api.rs` (new), `crates/client/tests/operations.rs` (new)
 
 **Interfaces:**
@@ -1670,9 +1670,9 @@ async fn the_intent_outcome_seeds_an_intent_with_the_message_and_begins_polish()
   | Route | Answer |
   | --- | --- |
   | `GET /v1/prompt-operations` | 200 `[PromptOperation]` |
-  | `POST /v1/prompt-operations` (body ≤ 64 KiB, `NewPromptOperation`) | 201 `PromptOperation` |
+  | `POST /v1/prompt-operations` (body ≤ 128 KiB, `NewPromptOperation`) | 201 `PromptOperation` |
   | `GET /v1/prompt-operations/{id}` | 200 `PromptOperation` |
-  | `PUT /v1/prompt-operations/{id}` (≤ 64 KiB) | 200 `PromptOperation` |
+  | `PUT /v1/prompt-operations/{id}` (≤ 128 KiB) | 200 `PromptOperation` |
   | `DELETE /v1/prompt-operations/{id}` | 204 |
   | `POST /v1/prompt-operations/{id}/calls` (≤ 1 MiB, `OperationCallRequest`) | 200 `CallPreview` with `preview: true`; else 201 `OperationCall` |
   | `GET /v1/operation-calls` (`OperationCallsQuery`) | 200 `[OperationCall]`, newest first |
@@ -1863,7 +1863,7 @@ async fn a_persons_operation_is_made_read_changed_and_deleted_through_the_client
 ### Task 10: A monitor's operation, and rows this build cannot read
 
 **Files:**
-- Modify: `crates/server/src/operations/service.rs` (the follow-up calls below), `crates/server/src/operations/rules.rs` (`applies_to_monitor`, `automatic_place`, `defaults_refuse_automatic_chat`, `AUTOMATIC_INTENTS`), `crates/server/src/operations/mod.rs` (`OperationError::InvalidOnAlert(String)`, 400 `invalid_on_alert`), `crates/server/src/store/monitors.rs` (`delete_user_monitor` also deletes the monitor's follow-up, in its transaction; `purge_monitors` leaves out of its stale list every monitor with a row in `monitors`, and deletes the follow-up of each monitor it purges; `Store::settle_unreadable_live_alerts`), `crates/server/src/monitors/eval.rs` (each read of a monitor's live alerts for an evaluation, in `settle` and in the evaluation beside `evaluate_each`/`evaluate_count`, is preceded by `settle_unreadable_live_alerts`), `crates/server/src/api/monitors.rs` and `api/mod.rs` (the routes below), `crates/client/src/api/monitors.rs` (the calls below), the generated files
+- Modify: `crates/server/src/operations/service.rs` (the follow-up calls below), `crates/server/src/operations/rules.rs` (`applies_to_monitor`, `automatic_place`, `defaults_refuse_automatic_chat`, `AUTOMATIC_INTENTS`), `crates/server/src/operations/mod.rs` (`OperationError::InvalidOnAlert(String)`, 400 `invalid_on_alert`), `crates/server/src/store/monitors.rs` (`delete_user_monitor` also deletes the monitor's follow-up, in its transaction; `purge_monitors` leaves out of its stale list every monitor with a row in `monitors`, and deletes the follow-up of each monitor it purges; a follow-up whose monitor has no state row and is not known goes after 30 days by its own `updated_at`, which each purge refreshes while the monitor is known; `monitors_running` counts a person's monitors and the plugins' still declared, never one no longer declared; `Store::settle_unreadable_live_alerts`), `crates/server/src/monitors/eval.rs` (each read of a monitor's live alerts for an evaluation, in `settle` and in the evaluation beside `evaluate_each`/`evaluate_count`, is preceded by `settle_unreadable_live_alerts`), `crates/server/src/api/monitors.rs` and `api/mod.rs` (the routes below), `crates/client/src/api/monitors.rs` (the calls below), the generated files
 - Test: `crates/server/tests/monitor_store.rs`, `crates/server/tests/monitor_eval.rs`, `crates/server/tests/operations_api.rs`, `crates/client/tests/operations.rs`; `crates/server/tests/common/operations.rs` (`OpsFx` keeps an `automatic_intents` flag, `true` in every fixture of this file, and `operations()` makes its service `with_automatic_intents(fx.automatic_intents)`)
 
 **Interfaces:**
@@ -1915,7 +1915,7 @@ async fn a_persons_operation_is_made_read_changed_and_deleted_through_the_client
       pub async fn monitor_follow_ups(&self) -> Result<Vec<MonitorFollowUp>, ClientError>;
   }
   ```
-  Routes: `GET /v1/monitors/{id}/on-alert` (200 `MonitorFollowUp` or `null`; 404 `monitor_not_found`), `PUT /v1/monitors/{id}/on-alert` (body ≤ 64 KiB, `OnAlert`; 200 `MonitorFollowUp`; 400 `invalid_on_alert` with the Texts table's sentences; a run cap `{"limit": 0}` or past 1,000 is `a run cap is 1 to 1000`), `DELETE /v1/monitors/{id}/on-alert` (204), `GET /v1/monitor-follow-ups` (200 `[MonitorFollowUp]`). A monitor that cannot be read answers as the monitor routes do today (`MonitorService::get`), so nothing is written for it.
+  Routes: `GET /v1/monitors/{id}/on-alert` (200 `MonitorFollowUp` or `null`; 404 `monitor_not_found`), `PUT /v1/monitors/{id}/on-alert` (body ≤ 128 KiB, `OnAlert`; 200 `MonitorFollowUp`; 400 `invalid_on_alert` with the Texts table's sentences; a run cap `{"limit": 0}` or past 1,000 is `a run cap is 1 to 1000`), `DELETE /v1/monitors/{id}/on-alert` (204), `GET /v1/monitor-follow-ups` (200 `[MonitorFollowUp]`). A monitor that cannot be read answers as the monitor routes do today (`MonitorService::get`), so nothing is written for it.
   A follow-up's `note`, read at each `follow_up`, `follow_ups` and `set_follow_up`, is the first that holds of: the operation no longer exists; it no longer applies to what the monitor watches; for a `chat` operation, `defaults_refuse_automatic_chat(&agent_defaults())`, or the operation names its repository and `new_agent_place` of it is not an `automatic_place` or refuses: `an automatic run of this operation will not run: it starts an agent only in a container, or in a sandbox as a worktree agent`; for an `intent` operation while the service's automatic intents are off (`with_automatic_intents(false)`; Real runs, below): `an automatic run of this operation will not run: on this daemon it makes no intent by itself; run it by hand from the alert's row`. Setting a follow-up whose note says it will not run is not refused: the person sees the note, and the place may be changed in Settings.
 
 - [ ] **Step 1: Write the failing tests.** In `crates/server/tests/monitor_eval.rs`:

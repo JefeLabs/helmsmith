@@ -476,6 +476,61 @@ async fn the_purge_keeps_the_history_of_an_unreadable_monitor() {
     assert_eq!(store.follow_up("u2").await.unwrap(), Some(on_alert("op")));
 }
 
+// A plugin's monitor never turned on has no state row: its follow-up's own time, refreshed at
+// each purge while the monitor is known, gives it the same 30 days as a monitor's history.
+#[tokio::test]
+async fn the_follow_up_of_a_monitor_never_turned_on_is_taken_30_days_after_it_was_last_known() {
+    let store = memory().await;
+    let long_ago = time("2026-10-26T08:00:00Z");
+    store
+        .insert_user_monitor(&monitor("u9", "Mine", "2026-10-01T08:00:00Z"))
+        .await
+        .unwrap();
+    // A monitor seen 4 days back goes by its `seen_at`, whatever the follow-up's time.
+    store
+        .save_monitor_row(&row("p:seen", "2026-12-01T08:00:00Z"))
+        .await
+        .unwrap();
+    for id in ["p:never", "p:seen", "u9"] {
+        store
+            .set_follow_up(id, &on_alert("op"), long_ago)
+            .await
+            .unwrap();
+    }
+    let kept = |ids: &'static [&'static str]| {
+        let store = store.clone();
+        async move {
+            let mut left = Vec::new();
+            for id in ["p:never", "p:seen", "u9"] {
+                if store.follow_up(id).await.unwrap().is_some() {
+                    left.push(id);
+                }
+            }
+            assert_eq!(left, ids);
+        }
+    };
+    // Known at this purge, which refreshes its follow-up's time.
+    let known = ["p:never".to_owned()];
+    store
+        .purge_monitors(time("2026-12-05T08:00:00Z"), &known)
+        .await
+        .unwrap();
+    kept(&["p:never", "p:seen", "u9"]).await;
+    // No longer declared: kept 29 days after it was last known, taken at 31. A person's monitor
+    // is never purged.
+    let none: [String; 0] = [];
+    store
+        .purge_monitors(time("2027-01-03T08:00:00Z"), &none)
+        .await
+        .unwrap();
+    kept(&["p:never", "u9"]).await;
+    store
+        .purge_monitors(time("2027-01-05T08:00:00Z"), &none)
+        .await
+        .unwrap();
+    kept(&["u9"]).await;
+}
+
 #[tokio::test]
 async fn the_purge_takes_the_follow_up_of_a_monitor_it_purges() {
     let store = memory().await;
@@ -498,7 +553,10 @@ async fn the_purge_takes_the_follow_up_of_a_monitor_it_purges() {
     assert_eq!(purged.monitors, 1);
     assert!(store.follow_up("gone").await.unwrap().is_none());
     assert_eq!(store.follow_up("kept").await.unwrap(), Some(on_alert("op")));
-    assert_eq!(store.monitors_running("op").await.unwrap(), 1);
+    // A plugin's monitor no longer declared holds its operation no more; one declared does.
+    assert_eq!(store.monitors_running("op", &[]).await.unwrap(), 0);
+    let declared = ["kept".to_owned()];
+    assert_eq!(store.monitors_running("op", &declared).await.unwrap(), 1);
 }
 
 #[tokio::test]

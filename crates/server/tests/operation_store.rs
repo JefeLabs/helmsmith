@@ -284,7 +284,14 @@ async fn a_monitor_s_follow_up_is_kept_replaced_and_removed() {
         Some(on("a", CapSetting::Limit(3)))
     );
     assert_eq!(store.follow_up("nope").await.unwrap(), None);
-    assert_eq!(store.monitors_running("a").await.unwrap(), 2);
+    // Plugins' monitors: each counts while its manifest declares it.
+    let declared = ["m1".to_owned(), "m2".to_owned()];
+    assert_eq!(store.monitors_running("a", &declared).await.unwrap(), 2);
+    assert_eq!(
+        store.monitors_running("a", &declared[1..]).await.unwrap(),
+        1
+    );
+    assert_eq!(store.monitors_running("a", &[]).await.unwrap(), 0);
     store
         .set_follow_up("m1", &on("b", CapSetting::Default), at)
         .await
@@ -296,7 +303,7 @@ async fn a_monitor_s_follow_up_is_kept_replaced_and_removed() {
             ("m2".to_owned(), on("a", CapSetting::NoLimit)),
         ]
     );
-    assert_eq!(store.monitors_running("a").await.unwrap(), 1);
+    assert_eq!(store.monitors_running("a", &declared).await.unwrap(), 1);
     assert!(store.remove_follow_up("m1").await.unwrap());
     assert!(!store.remove_follow_up("m1").await.unwrap());
     assert_eq!(store.follow_ups().await.unwrap().len(), 1);
@@ -340,7 +347,31 @@ async fn an_unreadable_follow_up_is_left_out_but_still_counted() {
         e.to_string(),
         "corrupt stored value: a stored follow-up of a monitor cannot be read"
     );
-    assert_eq!(store.monitors_running("a").await.unwrap(), 2);
+    let declared = ["good".to_owned(), "bad".to_owned()];
+    assert_eq!(store.monitors_running("a", &declared).await.unwrap(), 2);
+}
+
+// A person's monitor holds its operation whether or not its own row can be read; it is never
+// in a plugin's list.
+#[tokio::test]
+async fn a_person_s_monitor_runs_its_operation_even_unreadable() {
+    let (_dir, store, raw) = on_disk().await;
+    let at = Utc::now();
+    sqlx::query(
+        "INSERT INTO monitors (id, spec_json, created_at, updated_at) \
+         VALUES ('u1', '{\"label\": SECRET}', ?, ?)",
+    )
+    .bind(at.to_rfc3339())
+    .bind(at.to_rfc3339())
+    .execute(&raw)
+    .await
+    .unwrap();
+    let on = OnAlert {
+        operation_id: "a".into(),
+        run_cap: CapSetting::Default,
+    };
+    store.set_follow_up("u1", &on, at).await.unwrap();
+    assert_eq!(store.monitors_running("a", &[]).await.unwrap(), 1);
 }
 
 #[tokio::test]

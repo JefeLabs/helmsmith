@@ -33,6 +33,14 @@ pub struct Declared {
     pub decl: MonitorDecl,
 }
 
+impl Declared {
+    /// The monitor's id: `<plugin id>:<monitor id>`.
+    #[must_use]
+    pub fn monitor_id(&self) -> String {
+        format!("{}:{}", self.plugin_id, self.decl.id)
+    }
+}
+
 /// The plugin data the monitors read.
 pub trait Sources: Send + Sync {
     /// Every resource of every plugin the daemon holds.

@@ -1075,7 +1075,7 @@ fn base_of_declared(declared: &Declared) -> Monitor {
     let plugin_id = &declared.plugin_id;
     let secs = |text: &Option<String>| text.as_deref().and_then(Span::parse).map(|span| span.secs);
     Monitor {
-        id: format!("{plugin_id}:{}", decl.id),
+        id: declared.monitor_id(),
         origin: MonitorOrigin::Plugin {
             plugin_id: plugin_id.clone(),
         },

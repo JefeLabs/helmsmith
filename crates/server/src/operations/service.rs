@@ -27,7 +27,7 @@ use super::rules::{
 use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
 use crate::intents::IntentService;
-use crate::monitors::{MonitorError, MonitorService, Watched};
+use crate::monitors::{Declared, MonitorError, MonitorService, Watched};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
 use crate::service::{AgentService, ServiceError};
@@ -195,7 +195,7 @@ impl OperationService {
             .user_operation(id)
             .await?
             .ok_or(OperationError::NotFound)?;
-        if stored.new.applies_to != new.applies_to && self.store.monitors_running(id).await? > 0 {
+        if stored.new.applies_to != new.applies_to && self.monitors_running(id).await? > 0 {
             return Err(OperationError::InUse);
         }
         check_new(&self.store, &self.plugins.monitor_inputs().0, &new).await?;
@@ -223,7 +223,7 @@ impl OperationService {
             return Err(OperationError::NotEditable);
         }
         let _writing = self.writes.lock().await;
-        if self.store.monitors_running(id).await? > 0 {
+        if self.monitors_running(id).await? > 0 {
             return Err(OperationError::InUse);
         }
         if !self.store.delete_user_operation(id).await? {
@@ -231,6 +231,20 @@ impl OperationService {
         }
         self.bus.publish(EventKind::PromptOperationsUpdated {});
         Ok(())
+    }
+
+    /// How many monitors run operation `id`: a person's, readable or not, and
+    /// a plugin's its manifest still declares. One of a plugin's no longer
+    /// declared holds nothing; the monitors' purge takes its follow-up.
+    async fn monitors_running(&self, id: &str) -> Result<u64, StoreError> {
+        let declared: Vec<String> = self
+            .plugins
+            .monitor_inputs()
+            .1
+            .iter()
+            .map(Declared::monitor_id)
+            .collect();
+        self.store.monitors_running(id, &declared).await
     }
 
     /// Calls operation `id` as `req` says: its records, its repository, its
@@ -325,10 +339,14 @@ impl OperationService {
             };
             match self.shown(monitor, on_alert, &seen).await {
                 Ok(follow_up) => shown.push(follow_up),
-                Err(OperationError::Store(StoreError::Corrupt(_))) => tracing::warn!(
-                    monitor = %monitor_id,
-                    "a monitor's operation cannot be read, so its follow-up is left out"
-                ),
+                Err(OperationError::Store(StoreError::Corrupt(_))) => {
+                    if self.store.first_left_out_follow_up(&monitor_id) {
+                        tracing::warn!(
+                            monitor = %monitor_id,
+                            "a monitor's operation cannot be read, so its follow-up is left out"
+                        );
+                    }
+                }
                 Err(e) => return Err(e),
             }
         }

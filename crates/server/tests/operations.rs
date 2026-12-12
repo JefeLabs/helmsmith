@@ -218,10 +218,11 @@ async fn an_operation_a_monitor_runs_cannot_be_deleted_or_retargeted() {
         .create(row_op("Triage", "{row.title}"))
         .await
         .unwrap();
+    let monitor = fx.each_monitor_on_open_tickets().await;
     fx.state
         .store
         .set_follow_up(
-            "m1",
+            &monitor,
             &OnAlert {
                 operation_id: op.id.clone(),
                 run_cap: CapSetting::Default,
@@ -245,6 +246,35 @@ async fn an_operation_a_monitor_runs_cannot_be_deleted_or_retargeted() {
         .update(&op.id, row_op("Triage again", "{row.title}"))
         .await
         .unwrap();
+}
+
+// A plugin's monitor its manifest no longer declares holds its operation no more: the monitors'
+// purge takes its follow-up.
+#[tokio::test]
+async fn a_monitor_no_longer_declared_holds_its_operation_no_more() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    let on = OnAlert {
+        operation_id: op.id.clone(),
+        run_cap: CapSetting::Default,
+    };
+    fx.state
+        .store
+        .set_follow_up("gone-plugin:many", &on, Utc::now())
+        .await
+        .unwrap();
+    fx.operations()
+        .update(&op.id, dataset_op("Triage", "{count}"))
+        .await
+        .unwrap_or_else(|e| panic!("the change was refused: {e}"));
+    fx.operations()
+        .delete(&op.id)
+        .await
+        .unwrap_or_else(|e| panic!("the delete was refused: {e}"));
 }
 
 #[tokio::test]
@@ -1985,10 +2015,25 @@ async fn an_agent_left_open_by_an_earlier_start_is_closed_at_the_next() {
     );
 }
 
-/// Whether `agent` is closed, looking every 10 ms for up to 10 seconds.
+/// The most a start test waits for a condition: the engine's own bound on a step of an agent's
+/// life (a container's clone), not a short one a loaded computer can pass. The condition ends the
+/// wait; the bound only ends a hang.
+const START_BOUND: Duration = CONTAINER_CLONE_TIMEOUT;
+
+/// Waits until `done`, looking every 10 ms, for at most [`START_BOUND`]; panics with `what`
+/// past it.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < START_BOUND, "{what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Whether `agent` is closed, looking every 10 ms for at most [`START_BOUND`].
 async fn closed_soon(store: &Store, agent: AgentId) -> bool {
     let began = Instant::now();
-    while began.elapsed() < WAIT {
+    while began.elapsed() < START_BOUND {
         let read = store
             .get_agent(agent)
             .await
@@ -2049,16 +2094,20 @@ async fn a_start_does_not_wait_for_the_close_of_an_agent_never_sent_its_message(
         async move { ops.recover(&tasks).await }
     });
     // Whichever comes first: the start step's end, or the close held by the engine.
-    wait_until(|| recovering.is_finished() || held.exists()).await;
+    until(
+        "neither the start step ended nor the close was held",
+        || recovering.is_finished() || held.exists(),
+    )
+    .await;
     let returned_first = recovering.is_finished();
-    wait_until(|| held.exists()).await;
+    until("the close was never held", || held.exists()).await;
     // The close is let go before anything is asserted.
     let_go.now();
     assert!(
         returned_first,
         "the start step waited for the agent's close"
     );
-    tokio::time::timeout(WAIT, recovering)
+    tokio::time::timeout(START_BOUND, recovering)
         .await
         .unwrap_or_else(|_| panic!("the start step did not end"))
         .unwrap_or_else(|e| panic!("the start step's task failed: {e}"))

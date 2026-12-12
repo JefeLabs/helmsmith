@@ -948,6 +948,7 @@ async fn a_follow_up_that_cannot_be_read_is_never_written_over() {
 
 #[tokio::test]
 async fn a_follow_up_whose_operation_cannot_be_read_is_left_out_of_the_list() {
+    let logs = common::logs::logs();
     let (_dir, fx, raw) = fixture_on_a_file().await;
     let monitor = fx.each_monitor_on_open_tickets().await;
     let row = fx
@@ -965,8 +966,13 @@ async fn a_follow_up_whose_operation_cannot_be_read_is_left_out_of_the_list() {
         .execute(&raw)
         .await
         .unwrap_or_else(|e| panic!("the row was not broken: {e}"));
-    let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
-    assert_eq!((status, all), (StatusCode::OK, json!([])));
+    // Listed twice, warned about once while the store is open.
+    for _ in 0..2 {
+        let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+        assert_eq!((status, all), (StatusCode::OK, json!([])));
+    }
+    let said = logs.lines_with(&["so its follow-up is left out", &monitor]);
+    assert_eq!(said.len(), 1, "{said:?}");
     let (status, one) = fx.route(Method::GET, &path, None).await;
     assert_eq!(
         (status, one["message"].as_str()),
