@@ -361,7 +361,7 @@ impl Cards {
 
     /// A `user` line's tool results, each matched to its call by id. The
     /// line's `tool_use_result` is a result's only when the line holds that
-    /// one result.
+    /// one result; the plan needs none, its text kept from its Write's input.
     fn user(&mut self, line: &Value) -> Vec<PartEvent> {
         let results: Vec<&Value> = line
             .pointer("/message/content")
@@ -397,27 +397,30 @@ impl Cards {
             _ => None,
         };
         let failed = result.get("is_error").and_then(Value::as_bool) == Some(true);
-        let part = held.and_then(|held| {
-            let given = tool_use_result.filter(|_| !failed)?;
-            self.held_result(id, held, given)
-        });
+        let part = held
+            .filter(|_| !failed)
+            .and_then(|held| self.held_result(id, held, tool_use_result));
         ended.into_iter().chain(artifact).chain(part).collect()
     }
 
-    /// The part a held call's result gives: a task added, a task's status
-    /// when it changed to one the list knows, the program's whole list, or
-    /// the plan.
-    fn held_result(&mut self, id: &str, held: Held, result: &Value) -> Option<PartEvent> {
+    /// The part a held call's result gives: the plan, from the text its
+    /// input gave; or, from `result`, the result's own object, a task added,
+    /// a task's status when it changed to one the list knows, or the
+    /// program's whole list. A to-do call whose result has no object of its
+    /// own (one of several results on a line) gives nothing.
+    fn held_result(&mut self, id: &str, held: Held, result: Option<&Value>) -> Option<PartEvent> {
         let change = match held {
+            Held::Plan(content) => return Some(self.plan(id, content)),
             Held::Task {
                 subject,
                 active_form,
             } => TodoChange::Added {
-                task_id: str_at(result.get("task")?, "id")?.to_owned(),
+                task_id: str_at(result?.get("task")?, "id")?.to_owned(),
                 content: subject,
                 active_form,
             },
             Held::Status => {
+                let result = result?;
                 if result.get("success").and_then(Value::as_bool) != Some(true) {
                     return None;
                 }
@@ -427,14 +430,13 @@ impl Cards {
                 }
             }
             Held::List => TodoChange::Resync(
-                result
+                result?
                     .get("tasks")?
                     .as_array()?
                     .iter()
                     .filter_map(listed_task)
                     .collect(),
             ),
-            Held::Plan(content) => return Some(self.plan(id, content)),
         };
         Some(PartEvent::Todo(change))
     }
@@ -578,11 +580,14 @@ fn mime_of(path: &Path) -> Option<&'static str> {
     })
 }
 
-/// Whether `path` names a Markdown file (`.md`, in any case).
+/// Whether `path` names a Markdown file (`.md` or `.markdown`, in any case,
+/// as [`mime_of`] reads them).
 fn is_markdown(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")
+        })
 }
 
 #[cfg(test)]
@@ -1019,6 +1024,11 @@ mod tests {
         assert!(
             matches!(&todos[0], TodoChange::Added { task_id, active_form: Some(_), .. } if task_id == "1")
         );
+        assert!(
+            matches!(&todos[0], TodoChange::Added { content, active_form: Some(a), .. }
+                if content == "Add sub and mul to calc.py" && a == "Adding sub and mul"),
+            "the task's subject and its words while it runs"
+        );
         assert!(matches!(&todos[1], TodoChange::Added { task_id, .. } if task_id == "2"));
         assert_eq!(
             statuses(&todos[2..]),
@@ -1044,6 +1054,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(Some("1"), Completed), (Some("2"), Completed)]
         );
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| e.content.as_str())
+                .collect::<Vec<_>>(),
+            ["Add sub and mul to calc.py", "Verify calc imports"]
+        );
         assert!(entries
             .iter()
             .all(|e| e.meta.active_form.is_none() && e.priority == Priority::Medium));
@@ -1061,6 +1078,12 @@ mod tests {
         )];
         assert!(
             matches!(&todo_changes(&cards_of_lines(&lines))[..], [TodoChange::Replaced(e)] if e.len() == 1)
+        );
+        assert!(
+            matches!(&todo_changes(&cards_of_lines(&lines))[..], [TodoChange::Replaced(e)]
+                if e[0].content == "Add sub" && e[0].status == InProgress
+                    && e[0].meta.active_form.as_deref() == Some("Adding sub")),
+            "the entry's words, status and words while it runs"
         );
     }
 
@@ -1325,6 +1348,96 @@ mod tests {
         assert!(tools_of(&events).is_empty());
     }
 
+    /// An `assistant` line holding a Bash call, `ls`, under `bash` and a
+    /// call of `tool` with `input` under `id`, then one `user` line holding
+    /// both results, the second an error when `failed`: such a line gives
+    /// neither result its `tool_use_result`.
+    fn two_results_on_one_line(id: &str, tool: &str, input: Value, failed: bool) -> [Value; 2] {
+        let bash = "toolu_fx_97";
+        [
+            json!({"type": "assistant", "parent_tool_use_id": null, "message": {"content": [
+                {"type": "tool_use", "id": bash, "name": "Bash", "input": {"command": "ls"}},
+                {"type": "tool_use", "id": id, "name": tool, "input": input},
+            ]}}),
+            json!({"type": "user", "parent_tool_use_id": null, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": bash, "content": "a.txt"},
+                {"type": "tool_result", "tool_use_id": id, "content": "Done", "is_error": failed},
+            ]}, "tool_use_result": {"stdout": "a.txt", "stderr": "", "interrupted": false}}),
+        ]
+    }
+
+    #[test]
+    fn unrecorded_a_plan_write_whose_result_shares_its_line_is_still_the_plan() {
+        // written here: a Plan turn's plan Write and a Bash, their results on one line; then
+        // the same with the Write failed
+        let plan_write = json!({"file_path": "/config/plans/p.md", "content": "# Plan\n"});
+        for (failed, plans) in [(false, vec!["# Plan\n"]), (true, vec![])] {
+            let mut lines = vec![init_line("/work/app", "plan")];
+            lines.extend(two_results_on_one_line(
+                "toolu_fx_98",
+                "Write",
+                plan_write.clone(),
+                failed,
+            ));
+            let events = cards_of_with_lines(&lines, config());
+            assert_eq!(
+                plans_of(&events)
+                    .iter()
+                    .map(|p| p.content.as_str())
+                    .collect::<Vec<_>>(),
+                plans,
+                "failed: {failed}"
+            );
+            assert_eq!(tools_of(&events), ["Bash"], "failed: {failed}");
+        }
+        // a to-do change needs its result's object, which such a line gives no result: a kept
+        // limit
+        let mut lines = vec![init_line("/work/app", "bypassPermissions")];
+        lines.extend(two_results_on_one_line(
+            "toolu_fx_100",
+            "TaskCreate",
+            json!({"subject": "Add it", "activeForm": "Adding it"}),
+            false,
+        ));
+        assert!(todo_changes(&cards_of_lines(&lines)).is_empty());
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_markdown_write_is_read_by_either_extension() {
+        // written here: a Plan turn's Write of a new `.markdown` file in the agent's folder: the
+        // plan and a card, and no artifact, as for `.md`
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(write_lines(
+            "toolu_fx_101",
+            "/work/app/plans-here/a-plan.markdown",
+            "# Plan\n",
+            "create",
+        ));
+        let events = cards_of_with_lines(&lines, config());
+        assert_eq!(
+            plans_of(&events)
+                .iter()
+                .map(|p| p.content.as_str())
+                .collect::<Vec<_>>(),
+            ["# Plan\n"]
+        );
+        assert_eq!(tools_of(&events), ["Write"]);
+        assert!(artifacts_of(&events).is_empty(), "no artifact");
+        let names = [
+            "a.md",
+            "a.markdown",
+            "A.MD",
+            "A.Markdown",
+            "a.txt",
+            "a.mdx",
+            "md",
+        ];
+        assert_eq!(
+            names.map(|name| is_markdown(Path::new(name))),
+            [true, true, true, true, false, false, false]
+        );
+    }
+
     #[test]
     fn unrecorded_a_to_do_call_that_did_not_succeed_gives_nothing() {
         // written here: a TaskUpdate that did not succeed, one to a status the list has no
@@ -1383,6 +1496,7 @@ mod tests {
             )
         );
         assert_eq!(links[0].meta.relative_path, "notes.md");
+        assert_eq!(links[0].size, Some(38), "the new file's bytes");
     }
 
     #[test]
@@ -1399,8 +1513,39 @@ mod tests {
     }
 
     #[test]
-    fn a_heredoc_s_new_file_is_no_artifact() {
-        assert!(artifacts_of(&cards_of("claude_cards_shell_edits.jsonl")).is_empty());
+    fn unrecorded_a_heredoc_s_new_document_is_no_artifact() {
+        // written here, not recorded: a Bash result in the recorded shape whose shell edit
+        // creates a document in the agent's folder, given too the keys a Write's result has
+        // (no Bash result has them), so only the tool keeps it from being an artifact
+        let shell_result = json!({"stdout": "", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false,
+            "bashEditDiff": {"files": [{"filePath": "/work/app/notes.md", "hunks": [
+                {"oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1,
+                    "lines": ["+# Notes"]}], "created": true}], "moreFiles": 0},
+            "type": "create", "filePath": "/work/app/notes.md", "content": "# Notes\n"});
+        let lines = [
+            init_line("/work/app", "bypassPermissions"),
+            call_line(
+                "toolu_fx_96",
+                "Bash",
+                json!({"command": "cat > notes.md <<'EOF'\n# Notes\nEOF"}),
+            ),
+            result_line("toolu_fx_96", false, shell_result),
+        ];
+        let events = cards_of_lines(&lines);
+        let calls = last_call_by_id(&events);
+        assert_eq!(tools_of(&events), ["Bash"]);
+        assert_eq!(
+            calls[0]
+                .meta
+                .diffs
+                .iter()
+                .map(|d| d.path.as_str())
+                .collect::<Vec<_>>(),
+            ["/work/app/notes.md"],
+            "the shell's edit is read"
+        );
+        assert!(artifacts_of(&events).is_empty(), "no artifact");
     }
 
     #[test]
@@ -1507,7 +1652,8 @@ mod tests {
 
     #[test]
     fn unrecorded_a_later_write_of_an_artifact_sends_its_new_size() {
-        // written here from C2's create and update shapes: notes.md created (12 bytes), then updated (40)
+        // written here from a Write result's recorded create and update shapes: notes.md
+        // created (12 bytes), then updated (40)
         let mut lines = vec![init_line("/work/app", "bypassPermissions")];
         lines.extend(write_lines(
             "toolu_fx_81",

@@ -28,7 +28,7 @@
 
 **The brief's rules:**
 - A real run of `claude`, `agy` or `codex` spends the owner's money: no test, check or step runs one. Every test daemon passes `--claude-bin`, `--agy-bin` and `--codex-bin`; never clear `SMITHAGENTS_NO_PROGRAM_LOOKUP` or `SMITHAGENTS_NO_MISE_INSTALL`; no `#[ignore]` test that would run a real program. No test runs a real `gh`, `mise`, `work`, `docker`, `sbx` or `box`.
-- The daemon's log never holds a part's text, a tool's input or output, a diff, a plan, a to-do entry, a path, a secret's value or a label a person typed: kinds, counts, sizes and codes only. The plan file's path (a home path) is never in the daemon's own fields (a part's `path`, `locations`, `rawInput`, `_meta`) or its log; the model's own reply text is never rewritten, even when it names that file (decisions 278 and 279).
+- The daemon's log never holds a part's text, a tool's input or output, a diff, a plan, a to-do entry, a path, a secret's value or a label a person typed: kinds, counts, sizes and codes only. The plan file's path inside `<config>/plans/` (a home path) is never in the daemon's own fields (a part's `path`, `locations`, `rawInput`, `_meta`) or its log; the model's own reply text is never rewritten, even when it names that file (decisions 278 and 279). A Plan turn's `Write` inside `<config>/plans/` is the plan only; any other Markdown `Write` of a Plan turn, and every one when the configuration folder is unknown, is the Plan part AND a normal Write card with its path and diff (decision 319).
 - Masking: every stored part text (tool input and output, diff texts and patches, plan, to-do) goes through the daemon's existing masking, before it is bounded, stored, streamed or published.
 - `--thinking-display summarized` and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` go only to a Claude Code whose version the daemon has read at 2.1.341 or later; never to an unknown version (a container, any sandbox: a Strands Box turn does not know the version its program runs at, decision 282). Both go together, to a host turn only. Only Task 16 passes either.
 - A migration file is immutable once committed. Every sentence a person reads is the design's or one this plan's decisions write; Workspace and runtime as the vocabulary has them; guides and comments name no decision, plan, task, branch or review item.
@@ -113,7 +113,11 @@ Each: what, why, and what it costs if wrong.
    a Strands Box turn gets neither option (below).
 2. **In a Plan turn, any `.md` `Write` outside the agent's folder is the plan**, whether or not the configuration
    folder is known: the program may spell that folder differently (a link, `/private`), and Plan mode lets the
-   model write nothing else. Its path is in no daemon field or log.
+   model write nothing else. Its path is in no daemon field or log. **Amended by decision 319** (which amends
+   decision 297 item 9, "wherever it lands"): a `Write` inside `<config>/plans/`, the configuration folder known, is
+   the plan only, its path in no daemon field or log; any other successful Plan-turn Markdown `Write`, the agent's
+   folder included, and every one when the folder is unknown, is the Plan part AND a normal `Write` card with its
+   path and diff (never an artifact), so no file a Plan turn changes is hidden.
 
 ## Rulings on part 2's pre-flight (decision 282)
 
@@ -2230,8 +2234,8 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
   - `TodoWrite` (a version that offers it): its `assistant` input's `todos` gives `Todo(Replaced(entries))` (`content`, `status`, `priority: medium`, `_meta.activeForm`).
   - None of them makes a card.
 - **The plan** (a Plan turn only):
-  - A `Write` is the plan's when its `file_path` is inside `<config>/plans/` (when the facts know `<config>`), or when it is a `.md` file not inside the agent's folder. The second holds whether or not `<config>` is known: a Plan turn may write only its plan file, and the program may spell the folder otherwise than the daemon does (a link, `/private`), so a plan is never made a card that would carry its path.
-  - In a Plan turn, a `Write`'s `content_block_start` makes no card (Task 13's start rule waits, since the path is not known until the input is read). The plan's `Write`, at its `assistant` line, is kept (its `content`) and gives nothing; at a successful result it gives `Plan(PlanPart { form: Markdown, plan_id: the turn's first plan write's tool use id, content, path: None, meta.more: false })`. Its path is in no part, and its `rawInput`, `locations` and result are not kept.
+  - A `Write` inside `<config>/plans/` (when the facts know `<config>`) is the plan only: no card, its path in no part. Any other Markdown `Write` (`.md` or `.markdown`) of a Plan turn, wherever it lands, the agent's folder included, and every one when `<config>` is not known, is the plan AND a normal `Write` card with its path and diff, made at its `assistant` line, and never an artifact (decision 319: no file a Plan turn changes is hidden).
+  - In a Plan turn, a `Write`'s `content_block_start` makes no card (Task 13's start rule waits, since the path is not known until the input is read). The plan's `Write` inside `<config>/plans/`, at its `assistant` line, is kept (its `content`) and gives nothing; at a successful result it gives `Plan(PlanPart { form: Markdown, plan_id: the turn's first plan write's tool use id, content, path: None, meta.more: false })`. Its path is in no part, and its `rawInput`, `locations` and result are not kept.
   - Another `Write` of a Plan turn is a tool call, made at its `assistant` line.
   - `ExitPlanMode` (a version that offers it in `-p`): its input's `plan` gives the same `Plan` at its `assistant` line.
 - **Artifacts:** a successful `Write` whose `tool_use_result.type` is `create`, whose `filePath` is inside the agent's folder, with no `..`, and whose extension is a document's (`.md`, `.markdown`, `.html`, `.htm`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, `.csv`), gives `Artifact(ResourceLink { uri: "file://" + path, name: the file name, mime_type: mime_of, size: content's bytes, meta.relative_path: the path within the folder })`, after its tool call; the path is kept. A later successful `Write` to a kept path in the turn gives it again with the new size. `mime_of`: `text/markdown`, `text/html`, `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/svg+xml`, `text/csv`.
