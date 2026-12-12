@@ -387,6 +387,14 @@ mod tests {
         assert!(decoder
             .push(b"data: {\"type\":\"start\",\"messageId\":\"m\"}\n\n")
             .is_empty());
+        // A part's row and a running thought's count, which the native chat
+        // does not draw.
+        let part = b"data: {\"type\":\"data-part\",\"id\":\"p\",\"data\":{\"seq\":7,\"rev\":0,\
+            \"kind\":\"tool_call\",\"part\":{\"title\":\"x\"}}}\n\n";
+        assert!(decoder.push(part).is_empty());
+        let thinking = b"data: {\"type\":\"data-thinking\",\"id\":\"t\",\
+            \"data\":{\"estimatedTokens\":240},\"transient\":true}\n\n";
+        assert!(decoder.push(thinking).is_empty());
         // The decoder still reads what follows them.
         let delta = b"data: {\"type\":\"text-delta\",\"id\":\"t\",\"delta\":\"Hi\"}\n\n";
         assert_eq!(
@@ -545,6 +553,11 @@ mod tests {
             text: format!("m{seq}"),
             created_at: Utc::now(),
             mode: None,
+            kind: None,
+            part: None,
+            open: false,
+            rev: 0,
+            updated_at: None,
         }
     }
 

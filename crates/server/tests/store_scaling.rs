@@ -349,6 +349,42 @@ async fn query_plans_use_scaling_indexes() {
         "queued_intents",
     );
 
+    // open_part_rows
+    assert_uses_index(
+        &explain(
+            &mut conn,
+            "SELECT id, kind, part FROM messages WHERE agent_id = 'a' AND open = 1 ORDER BY seq",
+        )
+        .await,
+        "messages",
+        "messages_open",
+        "open_part_rows",
+    );
+
+    // agents_with_open_parts
+    assert_uses_index(
+        &explain(
+            &mut conn,
+            "SELECT DISTINCT agent_id FROM messages WHERE open = 1",
+        )
+        .await,
+        "messages",
+        "messages_open",
+        "agents_with_open_parts",
+    );
+
+    // newest_todo
+    assert_uses_index(
+        &explain(
+            &mut conn,
+            "SELECT id, agent_id, seq, role, text, created_at, kind, part, open, rev, updated_at FROM messages WHERE agent_id = 'a' AND kind = 'todo' AND CASE WHEN json_valid(part) THEN json_extract(part, '$._meta.sessionId') END = 's1' ORDER BY seq DESC LIMIT 1",
+        )
+        .await,
+        "messages",
+        "messages_todo",
+        "newest_todo",
+    );
+
     // delete_unseen (lives in the sibling plugin cache DB)
     let mut cache_conn = SqliteConnectOptions::new()
         .filename(Store::cache_db_path(&db))

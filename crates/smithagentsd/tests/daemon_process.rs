@@ -15,9 +15,10 @@ use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 use serde_json::{json, Value};
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, TurnMode,
-    MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, SourceControl,
+    TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
+use smithagents_core::agent_files::{ChangesListing, EntryKind};
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
 };
@@ -28,10 +29,11 @@ use smithagents_core::intent::{
 };
 use smithagents_core::limits::{PlanStatus, PlanWindow};
 use smithagents_core::palette::palette;
+use smithagents_core::parts::PartKind;
 use smithagents_core::plugin::{PluginState, PluginStatus};
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::paths::Paths;
-use smithagents_server::store::{RunKind, Store};
+use smithagents_server::store::{NewMessage, RunKind, Store};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -1504,15 +1506,12 @@ async fn a_home_that_is_not_utf8_is_refused_at_startup() {
     assert!(!home.exists(), "nothing is created");
 }
 
-#[tokio::test]
-async fn agents_left_running_by_a_previous_daemon_start_dead() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    let paths = Paths { home: home.clone() };
-    paths.ensure_dirs().unwrap();
+/// A repository under `tmp`, and an agent of it left `Working`, as a
+/// daemon that stopped in a turn leaves one.
+fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
     let repo = Repo {
         id: RepoId::new(),
-        path: tmp.path().join("repo"),
+        path: tmp.join("repo"),
         source_control: Some(SourceControl::Git {
             default_branch: "main".into(),
         }),
@@ -1523,7 +1522,7 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
         name: "Mercury".into(),
         color: palette()[0],
         repo_id: repo.id,
-        worktree_path: tmp.path().join("wt"),
+        worktree_path: tmp.join("wt"),
         branch: Some("agent/mercury-00000000".into()),
         harness_session_id: Some("s1".into()),
         state: AgentState::Working,
@@ -1537,6 +1536,16 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
         model: None,
         effort: None,
     };
+    (repo, agent)
+}
+
+#[tokio::test]
+async fn agents_left_running_by_a_previous_daemon_start_dead() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let paths = Paths { home: home.clone() };
+    paths.ensure_dirs().unwrap();
+    let (repo, agent) = a_working_agent(tmp.path());
     {
         let store = Store::open(&paths.db_path()).await.unwrap();
         store.insert_repo(&repo).await.unwrap();
@@ -1552,6 +1561,98 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
     assert_eq!(agents[0].id, agent.id);
     assert_eq!(agents[0].state, AgentState::Dead);
     assert_eq!(agents[0].harness_session_id.as_deref(), Some("s1"));
+}
+
+/// An open `tool_call` row of `agent` holding `part` as given.
+async fn plant_open_call(store: &Store, agent: AgentId, part: &str) -> MessageId {
+    let id = MessageId::new();
+    let new = NewMessage {
+        id,
+        role: Role::Tool,
+        text: "Bash: cargo test".into(),
+        kind: PartKind::ToolCall,
+        part: Some(part.into()),
+        open: true,
+    };
+    let planted = store.insert_message(agent, new).await;
+    planted.unwrap_or_else(|e| panic!("the row was not planted: {e}"));
+    id
+}
+
+#[tokio::test]
+async fn parts_left_open_by_a_previous_daemon_are_closed_at_its_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let paths = Paths { home: home.clone() };
+    paths.ensure_dirs().unwrap();
+    let (repo, agent) = a_working_agent(tmp.path());
+    let pending = json!({
+        "toolCallId": "toolu_01",
+        "title": "cargo test",
+        "kind": "execute",
+        "status": "pending",
+        "content": [],
+        "locations": [],
+        "_meta": {"tool": "Bash", "more": false}
+    });
+    let (call, nonsense) = {
+        let store = Store::open(&paths.db_path()).await.unwrap();
+        store.insert_repo(&repo).await.unwrap();
+        store.insert_agent(&agent).await.unwrap();
+        // Stored as given: the second as a newer build might have written it.
+        (
+            plant_open_call(&store, agent.id, &pending.to_string()).await,
+            plant_open_call(&store, agent.id, r#"{"nonsense":1}"#).await,
+        )
+    };
+
+    let (no_agy, no_codex) = (tmp.path().join("no-agy"), tmp.path().join("no-codex"));
+    let mut daemon = Daemon::spawn(
+        tmp.path(),
+        "daemon",
+        &home,
+        &[
+            "--agy-bin",
+            no_agy.to_str().unwrap(),
+            "--codex-bin",
+            no_codex.to_str().unwrap(),
+        ],
+        None,
+    );
+    let info = daemon.wait_for_lockfile(&home).await;
+    let path = format!("/v1/agents/{}/messages", agent.id);
+    let (status, body) = http_get(info.port, &path, Some(info.token.expose())).await;
+    assert_eq!(status, 200, "{body}");
+    let rows: Vec<Value> = serde_json::from_str(&body).unwrap();
+    let row_of = |id: MessageId| {
+        let row = rows.iter().find(|row| row["id"] == json!(id.to_string()));
+        row.cloned().unwrap_or_else(|| panic!("a row is missing"))
+    };
+    let (row, other) = (row_of(call), row_of(nonsense));
+    assert_eq!(
+        (row["open"].clone(), row["rev"].clone()),
+        (json!(false), json!(1))
+    );
+    assert_eq!(row["part"]["status"], json!("failed"));
+    assert_eq!(row["part"]["_meta"]["endedWithTurn"], json!(true));
+    assert_eq!(
+        (
+            other["open"].clone(),
+            other["rev"].clone(),
+            other["part"].clone()
+        ),
+        (json!(false), json!(1), json!(null))
+    );
+    // One closed by reading its part, one without: each counted on its own.
+    let log = daemon.log_text();
+    let line = log
+        .lines()
+        .find(|l| l.contains("closed the parts a previous daemon left open"));
+    let line = line.unwrap_or_else(|| panic!("the start logged no line of its closing"));
+    assert!(
+        line.contains("closed=1") && line.contains("undecoded=1"),
+        "{line}"
+    );
 }
 
 /// The status, code and sentence a refused client call was answered with.
@@ -1844,6 +1945,31 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
     let ended = send_turn(&client, &daemon, agent.id, "hello").await;
     assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
     assert_eq!(client.health().await.unwrap().git, None);
+    // Nor does a listing of its folder, which leaves git's own folder out.
+    std::fs::write(folder.join("notes.txt"), "notes").unwrap();
+    let listing = client.agent_files(agent.id, "").await.unwrap();
+    let notes = listing.entries.iter().find(|e| e.name == "notes.txt");
+    assert_eq!(notes.map(|e| e.kind), Some(EntryKind::File), "{listing:?}");
+    assert!(
+        listing.entries.iter().all(|e| e.name != ".git"),
+        "{listing:?}"
+    );
+    match client.agent_files(agent.id, "..").await {
+        Err(ClientError::Api { status, code, .. }) => {
+            assert_eq!((status, code.as_str()), (400, "invalid_path"));
+        }
+        other => panic!("a path out of the folder was answered: {other:?}"),
+    }
+    // Nor does what its branch changes: a plain folder has none to tell.
+    assert_eq!(
+        client.agent_changes(agent.id).await.unwrap(),
+        ChangesListing {
+            git: false,
+            base: None,
+            files: vec![],
+            truncated: false
+        }
+    );
     assert!(
         !calls.exists(),
         "git ran: {:?}; log:\n{}",
@@ -2068,6 +2194,11 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         text: "again".into(),
         created_at: Utc::now(),
         mode: None,
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     };
     let event = |seq: u64, kind: EventKind| {
         Ok(Event {
@@ -3136,7 +3267,7 @@ async fn the_first_pass_starts_a_queued_intent_under_the_assigned_sign_in() {
 #[cfg(unix)]
 impl Daemon {
     /// Starts `smithagentsd --home <home> --claude-bin <fake-claude> <extra>`
-    /// with `env` as its whole environment, and the three switches, logging to
+    /// with `env` as its whole environment, and the four switches, logging to
     /// `<dir>/<name>.log`.
     fn spawn_in_env(
         dir: &Path,
@@ -3930,38 +4061,43 @@ fn every_test_has_sandbox_lookup_taken_away() {
 // environment is cleared. Each file that clears one is named here with, in a
 // word, how the four switches still reach a daemon it starts, so that the next
 // one is not missed.
+const KEPT: [(&str, &str); 8] = [
+    (
+        "crates/server/src/git/clone_tests.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/server/tests/common/clone.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/server/tests/common/agent_files.rs",
+        "a test's own git under a scratch HOME, no daemon of the build",
+    ),
+    (
+        "crates/smithagentsd/tests/daemon_process.rs",
+        "spawn_in_env sets them",
+    ),
+    (
+        "crates/server/src/child_env.rs",
+        "an agent's process, the container engine's or a sandbox tool's, no daemon",
+    ),
+    (
+        "crates/plugin-host/src/secrets.rs",
+        "a plugin's command, no daemon",
+    ),
+    (
+        "crates/client/tests/remote_scripts.rs",
+        "the login shell of its fake machine, no daemon of the build",
+    ),
+    (
+        "tools/fake-ssh/src/main.rs",
+        "the fake remote's wrapper exports them",
+    ),
+];
+
 #[test]
-fn every_cleared_environment_keeps_both_switches() {
-    const KEPT: [(&str, &str); 7] = [
-        (
-            "crates/server/src/git/clone_tests.rs",
-            "a test's own git under a scratch HOME, no daemon of the build",
-        ),
-        (
-            "crates/server/tests/common/clone.rs",
-            "a test's own git under a scratch HOME, no daemon of the build",
-        ),
-        (
-            "crates/smithagentsd/tests/daemon_process.rs",
-            "spawn_in_env sets them",
-        ),
-        (
-            "crates/server/src/child_env.rs",
-            "an agent's process, the container engine's or a sandbox tool's, no daemon",
-        ),
-        (
-            "crates/plugin-host/src/secrets.rs",
-            "a plugin's command, no daemon",
-        ),
-        (
-            "crates/client/tests/remote_scripts.rs",
-            "the login shell of its fake machine, no daemon of the build",
-        ),
-        (
-            "tools/fake-ssh/src/main.rs",
-            "the fake remote's wrapper exports them",
-        ),
-    ];
+fn every_cleared_environment_keeps_the_four_switches() {
     fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
         let entries = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
@@ -4017,7 +4153,7 @@ fn every_cleared_environment_keeps_both_switches() {
     assert!(
         unlisted.is_empty(),
         "these files clear an environment, so cargo's [env] does not reach what they start: \
-         give a daemon they start the three switches, then name each here with how: {unlisted:?}"
+         give a daemon they start the four switches, then name each here with how: {unlisted:?}"
     );
     // A listed file that clears no environment any more (or is gone) is a
     // stale entry: its note would exempt the next file of that name.

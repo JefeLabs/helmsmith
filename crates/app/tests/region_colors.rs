@@ -417,7 +417,7 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "views/rail.rs",
         "cx.theme()",
         1,
-        "the divider above the tools is the toolkit's border, which reads Frame border",
+        "the dividers around the agent's tools are the toolkit's border, which reads Frame border",
     ),
     (
         "views/agent_bar.rs",

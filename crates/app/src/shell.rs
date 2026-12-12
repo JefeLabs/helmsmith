@@ -70,8 +70,10 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use smithagents_center_host::CenterTabHost;
+use smithagents_theme::native::NativeTheme;
 use smithagents_theme::tokens::ThemeSet;
 
+use crate::agent_tools_vm::AgentTool;
 use crate::alerts_vm::open_not_muted;
 use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
@@ -86,9 +88,9 @@ use crate::layout_store::{
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
 use crate::link::{
-    AgentCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands,
-    LinkConfig, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
+    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
@@ -104,6 +106,10 @@ use crate::tools_vm::{placement, rail_tools_from_plugins, Placement};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::action_runs_watch::ActionRunsWatch;
+use crate::views::agent_tools::{
+    active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
+    IntentToolPanel,
+};
 use crate::views::agents::AgentsPane;
 use crate::views::alerts::AlertsView;
 use crate::views::alerts_watch::AlertsWatch;
@@ -114,7 +120,9 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
-use crate::views::rail::{rail, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH};
+use crate::views::rail::{
+    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH,
+};
 use crate::views::record_pane::RecordPanel;
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -175,6 +183,15 @@ pub const TOOL_PANEL: &str = "Tool";
 /// The persisted name of the right dock's panel of the selected record's
 /// detail. Never change it once shipped.
 pub const RECORD_PANEL: &str = "Record";
+/// The persisted name of the active agent's Intent panel. Never change it
+/// once shipped.
+pub const AGENT_INTENT_PANEL: &str = "Intent";
+/// The persisted name of the active agent's Files panel. Never change it
+/// once shipped.
+pub const FILES_PANEL: &str = "Files";
+/// The persisted name of the active agent's Changed files panel. Never
+/// change it once shipped.
+pub const CHANGED_FILES_PANEL: &str = "Changed files";
 /// Element id of the left pane's frame.
 pub const LEFT_PANE_ID: &str = "left-pane";
 /// Element id of the left pane's resize handle (expanded only).
@@ -415,6 +432,9 @@ pub struct ShellOptions {
     /// read, a message sent and its reply streamed); `None` sends them
     /// through the link.
     pub chat_commands: Option<Rc<dyn ChatCommands>>,
+    /// Replaces the daemon link for the reads of an agent's folder (one folder of it, and
+    /// what its branch changes); `None` sends them through the link.
+    pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     /// Replaces the daemon link for the commands of a repository's host (the hosts read, a
     /// clone, and a pull request's draft and start); `None` sends them through the link.
     pub host_commands: Option<Rc<dyn HostCommands>>,
@@ -557,6 +577,7 @@ impl Shell {
             monitor_commands,
             vocabulary_commands,
             chat_commands,
+            agent_tool_commands,
             host_commands,
             notifier,
             clock,
@@ -675,6 +696,9 @@ impl Shell {
             if let Some(commands) = chat_commands {
                 conn.set_chat_commands(commands);
             }
+            if let Some(commands) = agent_tool_commands {
+                conn.set_agent_tool_commands(commands);
+            }
             if let Some(commands) = host_commands {
                 conn.set_host_commands(commands);
             }
@@ -778,6 +802,9 @@ impl Shell {
         let hosts_watch = cx.new(|cx| HostsWatch::new(services.clone(), cx));
         let changes = cx.new(|cx| ChangesView::new(services.clone(), runs_watch.clone(), cx));
         let alerts = cx.new(|cx| AlertsView::new(services.clone(), alerts_watch.clone(), cx));
+        let intent_tool = cx.new(|cx| IntentToolPanel::new(services.clone(), cx));
+        let files = cx.new(|cx| FilesPanel::new(services.clone(), cx));
+        let changed_files = cx.new(|cx| ChangedFilesPanel::new(services.clone(), cx));
         let right_panels = vec![
             (RailEntry::Settings, PanelId::from(settings.entity_id())),
             (
@@ -785,6 +812,18 @@ impl Shell {
                 PanelId::from(feedback_pane.entity_id()),
             ),
             (RailEntry::Intents, PanelId::from(intents.entity_id())),
+            (
+                RailEntry::Agent(AgentTool::Intent),
+                PanelId::from(intent_tool.entity_id()),
+            ),
+            (
+                RailEntry::Agent(AgentTool::Files),
+                PanelId::from(files.entity_id()),
+            ),
+            (
+                RailEntry::Agent(AgentTool::ChangedFiles),
+                PanelId::from(changed_files.entity_id()),
+            ),
         ];
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
         dock.update(cx, |area, cx| {
@@ -793,6 +832,9 @@ impl Shell {
                 .panel_view(panel_handle(settings.clone()), cx)
                 .panel_view(panel_handle(feedback_pane), cx)
                 .panel_view(panel_handle(intents.clone()), cx)
+                .panel_view(panel_handle(intent_tool), cx)
+                .panel_view(panel_handle(files), cx)
+                .panel_view(panel_handle(changed_files), cx)
                 .panel_view(panel_handle(tool_panel.clone()), cx)
                 .panel_view(panel_handle(record_panel.clone()), cx);
             area.set_center(center, window, cx);
@@ -824,6 +866,8 @@ impl Shell {
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            // The Intent tool on the rail follows the intents list.
+            cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
                 this.runs_watch
@@ -1239,21 +1283,48 @@ impl Shell {
             .then_some(entry)
     }
 
+    /// The rail's buttons of the active agent's tools, in their order: each
+    /// bright or muted by its own rule, a bright one bordered in the agent's
+    /// colour.
+    fn agent_tool_buttons(&self, native: Option<&NativeTheme>, cx: &App) -> Vec<AgentToolButton> {
+        let accent = active_agent_of(self.services.agents.read(cx))
+            .and_then(|agent| agent_colour(agent, native));
+        AgentTool::ALL
+            .into_iter()
+            .map(|tool| AgentToolButton {
+                entry: RailEntry::Agent(tool),
+                light: active_tool_light(tool, &self.services, cx),
+                accent,
+            })
+            .collect()
+    }
+
     /// The rail's click: selecting the entry on screen closes its dock;
     /// selecting another shows it ([`Shell::show_rail_entry`]). A closed
     /// pane that held the focus gives it back to where it was before the
     /// pane took it, or to the shell when that is no longer drawn.
     pub fn select_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
         if self.rail_active(cx) == Some(entry) {
-            let had_focus = self.right_pane_has_focus(window, cx);
-            self.dock.update(cx, |area, cx| {
-                area.toggle_dock(entry.placement(), window, cx)
-            });
-            if had_focus {
-                self.restore_focus_after_right_pane(window, cx);
-            }
+            self.close_rail_entry(entry, window, cx);
         } else {
             self.show_rail_entry(entry, window, cx);
+        }
+    }
+
+    /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
+    /// so it never shows anything (a muted agent tool's click). A closed pane that held the
+    /// focus gives it back as [`Shell::select_rail_entry`] does.
+    pub fn close_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
+        if self.rail_active(cx) != Some(entry) {
+            tracing::debug!(?entry, "not on screen; nothing to close");
+            return;
+        }
+        let had_focus = self.right_pane_has_focus(window, cx);
+        self.dock.update(cx, |area, cx| {
+            area.toggle_dock(entry.placement(), window, cx)
+        });
+        if had_focus {
+            self.restore_focus_after_right_pane(window, cx);
         }
     }
 
@@ -1961,6 +2032,13 @@ impl Render for Shell {
             tracing::debug!(source = "rail", ?entry, "rail select");
             let _ = shell.update(cx, |this, cx| this.select_rail_entry(entry, window, cx));
         };
+        let on_close = {
+            let shell = cx.entity().downgrade();
+            move |entry, window: &mut Window, cx: &mut App| {
+                tracing::debug!(source = "rail", ?entry, "rail close");
+                let _ = shell.update(cx, |this, cx| this.close_rail_entry(entry, window, cx));
+            }
+        };
         let shell = cx.entity().downgrade();
         let on_changes = {
             let shell = cx.entity().downgrade();
@@ -2084,7 +2162,7 @@ impl Render for Shell {
             )
             .child(rail(
                 rail_active,
-                on_select,
+                (on_select, on_close),
                 self.hold_button.clone().into_any_element(),
                 ChangesButton {
                     selected: changes_shown && bottom.open,
@@ -2097,6 +2175,7 @@ impl Render for Shell {
                     tone: alerts_tone,
                 },
                 on_alerts,
+                self.agent_tool_buttons(native.as_deref(), cx),
                 tools,
                 on_tool,
                 native.as_deref(),

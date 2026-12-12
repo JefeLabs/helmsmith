@@ -407,7 +407,19 @@ pub async fn agent_on(
     branch: Option<&str>,
     intent: Option<IntentId>,
 ) -> Agent {
-    let agent = Agent {
+    agent_with(store, repo, worktree, branch, intent, |_| {}).await
+}
+
+/// [`agent_on`]'s agent, with `change` made to it before it is stored.
+pub async fn agent_with(
+    store: &Store,
+    repo: &Repo,
+    worktree: &Path,
+    branch: Option<&str>,
+    intent: Option<IntentId>,
+    change: impl FnOnce(&mut Agent),
+) -> Agent {
+    let mut agent = Agent {
         id: AgentId::new(),
         name: "agent".into(),
         color: palette()[0],
@@ -430,6 +442,7 @@ pub async fn agent_on(
         model: None,
         effort: None,
     };
+    change(&mut agent);
     store
         .insert_agent(&agent)
         .await

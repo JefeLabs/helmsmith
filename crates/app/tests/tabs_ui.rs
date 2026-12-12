@@ -999,6 +999,11 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
         text: "hello".into(),
         created_at: chrono::Utc::now(),
         mode: None,
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     };
     dispatch(
         cx,
@@ -1018,6 +1023,11 @@ fn agent_updated_and_message_appended_events_push_only_to_open_tab(cx: &mut Test
         text: "ignored".into(),
         created_at: chrono::Utc::now(),
         mode: None,
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     };
     dispatch(
         cx,
