@@ -398,6 +398,7 @@ The sentences the daemon says of a program. `PROGRAM` is its name (`Claude Code`
 | 400 `mode_unsupported` (a message or chat in a mode its program does not offer) | `Claude Code is the only program with Ask and Plan.` |
 | 409 `mode_unavailable` (Ask or Plan to an agent in a Strands Box) | `Ask and Plan are not available for an agent in a Strands Box yet.` |
 | the daemon's line in the chat after an Ask or Plan turn that signed in another way | `This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |
+| the daemon's line in the chat after an Ask or Plan turn that found no sign-in, once for the agent | `Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |
 | the polish prompt's opening | `You are helping turn a rough request into a precise, reviewable work item for a coding agent. You may read the repository with read-only tools; you cannot change anything.` |
 
 A message, New agent, an intent's start and a polish pass each say the sentences of their rows.

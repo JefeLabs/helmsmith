@@ -281,6 +281,7 @@ the co-author trailer the session gives. Never push, open a pull request, run `g
 | 409 `mode_unavailable` (`smithagents_core::agent::MODE_UNAVAILABLE`) | `Ask and Plan are not available for an agent in a Strands Box yet.` |
 | A turn whose program refused one of its options | the existing `HarnessError::ProgramTooOld` / `ProgramLacksOption` sentences |
 | The daemon's line after an Ask or Plan turn that signed in another way (`smithagents_core::agent::KEY_SOURCE_NOTICE`) | `This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |
+| The daemon's line after an Ask or Plan turn that found no sign-in (`smithagents_core::agent::SETTINGS_KEY_NOTICE`) | `Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |
 | What "Go ahead" sends (`GO_AHEAD_TEXT`) | `Go ahead with the plan.` |
 | Model dropdown (`COMPOSER_MODEL_ID`), first item | `Default ({item})`, `{item}` being the text the runtime's model's own item shows (`{label}`, or `{label} · {note}`), e.g. `Default (Claude Opus · 1M context)` for `opus[1m]`; `Default ({id})` when the runtime's model is not in the list; `Default` when the runtime names no model |
 | A model item | `{label}`, or `{label} · {note}` |
