@@ -226,7 +226,8 @@ impl Store {
     }
 
     /// Inserts the agent row. The agent's own `model` and `effort` are not
-    /// written: only [`Store::set_agent_turn_settings`] writes them.
+    /// written: only [`Store::patch_agent_turn_settings`] and
+    /// [`Store::set_agent_turn_settings`] write them.
     ///
     /// # Errors
     ///
