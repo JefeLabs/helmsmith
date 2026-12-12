@@ -1547,8 +1547,53 @@ mod tests {
             );
             assert_eq!(tools_of(&events), ["Bash"], "failed: {failed}");
         }
-        // a to-do change needs its result's object, which such a line gives no result: a kept
-        // limit
+    }
+
+    #[test]
+    fn unrecorded_a_plan_written_elsewhere_whose_result_shares_its_line_is_the_plan_and_a_card() {
+        // written here: a Plan turn's Write of a new Markdown file in the agent's folder and a
+        // Bash, their results on one line: the Write's card ends with no diff, the line giving
+        // its result no object; then the plan; and no artifact
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(two_results_on_one_line(
+            "toolu_fx_99",
+            "Write",
+            json!({"file_path": "/work/app/plan.md", "content": "# Plan\n"}),
+            false,
+        ));
+        let events = cards_of_with_lines(&lines, config());
+        let plans = plans_of(&events);
+        assert_eq!(
+            plans.iter().map(|p| p.content.as_str()).collect::<Vec<_>>(),
+            ["# Plan\n"]
+        );
+        let calls = last_call_by_id(&events);
+        assert_eq!(tools_of(&events), ["Bash", "Write"]);
+        assert_eq!(calls[1].status, ToolStatus::Completed);
+        assert!(calls[1].meta.diffs.is_empty(), "no patch");
+        assert!(
+            !calls[1]
+                .content
+                .iter()
+                .any(|item| matches!(item, ToolCallContent::Diff(_))),
+            "no diff"
+        );
+        assert!(artifacts_of(&events).is_empty(), "no artifact");
+        // the Write's end, then the plan
+        let ended = events.iter().position(|e| {
+            matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call))
+                if call.tool_call_id == "toolu_fx_99" && call.status == ToolStatus::Completed)
+        });
+        let plan = events
+            .iter()
+            .position(|e| matches!(e, HarnessEvent::Part(PartEvent::Plan(_))));
+        assert_eq!(plan, ended.map(|at| at + 1));
+    }
+
+    #[test]
+    fn unrecorded_a_to_do_call_whose_result_shares_its_line_changes_nothing() {
+        // written here: a to-do change needs its result's object, which a line of several
+        // results gives none of them: a kept limit
         let mut lines = vec![init_line("/work/app", "bypassPermissions")];
         lines.extend(two_results_on_one_line(
             "toolu_fx_100",
@@ -1671,15 +1716,13 @@ mod tests {
 
     #[test]
     fn unrecorded_a_heredoc_s_new_document_is_no_artifact() {
-        // written here, not recorded: a Bash result in the recorded shape whose shell edit
-        // creates a document in the agent's folder, given too the keys a Write's result has
-        // (no Bash result has them), so only the tool keeps it from being an artifact
+        // written here, not recorded: a Bash result in the recorded shape, its keys only, whose
+        // shell edit creates a document in the agent's folder
         let shell_result = json!({"stdout": "", "stderr": "", "interrupted": false,
             "isImage": false, "noOutputExpected": false,
             "bashEditDiff": {"files": [{"filePath": "/work/app/notes.md", "hunks": [
                 {"oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1,
-                    "lines": ["+# Notes"]}], "created": true}], "moreFiles": 0},
-            "type": "create", "filePath": "/work/app/notes.md", "content": "# Notes\n"});
+                    "lines": ["+# Notes"]}], "created": true}], "moreFiles": 0}});
         let lines = [
             init_line("/work/app", "bypassPermissions"),
             call_line(
@@ -1703,6 +1746,36 @@ mod tests {
             "the shell's edit is read"
         );
         assert!(artifacts_of(&events).is_empty(), "no artifact");
+    }
+
+    #[test]
+    fn unrecorded_an_edit_of_a_document_the_turn_made_is_no_artifact_again() {
+        // written here: a Write that creates a document in the agent's folder, then an Edit of
+        // it, its result in the recorded shape: one artifact, the Write's; only a Write's
+        // result makes one
+        let path = "/work/app/notes.md";
+        let mut lines = vec![init_line("/work/app", "bypassPermissions")];
+        lines.extend(write_lines("toolu_fx_101", path, "# Notes\n", "create"));
+        lines.extend(call_lines(
+            "toolu_fx_102",
+            "Edit",
+            json!({"file_path": path, "old_string": "Notes", "new_string": "Notes, edited"}),
+            json!({"filePath": path, "oldString": "Notes", "newString": "Notes, edited",
+                "originalFile": "# Notes\n", "structuredPatch": [
+                    {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
+                        "lines": ["-# Notes", "+# Notes, edited"]}],
+                "userModified": false, "replaceAll": false}),
+        ));
+        let events = cards_of_lines(&lines);
+        assert_eq!(tools_of(&events), ["Write", "Edit"]);
+        assert_eq!(
+            artifacts_of(&events)
+                .iter()
+                .map(|link| link.uri.as_str())
+                .collect::<Vec<_>>(),
+            ["file:///work/app/notes.md"],
+            "one artifact, the Write's"
+        );
     }
 
     #[test]
