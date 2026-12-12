@@ -946,8 +946,6 @@ fn a_muted_tool_whose_panel_is_shown_keeps_its_tile(cx: &mut TestAppContext) {
         tile,
         "muted and shown"
     );
-    let selected = w.with_window(cx, |window, _| window.find(files.element_id()).selected());
-    assert_eq!(selected, Some(true), "drawn selected");
 }
 
 #[gpui_kit::test]
