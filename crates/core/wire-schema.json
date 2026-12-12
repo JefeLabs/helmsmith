@@ -187,6 +187,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/monitor-follow-ups"
+    },
+    {
+      "method": "GET",
       "path": "/v1/monitors"
     },
     {
@@ -216,6 +220,18 @@
     {
       "method": "POST",
       "path": "/v1/monitors/{id}/mute"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/monitors/{id}/on-alert"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitors/{id}/on-alert"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/monitors/{id}/on-alert"
     },
     {
       "method": "POST",

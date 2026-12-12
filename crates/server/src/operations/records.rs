@@ -13,13 +13,12 @@ use smithagents_core::monitor::{
 };
 use smithagents_core::plugin::ResourceItem;
 use smithagents_core::prompt_operation::{
-    CallTarget, OperationScope, OperationTarget, PromptOperation, MAX_RECORDS_FILE_BYTES,
-    MAX_SELECTION,
+    CallTarget, OperationScope, PromptOperation, MAX_RECORDS_FILE_BYTES, MAX_SELECTION,
 };
 use smithagents_plugin_protocol::{Filter, ResourceDecl, SortDir};
 
 use super::compose::record_text;
-use super::rules::applies;
+use super::rules::{applies, takes_monitor_target};
 use super::OperationError;
 use crate::monitors::{
     compare, resolve, MonitorError, MonitorService, ShapeSort, Watched, WatchedFilter,
@@ -689,21 +688,10 @@ async fn count_alert(
     .await
 }
 
-/// Whether the operation takes the records a monitor over `target` watches.
+/// Whether the operation takes the records a monitor over `target` watches,
+/// by the rule a monitor's operation is set by.
 fn takes_monitor(catalog: &Catalog, op: &PromptOperation, target: &MonitorTarget) -> bool {
-    match (&op.applies_to.target, target) {
-        (OperationTarget::Shape { shape: a }, MonitorTarget::Shape { shape: b }) => a == b,
-        (OperationTarget::Resource { .. }, MonitorTarget::Shape { .. }) => false,
-        (
-            op_target,
-            MonitorTarget::Resource {
-                plugin_id,
-                resource,
-            },
-        ) => catalog
-            .resource(plugin_id, resource)
-            .is_some_and(|w| applies(op_target, plugin_id, &w.decl)),
-    }
+    takes_monitor_target(&op.applies_to.target, target, &catalog.watched)
 }
 
 #[cfg(test)]

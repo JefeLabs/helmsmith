@@ -296,6 +296,14 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
         .route("/v1/monitors/{id}/disable", post(disable_monitor))
         .route("/v1/monitors/{id}/mute", post(mute_monitor))
         .route("/v1/monitors/{id}/unmute", post(unmute_monitor))
+        .route(
+            "/v1/monitors/{id}/on-alert",
+            get(get_monitor_on_alert)
+                .put(put_monitor_on_alert)
+                .delete(delete_monitor_on_alert)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route("/v1/monitor-follow-ups", get(list_monitor_follow_ups))
         .route("/v1/alerts", get(list_alerts))
         .route("/v1/alerts/{id}/mute", post(mute_alert))
         .route("/v1/alerts/{id}/unmute", post(unmute_alert))

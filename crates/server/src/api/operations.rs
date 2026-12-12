@@ -43,7 +43,9 @@ impl From<OperationError> for ApiError {
     fn from(e: OperationError) -> Self {
         use StatusCode as S;
         let status = match &e {
-            OperationError::Invalid(_) | OperationError::InvalidCall(_) => S::BAD_REQUEST,
+            OperationError::Invalid(_)
+            | OperationError::InvalidCall(_)
+            | OperationError::InvalidOnAlert(_) => S::BAD_REQUEST,
             OperationError::NotFound
             | OperationError::RecordNotFound
             | OperationError::AlertNotFound => S::NOT_FOUND,

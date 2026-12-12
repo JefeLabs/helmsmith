@@ -28,6 +28,7 @@ use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
 use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::monitor::{AlertLevel, MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::prompt_operation::{
     CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallRequest,
     OperationOutcome, OperationScope, OperationTarget, PromptOperation,
@@ -230,6 +231,9 @@ pub struct OpsFx {
     fake: Option<FakeDocker>,
     /// How many times the agent service asked for an agent's environment.
     env_reads: Arc<AtomicUsize>,
+    /// Whether [`OpsFx::operations`] lets automatic runs make intents:
+    /// `true` in every fixture of this file.
+    pub automatic_intents: bool,
 }
 
 /// The sign-in's refusal of [`ops_fixture_with_env`]'s tests.
@@ -630,6 +634,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         _programs: handle,
         fake,
         env_reads,
+        automatic_intents: true,
     };
     match setup.big {
         Some(count) => fx.seed_big_tickets(count).await,
@@ -639,9 +644,88 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
 }
 
 impl OpsFx {
-    /// The operation service the fixture built, shared by every call.
+    /// The operation service the fixture built, shared by every call, with
+    /// automatic intents as [`OpsFx::automatic_intents`] says.
     pub fn operations(&self) -> OperationService {
-        self.ops.clone()
+        self.ops
+            .clone()
+            .with_automatic_intents(self.automatic_intents)
+    }
+
+    /// The monitor service the fixture built.
+    pub fn monitors(&self) -> &MonitorService {
+        self.state
+            .monitors
+            .as_ref()
+            .unwrap_or_else(|| panic!("the fixture has no monitor service"))
+    }
+
+    /// A person's `each` monitor over the open tickets, made through the
+    /// monitor service; its id.
+    pub async fn each_monitor_on_open_tickets(&self) -> String {
+        self.made_monitor(ticket_monitor(MonitorKind::Each)).await
+    }
+
+    /// A person's `count` monitor over the open tickets, alerting at 3; its
+    /// id.
+    pub async fn count_monitor_on_open_tickets(&self) -> String {
+        self.made_monitor(ticket_monitor(MonitorKind::Count)).await
+    }
+
+    /// A person's `count` monitor over `desk`'s cases, alerting at 1; its
+    /// id.
+    pub async fn count_monitor_on_desk_cases(&self) -> String {
+        self.made_monitor(NewMonitor {
+            label: "Cases".into(),
+            target: MonitorTarget::Resource {
+                plugin_id: "desk".into(),
+                resource: "case".into(),
+            },
+            filter: json!({}),
+            alert_at: Some(1),
+            ..ticket_monitor(MonitorKind::Count)
+        })
+        .await
+    }
+
+    async fn made_monitor(&self, new: NewMonitor) -> String {
+        self.monitors()
+            .create(new)
+            .await
+            .unwrap_or_else(|e| panic!("the monitor was not made: {e}"))
+            .id
+    }
+
+    /// The body of `POST /v1/monitors` that makes an `each` monitor over the
+    /// open tickets.
+    pub fn each_monitor_body(&self) -> Value {
+        serde_json::to_value(ticket_monitor(MonitorKind::Each))
+            .unwrap_or_else(|e| panic!("a monitor is not JSON: {e}"))
+    }
+
+    /// The body of `PUT /v1/monitors/{id}` that leaves monitor `id` as it is:
+    /// every member of a new monitor, as the app sends an edit.
+    pub async fn monitor_body(&self, id: &str) -> Value {
+        let m = self
+            .monitors()
+            .get(id)
+            .await
+            .unwrap_or_else(|e| panic!("the monitor did not read: {e}"));
+        let new = NewMonitor {
+            label: m.label,
+            target: m.target,
+            filter: m.filter,
+            kind: m.kind,
+            level: m.level,
+            warn_at: m.warn_at,
+            alert_at: m.alert_at,
+            // An `each` monitor takes none.
+            compare: (m.kind == MonitorKind::Count).then_some(m.compare),
+            hold_secs: m.hold_secs,
+            renotify_secs: m.renotify_secs,
+            message: m.message,
+        };
+        serde_json::to_value(new).unwrap_or_else(|e| panic!("a monitor is not JSON: {e}"))
     }
 
     /// How many times the agent service has asked for an agent's environment
@@ -886,6 +970,38 @@ pub fn dataset_op(label: &str, prompt: &str) -> NewPromptOperation {
 /// `chat`.
 pub fn selection_op(label: &str, prompt: &str) -> NewPromptOperation {
     operation(label, prompt, OperationScope::Selection)
+}
+
+/// A person's operation on one of `desk`'s cases, with outcome `chat`.
+pub fn desk_row_op() -> NewPromptOperation {
+    let mut new = operation("Triage a case", "{row.title}", OperationScope::Row);
+    new.applies_to.target = OperationTarget::Resource {
+        plugin_id: "desk".into(),
+        resource: "case".into(),
+    };
+    new
+}
+
+/// A person's monitor of `kind` over `tickets:ticket`, the open ones: an
+/// `each` one of level `warn`, a `count` one alerting at 3.
+fn ticket_monitor(kind: MonitorKind) -> NewMonitor {
+    let each = kind == MonitorKind::Each;
+    NewMonitor {
+        label: "Open tickets".into(),
+        target: MonitorTarget::Resource {
+            plugin_id: "tickets".into(),
+            resource: "ticket".into(),
+        },
+        filter: json!({"state": ["open"]}),
+        kind,
+        level: each.then_some(AlertLevel::Warn),
+        warn_at: None,
+        alert_at: (!each).then_some(3),
+        compare: None,
+        hold_secs: None,
+        renotify_secs: None,
+        message: None,
+    }
 }
 
 /// An operation on the records of a view over the `ticket` shape, with outcome

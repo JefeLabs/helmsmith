@@ -8,14 +8,20 @@ mod operations_support;
 
 use axum::http::{Method, StatusCode};
 use operations_support::{
-    dataset_op, ops_fixture, ops_fixture_with_programs, ops_fixture_without_repos, row_op,
-    view_call, wait_for_requests,
+    dataset_op, desk_row_op, ops_fixture, ops_fixture_on, ops_fixture_with_containers,
+    ops_fixture_with_programs, ops_fixture_without_repos, row_op, selection_op, view_call,
+    wait_for_requests,
 };
 use serde_json::{json, Value};
 use smithagents_core::agent::AgentProgram;
+use smithagents_core::event::EventKind;
 use smithagents_core::ids::AlertId;
 use smithagents_core::program::HoldReason;
-use smithagents_core::prompt_operation::NewPromptOperation;
+use smithagents_core::prompt_operation::{
+    CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
+};
+use smithagents_server::store::Store;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
 /// `value` as JSON.
 fn to_json<T: serde::Serialize>(value: &T) -> Value {
@@ -578,4 +584,412 @@ async fn no_log_line_holds_a_prompt_a_value_a_path_or_a_label() {
         assert!(!text.contains(secret), "{secret}");
     }
     assert!(text.contains("a prompt-based operation was called"));
+}
+
+/// The note of a `chat` operation whose automatic run could start its agent
+/// only in a folder of this computer.
+const PLACE_NOTE: &str = "an automatic run of this operation will not run: it starts an agent \
+                          only in a container, or in a sandbox as a worktree agent";
+
+/// How many `monitor_updated` events of monitor `id` the fixture's bus carried.
+fn updates_of(fx: &operations_support::OpsFx, id: &str) -> usize {
+    fx.published()
+        .iter()
+        .filter(|e| matches!(&e.kind, EventKind::MonitorUpdated(m) if m.id == id))
+        .count()
+}
+
+#[tokio::test]
+async fn a_monitor_s_operation_is_set_read_and_taken_off() {
+    let fx = ops_fixture().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let none = (StatusCode::OK, Value::Null);
+    assert_eq!(fx.route(Method::GET, &path, None).await, none);
+    let body = json!({"operation_id": row.id, "run_cap": {"limit": 2}});
+    let before = updates_of(&fx, &monitor);
+    let (status, set) = fx.route(Method::PUT, &path, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["monitor_id"].as_str(), Some(monitor.as_str()));
+    assert_eq!(set["on_alert"]["run_cap"], json!({"limit": 2}));
+    assert_eq!(set["runs_last_day"].as_u64(), Some(0));
+    assert!(updates_of(&fx, &monitor) > before, "no monitor_updated");
+    // The fixture's new agents are worktree agents with no sandbox: a `chat` operation says it.
+    assert_eq!(set["note"], json!(PLACE_NOTE));
+    let intent_op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Plan", "{row.title}")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let as_intent = fx
+        .operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: intent_op.id,
+                run_cap: CapSetting::Default,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    // An intent's polish runs read-only in the repository.
+    assert_eq!(as_intent.note, None);
+    let (status, _) = fx.route(Method::PUT, &path, Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    // The app's edit of the monitor (a `PUT` with every member of `NewMonitor`) keeps it.
+    let edit = fx.monitor_body(&monitor).await;
+    let (status, edited) = fx
+        .route(Method::PUT, &format!("/v1/monitors/{monitor}"), Some(edit))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (status, read) = fx.route(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["on_alert"]["operation_id"], json!(row.id));
+    assert_eq!(read["note"], json!(PLACE_NOTE));
+    // A follow-up whose monitor is gone is not listed.
+    fx.state
+        .store
+        .set_follow_up(
+            "no-such-monitor",
+            &OnAlert {
+                operation_id: row.id.clone(),
+                run_cap: CapSetting::Default,
+            },
+            chrono::Utc::now(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all, json!([read]));
+    let before = updates_of(&fx, &monitor);
+    let (status, _) = fx.route(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(updates_of(&fx, &monitor) > before, "no monitor_updated");
+    assert_eq!(fx.route(Method::GET, &path, None).await, none);
+    // None set is not an error.
+    assert_eq!(
+        fx.route(Method::DELETE, &path, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+/// The code of a monitor's operation refused.
+const INVALID: &str = "invalid_on_alert";
+
+#[tokio::test]
+async fn a_monitor_s_operation_must_apply_to_what_it_watches() {
+    let fx = ops_fixture().await;
+    let each = fx.each_monitor_on_open_tickets().await;
+    let count = fx.count_monitor_on_open_tickets().await;
+    let ops = fx.operations();
+    let made = |new: NewPromptOperation| {
+        let ops = ops.clone();
+        async move { ops.create(new).await.unwrap_or_else(|e| panic!("{e}")).id }
+    };
+    let dataset = made(dataset_op("Sweep", "{count}")).await;
+    let row = made(row_op("Triage", "{row.title}")).await;
+    let selection = made(selection_op("Pick", "{count}")).await;
+    // Another plugin's resource.
+    let desk_row = made(desk_row_op()).await;
+    let nope = "nope".to_owned();
+    let one = "an each monitor runs an operation on one record";
+    let view = "a count monitor runs an operation on the records of a view";
+    let elsewhere = "this operation does not apply to what this monitor watches";
+    for (monitor, op, says) in [
+        (&each, &dataset, one),
+        (&each, &selection, one),
+        (&count, &row, view),
+        (&count, &selection, view),
+        (&each, &desk_row, elsewhere),
+        (&each, &nope, "no such prompt-based operation"),
+    ] {
+        let (status, body) = fx
+            .route(
+                Method::PUT,
+                &format!("/v1/monitors/{monitor}/on-alert"),
+                Some(json!({"operation_id": op})),
+            )
+            .await;
+        let refused = (StatusCode::BAD_REQUEST, Some(INVALID), Some(says));
+        assert_eq!(
+            (status, body["error"].as_str(), body["message"].as_str()),
+            refused,
+            "{op}"
+        );
+    }
+    let path = format!("/v1/monitors/{each}/on-alert");
+    let cap = |n: u32| json!({"operation_id": row, "run_cap": {"limit": n}}).to_string();
+    let refused = |code: &'static str, says: &'static str| (StatusCode::BAD_REQUEST, code, says);
+    let run_cap = refused("invalid_on_alert", "a run cap is 1 to 1000");
+    let not_one = refused(
+        "invalid_on_alert",
+        "the body is not a monitor's operation: it has a key one does not take, \
+         or lacks or mistypes one it needs",
+    );
+    let not_json = refused("bad_request", "the body is not JSON");
+    let extra = json!({"operation_id": row, "level": "Marker-3d1f"}).to_string();
+    let mistyped = json!({"operation_id": row, "run_cap": "Marker-3d1f"}).to_string();
+    for (body, (status, code, says)) in [
+        (cap(0), run_cap),
+        (cap(1001), run_cap),
+        ("{not json".to_owned(), not_json),
+        (extra, not_one),
+        (mistyped, not_one),
+    ] {
+        let (got, answer) = fx.route_text(Method::PUT, &path, &body).await;
+        assert_eq!(
+            (got, answer["error"].as_str(), answer["message"].as_str()),
+            (status, Some(code), Some(says)),
+            "{body}"
+        );
+    }
+    // A monitor there is not.
+    for method in [Method::GET, Method::PUT, Method::DELETE] {
+        let body = (method == Method::PUT).then(|| json!({"operation_id": row}));
+        let (status, answer) = fx
+            .route(method.clone(), "/v1/monitors/no-such/on-alert", body)
+            .await;
+        assert_eq!(
+            (status, answer["error"].as_str()),
+            (StatusCode::NOT_FOUND, Some("monitor_not_found")),
+            "{method}"
+        );
+    }
+    // Nothing was set, and the edges of the run cap are taken.
+    let (_, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+    assert_eq!(all, json!([]));
+    for n in [1, 1000] {
+        let (status, set) = fx.route_text(Method::PUT, &path, &cap(n)).await;
+        assert_eq!(status, StatusCode::OK, "{set}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_monitor_with_on_alert_is_still_refused() {
+    let fx = ops_fixture().await;
+    let mut body = fx.each_monitor_body();
+    body["on_alert"] = json!({"operation_id": "x"});
+    let (status, _) = fx.route(Method::POST, "/v1/monitors", Some(body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// The fixture over a store in a file, and a second pool on that file.
+async fn fixture_on_a_file() -> (tempfile::TempDir, operations_support::OpsFx, SqlitePool) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no folder: {e}"));
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db)
+        .await
+        .unwrap_or_else(|e| panic!("the store did not open: {e}"));
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap_or_else(|e| panic!("the second pool did not open: {e}"));
+    (dir, ops_fixture_on(store).await, raw)
+}
+
+#[tokio::test]
+async fn a_follow_up_that_cannot_be_read_is_never_written_over() {
+    let (_dir, fx, raw) = fixture_on_a_file().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let body = json!({"operation_id": row.id});
+    assert_eq!(
+        fx.route(Method::PUT, &path, Some(body.clone())).await.0,
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE monitor_follow_ups SET run_cap_json = 'Marker-61be' WHERE monitor_id = ?")
+        .bind(&monitor)
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not broken: {e}"));
+    let internal = (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Some("internal"),
+        Some("internal error"),
+    );
+    for (method, body) in [(Method::PUT, Some(body)), (Method::GET, None)] {
+        let (status, answer) = fx.route(method, &path, body).await;
+        assert_eq!(
+            (status, answer["error"].as_str(), answer["message"].as_str()),
+            internal
+        );
+    }
+    let (kept,): (String,) =
+        sqlx::query_as("SELECT run_cap_json FROM monitor_follow_ups WHERE monitor_id = ?")
+            .bind(&monitor)
+            .fetch_one(&raw)
+            .await
+            .unwrap_or_else(|e| panic!("the row did not read: {e}"));
+    assert_eq!(kept, "Marker-61be");
+    // Left out of the list; taken off by a person.
+    let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+    assert_eq!((status, all), (StatusCode::OK, json!([])));
+    assert_eq!(
+        fx.route(Method::DELETE, &path, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let none = (StatusCode::OK, Value::Null);
+    assert_eq!(fx.route(Method::GET, &path, None).await, none);
+}
+
+#[tokio::test]
+async fn a_follow_up_whose_operation_cannot_be_read_is_left_out_of_the_list() {
+    let (_dir, fx, raw) = fixture_on_a_file().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let set = fx
+        .route(Method::PUT, &path, Some(json!({"operation_id": row.id})))
+        .await;
+    assert_eq!(set.0, StatusCode::OK);
+    sqlx::query("UPDATE prompt_operations SET spec_json = '{not json' WHERE id = ?")
+        .bind(&row.id)
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not broken: {e}"));
+    let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+    assert_eq!((status, all), (StatusCode::OK, json!([])));
+    let (status, one) = fx.route(Method::GET, &path, None).await;
+    assert_eq!(
+        (status, one["message"].as_str()),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some("a stored prompt-based operation cannot be read")
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_monitor_that_cannot_be_read_is_given_no_operation() {
+    let (_dir, fx, raw) = fixture_on_a_file().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    sqlx::query("UPDATE monitors SET spec_json = '{not json' WHERE id = ?")
+        .bind(&monitor)
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not broken: {e}"));
+    let (status, answer) = fx
+        .route(
+            Method::PUT,
+            &format!("/v1/monitors/{monitor}/on-alert"),
+            Some(json!({"operation_id": row.id})),
+        )
+        .await;
+    assert_eq!(
+        (status, answer["error"].as_str()),
+        (StatusCode::NOT_FOUND, Some("monitor_not_found"))
+    );
+    assert!(fx
+        .state
+        .store
+        .follow_up(&monitor)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_follow_up_s_note_says_why_an_automatic_run_will_not_run() {
+    // New agents in containers: a `chat` operation's automatic run may start one.
+    let mut fx = ops_fixture_with_containers().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let set = |op: String| {
+        let ops = fx.operations();
+        let monitor = monitor.clone();
+        async move {
+            let on = OnAlert {
+                operation_id: op,
+                run_cap: CapSetting::Default,
+            };
+            ops.set_follow_up(&monitor, on)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .note
+        }
+    };
+    let chat = fx
+        .operations()
+        .create(NewPromptOperation {
+            repository: Some(fx.repo.id),
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(set(chat.id.clone()).await, None);
+    let intent = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Plan", "{row.title}")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(set(intent.id.clone()).await, None);
+    fx.automatic_intents = false;
+    let set = |op: String| {
+        let ops = fx.operations();
+        let monitor = monitor.clone();
+        async move {
+            let on = OnAlert {
+                operation_id: op,
+                run_cap: CapSetting::Default,
+            };
+            ops.set_follow_up(&monitor, on)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .note
+        }
+    };
+    assert_eq!(
+        set(intent.id).await.as_deref(),
+        Some(
+            "an automatic run of this operation will not run: on this daemon it makes no intent \
+             by itself; run it by hand from the alert's row"
+        )
+    );
+    assert_eq!(set(chat.id).await, None);
+
+    // A plugin's operation whose plugin is turned off no longer exists.
+    let count = fx.count_monitor_on_open_tickets().await;
+    let path = format!("/v1/monitors/{count}/on-alert");
+    let (status, set) = fx
+        .route(
+            Method::PUT,
+            &path,
+            Some(json!({"operation_id": "tickets:summarize"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["note"], Value::Null);
+    let (status, _) = fx
+        .route(Method::POST, "/v1/plugins/tickets/disable", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, read) = fx.route(Method::GET, &path, None).await;
+    assert_eq!(
+        read["note"],
+        json!("the operation this monitor names no longer exists")
+    );
 }

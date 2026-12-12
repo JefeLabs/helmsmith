@@ -1,9 +1,9 @@
 //! A daemon's prompt-based operations and the caps' defaults through the
 //! client, against the real `smithagentsd` started as the tree's helpers
 //! start one: a packed WebAssembly fixture installed under a manifest of this
-//! test's (it declares no operation), and a person's own operation over its
-//! resource `items` made, read, changed and deleted; a refusal a client
-//! meets, with its code.
+//! test's (it declares no operation, and one monitor), and a person's own
+//! operation over its resource `items` made, read, changed, called, set on
+//! the monitor and deleted; a refusal a client meets, with its code.
 //!
 //! Nothing reaches the network: the fixture's address is `fixture.invalid`
 //! and its plugin stays off. The one operation called starts an agent of the
@@ -18,8 +18,8 @@ use std::path::Path;
 use smithagents_client::{ClientError, SpawnOptions};
 use smithagents_core::agent::AddSourceControl;
 use smithagents_core::prompt_operation::{
-    CallState, CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallsQuery,
-    OperationCaps, OperationOutcome, OperationScope, OperationTarget,
+    CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationAppliesTo,
+    OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
 };
 use smithagents_plugins_tool::pack_fixtures_once;
 
@@ -28,9 +28,13 @@ use common::{chmod, daemon_bin, ensure_ready, fake_claude, no_agy_or_codex, Test
 /// The packed wasm fixture's entry file.
 const FIXTURE_ENTRY: &str = "smithagents_plugin_fixture_wasm.wasm";
 
+/// The monitor the fixture's manifest declares, as the daemon names it.
+const DECLARED: &str = "fixture-wasm:many-items";
+
 /// Installs the packed wasm fixture as `fixture-wasm` in `home`'s
 /// `plugins/` directory, under a manifest of contract 2 with the resource
-/// `items`. An installed plugin starts disabled.
+/// `items` and one monitor over it, `many-items`, a count that alerts at
+/// 1000. An installed plugin starts disabled, and so does its monitor.
 fn install_the_fixture(home: &Path) -> io::Result<()> {
     let dir = home.join("plugins").join("fixture-wasm");
     fs::create_dir_all(&dir)?;
@@ -52,7 +56,9 @@ fn install_the_fixture(home: &Path) -> io::Result<()> {
             "id = \"fixture-wasm\"\nname = \"Fixture\"\nversion = \"0.1.0\"\ncontract = 2\n\
              host = \"wasm\"\nentry = \"{FIXTURE_ENTRY}\"\nhosts = [\"fixture.invalid\"]\n\
              [[settings]]\nkey = \"url\"\nlabel = \"Address\"\nkind = \"text\"\nrequired = true\n\
-             [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n"
+             [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
+             [[monitors]]\nid = \"many-items\"\nlabel = \"Many items\"\nresource = \"items\"\n\
+             kind = \"count\"\nalert_at = 1000\n"
         ),
     )?;
     chmod(&manifest, 0o644);
@@ -259,4 +265,70 @@ async fn an_operation_is_previewed_and_called_through_the_client() {
         answered(&refused, 404, "operation_not_found"),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+async fn a_monitor_s_operation_is_set_read_and_taken_off_through_the_client() {
+    let home = home_with_the_fixture();
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let log = || home.log();
+    let op = client
+        .create_prompt_operation(&sweep())
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let on = OnAlert {
+        operation_id: op.id.clone(),
+        run_cap: CapSetting::Limit(2),
+    };
+    let set = client
+        .set_monitor_on_alert(DECLARED, &on)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert_eq!(set.monitor_id, DECLARED);
+    assert_eq!((set.on_alert.clone(), set.runs_last_day), (on.clone(), 0));
+    let read = client
+        .monitor_on_alert(DECLARED)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read, Some(set.clone()));
+    let all = client
+        .monitor_follow_ups()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(all, vec![set]);
+    let refused = client
+        .delete_prompt_operation(&op.id)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("an operation a monitor runs was deleted"));
+    assert!(answered(&refused, 409, "operation_in_use"), "{refused:?}");
+    client
+        .remove_monitor_on_alert(DECLARED)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(client
+        .monitor_on_alert(DECLARED)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_none());
+    let gone = client
+        .set_monitor_on_alert("no-such-monitor", &on)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a monitor there is not was given an operation"));
+    assert!(answered(&gone, 404, "monitor_not_found"), "{gone:?}");
+    // An id that is no path segment is refused before any request.
+    for odd in ["", ".", ".."] {
+        let refused = [
+            client.monitor_on_alert(odd).await.map(drop),
+            client.set_monitor_on_alert(odd, &on).await.map(drop),
+            client.remove_monitor_on_alert(odd).await,
+        ];
+        for answer in refused {
+            assert!(
+                matches!(answer, Err(ClientError::InvalidPathSegment)),
+                "{odd:?}: {answer:?}"
+            );
+        }
+    }
 }

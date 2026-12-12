@@ -6,31 +6,62 @@
 use std::fmt;
 use std::sync::Arc;
 
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
+use smithagents_core::intent::AgentDefaults;
+use smithagents_core::monitor::Monitor;
 use smithagents_core::prompt_operation::{
-    CallPreview, CallStarter, CallTarget, NewPromptOperation, OperationCall, OperationCallRequest,
-    OperationCallsQuery, OperationOutcome, PromptOperation, MAX_OPERATIONS,
+    CallPreview, CallStarter, CallTarget, CapSetting, MonitorFollowUp, NewPromptOperation, OnAlert,
+    OperationCall, OperationCallRequest, OperationCallsQuery, OperationOutcome, PromptOperation,
+    MAX_OPERATIONS, MAX_RUN_CAP,
 };
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio_util::sync::CancellationToken;
 
 use super::files::{remove_call_dir, sweep_call_dirs};
-use super::rules::{check_new, declared, user};
-use super::{runner, OperationError, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
+use super::rules::{
+    applies_to_monitor, automatic_place, check_new, declared, defaults_refuse_automatic_chat, user,
+    AUTOMATIC_INTENTS,
+};
+use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
 use crate::intents::IntentService;
-use crate::monitors::MonitorService;
+use crate::monitors::{MonitorError, MonitorService, Watched};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
-use crate::service::AgentService;
+use crate::service::{AgentService, ServiceError};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
+
+const RUN_CAP_RANGE: &str = "a run cap is 1 to 1000";
+const NOTE_GONE: &str = "the operation this monitor names no longer exists";
+const NOTE_NOT_APPLIES: &str = "the operation no longer applies to what this monitor watches";
+const NOTE_PLACE: &str = "an automatic run of this operation will not run: it starts an agent \
+                          only in a container, or in a sandbox as a worktree agent";
+const NOTE_NO_INTENTS: &str = "an automatic run of this operation will not run: on this daemon \
+                               it makes no intent by itself; run it by hand from the alert's row";
 
 /// Whether `id` is a plugin's operation (`<plugin id>:<operation id>`).
 fn is_plugin_s(id: &str) -> bool {
     id.contains(':')
+}
+
+/// What a follow-up's note is read against, read once for a request.
+struct Seen {
+    watched: Vec<Watched>,
+    defaults: AgentDefaults,
+    now: DateTime<Utc>,
+}
+
+impl Seen {
+    async fn now(ops: &OperationService) -> Result<Seen, OperationError> {
+        Ok(Seen {
+            watched: ops.plugins.monitor_inputs().0,
+            defaults: ops.store.agent_defaults().await?,
+            now: Utc::now(),
+        })
+    }
 }
 
 /// The operations: the one list and the calls that change it. Every change
@@ -47,6 +78,8 @@ pub struct OperationService {
     pub(super) intents: IntentService,
     pub(super) monitors: Option<MonitorService>,
     writes: Arc<tokio::sync::Mutex<()>>,
+    /// Whether an automatic run may make an intent.
+    automatic_intents: bool,
 }
 
 impl OperationService {
@@ -69,6 +102,7 @@ impl OperationService {
             intents,
             monitors,
             writes,
+            automatic_intents: AUTOMATIC_INTENTS,
         }
     }
 
@@ -237,6 +271,218 @@ impl OperationService {
             }
         };
         Ok(CallAnswer::Started(call))
+    }
+
+    /// The service with automatic `intent` runs allowed or not; `new` takes
+    /// [`AUTOMATIC_INTENTS`].
+    #[must_use]
+    pub fn with_automatic_intents(mut self, allowed: bool) -> OperationService {
+        self.automatic_intents = allowed;
+        self
+    }
+
+    /// The monitor service; on a daemon that runs none, no monitor is there.
+    fn monitor_service(&self) -> Result<&MonitorService, OperationError> {
+        self.monitors
+            .as_ref()
+            .ok_or(OperationError::Monitor(MonitorError::NotFound))
+    }
+
+    /// Monitor `monitor_id`'s operation, its runs in the last 24 hours and a
+    /// note; `None` when it has none.
+    ///
+    /// # Errors
+    ///
+    /// [`OperationError::Monitor`] for a monitor there is not (or that cannot
+    /// be read), [`OperationError::Store`] when the follow-up or its
+    /// operation cannot be read.
+    pub async fn follow_up(
+        &self,
+        monitor_id: &str,
+    ) -> Result<Option<MonitorFollowUp>, OperationError> {
+        let monitor = self.monitor_service()?.get(monitor_id).await?;
+        let Some(on_alert) = self.store.follow_up(monitor_id).await? else {
+            return Ok(None);
+        };
+        let seen = Seen::now(self).await?;
+        Ok(Some(self.shown(&monitor, on_alert, &seen).await?))
+    }
+
+    /// Every monitor's that has one, in the order of the monitors' ids. One
+    /// that cannot be read, or whose monitor is not listed, is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`OperationError::Monitor`] when the monitors cannot be listed,
+    /// [`OperationError::Store`] on a database failure.
+    pub async fn follow_ups(&self) -> Result<Vec<MonitorFollowUp>, OperationError> {
+        let monitors = self.monitor_service()?.list(None).await?;
+        let stored = self.store.follow_ups().await?;
+        let seen = Seen::now(self).await?;
+        let mut shown = Vec::new();
+        for (monitor_id, on_alert) in stored {
+            let Some(monitor) = monitors.iter().find(|m| m.id == monitor_id) else {
+                continue;
+            };
+            match self.shown(monitor, on_alert, &seen).await {
+                Ok(follow_up) => shown.push(follow_up),
+                Err(OperationError::Store(StoreError::Corrupt(_))) => tracing::warn!(
+                    monitor = %monitor_id,
+                    "a monitor's operation cannot be read, so its follow-up is left out"
+                ),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(shown)
+    }
+
+    /// Sets monitor `monitor_id`'s operation and run cap, then publishes
+    /// `monitor_updated` with the monitor. A follow-up whose note says it
+    /// will not run is not refused.
+    ///
+    /// # Errors
+    ///
+    /// [`OperationError::Monitor`] for a monitor there is not (or that cannot
+    /// be read: nothing is written), [`OperationError::InvalidOnAlert`] for a
+    /// run cap past its bounds, an operation there is not or one that does
+    /// not apply to what the monitor watches, [`OperationError::Store`] on a
+    /// database failure or a stored follow-up that cannot be read (which is
+    /// never written over).
+    pub async fn set_follow_up(
+        &self,
+        monitor_id: &str,
+        on_alert: OnAlert,
+    ) -> Result<MonitorFollowUp, OperationError> {
+        let monitors = self.monitor_service()?;
+        let monitor = monitors.get(monitor_id).await?;
+        if matches!(on_alert.run_cap, CapSetting::Limit(n) if !(1..=MAX_RUN_CAP).contains(&n)) {
+            return Err(OperationError::InvalidOnAlert(RUN_CAP_RANGE.to_owned()));
+        }
+        let seen = Seen::now(self).await?;
+        {
+            // The operation is not deleted or changed between its check and
+            // the write.
+            let _writing = self.writes.lock().await;
+            let op = match self.get(&on_alert.operation_id).await {
+                Err(OperationError::NotFound) => {
+                    return Err(OperationError::InvalidOnAlert(NOT_FOUND.to_owned()))
+                }
+                other => other?,
+            };
+            applies_to_monitor(&op, &monitor, &seen.watched)
+                .map_err(|why| OperationError::InvalidOnAlert(why.to_owned()))?;
+            self.store.follow_up(monitor_id).await?;
+            self.store
+                .set_follow_up(monitor_id, &on_alert, Utc::now())
+                .await?;
+        }
+        // A monitor deleted meanwhile took its follow-up with it, unless the
+        // write came after: then it is taken off here.
+        let monitor = match monitors.get(monitor_id).await {
+            Err(MonitorError::NotFound) => {
+                self.store.remove_follow_up(monitor_id).await?;
+                return Err(MonitorError::NotFound.into());
+            }
+            other => other?,
+        };
+        let shown = self.shown(&monitor, on_alert, &seen).await?;
+        self.bus.publish(EventKind::MonitorUpdated(monitor));
+        Ok(shown)
+    }
+
+    /// Takes monitor `monitor_id`'s operation off (none set is not an error),
+    /// then publishes `monitor_updated` with the monitor.
+    ///
+    /// # Errors
+    ///
+    /// [`OperationError::Monitor`] for a monitor there is not (or that cannot
+    /// be read), [`OperationError::Store`] on a database failure.
+    pub async fn remove_follow_up(&self, monitor_id: &str) -> Result<(), OperationError> {
+        let monitors = self.monitor_service()?;
+        monitors.get(monitor_id).await?;
+        {
+            let _writing = self.writes.lock().await;
+            self.store.remove_follow_up(monitor_id).await?;
+        }
+        if let Ok(monitor) = monitors.get(monitor_id).await {
+            self.bus.publish(EventKind::MonitorUpdated(monitor));
+        }
+        Ok(())
+    }
+
+    /// `on_alert` of `monitor` with its runs in the last 24 hours and its
+    /// note.
+    async fn shown(
+        &self,
+        monitor: &Monitor,
+        on_alert: OnAlert,
+        seen: &Seen,
+    ) -> Result<MonitorFollowUp, OperationError> {
+        let runs_last_day = self
+            .store
+            .automatic_runs_since(Some(&monitor.id), seen.now - TimeDelta::hours(24))
+            .await?;
+        let note = self.note(monitor, &on_alert.operation_id, seen).await?;
+        Ok(MonitorFollowUp {
+            monitor_id: monitor.id.clone(),
+            on_alert,
+            runs_last_day,
+            note,
+        })
+    }
+
+    /// Why an automatic run of operation `op_id` on `monitor` would not run
+    /// now, the first that holds; `None` when it would.
+    async fn note(
+        &self,
+        monitor: &Monitor,
+        op_id: &str,
+        seen: &Seen,
+    ) -> Result<Option<String>, OperationError> {
+        let op = match self.get(op_id).await {
+            Err(OperationError::NotFound) => return Ok(Some(NOTE_GONE.to_owned())),
+            other => other?,
+        };
+        if applies_to_monitor(&op, monitor, &seen.watched).is_err() {
+            return Ok(Some(NOTE_NOT_APPLIES.to_owned()));
+        }
+        let runs = match op.outcome {
+            OperationOutcome::Chat => self.chat_runs_unattended(&op, &seen.defaults).await?,
+            OperationOutcome::Intent => self.automatic_intents,
+        };
+        Ok((!runs).then(|| {
+            match op.outcome {
+                OperationOutcome::Chat => NOTE_PLACE,
+                OperationOutcome::Intent => NOTE_NO_INTENTS,
+            }
+            .to_owned()
+        }))
+    }
+
+    /// Whether an automatic run of `op` would start its agent where one may
+    /// be started unattended: this daemon's defaults put a new agent in a
+    /// container or a sandbox, and, when the operation names its repository,
+    /// a new agent of it is placed so. A repository gone has its own refusal
+    /// at the run.
+    async fn chat_runs_unattended(
+        &self,
+        op: &PromptOperation,
+        defaults: &AgentDefaults,
+    ) -> Result<bool, OperationError> {
+        if defaults_refuse_automatic_chat(defaults) {
+            return Ok(false);
+        }
+        let Some(repo_id) = op.repository else {
+            return Ok(true);
+        };
+        let Some(repo) = self.store.get_repo(repo_id).await? else {
+            return Ok(true);
+        };
+        match self.agents.new_agent_place(&repo).await {
+            Ok((isolation, sandbox)) => Ok(automatic_place(isolation, sandbox)),
+            Err(ServiceError::Store(e)) => Err(e.into()),
+            Err(_) => Ok(false),
+        }
     }
 
     /// Who makes a call on `target` by hand: a person, or an alert from its

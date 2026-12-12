@@ -46,6 +46,9 @@ pub enum OperationError {
     Invalid(String),
     /// The call breaks a rule: the sentence of the `invalid_call` row.
     InvalidCall(String),
+    /// A monitor's operation breaks a rule: the sentence of the
+    /// `invalid_on_alert` row.
+    InvalidOnAlert(String),
     NotFound,
     RecordNotFound,
     AlertNotFound,
@@ -75,6 +78,7 @@ impl OperationError {
         match self {
             OperationError::Invalid(_) => "invalid_operation",
             OperationError::InvalidCall(_) => "invalid_call",
+            OperationError::InvalidOnAlert(_) => "invalid_on_alert",
             OperationError::NotFound => "operation_not_found",
             OperationError::RecordNotFound => "record_not_found",
             OperationError::AlertNotFound => "alert_not_found",
@@ -103,7 +107,9 @@ impl OperationError {
     /// The sentence a person reads: quotes nothing a client sent.
     pub fn message(&self) -> String {
         match self {
-            OperationError::Invalid(why) | OperationError::InvalidCall(why) => why.clone(),
+            OperationError::Invalid(why)
+            | OperationError::InvalidCall(why)
+            | OperationError::InvalidOnAlert(why) => why.clone(),
             OperationError::NotFound => NOT_FOUND.to_owned(),
             OperationError::RecordNotFound => "no such record".to_owned(),
             OperationError::AlertNotFound => "no such alert".to_owned(),

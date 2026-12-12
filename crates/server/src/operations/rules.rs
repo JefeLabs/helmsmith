@@ -1,11 +1,14 @@
 //! The checks of a person's operation, and a plugin's declared operation as
 //! the wire shows it.
 
-use smithagents_core::agent::{is_model_name, INVALID_MODEL};
+use smithagents_core::agent::{is_model_name, Isolation, INVALID_MODEL};
+use smithagents_core::intent::AgentDefaults;
+use smithagents_core::monitor::{Monitor, MonitorKind, MonitorTarget};
 use smithagents_core::prompt_operation::{
     CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
     OperationTarget, PromptOperation, PromptOperationOrigin, MAX_RECORD_CAP,
 };
+use smithagents_core::sandbox::SandboxKind;
 use smithagents_core::text::hidden;
 use smithagents_plugin_protocol::{
     check_prompt, row_key_known, OperationOutcome as DeclOutcome, OperationScope as DeclScope,
@@ -25,6 +28,9 @@ const NO_RESOURCE: &str = "no such resource";
 const NO_SHAPE: &str = "no such shape";
 const NO_REPOSITORY: &str = "no such repository";
 const NEEDS_PROGRAM: &str = "a model or a thinking level needs a program";
+const EACH_TAKES_A_ROW: &str = "an each monitor runs an operation on one record";
+const COUNT_TAKES_A_VIEW: &str = "a count monitor runs an operation on the records of a view";
+const NOT_WHAT_IT_WATCHES: &str = "this operation does not apply to what this monitor watches";
 
 fn invalid(why: &str) -> OperationError {
     OperationError::Invalid(why.to_owned())
@@ -129,6 +135,78 @@ pub(crate) fn applies(target: &OperationTarget, plugin_id: &str, decl: &Resource
     }
 }
 
+/// Whether an operation's target takes the records a monitor over `target`
+/// watches: the monitor's resource (`watched` as this daemon reads it now)
+/// or that resource's shape, or, for a shape monitor, the same shape.
+pub(crate) fn takes_monitor_target(
+    op: &OperationTarget,
+    target: &MonitorTarget,
+    watched: &[Watched],
+) -> bool {
+    match (op, target) {
+        (OperationTarget::Shape { shape: a }, MonitorTarget::Shape { shape: b }) => a == b,
+        (OperationTarget::Resource { .. }, MonitorTarget::Shape { .. }) => false,
+        (
+            op,
+            MonitorTarget::Resource {
+                plugin_id,
+                resource,
+            },
+        ) => watched
+            .iter()
+            .find(|w| w.plugin_id == *plugin_id && w.decl.kind == *resource)
+            .is_some_and(|w| applies(op, plugin_id, &w.decl)),
+    }
+}
+
+/// Whether `op` may run when `monitor` alerts: `each` with a `row`
+/// operation, `count` with a `dataset` one, over the monitor's resource (or
+/// that resource's shape), or, for a shape monitor, a shape operation of the
+/// same shape. The `Err` is the Texts table's sentence.
+pub(crate) fn applies_to_monitor(
+    op: &PromptOperation,
+    monitor: &Monitor,
+    watched: &[Watched],
+) -> Result<(), &'static str> {
+    match (monitor.kind, op.applies_to.scope) {
+        (MonitorKind::Each, OperationScope::Row)
+        | (MonitorKind::Count, OperationScope::Dataset) => {}
+        (MonitorKind::Each, _) => return Err(EACH_TAKES_A_ROW),
+        (MonitorKind::Count, _) => return Err(COUNT_TAKES_A_VIEW),
+    }
+    if takes_monitor_target(&op.applies_to.target, &monitor.target, watched) {
+        Ok(())
+    } else {
+        Err(NOT_WHAT_IT_WATCHES)
+    }
+}
+
+/// Whether an automatic `chat` run may start an agent placed so: in a
+/// container, or in a sandbox as a worktree agent (a sandboxed folder
+/// agent's folder is writable, its git folder included, so it could leave a
+/// hook for whatever git later runs there).
+pub(crate) fn automatic_place(isolation: Isolation, sandbox: Option<SandboxKind>) -> bool {
+    match isolation {
+        Isolation::Container => true,
+        Isolation::Worktree => sandbox.is_some(),
+        Isolation::Folder => false,
+    }
+}
+
+/// Whether this daemon's defaults alone put every new agent in a folder of
+/// this computer with no sandbox: the default isolation is not `Container`
+/// and no sandbox is the default.
+pub(crate) fn defaults_refuse_automatic_chat(defaults: &AgentDefaults) -> bool {
+    defaults.isolation.default != Isolation::Container
+        && defaults.isolation.sandbox.default.is_none()
+}
+
+/// Whether an automatic run may make an intent, by default. Its polish
+/// passes run on this computer in the repository's folder, held there by
+/// Claude Code's restricted structured run; false refuses every automatic
+/// `intent` run, in every place.
+pub(crate) const AUTOMATIC_INTENTS: bool = true;
+
 /// A plugin's declared operation as the wire shows it: id `<plugin>:<id>`,
 /// origin `plugin`, the target `Resource { plugin_id, resource }` or
 /// `Shape { shape }`, no repository, program, model or effort, record cap
@@ -196,5 +274,32 @@ fn from_decl_scope(scope: DeclScope) -> OperationScope {
         DeclScope::Row => OperationScope::Row,
         DeclScope::Selection => OperationScope::Selection,
         DeclScope::Dataset => OperationScope::Dataset,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_automatic_run_starts_an_agent_only_in_a_container_or_a_sandboxed_worktree() {
+        let sandbox = Some(SandboxKind::DockerSandboxes);
+        assert!(automatic_place(Isolation::Container, None));
+        assert!(automatic_place(Isolation::Worktree, sandbox));
+        assert!(!automatic_place(Isolation::Worktree, None));
+        // A sandboxed folder agent could leave a hook in the folder's git.
+        assert!(!automatic_place(Isolation::Folder, sandbox));
+        assert!(!automatic_place(Isolation::Folder, None));
+    }
+
+    #[test]
+    fn defaults_with_neither_a_container_nor_a_sandbox_refuse_an_automatic_chat() {
+        let mut defaults = AgentDefaults::default();
+        assert!(defaults_refuse_automatic_chat(&defaults));
+        defaults.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+        assert!(!defaults_refuse_automatic_chat(&defaults));
+        defaults.isolation.sandbox.default = None;
+        defaults.isolation.default = Isolation::Container;
+        assert!(!defaults_refuse_automatic_chat(&defaults));
     }
 }
