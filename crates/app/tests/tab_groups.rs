@@ -685,8 +685,10 @@ fn ctrl_tab_goes_on_to_the_next_groups_tabs(cx: &mut TestAppContext) {
     );
 }
 
-/// After each of `keys` is pressed in turn: the active agent among `agents`, by name, and the
-/// tabs' area as it is drawn, with the tab each group shows.
+/// After each of `keys` is pressed in turn, the active agent twice, by name: as the model holds
+/// it, and as the window paints it, that is, the agent among `agents` whose chat content, in a
+/// fresh frame, is the rectangle the center gives the web engine. Only the active agent's chat
+/// gives it, and only while its group shows it.
 fn steps_after(
     cx: &mut TestAppContext,
     shell: &TabsShell,
@@ -696,22 +698,42 @@ fn steps_after(
     let mut steps = Vec::new();
     for key in keys {
         for name in actives_after(cx, shell, agents, &[key]) {
-            steps.push((name, shell.text(cx)));
+            steps.push((name, painted_active(cx, shell, agents)));
         }
     }
     steps
 }
 
-/// A step of [`steps_after`]: `name` active, and the area drawn as `area`.
-fn step(name: &str, area: &str) -> (String, String) {
-    (name.to_owned(), area.to_owned())
+/// The agent among `agents` whose chat content, in a fresh frame, is the center's rectangle.
+fn painted_active(cx: &mut TestAppContext, shell: &TabsShell, agents: &[&Agent]) -> String {
+    let state = shell.state.clone();
+    with_window(cx, shell.window, |window, cx| {
+        let center = state.read(cx).center_rect();
+        agents
+            .iter()
+            .find(|agent| {
+                let content = chat_content_id(agent.id);
+                window.try_find(content.clone()).is_some()
+                    && Some(rect_of(window, content)) == center
+            })
+            .map_or("none", |agent| agent.name.as_str())
+            .to_owned()
+    })
 }
+
+/// A step of [`steps_after`]: `name` active in the model and in the window.
+fn step(name: &str) -> (String, String) {
+    (name.to_owned(), name.to_owned())
+}
+
+// The tabs of each arrangement below are opened in an order other than the one they are drawn
+// in, so a Ctrl-Tab that went in the order the tabs were opened would go elsewhere.
 
 #[gpui_kit::test]
 fn ctrl_tab_goes_down_a_column(cx: &mut TestAppContext) {
     let [mercury, venus, mars, ceres] = planets();
     let all = [&mercury, &venus, &mars, &ceres];
-    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus, &mars]);
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &mars, &venus]);
     shell.split(cx, &venus, 0, Placement::Bottom);
     shell.split(cx, &mars, 1, Placement::Bottom);
     shell.dispatch(cx, Action::OpenTab(mercury.id));
@@ -719,28 +741,24 @@ fn ctrl_tab_goes_down_a_column(cx: &mut TestAppContext) {
     assert_eq!(shell.text(cx), column);
     assert_eq!(shell.active(cx), Some(mercury.id));
 
-    // Each tab stays where it is drawn: a tab Ctrl-Tab lands on is not moved to another group.
     assert_eq!(
         steps_after(cx, &shell, &all, &["ctrl-tab", "ctrl-tab", "ctrl-tab"]),
-        [
-            step("Venus", column),
-            step("Mars", column),
-            step("Mercury", column)
-        ],
-        "top to bottom, wrapping round"
+        [step("Venus"), step("Mars"), step("Mercury")],
+        "top to bottom, then round to the top"
     );
     assert_eq!(
-        steps_after(cx, &shell, &all, &["ctrl-shift-tab"]),
-        [step("Mars", column)],
-        "bottom to top, wrapping round"
+        steps_after(cx, &shell, &all, &["ctrl-shift-tab", "ctrl-shift-tab"]),
+        [step("Mars"), step("Venus")],
+        "back from the top round to the bottom, then up one"
     );
+    assert_eq!(shell.text(cx), column, "no tab moved");
 }
 
 #[gpui_kit::test]
 fn ctrl_tab_goes_down_a_column_before_the_group_beside_it(cx: &mut TestAppContext) {
     let [mercury, venus, mars, ceres] = planets();
     let all = [&mercury, &venus, &mars, &ceres];
-    let shell = open_tabs_shell(cx, &all, &[&mercury, &venus, &mars]);
+    let shell = open_tabs_shell(cx, &all, &[&mercury, &mars, &venus]);
     shell.split(cx, &mars, 0, Placement::Right);
     shell.split(cx, &venus, 0, Placement::Bottom);
     shell.dispatch(cx, Action::OpenTab(mercury.id));
@@ -750,12 +768,45 @@ fn ctrl_tab_goes_down_a_column_before_the_group_beside_it(cx: &mut TestAppContex
 
     assert_eq!(
         steps_after(cx, &shell, &all, &["ctrl-tab", "ctrl-tab", "ctrl-tab"]),
-        [step("Venus", row), step("Mars", row), step("Mercury", row)],
-        "down the column first, then the group beside it, wrapping round"
+        [step("Venus"), step("Mars"), step("Mercury")],
+        "down the column first, then the group beside it, then round"
     );
     assert_eq!(
-        steps_after(cx, &shell, &all, &["ctrl-shift-tab"]),
-        [step("Mars", row)],
-        "back from the column's top to the last group, wrapping round"
+        steps_after(cx, &shell, &all, &["ctrl-shift-tab", "ctrl-shift-tab"]),
+        [step("Mars"), step("Venus")],
+        "back from the column's top round to the last group, then up the column"
     );
+    assert_eq!(shell.text(cx), row, "no tab moved");
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_goes_down_a_column_between_two_groups(cx: &mut TestAppContext) {
+    let [mercury, venus, mars, ceres] = planets();
+    let all = [&mercury, &venus, &mars, &ceres];
+    let shell = open_tabs_shell(cx, &all, &[&ceres, &mars, &mercury, &venus]);
+    shell.split(cx, &venus, 0, Placement::Right);
+    shell.split(cx, &ceres, 1, Placement::Right);
+    shell.split(cx, &mars, 1, Placement::Bottom);
+    shell.dispatch(cx, Action::OpenTab(mercury.id));
+    let row = "H([Mercury*] | V([Venus*] / [Mars*]) | [Ceres*])";
+    assert_eq!(shell.text(cx), row);
+    assert_eq!(shell.active(cx), Some(mercury.id));
+
+    // Read level by level, the groups would go Mercury, Ceres, Venus, Mars.
+    assert_eq!(
+        steps_after(
+            cx,
+            &shell,
+            &all,
+            &["ctrl-tab", "ctrl-tab", "ctrl-tab", "ctrl-tab"]
+        ),
+        [step("Venus"), step("Mars"), step("Ceres"), step("Mercury")],
+        "down the column before the group after it, then round"
+    );
+    assert_eq!(
+        steps_after(cx, &shell, &all, &["ctrl-shift-tab", "ctrl-shift-tab"]),
+        [step("Ceres"), step("Mars")],
+        "back round to the last group, then to the column's foot"
+    );
+    assert_eq!(shell.text(cx), row, "no tab moved");
 }
