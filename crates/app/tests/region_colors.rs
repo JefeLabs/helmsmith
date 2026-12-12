@@ -279,8 +279,16 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
     (
         "views/agents/mod.rs",
         "cx.theme().popover_foreground",
-        2,
-        "the agent's hover card and the pane's notices, popovers",
+        3,
+        "the agent's hover card and the pane's notices, popovers, and the dragged row's chip under \
+         the pointer, drawn over the window as the hover card is, in popover colours",
+    ),
+    (
+        "views/agents/mod.rs",
+        "cx.theme().popover",
+        1,
+        "the dragged row's chip under the pointer, drawn over the window as the hover card is, in \
+         popover colours",
     ),
     (
         "views/agents/mod.rs",
@@ -291,14 +299,22 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
     (
         "views/agents/mod.rs",
         "cx.theme().border",
-        1,
-        "the hover card's divider, a popover",
+        2,
+        "the hover card's divider, a popover, and the dragged row's chip under the pointer, drawn \
+         over the window as the hover card is, in popover colours",
     ),
     (
         "views/agents/new_agent.rs",
         "cx.theme().muted_foreground",
         1,
         "the New agent picker, a menu",
+    ),
+    (
+        "views/tab_strip.rs",
+        "cx.theme().tokens",
+        1,
+        "the drop indicator over any group: the toolkit's drop-target colour, as its own docks draw \
+         it, which follows the Accent: the toolkit's drop target is primary at 20%",
     ),
     (
         "views/feedback/mod.rs",

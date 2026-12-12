@@ -37,11 +37,12 @@ use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ChatsEvent, ChatsState};
 use smithagents_app::tabs::SharedHost;
 use smithagents_app::theme_adapter::srgb_to_hsla;
-use smithagents_app::views::center::{CONTENT_ID, EMPTY_HINT_ID};
+use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
     message_row_id, mode_mark_id, ChatView, CHAT_DETAIL_ID, CHAT_EMPTY_FIRST_ID,
     CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID, CHAT_TITLE_ID, CHAT_WORKING_ID,
 };
+use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::ReplyChunk;
 use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
@@ -174,7 +175,7 @@ impl Chat {
     fn view(&self, cx: &mut TestAppContext, agent: AgentId) -> Entity<ChatView> {
         self.shell
             .read_with(cx, |shell, cx| {
-                shell.center_panel().read(cx).chat(agent).cloned()
+                shell.center_panel().read(cx).chat(agent, cx)
             })
             .unwrap_or_else(|| panic!("the open tab has no chat view"))
     }
@@ -264,7 +265,7 @@ fn an_open_tab_draws_its_chat_in_the_center_content(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);
     with_window(cx, h.window, |window, _| {
-        let content = window.find(CONTENT_ID).bounds();
+        let content = window.find(chat_content_id(earth.id)).bounds();
         let chat = window.try_find(CHAT_ID).map(|chat| chat.bounds());
         assert!(chat.is_some(), "the open tab's chat is drawn");
         let chat = chat.unwrap_or(content);

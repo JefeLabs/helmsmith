@@ -31,12 +31,12 @@ use smithagents_app::view_models::{center_rect, LeftPaneMode, StatusMessage};
 use smithagents_app::views::agents::{
     agent_marker_id, agent_row_id, AGENT_CARD_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
-use smithagents_app::views::center::CONTENT_ID;
+use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::settings::{
     picture_half_id, picture_part_id, PicturePart, THEME_OPTIONS_ID,
 };
 use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
-use smithagents_app::views::tabs::tab_title_id;
+use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::Agent;
@@ -363,9 +363,9 @@ fn tab_titles_fit_their_tabs_at_the_largest_text(cx: &mut TestAppContext) {
     let agents = planets();
     let (window, _) = open_at(cx, &agents, LARGEST);
     cx.update_window(window.into(), |_, window, _| {
-        for (ix, agent) in agents.iter().enumerate() {
-            let tab = window.within("center-tabs").find(ix).bounds();
-            let title = window.find(tab_title_id(ix)).bounds();
+        for agent in &agents {
+            let tab = window.find(tab_id(agent.id)).bounds();
+            let title = window.find(tab_title_id(agent.id)).bounds();
             assert_inside(title, tab, &agent.name);
         }
     })
@@ -501,9 +501,12 @@ fn the_center_rect_is_the_content_area_at_the_largest_text(cx: &mut TestAppConte
     });
     cx.run_until_parked();
     let mut expected = None;
+    let shown = agents
+        .last()
+        .map_or_else(|| panic!("no agent"), |agent| agent.id);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let content = window.find(CONTENT_ID).bounds();
+        let content = window.find(chat_content_id(shown)).bounds();
         let title = window.find(TITLE_BAR_ID).bounds();
         let bar = window.find(STATUS_BAR_ID).bounds();
         assert!(content.top() >= title.bottom());
