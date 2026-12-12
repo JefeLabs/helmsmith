@@ -364,9 +364,9 @@ pub const MODE_UNAVAILABLE: &str =
 pub const KEY_SOURCE_NOTICE: &str = "This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.";
 
 /// The daemon's line in the chat after an Ask or Plan turn that found no
-/// sign-in at all, while the agent's Agent turns found one: the reason
-/// alone, which is [`KEY_SOURCE_NOTICE`]'s second sentence. An assistant
-/// message of the daemon's own, never a reply.
+/// sign-in at all, whether or not the agent's Agent turns found one: the
+/// reason alone, which is [`KEY_SOURCE_NOTICE`]'s second sentence. An
+/// assistant message of the daemon's own, never a reply.
 pub const SETTINGS_KEY_NOTICE: &str = "Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.";
 
 /// The most bytes of a `repository` (a record's identity of its repository)

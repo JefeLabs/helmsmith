@@ -574,11 +574,14 @@ pub const MODE_WORDS: [&str; 3] = ["ask", "plan", "agent"];
 const AGENT_MODE: &str = "agent";
 /// The most characters of a mode or effort word a note keeps.
 const MAX_WORD_NOTE_CHARS: usize = 32;
-/// The most models an agent provider lists, and the most characters of a
-/// model's label and of its note.
+/// The most models an agent provider lists.
 const MAX_AGENT_MODELS: usize = 32;
+/// The most characters of a model's label.
 const MAX_MODEL_LABEL_CHARS: usize = 60;
+/// The most characters of a model's note.
 const MAX_MODEL_NOTE_CHARS: usize = 30;
+/// The most words of an agent provider's `efforts`.
+const MAX_AGENT_EFFORTS: usize = 8;
 /// The effort words this build knows, from least to most. They are the words
 /// of the daemon's `Effort` (`Effort::word`), and the daemon's tests hold
 /// the two lists equal, each way.
@@ -590,9 +593,9 @@ pub const EFFORT_WORDS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub struct ModelDecl {
     /// A name [`AgentRole::is_model_name`] accepts.
     pub id: String,
-    /// 1 to 60 characters, no control character.
+    /// 1 to 60 characters, not blank, no hidden character.
     pub label: String,
-    /// At most 30 characters, no control character.
+    /// 1 to 30 characters, not blank, no hidden character.
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -1296,9 +1299,9 @@ pub enum ManifestError {
     AgentDefaultModel,
     #[error("an agent provider's modes must be 1 to 8 words, name agent, and name each of ask, plan and agent at most once")]
     AgentModes,
-    #[error("an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and a note of at most 30, each named once")]
+    #[error("an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once")]
     AgentModels,
-    #[error("an agent provider's efforts must name each of low, medium, high, xhigh and max at most once")]
+    #[error("an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once")]
     AgentEfforts,
     #[error(
         "[provides.agent.command] names a command the manifest does not declare, or one with env"
@@ -1591,10 +1594,10 @@ impl ManifestError {
                 "an agent provider's modes must be 1 to 8 words, name agent, and name each of ask, plan and agent at most once"
             }
             ManifestError::AgentModels => {
-                "an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and a note of at most 30, each named once"
+                "an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once"
             }
             ManifestError::AgentEfforts => {
-                "an agent provider's efforts must name each of low, medium, high, xhigh and max at most once"
+                "an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once"
             }
             ManifestError::AgentUnknownCommand => {
                 "[provides.agent.command] names a command the manifest does not declare, or one with env"
@@ -2518,29 +2521,31 @@ fn modes_ok(words: &[String]) -> bool {
 }
 
 /// Whether `models`, an agent provider's, are at most 32, each a model name
-/// with a label of 1 to 60 characters and a note of at most 30, neither with
-/// a control character, and each id named once.
+/// with a label of 1 to 60 characters and any note of 1 to 30, each shown
+/// text ([`is_shown_text`]: not blank, no hidden character), and each id
+/// named once.
 fn models_ok(models: &[ModelDecl]) -> bool {
     let mut seen = HashSet::new();
     models.len() <= MAX_AGENT_MODELS
         && models.iter().all(|model| {
             AgentRole::is_model_name(&model.id)
-                && is_plain_value(&model.label, MAX_MODEL_LABEL_CHARS)
-                && model.note.as_deref().is_none_or(|note| {
-                    note.chars().count() <= MAX_MODEL_NOTE_CHARS
-                        && !note.chars().any(char::is_control)
-                })
+                && is_shown_text(&model.label, MAX_MODEL_LABEL_CHARS)
+                && model
+                    .note
+                    .as_deref()
+                    .is_none_or(|note| is_shown_text(note, MAX_MODEL_NOTE_CHARS))
                 && seen.insert(model.id.as_str())
         })
 }
 
-/// Whether `words`, an agent provider's `efforts`, name each word this build
-/// knows at most once. A word it does not know may be written twice: it is
-/// skipped either way.
+/// Whether `words`, an agent provider's `efforts`, are 1 to 8 words that name
+/// each word this build knows at most once. A word it does not know may be
+/// written twice: it is skipped either way.
 fn efforts_ok(words: &[String]) -> bool {
-    EFFORT_WORDS
-        .iter()
-        .all(|known| words.iter().filter(|word| word == known).count() <= 1)
+    (1..=MAX_AGENT_EFFORTS).contains(&words.len())
+        && EFFORT_WORDS
+            .iter()
+            .all(|known| words.iter().filter(|word| word == known).count() <= 1)
 }
 
 /// Notes what `role` names that this build does not know: its `plan_windows`
@@ -3417,6 +3422,7 @@ mod tests {
             ),
             (ManifestError::AgentPlanWindowsArgs, MAX_PLAN_WINDOWS_ARGS),
             (ManifestError::AgentModes, MAX_AGENT_MODES),
+            (ManifestError::AgentEfforts, MAX_AGENT_EFFORTS),
             (ManifestError::TooManyActions, MAX_ACTIONS),
             (
                 ManifestError::TooManyInputs {

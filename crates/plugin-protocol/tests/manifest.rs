@@ -2114,14 +2114,12 @@ fn an_agent_provider_lists_its_models_and_efforts() {
         ["max", "low"]
     );
 
-    // Without either key, both lists are empty; so they are with `efforts = []`.
-    for text in [AGENT.to_owned(), agent_with_models(Some("[]"), "")] {
-        let m = Manifest::parse(&text).unwrap();
-        let role = m.provides().agent.as_ref().unwrap();
-        assert!(role.models.is_empty(), "{text}");
-        assert!(role.effort_words().is_empty(), "{text}");
-        assert!(m.notes().is_empty(), "{:?}", m.notes());
-    }
+    // Without either key, both lists are empty.
+    let m = Manifest::parse(AGENT).unwrap();
+    let role = m.provides().agent.as_ref().unwrap();
+    assert!(role.models.is_empty());
+    assert!(role.effort_words().is_empty());
+    assert!(m.notes().is_empty(), "{:?}", m.notes());
     assert_eq!(
         Manifest::parse(AGENT)
             .unwrap()
@@ -2173,38 +2171,61 @@ fn a_model_list_or_effort_list_out_of_bounds_is_refused() {
         model_table("example-1", "Ex\\tample", None),
         model_table("example-1", "Example", Some("1M\\ncontext")),
         model_tables(33),
+        // A blank label, an empty or blank note, and a hidden character in
+        // either: each would read as blank or as another text.
+        model_table("example-1", "   ", None),
+        model_table("example-1", "Example", Some("")),
+        model_table("example-1", "Example", Some("  ")),
+        model_table("example-1", "Ex\u{200b}ample", None),
+        model_table("example-1", "Example", Some("\u{202e}1M context")),
     ] {
         let got = Manifest::parse(&agent_with_models(None, &models)).err();
         assert_eq!(got, Some(E::AgentModels), "{models}");
     }
-    for list in [r#"["low", "low"]"#, r#"["low", "high", "max", "high"]"#] {
+    let nine = r#"["low", "high", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]"#;
+    for list in [
+        r#"["low", "low"]"#,
+        r#"["low", "high", "max", "high"]"#,
+        "[]",
+        nine,
+    ] {
         let got = Manifest::parse(&agent_with_models(Some(list), "")).err();
         assert_eq!(got, Some(E::AgentEfforts), "{list}");
     }
     for (e, sentence) in [
-        (E::AgentModels, "an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and a note of at most 30, each named once"),
-        (E::AgentEfforts, "an agent provider's efforts must name each of low, medium, high, xhigh and max at most once"),
+        (E::AgentModels, "an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once"),
+        (E::AgentEfforts, "an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once"),
     ] {
         assert_eq!(e.rule(), sentence);
         assert_eq!(e.to_string(), e.rule(), "Display is the rule");
     }
 
     // The limits themselves load: 32 models, a label of 60 characters and a
-    // note of 30, each effort word once, and a word this build does not know
-    // written twice is noted once.
+    // note of 30, a note of one character, each effort word once, eight
+    // effort words, one, and a word this build does not know written twice
+    // is noted once.
     for text in [
         agent_with_models(None, &model_tables(32)),
         agent_with_models(
             None,
             &model_table("example-1", &"l".repeat(60), Some(&"n".repeat(30))),
         ),
+        agent_with_models(None, &model_table("example-1", "E", Some("n"))),
         agent_with_models(Some(r#"["low", "medium", "high", "xhigh", "max"]"#), ""),
+        agent_with_models(Some(r#"["high"]"#), ""),
     ] {
         let m = Manifest::parse(&text).unwrap();
         assert!(m.notes().is_empty(), "{:?}", m.notes());
     }
     let m = Manifest::parse(&agent_with_models(Some(r#"["low", "ultra", "ultra"]"#), "")).unwrap();
     assert_eq!(m.notes().len(), 1, "{:?}", m.notes());
+    let eight = r#"["low", "medium", "high", "xhigh", "max", "w1", "w2", "w3"]"#;
+    let m = Manifest::parse(&agent_with_models(Some(eight), "")).unwrap();
+    assert_eq!(
+        m.provides().agent.as_ref().unwrap().effort_words(),
+        ["low", "medium", "high", "xhigh", "max"]
+    );
+    assert_eq!(m.notes().len(), 3, "{:?}", m.notes());
 }
 
 #[test]

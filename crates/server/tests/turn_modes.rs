@@ -458,24 +458,57 @@ async fn an_ask_or_plan_turn_without_a_sign_in_holds_nothing_and_tells_the_sign_
             signals.is_empty(),
             "{mode:?}: the sign-ins were told: {signals:?}"
         );
-        // The chat's own end of each turn says why it failed, in the program's words, and
-        // with no Agent turn before them nothing more is said.
+        // The chat's own end of each turn says why it failed, in the program's words. A new
+        // agent's first such turn, with no Agent turn before it, then says the reason once;
+        // the second says nothing more.
         let messages = mx.messages(agent.id).await;
         let roles: Vec<Role> = messages.iter().map(|m| m.0).collect();
         assert_eq!(
             roles,
-            [Role::User, Role::Assistant, Role::User, Role::Assistant],
+            [
+                Role::User,
+                Role::Assistant,
+                Role::Assistant,
+                Role::User,
+                Role::Assistant
+            ],
             "{mode:?}: {messages:?}"
+        );
+        for failed in [1, 4] {
+            assert!(
+                messages[failed]
+                    .1
+                    .ends_with("Not logged in · Please run /login"),
+                "{mode:?}: {messages:?}"
+            );
+        }
+        assert_eq!(
+            (messages[2].1.as_str(), messages[2].2),
+            (SETTINGS_KEY_NOTICE, None),
+            "{mode:?}: after the first turn's failure, the reason alone"
         );
         assert!(
-            messages[3].1.ends_with("Not logged in · Please run /login"),
-            "{mode:?}: {messages:?}"
+            !messages.iter().any(|m| m.1 == KEY_SOURCE_NOTICE),
+            "{mode:?}: a turn that never signed in said it signed in another way"
         );
 
+        // An Agent turn after them is as it was: its message and its reply, nothing more.
         mx.control("fixture", None);
         assert_eq!(
             mx.say(agent.id, "go", TurnMode::Agent).await,
             AgentState::Done,
+            "{mode:?}"
+        );
+        let after: Vec<(Role, String)> = mx.messages(agent.id).await[5..]
+            .iter()
+            .map(|m| (m.0, m.1.clone()))
+            .collect();
+        assert_eq!(
+            after,
+            [
+                (Role::User, "go".to_string()),
+                (Role::Assistant, "Hi! How can I help you today?".to_string())
+            ],
             "{mode:?}"
         );
         assert_eq!(

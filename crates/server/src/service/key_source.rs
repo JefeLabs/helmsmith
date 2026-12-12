@@ -12,10 +12,12 @@
 //!   one that reads the kept source again keeps what was said.
 //! - **A turn that found no sign-in at all** (an Ask or Plan turn whose only
 //!   refusal is no sign-in) did not sign in another way, so it never says the
-//!   notice. While a source is kept, it says the reason alone,
-//!   [`smithagents_core::agent::SETTINGS_KEY_NOTICE`], once for each kept
-//!   source, by the same rule: the key the Agent turns found may be one set
-//!   in those settings.
+//!   notice. It says the reason alone,
+//!   [`smithagents_core::agent::SETTINGS_KEY_NOTICE`], once for the agent,
+//!   whether or not a source is kept: the line says where a key set in those
+//!   settings reaches, which is true however the Agent turns sign in. It is
+//!   said once more after an Agent turn keeps a new source, and after a
+//!   clear.
 //! - **Cleared** when the agent is closed, and when a turn runs under another
 //!   program or another sign-in than the kept source's. After a clear, the
 //!   next Agent turn keeps a source again.
@@ -28,12 +30,13 @@
 //!
 //! Kept limits:
 //! - After a daemon restart nothing is kept, so an Ask or Plan turn before
-//!   the agent's next Agent turn says nothing.
+//!   the agent's next Agent turn says no notice, and the first one that
+//!   found no sign-in says the reason again.
 //! - A change that leaves the same names (another value in the same
 //!   variable, or a sign-in on the machine itself changed outside the daemon)
 //!   does not clear the kept source. The next Agent turn keeps what it reads.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use smithagents_core::agent::{AgentProgram, TurnMode};
 use smithagents_core::ids::AgentId;
@@ -54,6 +57,9 @@ pub(super) struct KeyTurn {
 #[derive(Debug, Default)]
 pub(crate) struct KeySources {
     kept: HashMap<AgentId, Kept>,
+    /// The agents a turn that found no sign-in said why for, since their
+    /// kept source last changed or was cleared.
+    explained: HashSet<AgentId>,
 }
 
 #[derive(Debug)]
@@ -63,9 +69,6 @@ struct Kept {
     source: KeySource,
     /// The other sources the notice was said for since `source` was kept.
     said: Vec<KeySource>,
-    /// Whether a turn that found no sign-in said why since `source` was
-    /// kept.
-    explained: bool,
 }
 
 impl KeySources {
@@ -94,9 +97,9 @@ impl KeySources {
                         sign_in: turn.sign_in.clone(),
                         source,
                         said: Vec::new(),
-                        explained: false,
                     },
                 );
+                self.explained.remove(&agent);
             }
             return false;
         }
@@ -111,17 +114,12 @@ impl KeySources {
     }
 
     /// An Ask or Plan turn of `agent` ended having found no sign-in at all.
-    /// Whether it says why: once for each kept source, while the agent's
-    /// Agent turns read one.
+    /// Whether it says why: once for the agent, whether or not a source is
+    /// kept, and once more after a new source is kept or the kept one is
+    /// cleared.
     pub(super) fn found_no_sign_in(&mut self, agent: AgentId, turn: &KeyTurn) -> bool {
         self.clear_if_moved(agent, turn);
-        if turn.mode == TurnMode::Agent {
-            return false;
-        }
-        let Some(kept) = self.kept.get_mut(&agent) else {
-            return false;
-        };
-        !std::mem::replace(&mut kept.explained, true)
+        turn.mode != TurnMode::Agent && self.explained.insert(agent)
     }
 
     /// A kept source is the agent's under one program and one sign-in:
@@ -133,12 +131,14 @@ impl KeySources {
             .is_some_and(|kept| kept.program != turn.program || kept.sign_in != turn.sign_in)
         {
             self.kept.remove(&agent);
+            self.explained.remove(&agent);
         }
     }
 
     /// The agent is gone: its kept source with it.
     pub(super) fn forget(&mut self, agent: AgentId) {
         self.kept.remove(&agent);
+        self.explained.remove(&agent);
     }
 
     /// Whether a source of `agent`'s is kept.
@@ -288,17 +288,21 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_without_a_sign_in_is_explained_once_for_each_kept_source() {
+    fn a_turn_without_a_sign_in_is_explained_once_and_again_for_each_kept_source() {
         let mut sources = KeySources::default();
         let agent = AgentId::new();
         assert!(
-            !sources.found_no_sign_in(agent, &turn(TurnMode::Ask)),
-            "no Agent turn before it"
+            sources.found_no_sign_in(agent, &turn(TurnMode::Ask)),
+            "no Agent turn before it: said all the same"
+        );
+        assert!(
+            !sources.found_no_sign_in(agent, &turn(TurnMode::Plan)),
+            "once for the agent"
         );
         assert!(!sources.turn_ended(agent, &turn(TurnMode::Agent), HELPER));
         assert!(
             sources.found_no_sign_in(agent, &turn(TurnMode::Ask)),
-            "the Agent turns found a sign-in"
+            "the Agent turns found a sign-in: a new kept source starts again"
         );
         assert!(
             !sources.found_no_sign_in(agent, &turn(TurnMode::Plan)),
@@ -321,26 +325,74 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_without_a_sign_in_under_another_program_or_sign_in_clears_and_says_nothing() {
+    fn a_turn_without_a_sign_in_under_another_program_or_sign_in_clears_the_kept_source() {
         let mut sources = KeySources::default();
         let agent = AgentId::new();
         assert!(!sources.turn_ended(agent, &turn(TurnMode::Agent), HELPER));
+        assert!(sources.found_no_sign_in(agent, &turn(TurnMode::Ask)));
         let given_a_token = KeyTurn {
             sign_in: vec!["EXAMPLE_TOKEN".into()],
             ..turn(TurnMode::Ask)
         };
-        assert!(!sources.found_no_sign_in(agent, &given_a_token));
+        assert!(
+            sources.found_no_sign_in(agent, &given_a_token),
+            "the clear starts again"
+        );
         assert!(!sources.is_kept(agent), "the sign-in's change cleared it");
         assert!(
             !sources.found_no_sign_in(agent, &turn(TurnMode::Ask)),
-            "nothing kept"
+            "nothing kept, and said once since the clear"
         );
         assert!(!sources.turn_ended(agent, &turn(TurnMode::Agent), HELPER));
+        assert!(sources.found_no_sign_in(agent, &turn(TurnMode::Plan)));
         let other_program = KeyTurn {
             program: AgentProgram::Agy,
             ..turn(TurnMode::Ask)
         };
-        assert!(!sources.found_no_sign_in(agent, &other_program));
+        assert!(
+            sources.found_no_sign_in(agent, &other_program),
+            "the clear starts again"
+        );
         assert!(!sources.is_kept(agent), "the program's change cleared it");
+    }
+
+    #[test]
+    fn a_turn_without_a_sign_in_is_explained_while_none_is_kept() {
+        let mut sources = KeySources::default();
+        let agent = AgentId::new();
+        // A login, a token or a cloud provider all read `none` in an Agent
+        // turn; a token set in the settings' `env` is left out of Ask too.
+        assert!(!sources.turn_ended(agent, &turn(TurnMode::Agent), NONE));
+        assert!(sources.found_no_sign_in(agent, &turn(TurnMode::Ask)));
+        assert!(sources.is_kept(agent), "said without clearing it");
+        assert!(!sources.found_no_sign_in(agent, &turn(TurnMode::Plan)));
+    }
+
+    #[test]
+    fn an_agent_turn_without_a_sign_in_says_nothing_and_takes_nothing() {
+        let mut sources = KeySources::default();
+        let agent = AgentId::new();
+        assert!(!sources.found_no_sign_in(agent, &turn(TurnMode::Agent)));
+        assert!(
+            sources.found_no_sign_in(agent, &turn(TurnMode::Ask)),
+            "the Agent turn did not use up the agent's once"
+        );
+    }
+
+    #[test]
+    fn a_removed_agent_is_explained_again_and_another_agent_once_of_its_own() {
+        let mut sources = KeySources::default();
+        let (removed, other) = (AgentId::new(), AgentId::new());
+        assert!(sources.found_no_sign_in(removed, &turn(TurnMode::Ask)));
+        assert!(
+            sources.found_no_sign_in(other, &turn(TurnMode::Ask)),
+            "each agent once"
+        );
+        sources.forget(removed);
+        assert!(
+            sources.found_no_sign_in(removed, &turn(TurnMode::Ask)),
+            "nothing is kept of a removed agent"
+        );
+        assert!(!sources.found_no_sign_in(other, &turn(TurnMode::Ask)));
     }
 }

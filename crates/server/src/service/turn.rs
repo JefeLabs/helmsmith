@@ -528,11 +528,12 @@ impl AgentService {
     /// keeps the notice as an assistant message of the daemon's own
     /// ([`KEY_SOURCE_NOTICE`]; [`super::key_source`]). An Ask or Plan turn
     /// that found no sign-in ([`signed_in_apart`]) read no source: it did not
-    /// sign in at all, so it never says it signed in another way; while the
-    /// agent's Agent turns read one, it says the reason alone
-    /// ([`SETTINGS_KEY_NOTICE`]). Nothing for a turn with no [`KeyTurn`] (in
-    /// a container or a sandbox), nor while the daemon stops. A line that
-    /// cannot be kept is logged and the turn ends as it would have.
+    /// sign in at all, so it never says it signed in another way; once for
+    /// the agent, whether or not its Agent turns read one, it says the reason
+    /// alone ([`SETTINGS_KEY_NOTICE`]). Nothing for a turn with no
+    /// [`KeyTurn`] (in a container or a sandbox), nor while the daemon stops.
+    /// A line that cannot be kept is logged and the turn ends as it would
+    /// have.
     async fn tell_key_source(
         &self,
         id: AgentId,
@@ -567,7 +568,7 @@ impl AgentService {
         if let Err(e) = self.append(id, Role::Assistant, line).await {
             tracing::error!(
                 agent_id = %id,
-                "could not record the key-source notice: {}",
+                "could not record the key-source line: {}",
                 masker.mask_for_log(&e.logged())
             );
         }
@@ -840,8 +841,8 @@ impl AgentService {
 /// helper set there reaches Agent turns only: such a turn says nothing of
 /// the sign-in the Agent turns use. It is not counted toward the program's
 /// hold and tells the agents' source nothing; the chat shows the turn's own
-/// failure, in the program's words, and after it, while the agent's Agent
-/// turns read a key source, the reason ([`SETTINGS_KEY_NOTICE`]).
+/// failure, in the program's words, and after it, once for the agent, the
+/// reason ([`SETTINGS_KEY_NOTICE`]).
 fn signed_in_apart(mode: TurnMode, watch: &RunWatch) -> bool {
     mode != TurnMode::Agent && watch.not_signed_in()
 }

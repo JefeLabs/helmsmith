@@ -297,7 +297,7 @@ where = { status = ["open"] }                # optional: a preset filter
 # sign_in_folder = "EXAMPLE_HOME"           # optional: the variable that names its own folder
 # default_model = "example-1.5-fast"        # optional
 # modes = ["agent"]                         # optional: of "ask", "plan" and "agent", always with "agent"; ["agent"] by default
-# efforts = ["low", "high"]                 # optional: of "low", "medium", "high", "xhigh" and "max"; none by default
+# efforts = ["low", "high"]                 # optional: 1 to 8 of "low", "medium", "high", "xhigh" and "max"; none when left out
 # plan_windows = "none"                     # "in_turn", "own_run" or "none" (the default)
 #
 # [[provides.agent.models]]                 # optional, once for each model a person may choose, in order
@@ -354,8 +354,8 @@ plugin does not load; where the reason goes is said below):
 | an agent provider's sign-in variable, its folder variable (`sign_in_folder`), a `fixed_env` name | `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and not reserved: none that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, nor `PATH` or `HOME`. At most 32 sign-in variables and 8 `fixed_env` variables. The sign-in variables and the folder variable are each named once, and a `fixed_env` name is none of them |
 | `default_model` | 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, not starting with `-` |
 | an agent provider's `modes` | 1 to 8 words, one of them `agent`, and each of `ask`, `plan` and `agent` at most once |
-| an agent provider's `[[provides.agent.models]]` | at most 32; each `id` a model name, as `default_model`'s rule says, and named once; each `label` 1 to 60 characters and each `note` at most 30, with no control character |
-| an agent provider's `efforts` | each of `low`, `medium`, `high`, `xhigh` and `max` at most once |
+| an agent provider's `[[provides.agent.models]]` | at most 32; each `id` a model name, as `default_model`'s rule says, and named once; each `label` 1 to 60 characters and each `note` 1 to 30, not blank, no hidden character (below) |
+| an agent provider's `efforts` | 1 to 8 words, and each of `low`, `medium`, `high`, `xhigh` and `max` at most once |
 | `[provides.agent.command] command` | must name one of the manifest's `[[commands]]`, and not one that has `env` |
 | `plan_windows_args` | given when `plan_windows` is `own_run`, and only then: 1 to 16 arguments, each 1 to 128 characters with no control character |
 | a `fixed_env` value | 1 to 256 characters, no control character |
@@ -468,9 +468,10 @@ the manifest can be judged from its own text.
   break their rule (`an agent provider's modes must be 1 to 8 words, name
   agent, and name each of ask, plan and agent at most once`); models that
   break their rule (`an agent provider's models must be at most 32, each a
-  model name with a label of 1 to 60 characters and a note of at most 30,
-  each named once`); `efforts` that break their rule (`an agent provider's
-  efforts must name each of low, medium, high, xhigh and max at most
+  model name with a label of 1 to 60 characters and any note of 1 to 30,
+  neither blank nor with a hidden character, and each model named once`);
+  `efforts` that break their rule (`an agent provider's efforts must be 1
+  to 8 words and name each of low, medium, high, xhigh and max at most
   once`); a binding's
   `command` that is not one of the manifest's commands, or is one with
   `env` (`[provides.agent.command] names a command the manifest does not
@@ -4305,8 +4306,9 @@ the daemon: Claude Code, agy and Codex.
 
 **The declaration and its binding.** `[provides.agent]` says what is
 provided: an agent program, its sign-in rule, its default model, the models
-and thinking levels a person may choose, and how its plan windows are read. `[provides.agent.command]` says how it is fulfilled:
-by one of the plugin's `[[commands]]`, run by one of the daemon's adapters.
+and thinking levels a person may choose, and how its plan windows are
+read. `[provides.agent.command]` says how it is fulfilled: by one of the
+plugin's `[[commands]]`, run by one of the daemon's adapters.
 This is the form of `[provides.secrets]` and its
 `[provides.secrets.command]` (see [secrets](#secrets)); a command is the
 only binding built. The keys (their rules are under
@@ -4381,9 +4383,9 @@ plan_windows = "in_turn"                 # read from each turn's own output
 id = "opus"                              # an alias, which names no version
 label = "Claude Opus"
 
-# Then sonnet ("Claude Sonnet") and haiku ("Claude Haiku"), and opus[1m]
-# ("Claude Opus") and sonnet[1m] ("Claude Sonnet"), each with the note
-# "1M context".
+# Then sonnet ("Claude Sonnet") and haiku ("Claude Haiku"), then opus[1m]
+# ("Claude Opus") and sonnet[1m] ("Claude Sonnet"), the last two each with
+# the note "1M context".
 
 [provides.agent.command]                 # the binding: how it is fulfilled
 adapter = "claude_code"                  # one of the daemon's adapters
