@@ -9,6 +9,9 @@
 #                            (stdin is not read at all when unset)
 #   FAKE_AGY_EXIT            exit code (default 0)
 #   FAKE_AGY_SLEEP           seconds to sleep before exiting
+#   FAKE_AGY_SLEEPING_FILE   written once that sleep runs, just before this process
+#                            waits for it: from then on a stop (SIGTERM) is handled
+#                            by the shell at once, with no program to wait for
 #   FAKE_AGY_PID_FILE        receives this process's pid
 #   FAKE_AGY_TERM_FILE       written when this process is asked to stop (SIGTERM),
 #                            after which it exits on its own
@@ -183,6 +186,9 @@ if [ -n "$sleep_secs" ]; then
   # foreground sleep the trap waits for the sleep to end, and its fds are
   # detached so an orphaned sleep cannot hold the daemon's pipes open.
   sleep "$sleep_secs" >/dev/null 2>&1 </dev/null &
+  if [ -n "$FAKE_AGY_SLEEPING_FILE" ]; then
+    : > "$FAKE_AGY_SLEEPING_FILE"
+  fi
   wait $!
 fi
 exit "$exit_code"

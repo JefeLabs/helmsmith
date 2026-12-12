@@ -109,6 +109,7 @@ fn setup(vars: &[(&str, &str)]) -> Env {
         ("FAKE_AGY_ENV_VALUES_FILE", "env-values"),
         ("FAKE_AGY_ENV_NAMES_FILE", "env-names"),
         ("FAKE_AGY_TERM_FILE", "term"),
+        ("FAKE_AGY_SLEEPING_FILE", "sleeping"),
         ("FAKE_AGY_SCHEMA_COPY", "schema-copy"),
         ("FAKE_AGY_CWD_FILE", "cwd"),
         ("FAKE_AGY_USAGE_LOG", "usage-log"),
@@ -893,12 +894,17 @@ async fn a_dropped_structured_run_removes_its_schema_file() {
     let run = env
         .harness
         .run_structured_from(structured_req(&env), snapshot(&env));
-    // Dropped once agy has been given its schema file.
-    let copy = env.file("schema-copy");
+    // Dropped once agy has been given its schema file and waits in its
+    // sleep. Dropped as soon as the copy is there, agy could still be
+    // running the programs that print its lines; on a busy machine they can
+    // outlast the run's stop grace, and its group is then killed before its
+    // stop trap writes anything. In its sleep the trap waits on no program.
+    let sleeping = env.file("sleeping");
     tokio::select! {
         got = run => panic!("the run ended: {got:?}"),
-        () = wait_for(&copy) => {}
+        () = wait_for(&sleeping) => {}
     }
+    assert!(env.file("schema-copy").is_file(), "agy was given no schema");
     assert!(schemas(&env).is_dir(), "no schema file was made");
     assert_eq!(
         schema_files(&env),
