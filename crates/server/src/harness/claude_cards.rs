@@ -183,9 +183,8 @@ impl Cards {
     }
 
     /// A block's start: a thought's begins; a tool call's is made
-    /// `pending`, its tool's name for its title, and kept by its id. A Plan
-    /// turn's Write waits for its input, whose path says whether it is the
-    /// plan's in the configuration folder, which makes no card.
+    /// `pending`, its tool's name for its title, and kept by its id, save a
+    /// call whose start a Plan turn holds ([`Cards::holds_start`]).
     fn block_started(&mut self, block: &Value, index: Option<u64>) -> Vec<PartEvent> {
         match str_at(block, "type") {
             Some("thinking") => {
@@ -200,7 +199,7 @@ impl Cards {
                 let (Some(id), Some(tool)) = (str_at(block, "id"), str_at(block, "name")) else {
                     return Vec::new();
                 };
-                if !makes_card(tool) || (self.plan_turn && tool == "Write") {
+                if !makes_card(tool) || self.holds_start(tool) {
                     return Vec::new();
                 }
                 let call = begun(id, tool);
@@ -209,6 +208,16 @@ impl Cards {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Whether a Plan turn holds the start of a call of `tool` for its
+    /// input, whose path says whether the call is of a file in the
+    /// configuration folder's `plans`, which makes no card: a Write's, and,
+    /// when that folder is known, an Edit's, a MultiEdit's and a Read's.
+    fn holds_start(&self, tool: &str) -> bool {
+        let plans_known = self.facts.config_dir.is_some();
+        self.plan_turn
+            && (tool == "Write" || (plans_known && matches!(tool, "Edit" | "MultiEdit" | "Read")))
     }
 
     /// A `thinking_delta`'s text, when it has any; a `signature_delta` and
@@ -249,8 +258,10 @@ impl Cards {
 
     /// A `tool_use` block's input: a to-do call is kept for its result,
     /// save a TodoWrite, whose list is given now; the plan is kept for its
-    /// result or given now; any other call runs, a Plan turn's Write of its
-    /// plan outside the configuration folder's `plans` too.
+    /// result or given now; a Plan turn's Edit, MultiEdit or Read of a file
+    /// in the configuration folder's `plans` makes no card, and its result
+    /// gives nothing; any other call runs, a Plan turn's Write of its plan
+    /// outside that folder too.
     fn tool_use(&mut self, block: &Value) -> Option<PartEvent> {
         let (id, tool) = (str_at(block, "id")?, str_at(block, "name")?);
         let input = block.get("input").unwrap_or(&Value::Null);
@@ -267,6 +278,7 @@ impl Cards {
                 return Some(self.plan(id, content));
             }
             "Write" if self.plan_turn => return self.plan_turn_write(block, id, input),
+            "Edit" | "MultiEdit" | "Read" if self.plan_turn && self.in_plans(input) => return None,
             _ => return self.call_input(block),
         };
         self.held.insert(id.to_owned(), held);
@@ -304,18 +316,25 @@ impl Cards {
     /// folder unknown, every Markdown file is shown so.
     fn plan_file(&self, input: &Value) -> Option<PlanFile> {
         let path = Path::new(str_at(input, "file_path")?);
-        let in_plans = self
-            .facts
-            .config_dir
-            .as_ref()
-            .is_some_and(|config| is_inside(path, &config.join("plans")));
-        if in_plans {
+        if self.in_plans(input) {
             Some(PlanFile::InPlans)
         } else if is_markdown(path) {
             Some(PlanFile::Elsewhere)
         } else {
             None
         }
+    }
+
+    /// Whether the file `input` names is in the configuration folder's
+    /// `plans`; never when that folder is not known.
+    fn in_plans(&self, input: &Value) -> bool {
+        let Some(path) = str_at(input, "file_path") else {
+            return false;
+        };
+        self.facts
+            .config_dir
+            .as_ref()
+            .is_some_and(|config| is_inside(Path::new(path), &config.join("plans")))
     }
 
     /// The plan part of `content`, under the turn's plan id (`id` when the
@@ -880,6 +899,69 @@ mod tests {
         ]
     }
 
+    /// A call's lines, written here in the recorded shapes: its start, its
+    /// input, and its result with `tool_use_result`.
+    fn call_lines(id: &str, tool: &str, input: Value, tool_use_result: Value) -> [Value; 3] {
+        [
+            json!({"type": "stream_event", "parent_tool_use_id": null, "event": {
+                "type": "content_block_start", "index": 0,
+                "content_block": {"type": "tool_use", "id": id, "name": tool, "input": {}}}}),
+            call_line(id, tool, input),
+            result_line(id, false, tool_use_result),
+        ]
+    }
+
+    /// A Plan turn in `/work/app` that writes its plan into `plan`, then
+    /// edits it, edits it again with a call of several edits, and reads it;
+    /// then edits and reads `other`.
+    fn plan_file_edited_and_read(plan: &str, other: &str) -> Vec<Value> {
+        let edit = |id: &str, path: &str| {
+            call_lines(
+                id,
+                "Edit",
+                json!({"file_path": path, "old_string": "one", "new_string": "two"}),
+                json!({"filePath": path, "oldString": "one", "newString": "two",
+                    "originalFile": "# Plan\n\nStep one.\n", "structuredPatch": [
+                        {"oldStart": 3, "oldLines": 1, "newStart": 3, "newLines": 1,
+                            "lines": ["-Step one.", "+Step two."]}],
+                    "userModified": false, "replaceAll": false}),
+            )
+        };
+        let read = |id: &str, path: &str| {
+            call_lines(
+                id,
+                "Read",
+                json!({"file_path": path}),
+                json!({"type": "text", "file": {"filePath": path,
+                    "content": "# Plan\n\nStep two.\n", "numLines": 3, "startLine": 1,
+                    "totalLines": 3}}),
+            )
+        };
+        let edits = json!([{"old_string": "two", "new_string": "three"}]);
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(write_lines(
+            "toolu_fx_93",
+            plan,
+            "# Plan\n\nStep one.\n",
+            "create",
+        ));
+        lines.extend(edit("toolu_fx_94", plan));
+        lines.extend(call_lines(
+            "toolu_fx_95",
+            "MultiEdit",
+            json!({"file_path": plan, "edits": edits}),
+            json!({"filePath": plan, "edits": edits,
+                "originalFile": "# Plan\n\nStep two.\n", "structuredPatch": [
+                    {"oldStart": 3, "oldLines": 1, "newStart": 3, "newLines": 1,
+                        "lines": ["-Step two.", "+Step three."]}],
+                "userModified": false}),
+        ));
+        lines.extend(read("toolu_fx_96", plan));
+        lines.extend(edit("toolu_fx_97", other));
+        lines.extend(read("toolu_fx_98", other));
+        lines
+    }
+
     /// A Plan turn whose plan goes into a folder of the project, as a
     /// project's own plans folder puts it.
     fn plan_turn_write_inside() -> Vec<Value> {
@@ -1290,6 +1372,79 @@ mod tests {
         lines.extend(refused_write("toolu_fx_92", "/config/plans/p.md"));
         let events = cards_of_with_lines(&lines, config());
         assert!(plans_of(&events).is_empty() && tools_of(&events).is_empty());
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_edits_and_read_of_its_plan_file_make_no_card() {
+        // written here: a later Plan turn's Edit, MultiEdit and Read of the plan it wrote into
+        // the configuration folder's plans: the plan, and no card of the three from their
+        // start on
+        let lines = plan_file_edited_and_read("/config/plans/p.md", "/work/app/notes.md");
+        let events = cards_of_with_lines(&lines, config());
+        let plans = plans_of(&events);
+        assert_eq!(
+            plans.iter().map(|p| p.content.as_str()).collect::<Vec<_>>(),
+            ["# Plan\n\nStep one.\n"],
+            "one plan, from the Write"
+        );
+        let ids: Vec<String> = tool_calls(&events)
+            .map(|call| call.tool_call_id.clone())
+            .collect();
+        for id in ["toolu_fx_93", "toolu_fx_94", "toolu_fx_95", "toolu_fx_96"] {
+            assert!(!ids.iter().any(|kept| kept == id), "{id} made a card");
+        }
+        assert!(events
+            .iter()
+            .all(|e| !format!("{:?}", part_json(e)).contains("/config")));
+    }
+
+    #[test]
+    fn unrecorded_where_the_folder_is_unknown_a_plan_turn_s_edits_and_read_are_cards() {
+        // written here: the same lines with no configuration folder known show every call
+        let lines = plan_file_edited_and_read("/config/plans/p.md", "/work/app/notes.md");
+        let events = cards_of_with_lines(&lines, TurnFacts::default());
+        assert_eq!(plans_of(&events).len(), 1);
+        let calls = last_call_by_id(&events);
+        assert_eq!(
+            calls
+                .iter()
+                .map(|c| (c.meta.tool.as_str(), c.status, paths_of(c)))
+                .collect::<Vec<_>>(),
+            [
+                ("Write", ToolStatus::Completed, vec!["/config/plans/p.md"]),
+                ("Edit", ToolStatus::Completed, vec!["/config/plans/p.md"]),
+                (
+                    "MultiEdit",
+                    ToolStatus::Completed,
+                    vec!["/config/plans/p.md"]
+                ),
+                ("Read", ToolStatus::Completed, vec!["/config/plans/p.md"]),
+                ("Edit", ToolStatus::Completed, vec!["/work/app/notes.md"]),
+                ("Read", ToolStatus::Completed, vec!["/work/app/notes.md"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_edit_and_read_of_another_file_are_cards() {
+        // written here: in the same Plan turn, the folder known, an Edit and a Read of a file
+        // outside the plans folder are shown with their path, the Edit with its diff
+        let lines = plan_file_edited_and_read("/config/plans/p.md", "/work/app/notes.md");
+        let events = cards_of_with_lines(&lines, config());
+        let calls = last_call_by_id(&events);
+        assert_eq!(
+            calls
+                .iter()
+                .map(|c| (c.meta.tool.as_str(), c.status, paths_of(c)))
+                .collect::<Vec<_>>(),
+            [
+                ("Edit", ToolStatus::Completed, vec!["/work/app/notes.md"]),
+                ("Read", ToolStatus::Completed, vec!["/work/app/notes.md"]),
+            ]
+        );
+        assert_eq!(calls[0].meta.diffs.len(), 1, "the Edit's patch");
+        assert!(calls[0].content.iter().any(|item| matches!(item,
+            ToolCallContent::Diff(diff) if diff.path == "/work/app/notes.md")));
     }
 
     #[test]
