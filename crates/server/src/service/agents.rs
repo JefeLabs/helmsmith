@@ -207,6 +207,8 @@ impl AgentService {
                     program: opts.program,
                     delivery: None,
                     sandbox: None,
+                    model: None,
+                    effort: None,
                 };
                 let inserted = store
                     .insert_agent_with_append(&agent, opts.system_prompt_append.as_deref())

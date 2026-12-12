@@ -27,7 +27,7 @@ use sqlx::sqlite::{
 use sqlx::{Row, SqlitePool};
 
 pub use action_runs::{PlanToSend, RunRecord};
-pub use agents::ContainerAgentIds;
+pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
@@ -415,6 +415,8 @@ pub(super) mod tests {
             isolation: Isolation::Worktree,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 
@@ -980,6 +982,65 @@ pub(super) mod tests {
         assert!(
             matches!(mode, Ok(None)),
             "the mode is there, and empty: {mode:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0021_gains_the_columns_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0021.db");
+        let r = repo("/repos/before-turn-settings");
+        let a = agent(r.id, "Before turn settings");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 21)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            // The filter held: this migration's columns are not there yet.
+            for (column, select) in [
+                ("model", "SELECT model FROM agents"),
+                ("effort", "SELECT effort FROM agents"),
+            ] {
+                let missing = sqlx::query(select)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    missing.contains(&format!("no such column: {column}")),
+                    "the {column} column is not there yet: {missing}"
+                );
+            }
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings::default()
+        );
+        let columns: Result<(Option<String>, Option<String>), _> =
+            sqlx::query_as("SELECT model, effort FROM agents WHERE id = ?")
+                .bind(a.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(columns, Ok((None, None))),
+            "the columns are there, and empty: {columns:?}"
         );
     }
 

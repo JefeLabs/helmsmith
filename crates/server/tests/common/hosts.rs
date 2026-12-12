@@ -427,6 +427,8 @@ pub async fn agent_on(
         },
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     store
         .insert_agent(&agent)

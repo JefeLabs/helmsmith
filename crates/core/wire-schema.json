@@ -1487,6 +1487,17 @@
           ],
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "IntentId": {
           "description": "Identifies an intent.",
           "type": "string"
@@ -1566,6 +1577,18 @@
           "default": null,
           "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
         },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+        },
         "harness_session_id": {
           "type": [
             "string",
@@ -1591,6 +1614,14 @@
           "$ref": "#/$defs/Isolation",
           "default": "worktree",
           "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+        },
+        "model": {
+          "default": null,
+          "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
@@ -4227,6 +4258,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -4252,6 +4295,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -4415,6 +4466,17 @@
             "at"
           ],
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "IntentId": {
           "description": "Identifies an intent.",
@@ -4839,6 +4901,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -4864,6 +4938,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -5390,6 +5472,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
@@ -8162,6 +8255,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -8187,6 +8292,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -8713,6 +8826,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",

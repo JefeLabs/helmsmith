@@ -128,6 +128,14 @@ pub struct Agent {
     /// The sandbox it runs in; `None`: none. Never changes.
     #[serde(default)]
     pub sandbox: Option<AgentSandbox>,
+    /// The model its turns use, over the runtime's; `None`: the runtime's
+    /// model for its program.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The thinking level its turns use, over the runtime's; `None`: the
+    /// runtime's for its program.
+    #[serde(default)]
+    pub effort: Option<Effort>,
 }
 
 /// The answer of an agent's last delivery (`POST /v1/agents/{id}/deliver`).
@@ -620,6 +628,8 @@ mod tests {
             isolation: Isolation::Worktree,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         };
         let json = serde_json::to_string(&agent).unwrap();
         assert!(json.contains("\"working\""));
@@ -657,6 +667,8 @@ mod tests {
             },
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 

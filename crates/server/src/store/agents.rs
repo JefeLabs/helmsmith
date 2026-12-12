@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Delivery};
+use smithagents_core::agent::{Agent, AgentProgram, AgentState, Delivery, Effort};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::sandbox::SandboxKind;
@@ -58,6 +58,11 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
             .map(serde_json::from_str)
             .transpose()
             .map_err(corrupt)?,
+        model: r.try_get("model")?,
+        // A thinking level this build does not know reads as none.
+        effort: r
+            .try_get::<Option<String>, _>("effort")?
+            .and_then(|word| enum_from_str::<Effort>(&word).ok()),
     })
 }
 
@@ -67,6 +72,59 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
 pub struct ContainerAgentIds {
     pub open: Vec<AgentId>,
     pub closed: Vec<AgentId>,
+}
+
+/// An agent's own model and thinking level; `None`: its program's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentTurnSettings {
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+}
+
+impl Store {
+    /// Writes the agent's own model and thinking level (`None`: its
+    /// program's default). Nothing happens for an agent that is not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure and
+    /// [`StoreError::Corrupt`] if the thinking level cannot be written.
+    pub async fn set_agent_turn_settings(
+        &self,
+        id: AgentId,
+        settings: &AgentTurnSettings,
+    ) -> Result<(), StoreError> {
+        let effort = settings.effort.as_ref().map(enum_to_str).transpose()?;
+        sqlx::query("UPDATE agents SET model = ?, effort = ? WHERE id = ?")
+            .bind(settings.model.as_deref())
+            .bind(effort)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await?;
+        Ok(())
+    }
+
+    /// The agent's own model and thinking level; both `None` for an agent
+    /// that has none or is not stored. A thinking level this build does not
+    /// know reads as none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure.
+    pub async fn agent_turn_settings(&self, id: AgentId) -> Result<AgentTurnSettings, StoreError> {
+        let row = sqlx::query("SELECT model, effort FROM agents WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(self.state.reader())
+            .await?;
+        let Some(row) = row else {
+            return Ok(AgentTurnSettings::default());
+        };
+        let effort: Option<String> = row.try_get("effort")?;
+        Ok(AgentTurnSettings {
+            model: row.try_get("model")?,
+            effort: effort.and_then(|word| enum_from_str::<Effort>(&word).ok()),
+        })
+    }
 }
 
 /// Ids a statement binds at most: far under SQLite's limit on parameters.
@@ -536,7 +594,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use smithagents_core::agent::{Agent, AgentState, Delivery, Isolation, Repo};
+    use smithagents_core::agent::{Agent, AgentState, Delivery, Effort, Isolation, Repo};
     use smithagents_core::ids::AgentId;
     use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
@@ -940,6 +998,96 @@ mod tests {
                 ("Earth".to_owned(), Some("sess".to_owned())),
                 ("Mars".to_owned(), Some("sess".to_owned())),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_s_own_turn_settings_round_trip() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings::default()
+        );
+        let own = AgentTurnSettings {
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+        };
+        store.set_agent_turn_settings(a.id, &own).await.unwrap();
+        assert_eq!(store.agent_turn_settings(a.id).await.unwrap(), own);
+    }
+
+    #[tokio::test]
+    async fn an_agent_reads_with_its_own_model_and_effort() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        let own = AgentTurnSettings {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::High),
+        };
+        store.set_agent_turn_settings(a.id, &own).await.unwrap();
+        let with_own = Agent {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::High),
+            ..a.clone()
+        };
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(with_own.clone()));
+        let listed = std::slice::from_ref(&with_own);
+        assert_eq!(store.list_agents(true).await.unwrap(), listed);
+        assert_eq!(
+            store.list_agents_page(false, None, 10).await.unwrap(),
+            listed
+        );
+        assert_eq!(
+            store
+                .open_agents_of(AgentProgram::ClaudeCode)
+                .await
+                .unwrap(),
+            listed
+        );
+        // The default settings clear both.
+        store
+            .set_agent_turn_settings(a.id, &AgentTurnSettings::default())
+            .await
+            .unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.list_agents(true).await.unwrap(), [a]);
+    }
+
+    #[tokio::test]
+    async fn an_effort_word_this_build_does_not_know_reads_as_none() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        // As a newer build might write them.
+        sqlx::query("UPDATE agents SET model = 'opus', effort = 'ultra' WHERE id = ?")
+            .bind(a.id.to_string())
+            .execute(store.state.writer())
+            .await
+            .unwrap();
+        let stored = Agent {
+            model: Some("opus".into()),
+            effort: None,
+            ..a.clone()
+        };
+        let read = store.get_agent(a.id).await;
+        assert!(
+            matches!(&read, Ok(Some(got)) if *got == stored),
+            "the agent reads with no effort: {read:?}"
+        );
+        let listed = store.list_agents(true).await;
+        assert!(
+            matches!(&listed, Ok(all) if *all == [stored.clone()]),
+            "the list reads it so too: {listed:?}"
+        );
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings {
+                model: Some("opus".into()),
+                effort: None
+            }
         );
     }
 }

@@ -1534,6 +1534,8 @@ async fn agents_left_running_by_a_previous_daemon_start_dead() {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     {
         let store = Store::open(&paths.db_path()).await.unwrap();
@@ -1591,6 +1593,8 @@ fn idle_agent(
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox,
+        model: None,
+        effort: None,
     }
 }
 
@@ -2053,6 +2057,8 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     let sent = ChatMessage {
         id: MessageId::new(),

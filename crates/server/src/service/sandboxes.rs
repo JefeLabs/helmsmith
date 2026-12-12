@@ -464,6 +464,8 @@ impl AgentService {
                     program: opts.program,
                     delivery: None,
                     sandbox: Some(new.sandbox),
+                    model: None,
+                    effort: None,
                 };
                 Ok(Made {
                     agent,
