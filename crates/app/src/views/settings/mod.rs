@@ -8,6 +8,7 @@ mod limits;
 mod radio_group;
 mod repositories;
 mod sandbox;
+mod sandbox_routes;
 mod secrets;
 mod sign_in_assign;
 mod sign_ins;
@@ -72,6 +73,12 @@ pub use sandbox::{
     BOX_POLICY_ERROR_ID, BOX_POLICY_HELP_ID, BOX_POLICY_ID, BOX_TOOLS_ERROR_ID, BOX_TOOLS_ID,
     DOCKER_NOTE_ID, SANDBOX_CONTAINER_NOTE_ID, SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID,
     SANDBOX_PART_ID,
+};
+pub use sandbox_routes::{
+    edit_route_id, header_option_id, secret_note_id, secret_way_id, unplaced_line_id,
+    way_option_id, ROUTE_CANCEL_ID, ROUTE_EDITOR_ID, ROUTE_ERROR_ID, ROUTE_HEADER_NAME_ID,
+    ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_HELP_ID, ROUTE_HOSTS_ID, ROUTE_PLAIN_NOTE_ID,
+    ROUTE_SAVE_ID, SECRETS_LIST_ID,
 };
 pub use secrets::{
     plugin_group_id, provider_line_id, secret_change_id, secret_git_line_id, secret_message_id,

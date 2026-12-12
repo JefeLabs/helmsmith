@@ -2073,8 +2073,9 @@ impl PluginsState {
     }
 }
 
-/// Owned ONLY by [`SecretsState`] and observed ONLY by
-/// [`SecretsSection`](crate::views::settings::secrets::SecretsSection).
+/// Owned ONLY by [`SecretsState`] and observed by
+/// [`SecretsSection`](crate::views::settings::secrets::SecretsSection) and by
+/// Settings' sandbox routes, the secrets list of the Sandbox part.
 #[derive(Default)]
 pub struct SecretsState {
     secrets: Option<SecretsOverview>,

@@ -2,7 +2,8 @@
 //! group: the radio of the default sandbox and the container note, then a
 //! block per tool with its line and Check, its warnings, its install page
 //! and what it records. Strands Box's block adds its policy and tools,
-//! Docker Sandboxes' its note. Every choice saves the whole record through
+//! Docker Sandboxes' its note. The secrets list ([`SandboxRoutes`]) comes
+//! last. Every choice saves the whole record through
 //! [`DefaultsCoordinator`]; Check asks the daemon through the link's program
 //! commands, whose answer comes back as `Action::ProgramsLoaded`.
 
@@ -12,9 +13,9 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, Context, Div, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window,
+    div, px, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::sandbox::{BoxPolicy, SandboxKind};
 
@@ -22,6 +23,7 @@ use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
 use super::radio_group::{
     caption, mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
+use super::sandbox_routes::SandboxRoutes;
 use crate::intent_vm::intent_error_text;
 use crate::isolation_vm::CHECK_LABEL;
 use crate::sandbox_vm::{
@@ -162,6 +164,8 @@ pub struct SandboxGroup {
     /// Why the last Check failed, under the line of the tool it was pressed
     /// for.
     check_error: Option<(SandboxKind, String)>,
+    /// The secrets list, the part's last child.
+    routes: Entity<SandboxRoutes>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -169,18 +173,20 @@ impl SandboxGroup {
     pub(super) fn new(
         services: &ShellServices,
         coordinator: Entity<DefaultsCoordinator>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut sandbox_handles = Vec::new();
         sync_focus_handles(&mut sandbox_handles, choices().count(), cx);
         let mut policy_handles = Vec::new();
         sync_focus_handles(&mut policy_handles, POLICIES.len(), cx);
+        let routes = cx.new(|cx| SandboxRoutes::new(services, coordinator.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
+            cx.observe(&routes, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
@@ -200,6 +206,7 @@ impl SandboxGroup {
             policy_handles,
             check: CommandSlot::new(),
             check_error: None,
+            routes,
             _subscriptions: subscriptions,
         }
     }
@@ -447,6 +454,7 @@ impl Render for SandboxGroup {
                 )
             })
             .children(blocks)
+            .child(self.routes.clone())
     }
 }
 

@@ -10,8 +10,8 @@ use smithagents_core::ids::AgentId;
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::{EngineState, ProgramsStatus};
 use smithagents_core::sandbox::{
-    RouteKind, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxState, SandboxStatus,
-    SecretRoute,
+    RouteHeader, RouteKind, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxState,
+    SandboxStatus, SecretRoute,
 };
 
 use super::programs::programs_status;
@@ -98,5 +98,15 @@ pub fn plain_route(variable: &str) -> SecretRoute {
         kind: RouteKind::Plain,
         hosts: Vec::new(),
         header: None,
+    }
+}
+
+/// An inject route on `variable` to `hosts` with `header`.
+pub fn inject(variable: &str, hosts: &[&str], header: RouteHeader) -> SecretRoute {
+    SecretRoute {
+        variable: variable.to_owned(),
+        kind: RouteKind::Inject,
+        hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        header: Some(header),
     }
 }

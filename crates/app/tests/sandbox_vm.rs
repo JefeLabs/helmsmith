@@ -2,14 +2,19 @@
 
 mod common;
 
-use common::sandboxes::{plain_route, sandbox_default, tool_status, with_tools};
+use common::sandboxes::{inject, plain_route, sandbox_default, tool_status, with_tools};
+use common::secrets::{env, variable};
+use common::sign_ins::claude_row;
 use common::ui::agent;
 use smithagents_app::isolation_vm::EngineMark;
 use smithagents_app::sandbox_vm::*;
-use smithagents_core::agent::{Agent, Isolation};
+use smithagents_core::agent::{Agent, AgentProgram, Isolation};
 use smithagents_core::sandbox::{
-    not_installed, AgentSandbox, BoxPolicy, SandboxKind, SandboxState, NOT_SIGNED_IN,
+    not_installed, AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxKind, SandboxState,
+    SecretRoute, NOT_SIGNED_IN,
 };
+use smithagents_core::secrets::AgentVariable;
+use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInsOverview};
 
 #[test]
 fn a_tool_not_wanted_is_not_checked_and_offers_no_check() {
@@ -343,5 +348,252 @@ fn the_texts() {
     assert_eq!(
         [BoxPolicy::Open, BoxPolicy::Scoped, BoxPolicy::Locked].map(policy_label),
         ["Open", "Scoped", "Locked"]
+    );
+}
+
+#[test]
+fn each_variable_s_way_in() {
+    let names: Vec<AgentVariable> = [
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "GEMINI_API_KEY",
+        "GH_TOKEN",
+        "LOG_LEVEL",
+        "NPM_TOKEN",
+    ]
+    .into_iter()
+    .map(|name| variable(name, env(name)))
+    .collect();
+    let routes = [
+        inject(
+            "GH_TOKEN",
+            &["api.github.com", "uploads.github.com"],
+            RouteHeader::Bearer,
+        ),
+        plain_route("LOG_LEVEL"),
+    ];
+    let ways = secret_ways(&names, &routes, &["GEMINI_API_KEY".to_owned()]);
+    let seen: Vec<(&str, &str, Option<&str>, bool)> = ways
+        .iter()
+        .map(|w| (w.name.as_str(), w.way.as_str(), w.note, w.editable))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                "ANTHROPIC_API_KEY",
+                "Sign-in, through the tool",
+                Some(NOT_TRIED_KEY_TEXT),
+                false
+            ),
+            (
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "Not given to a sandboxed agent",
+                Some(KEY_WINS_NOTE),
+                false
+            ),
+            (
+                "ANTHROPIC_BASE_URL",
+                "Not given to a sandboxed agent",
+                None,
+                false
+            ),
+            (
+                "GEMINI_API_KEY",
+                "Not given to a sandboxed agent",
+                None,
+                false
+            ),
+            (
+                "GH_TOKEN",
+                "Sent to api.github.com, uploads.github.com",
+                Some(NOT_TRIED_HOST_TEXT),
+                true
+            ),
+            ("LOG_LEVEL", "Given as it is", Some(PLAIN_NOTE), true),
+            ("NPM_TOKEN", "Held back", None, true),
+        ]
+    );
+    assert!(!format!("{:?}", ways[4]).contains("GH_TOKEN"));
+    // Without the key, the token is Strands Box's sign-in.
+    let token = [variable(
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        env("CLAUDE_CODE_OAUTH_TOKEN"),
+    )];
+    let ways = secret_ways(&token, &[], &[]);
+    assert_eq!(
+        (ways[0].way.as_str(), ways[0].note),
+        (
+            "Sign-in, through Strands Box only",
+            Some(NOT_TRIED_KEY_TEXT)
+        )
+    );
+    assert_eq!(KEY_WINS_NOTE, "ANTHROPIC_API_KEY is given instead.");
+    assert_eq!(
+        HEADER_CHOICES,
+        [
+            HeaderChoice::Bearer,
+            HeaderChoice::Token,
+            HeaderChoice::Named
+        ]
+    );
+}
+
+#[test]
+fn the_other_programs_sign_ins_come_from_their_agents_rows() {
+    let agy = SignIn {
+        id: "agents:agy".into(),
+        program: Some(AgentProgram::Agy),
+        name: "agy".into(),
+        ..claude_row(SignInChoice::Secrets, &["GEMINI_API_KEY"])
+    };
+    let overview = SignInsOverview {
+        interval_mins: None,
+        sign_ins: vec![
+            claude_row(SignInChoice::Secrets, &["ANTHROPIC_API_KEY"]),
+            agy,
+        ],
+    };
+    assert_eq!(other_sign_ins(Some(&overview)), ["GEMINI_API_KEY"]);
+    assert!(other_sign_ins(None).is_empty());
+}
+
+#[test]
+fn the_unplaced_lines_are_each_tool_s_sentences_for_what_is_stored() {
+    // LANG, which both tools set: `[agent_env]` refuses PATH and HOME.
+    let names: Vec<AgentVariable> = ["NPM_TOKEN", "LANG", "GH_TOKEN", "ANTHROPIC_API_KEY"]
+        .into_iter()
+        .map(|name| variable(name, env(name)))
+        .collect();
+    let routes = [
+        inject("NPM_TOKEN", &["registry.npmjs.org"], RouteHeader::Token),
+        plain_route("LANG"),
+        inject("GH_TOKEN", &["api.github.com"], RouteHeader::Bearer),
+    ];
+    assert_eq!(unplaced_lines(&names, &routes, &[]), [
+        "Strands Box cannot place the header of NPM_TOKEN: change each route's header to bearer or a named header.",
+        "Strands Box sets LANG itself, so a route of that name is not given: rename the variable.",
+        "Docker Sandboxes sets LANG itself, so a route of that name is not given: rename the variable.",
+    ]);
+}
+
+#[test]
+fn the_editor_s_form_and_the_route_it_saves() {
+    let form = RouteForm {
+        way: WayChoice::Sent,
+        hosts: " api.example.com, ,uploads.example.com ".into(),
+        header: HeaderChoice::Named,
+        header_name: " X-Octo-Token ".into(),
+    };
+    assert_eq!(
+        route_of("OCTO_TOKEN", &form),
+        Some(SecretRoute {
+            variable: "OCTO_TOKEN".into(),
+            kind: RouteKind::Inject,
+            hosts: vec!["api.example.com".into(), "uploads.example.com".into()],
+            header: Some(RouteHeader::Name("X-Octo-Token".into())),
+        })
+    );
+    assert_eq!(
+        route_of(
+            "OCTO_TOKEN",
+            &RouteForm {
+                way: WayChoice::Given,
+                ..form.clone()
+            }
+        ),
+        Some(plain_route("OCTO_TOKEN"))
+    );
+    assert_eq!(
+        route_of(
+            "OCTO_TOKEN",
+            &RouteForm {
+                way: WayChoice::HeldBack,
+                ..form.clone()
+            }
+        ),
+        None
+    );
+    let back = route_form(route_of("OCTO_TOKEN", &form).as_ref());
+    assert_eq!(
+        (
+            back.way,
+            back.header,
+            back.hosts.as_str(),
+            back.header_name.as_str()
+        ),
+        (
+            WayChoice::Sent,
+            HeaderChoice::Named,
+            "api.example.com, uploads.example.com",
+            "X-Octo-Token"
+        )
+    );
+    let held = route_form(None);
+    assert_eq!(
+        (held.way, held.header, held.hosts.as_str()),
+        (WayChoice::HeldBack, HeaderChoice::Bearer, "")
+    );
+    let shown = format!("{form:?}");
+    assert!(
+        !shown.contains("api.example.com") && !shown.contains("X-Octo"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_route_change_replaces_its_variable_s_route_only() {
+    let mut stored = sandbox_default(Some(SandboxKind::StrandsBox));
+    stored.isolation.sandbox.routes = vec![plain_route("LOG_LEVEL"), plain_route("NPM_TOKEN")];
+    let npm = inject("NPM_TOKEN", &["registry.npmjs.org"], RouteHeader::Bearer);
+    let replaced = with_sandbox_change(
+        &stored,
+        &SandboxChange::Route {
+            variable: "NPM_TOKEN".into(),
+            route: Some(npm.clone()),
+        },
+    );
+    assert_eq!(
+        replaced.isolation.sandbox.routes,
+        [plain_route("LOG_LEVEL"), npm.clone()]
+    );
+    let added = with_sandbox_change(
+        &stored,
+        &SandboxChange::Route {
+            variable: "GH_TOKEN".into(),
+            route: Some(plain_route("GH_TOKEN")),
+        },
+    );
+    assert_eq!(
+        added.isolation.sandbox.routes,
+        [
+            plain_route("LOG_LEVEL"),
+            plain_route("NPM_TOKEN"),
+            plain_route("GH_TOKEN")
+        ]
+    );
+    let removed = with_sandbox_change(
+        &stored,
+        &SandboxChange::Route {
+            variable: "LOG_LEVEL".into(),
+            route: None,
+        },
+    );
+    assert_eq!(removed.isolation.sandbox.routes, [plain_route("NPM_TOKEN")]);
+    assert_eq!(
+        removed.isolation.sandbox.default,
+        Some(SandboxKind::StrandsBox)
+    );
+    let shown = format!(
+        "{:?}",
+        SandboxChange::Route {
+            variable: "NPM_TOKEN".into(),
+            route: Some(npm)
+        }
+    );
+    assert!(
+        !shown.contains("NPM_TOKEN") && !shown.contains("registry"),
+        "{shown}"
     );
 }

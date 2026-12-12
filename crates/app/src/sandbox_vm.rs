@@ -6,11 +6,21 @@
 //! member and keeps the rest. Each tool's line is the engine line's model
 //! ([`crate::isolation_vm::engine_line`]): a tool is checked only once it is
 //! wanted. A sentence the daemon wrote is shown as it came.
+//!
+//! The secrets list says each variable's way into a sandboxed agent
+//! ([`secret_ways`]) and what each tool cannot place of them
+//! ([`unplaced_lines`]); a route's editor holds a [`RouteForm`], whose route
+//! ([`route_of`]) is saved as [`SandboxChange::Route`].
 
-use smithagents_core::agent::{Agent, Isolation};
+use smithagents_core::agent::{Agent, AgentProgram, Isolation};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::ProgramsStatus;
-use smithagents_core::sandbox::{BoxPolicy, SandboxKind, SandboxState};
+use smithagents_core::sandbox::{
+    unplaced_reason, unplaced_sentences, BoxPolicy, RouteHeader, RouteKind, SandboxKind,
+    SandboxState, SecretRoute, UnplacedRoute,
+};
+use smithagents_core::secrets::{assigns_sign_in, AgentVariable, CLAUDE_CODE_SIGN_IN};
+use smithagents_core::sign_ins::SignInsOverview;
 
 use crate::isolation_vm::EngineMark;
 
@@ -255,16 +265,24 @@ pub enum SandboxChange {
     Policy(BoxPolicy),
     /// Strands Box's tools.
     Tools(Vec<String>),
+    /// The route of `variable`: `None` holds it back.
+    Route {
+        /// The variable whose route changes.
+        variable: String,
+        /// Its new route, if it has one.
+        route: Option<SecretRoute>,
+    },
 }
 
 /// A tool's name may be the owner's own value: only how many there are is
-/// printed.
+/// printed. A route names a variable and its hosts: none of it is printed.
 impl std::fmt::Debug for SandboxChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Default(kind) => f.debug_tuple("Default").field(kind).finish(),
             Self::Policy(policy) => f.debug_tuple("Policy").field(policy).finish(),
             Self::Tools(tools) => f.debug_tuple("Tools").field(&tools.len()).finish(),
+            Self::Route { .. } => f.write_str("Route(..)"),
         }
     }
 }
@@ -277,6 +295,19 @@ pub fn with_sandbox_change(stored: &AgentDefaults, change: &SandboxChange) -> Ag
         SandboxChange::Default(kind) => sandbox.default = *kind,
         SandboxChange::Policy(policy) => sandbox.strands_box.policy = *policy,
         SandboxChange::Tools(tools) => sandbox.strands_box.tools.clone_from(tools),
+        SandboxChange::Route { variable, route } => {
+            let routes = &mut sandbox.routes;
+            match route {
+                Some(route) => match routes
+                    .iter_mut()
+                    .find(|stored| stored.variable == *variable)
+                {
+                    Some(stored) => stored.clone_from(route),
+                    None => routes.push(route.clone()),
+                },
+                None => routes.retain(|stored| stored.variable != *variable),
+            }
+        }
     }
     changed
 }
@@ -328,5 +359,318 @@ pub fn sandbox_group<'a>(
             .collect(),
         policy: sandbox.strands_box.policy,
         boxes: tool_boxes(&sandbox.strands_box.tools),
+    }
+}
+
+/// The caption of the secrets list.
+pub const SECRETS_CAPTION: &str = "Secrets for sandboxed agents";
+/// The way in of a sign-in both tools carry.
+pub const WAY_SIGN_IN: &str = "Sign-in, through the tool";
+/// The way in of a sign-in no sandbox is given.
+pub const WAY_NOT_CARRIED: &str = "Not given to a sandboxed agent";
+/// The way in of a variable with a plain route.
+pub const WAY_GIVEN: &str = "Given as it is";
+/// The way in of a variable with no route.
+pub const WAY_HELD_BACK: &str = "Held back";
+/// Beside a sign-in a tool carries.
+pub const NOT_TRIED_KEY_TEXT: &str = "Not yet tried with a real key.";
+/// Beside an inject route.
+pub const NOT_TRIED_HOST_TEXT: &str = "Not yet tried with a real host in Docker Sandboxes.";
+/// Beside a plain route.
+pub const PLAIN_NOTE: &str = "The agent can read this value.";
+/// Beside a sign-in a tool carries, other than the key, while the key is
+/// listed too: a sandbox is then given the key alone.
+pub const KEY_WINS_NOTE: &str = "ANTHROPIC_API_KEY is given instead.";
+/// The button that opens a route's editor.
+pub const EDIT_ROUTE_LABEL: &str = "Edit route";
+/// The caption of the editor's way-in radio.
+pub const WAY_IN_CAPTION: &str = "Way in";
+/// The way-in radio's choice of an inject route.
+pub const SENT_TO_HOSTS_LABEL: &str = "Sent to hosts";
+/// The caption of the hosts field.
+pub const HOSTS_CAPTION: &str = "Hosts";
+/// The help line under the hosts field.
+pub const HOSTS_HELP: &str = "Host names such as api.example.com, separated by commas.";
+/// The caption of the header radio.
+pub const HEADER_CAPTION: &str = "Header";
+/// The caption of the header name field.
+pub const HEADER_NAME_CAPTION: &str = "Header name";
+
+/// How a variable reaches a sandboxed agent, as the editor's radio offers it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WayChoice {
+    /// No route: the variable is not given.
+    HeldBack,
+    /// An inject route: the value is sent to hosts.
+    Sent,
+    /// A plain route: the variable is given as it is.
+    Given,
+}
+
+/// The header an inject route's value goes in, as the editor holds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HeaderChoice {
+    /// `Authorization: Bearer VALUE`.
+    Bearer,
+    /// `Authorization: token VALUE`.
+    Token,
+    /// `Authorization: Basic ...`, which only a stored route has.
+    BasicAuth,
+    /// A header of a name the person gives.
+    Named,
+}
+
+/// The headers the editor offers: no tool places `BasicAuth`, which only a
+/// stored route has.
+pub const HEADER_CHOICES: [HeaderChoice; 3] = [
+    HeaderChoice::Bearer,
+    HeaderChoice::Token,
+    HeaderChoice::Named,
+];
+
+/// A way in as the editor's radio says it.
+pub fn way_label(way: WayChoice) -> &'static str {
+    match way {
+        WayChoice::HeldBack => WAY_HELD_BACK,
+        WayChoice::Sent => SENT_TO_HOSTS_LABEL,
+        WayChoice::Given => WAY_GIVEN,
+    }
+}
+
+/// A header as the editor says it.
+pub fn header_label(header: HeaderChoice) -> &'static str {
+    match header {
+        HeaderChoice::Bearer => "Bearer",
+        HeaderChoice::Token => "Token",
+        HeaderChoice::BasicAuth => "Basic auth",
+        HeaderChoice::Named => "Named header",
+    }
+}
+
+/// The sign-in variables of programs other than Claude Code that the
+/// sign-ins overview's agents rows name: none reaches a sandboxed agent.
+pub fn other_sign_ins(overview: Option<&SignInsOverview>) -> Vec<String> {
+    let mut names: Vec<String> = overview
+        .into_iter()
+        .flat_map(|overview| &overview.sign_ins)
+        .filter(|row| row.program != Some(AgentProgram::ClaudeCode))
+        .filter_map(|row| row.agents.as_ref())
+        .flat_map(|agents| agents.variables.iter().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The key a tool gives in place of every other sign-in it carries.
+const API_KEY: &str = "ANTHROPIC_API_KEY";
+
+/// Whether `name` is one of Claude Code's sign-in variables (or its folder).
+fn claude_sign_in(name: &str) -> bool {
+    assigns_sign_in(&CLAUDE_CODE_SIGN_IN, name)
+}
+
+/// One variable of `[agent_env]` and how it reaches a sandboxed agent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretWayVm {
+    /// The variable's name.
+    pub name: String,
+    /// Its way in.
+    pub way: String,
+    /// What is said beside it.
+    pub note: Option<&'static str>,
+    /// Whether its route can be edited.
+    pub editable: bool,
+}
+
+/// The name and the hosts are the owner's: only whether the row can be
+/// edited and has a note is printed.
+impl std::fmt::Debug for SecretWayVm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretWayVm")
+            .field("editable", &self.editable)
+            .field("note", &self.note.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Each of `names`, in its order, with its way in under the stored `routes`.
+///
+/// A sign-in of Claude Code's is carried by the tools that carry it, the key
+/// alone when it is listed (the daemon then gives a sandbox nothing else);
+/// a sign-in no tool carries, or another program's, is not given. None of
+/// those has a route. Any other variable goes as its route says.
+pub fn secret_ways(
+    names: &[AgentVariable],
+    routes: &[SecretRoute],
+    other_sign_ins: &[String],
+) -> Vec<SecretWayVm> {
+    let key_listed = names.iter().any(|variable| variable.name == API_KEY);
+    names
+        .iter()
+        .map(|variable| {
+            let name = variable.name.as_str();
+            let fixed = |way: String, note| SecretWayVm {
+                name: name.to_owned(),
+                way,
+                note,
+                editable: false,
+            };
+            if claude_sign_in(name) {
+                let carriers: Vec<SandboxKind> = SandboxKind::ALL
+                    .into_iter()
+                    .filter(|kind| kind.carried_sign_in().contains(&name))
+                    .collect();
+                return match carriers.as_slice() {
+                    [] => fixed(WAY_NOT_CARRIED.to_owned(), None),
+                    _ if name != API_KEY && key_listed => {
+                        fixed(WAY_NOT_CARRIED.to_owned(), Some(KEY_WINS_NOTE))
+                    }
+                    [only] => fixed(
+                        format!("Sign-in, through {} only", only.label()),
+                        Some(NOT_TRIED_KEY_TEXT),
+                    ),
+                    _ => fixed(WAY_SIGN_IN.to_owned(), Some(NOT_TRIED_KEY_TEXT)),
+                };
+            }
+            if other_sign_ins.iter().any(|other| other == name) {
+                return fixed(WAY_NOT_CARRIED.to_owned(), None);
+            }
+            let (way, note) = match routes.iter().find(|route| route.variable == name) {
+                Some(route) if route.kind == RouteKind::Inject => (
+                    format!("Sent to {}", route.hosts.join(", ")),
+                    Some(NOT_TRIED_HOST_TEXT),
+                ),
+                Some(_) => (WAY_GIVEN.to_owned(), Some(PLAIN_NOTE)),
+                None => (WAY_HELD_BACK.to_owned(), None),
+            };
+            SecretWayVm {
+                name: name.to_owned(),
+                way,
+                note,
+                editable: true,
+            }
+        })
+        .collect()
+}
+
+/// What each tool cannot place of `names` under the stored `routes`, as the
+/// record says it: for each tool in turn, its sentences
+/// ([`unplaced_sentences`]) for the names that are no program's sign-in.
+pub fn unplaced_lines(
+    names: &[AgentVariable],
+    routes: &[SecretRoute],
+    other_sign_ins: &[String],
+) -> Vec<String> {
+    let routed: Vec<&str> = names
+        .iter()
+        .map(|variable| variable.name.as_str())
+        .filter(|name| !claude_sign_in(name) && !other_sign_ins.iter().any(|other| other == name))
+        .collect();
+    SandboxKind::ALL
+        .into_iter()
+        .flat_map(|kind| {
+            let unplaced: Vec<UnplacedRoute> = routed
+                .iter()
+                .filter_map(|name| {
+                    let route = routes.iter().find(|route| route.variable == *name);
+                    unplaced_reason(kind, name, route).map(|reason| UnplacedRoute {
+                        variable: (*name).to_owned(),
+                        reason,
+                    })
+                })
+                .collect();
+            unplaced_sentences(kind, &unplaced)
+        })
+        .collect()
+}
+
+/// What the route editor holds.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RouteForm {
+    /// The way in.
+    pub way: WayChoice,
+    /// The hosts as typed, separated by commas.
+    pub hosts: String,
+    /// The header.
+    pub header: HeaderChoice,
+    /// The header's name as typed, for a named header.
+    pub header_name: String,
+}
+
+/// The hosts and the header's name are what the person typed: only the
+/// choices are printed.
+impl std::fmt::Debug for RouteForm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RouteForm")
+            .field("way", &self.way)
+            .field("header", &self.header)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The editor's form for a stored `route`: its hosts joined by `, `, and a
+/// stored `basic_auth` header kept as it is until another is chosen. With no
+/// route it is held back, with no hosts and the bearer header.
+pub fn route_form(route: Option<&SecretRoute>) -> RouteForm {
+    let held_back = RouteForm {
+        way: WayChoice::HeldBack,
+        hosts: String::new(),
+        header: HeaderChoice::Bearer,
+        header_name: String::new(),
+    };
+    let Some(route) = route else {
+        return held_back;
+    };
+    if route.kind == RouteKind::Plain {
+        return RouteForm {
+            way: WayChoice::Given,
+            ..held_back
+        };
+    }
+    let (header, header_name) = match &route.header {
+        Some(RouteHeader::Bearer) | None => (HeaderChoice::Bearer, String::new()),
+        Some(RouteHeader::Token) => (HeaderChoice::Token, String::new()),
+        Some(RouteHeader::BasicAuth) => (HeaderChoice::BasicAuth, String::new()),
+        Some(RouteHeader::Name(name)) => (HeaderChoice::Named, name.clone()),
+    };
+    RouteForm {
+        way: WayChoice::Sent,
+        hosts: route.hosts.join(", "),
+        header,
+        header_name,
+    }
+}
+
+/// The route of `variable` that `form` saves; `None` holds it back. The hosts
+/// are split on commas, each trimmed, empty ones dropped; a named header
+/// takes the trimmed name. Nothing here checks a host or a header: the
+/// daemon's refusal says its rule.
+pub fn route_of(variable: &str, form: &RouteForm) -> Option<SecretRoute> {
+    let route = |kind, hosts, header| SecretRoute {
+        variable: variable.to_owned(),
+        kind,
+        hosts,
+        header,
+    };
+    match form.way {
+        WayChoice::HeldBack => None,
+        WayChoice::Given => Some(route(RouteKind::Plain, Vec::new(), None)),
+        WayChoice::Sent => {
+            let hosts = form
+                .hosts
+                .split(',')
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let header = match form.header {
+                HeaderChoice::Bearer => RouteHeader::Bearer,
+                HeaderChoice::Token => RouteHeader::Token,
+                HeaderChoice::BasicAuth => RouteHeader::BasicAuth,
+                HeaderChoice::Named => RouteHeader::Name(form.header_name.trim().to_owned()),
+            };
+            Some(route(RouteKind::Inject, hosts, Some(header)))
+        }
     }
 }

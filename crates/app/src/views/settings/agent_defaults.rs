@@ -18,6 +18,7 @@ use super::isolation::{
 use super::limits::limit_error_id;
 use super::radio_group::Paint;
 use super::sandbox::{SandboxGroup, BOX_POLICY_ERROR_ID, BOX_TOOLS_ERROR_ID, SANDBOX_ERROR_ID};
+use super::sandbox_routes::ROUTE_ERROR_ID;
 use crate::intent_vm::{intent_error_text, queue_limit_label, QUEUE_LIMIT_CHOICES};
 use crate::limits_vm::LimitField;
 use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, IntentsState};
@@ -70,6 +71,8 @@ pub(super) enum DefaultsControl {
     BoxPolicy,
     /// Strands Box's tool checkboxes.
     BoxTools,
+    /// A secret's route editor.
+    Route,
 }
 
 impl DefaultsControl {
@@ -84,6 +87,7 @@ impl DefaultsControl {
             DefaultsControl::Sandbox => SANDBOX_ERROR_ID.into(),
             DefaultsControl::BoxPolicy => BOX_POLICY_ERROR_ID.into(),
             DefaultsControl::BoxTools => BOX_TOOLS_ERROR_ID.into(),
+            DefaultsControl::Route => ROUTE_ERROR_ID.into(),
         }
     }
 }
@@ -216,6 +220,14 @@ impl DefaultsCoordinator {
                 cx.defer(move |cx| chosen(cx));
             }
         }
+    }
+
+    /// Why the last change failed, if `control` is the one that failed.
+    pub(super) fn error_of(&self, control: DefaultsControl) -> Option<&str> {
+        self.error
+            .as_ref()
+            .filter(|(failed, _)| *failed == control)
+            .map(|(_, text)| text.as_str())
     }
 
     /// The line under `control` that says why its last change failed, if it
