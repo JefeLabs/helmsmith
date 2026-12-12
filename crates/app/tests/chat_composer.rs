@@ -4,7 +4,8 @@
 //! follows the chat and the agent, a text the daemon did not take comes back,
 //! typed text outlives its tab, the mode dropdown offers the agent's modes
 //! and sends the one it shows, and the model and thinking dropdowns send a
-//! choice and follow its answer. Tabs open as `tests/chat_ui.rs` opens
+//! choice, one at a time for each agent, and follow its answer. Tabs open as
+//! `tests/chat_ui.rs` opens
 //! them, on a recording host with a fake connection seam, on a model seeded
 //! connected. No daemon, no real window.
 //!
@@ -835,124 +836,144 @@ fn choosing_a_model_sends_the_patch_and_the_row_follows_the_answer(cx: &mut Test
     );
 }
 
-/// Chooses Sonnet, then Haiku, before either answer comes, then answers
-/// Haiku's choice first or last: the row ends on Haiku each time, and never
-/// shows the stale Sonnet answer.
-fn two_model_choices(cx: &mut TestAppContext, haiku_answered_first: bool) {
+/// What the row's model and thinking dropdowns say.
+fn row(cx: &mut TestAppContext, window: WindowHandle<Root>) -> (Option<String>, Option<String>) {
+    (
+        label_of(cx, window, COMPOSER_MODEL_ID),
+        label_of(cx, window, COMPOSER_EFFORT_ID),
+    )
+}
+
+/// An agent on Sonnet: chooses Haiku, then, before its answer comes, Sonnet,
+/// High thinking and the runtime's model; the daemon takes Haiku or refuses
+/// it (`haiku_refused`). Only Haiku is sent until it answers; then the three
+/// made meanwhile go as one patch, the runtime's model over Sonnet, and the
+/// row and the header end on them.
+fn choices_made_while_one_is_in_flight(cx: &mut TestAppContext, haiku_refused: bool) {
+    let earth = Agent {
+        model: Some("sonnet".to_owned()),
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    if haiku_refused {
+        h.fake.refuse_choice(invalid_model());
+    }
+    let (haiku, merged) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    h.pick(cx, COMPOSER_MODEL_ID, "Default (Claude Opus)");
+    assert_eq!(
+        h.fake.chosen(),
+        [(earth.id, model(Some("haiku")))],
+        "the picks made while Haiku is in flight send nothing"
+    );
+    assert_eq!(
+        row(cx, h.window),
+        both("Default (Claude Opus)", "High thinking"),
+        "the row shows the last choices from the click"
+    );
+
+    release(cx, h.window, haiku);
+    let runtime_s_and_high = AgentPatch {
+        model: Some(None),
+        effort: Some(Some(Effort::High)),
+    };
+    assert_eq!(
+        h.fake.chosen(),
+        [
+            (earth.id, model(Some("haiku"))),
+            (earth.id, runtime_s_and_high)
+        ],
+        "Haiku's answer sends the choices made meanwhile as one patch, Haiku refused: \
+         {haiku_refused}"
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Default (Claude Opus)", "Claude Code · sonnet"),
+        "Haiku's answer, which a later model choice superseded, is not taken"
+    );
+
+    release(cx, h.window, merged);
+    assert_eq!(
+        row(cx, h.window),
+        both("Default (Claude Opus)", "High thinking")
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · opus · thinking high"),
+        "the header ends on the last choices, Haiku refused: {haiku_refused}"
+    );
+    assert!(
+        !drawn(cx, h.window, CHAT_NOTICE_LINE_ID),
+        "a refusal a later choice superseded is not said"
+    );
+}
+
+#[gpui_kit::test]
+fn choices_made_while_one_is_in_flight_wait_and_go_as_one_patch(cx: &mut TestAppContext) {
+    choices_made_while_one_is_in_flight(cx, false);
+}
+
+#[gpui_kit::test]
+fn choices_made_while_a_refused_one_is_in_flight_are_still_sent(cx: &mut TestAppContext) {
+    choices_made_while_one_is_in_flight(cx, true);
+}
+
+#[gpui_kit::test]
+fn a_model_choice_and_a_thinking_choice_made_meanwhile_both_stay(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth);
     h.load_models(cx);
     h.fake.hold(earth.clone());
-    let (sonnet, haiku) = (h.fake.later_choice(), h.fake.later_choice());
+    let (sonnet, high) = (h.fake.later_choice(), h.fake.later_choice());
     h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
-    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    assert_eq!(h.fake.chosen(), [(earth.id, model(Some("sonnet")))]);
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Sonnet", "High thinking"),
+        "chosen"
+    );
+
+    release(cx, h.window, sonnet);
     assert_eq!(
         h.fake.chosen(),
         [
             (earth.id, model(Some("sonnet"))),
-            (earth.id, model(Some("haiku")))
+            (earth.id, thinking(Effort::High))
         ]
     );
     assert_eq!(
-        h.model_and_header(cx),
-        both("Claude Haiku", "Claude Code · opus"),
-        "the last choice, before either answer"
+        row(cx, h.window),
+        both("Claude Sonnet", "High thinking"),
+        "after the model's answer"
     );
-    if haiku_answered_first {
-        release(cx, h.window, haiku);
-        assert_eq!(
-            h.model_and_header(cx),
-            both("Claude Haiku", "Claude Code · haiku"),
-            "Haiku's answer"
-        );
-        release(cx, h.window, sonnet);
-        assert_eq!(
-            h.model_and_header(cx),
-            both("Claude Haiku", "Claude Code · haiku"),
-            "Sonnet's answer, after Haiku's"
-        );
-    } else {
-        release(cx, h.window, sonnet);
-        assert_eq!(
-            h.model_and_header(cx),
-            both("Claude Haiku", "Claude Code · opus"),
-            "Sonnet's answer, which Haiku's choice superseded"
-        );
-        release(cx, h.window, haiku);
-        assert_eq!(
-            h.model_and_header(cx),
-            both("Claude Haiku", "Claude Code · haiku"),
-            "Haiku's answer"
-        );
-    }
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · sonnet"),
+        "the model's answer is taken while the thinking level is in flight"
+    );
+
+    release(cx, h.window, high);
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Sonnet", "High thinking"),
+        "after both answers"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · sonnet · thinking high")
+    );
 }
 
+/// A model choice the daemon refuses, then a thinking choice made before
+/// its answer, which the daemon takes: the refusal is said and the model
+/// goes back to the stored one, and the level taken stays.
 #[gpui_kit::test]
-fn two_model_choices_end_on_the_last_when_it_answers_first(cx: &mut TestAppContext) {
-    two_model_choices(cx, true);
-}
-
-#[gpui_kit::test]
-fn two_model_choices_end_on_the_last_when_it_answers_last(cx: &mut TestAppContext) {
-    two_model_choices(cx, false);
-}
-
-#[gpui_kit::test]
-fn a_model_and_a_thinking_choice_in_flight_both_stay(cx: &mut TestAppContext) {
-    for model_answered_first in [true, false] {
-        let earth = agent("Earth");
-        let h = reading(cx, &earth);
-        h.load_models(cx);
-        h.fake.hold(earth.clone());
-        let (first, second) = (h.fake.later_choice(), h.fake.later_choice());
-        h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
-        h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
-        assert_eq!(
-            h.fake.chosen(),
-            [
-                (earth.id, model(Some("sonnet"))),
-                (earth.id, thinking(Effort::High))
-            ]
-        );
-        let row = |cx: &mut TestAppContext| {
-            (
-                label_of(cx, h.window, COMPOSER_MODEL_ID),
-                label_of(cx, h.window, COMPOSER_EFFORT_ID),
-            )
-        };
-        assert_eq!(row(cx), both("Claude Sonnet", "High thinking"), "chosen");
-        let (one, other) = if model_answered_first {
-            (first, second)
-        } else {
-            (second, first)
-        };
-        release(cx, h.window, one);
-        assert_eq!(
-            row(cx),
-            both("Claude Sonnet", "High thinking"),
-            "after one answer, the model's first: {model_answered_first}"
-        );
-        release(cx, h.window, other);
-        assert_eq!(
-            row(cx),
-            both("Claude Sonnet", "High thinking"),
-            "after both answers, the model's first: {model_answered_first}"
-        );
-        assert_eq!(
-            label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
-            Some("Claude Code · sonnet · thinking high")
-        );
-    }
-}
-
-/// A model choice the daemon refuses, then a thinking choice it takes, the
-/// refusal answered first (`refusal_answered_first`) or last: either way the
-/// refusal is said and the model goes back to the stored one, and the level
-/// taken stays.
-fn a_refused_model_and_a_later_thinking_choice(
-    cx: &mut TestAppContext,
-    refusal_answered_first: bool,
-) {
+fn a_refused_model_is_said_when_a_thinking_choice_made_meanwhile_is_taken(cx: &mut TestAppContext) {
     let earth = Agent {
         model: Some("haiku".to_owned()),
         ..agent("Earth")
@@ -964,42 +985,33 @@ fn a_refused_model_and_a_later_thinking_choice(
     let (refused, taken) = (h.fake.later_choice(), h.fake.later_choice());
     h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
     h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
-    let (one, other) = if refusal_answered_first {
-        (refused, taken)
-    } else {
-        (taken, refused)
-    };
-    release(cx, h.window, one);
-    release(cx, h.window, other);
+    release(cx, h.window, refused);
     assert_eq!(
         label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
         Some(INVALID_MODEL),
-        "the model's refusal is said, the refusal first: {refusal_answered_first}"
+        "the model's refusal is said"
     );
     assert_eq!(
-        (
-            label_of(cx, h.window, COMPOSER_MODEL_ID),
-            label_of(cx, h.window, COMPOSER_EFFORT_ID),
-        ),
+        row(cx, h.window),
         both("Claude Haiku", "High thinking"),
-        "the stored model, and the level taken, the refusal first: {refusal_answered_first}"
+        "the stored model, and the level still in flight"
+    );
+
+    release(cx, h.window, taken);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL),
+        "the level's answer leaves the model's refusal"
+    );
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Haiku", "High thinking"),
+        "the stored model, and the level taken"
     );
     assert_eq!(
         label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
         Some("Claude Code · haiku · thinking high")
     );
-}
-
-#[gpui_kit::test]
-fn a_refused_model_is_said_when_a_later_thinking_choice_is_taken_after_it(cx: &mut TestAppContext) {
-    a_refused_model_and_a_later_thinking_choice(cx, true);
-}
-
-#[gpui_kit::test]
-fn a_refused_model_is_said_when_a_later_thinking_choice_is_taken_before_it(
-    cx: &mut TestAppContext,
-) {
-    a_refused_model_and_a_later_thinking_choice(cx, false);
 }
 
 #[gpui_kit::test]

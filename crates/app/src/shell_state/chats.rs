@@ -6,8 +6,9 @@
 //! domain's events bring. It also keeps, by agent and for the app's run, the
 //! text a closed tab leaves behind, for that agent's next tab, the mode the
 //! person chose in the agent's composer, and the model and thinking choices
-//! sent from it (how many of each, and those not yet answered); all three
-//! are dropped with an agent the agents domain no longer holds.
+//! made in it (how many of each, those not yet answered, and those waiting
+//! for the one in flight); all three are dropped with an agent the agents
+//! domain no longer holds.
 //!
 //! **One rule for reads.**
 //! - A read is owed when the session is made, at each `Connected`, when the
@@ -58,7 +59,7 @@ pub struct ChatsState {
     drafts: HashMap<AgentId, String>,
     /// The mode the person chose in each agent's composer.
     modes: HashMap<AgentId, TurnMode>,
-    /// The model and thinking choices sent for each agent.
+    /// The model and thinking choices made for each agent.
     choices: HashMap<AgentId, Choices>,
     /// The tab the agents domain showed when it was last seen.
     shown: Option<AgentId>,
@@ -105,11 +106,11 @@ impl Members<bool> {
     }
 }
 
-/// The choices sent for one member of one agent.
+/// The choices made for one member of one agent.
 #[derive(Default)]
 struct Member<T> {
     /// How many named it: an answer settles it only for the last.
-    sent: u64,
+    made: u64,
     /// The last one's value until it is answered: what the composer's row
     /// shows for the member over the agent.
     shown: Option<T>,
@@ -118,18 +119,18 @@ struct Member<T> {
 impl<T> Member<T> {
     /// A choice that names the member as `value`, or not (`None`): its
     /// number for the member, when it names it.
-    fn send(&mut self, value: Option<T>) -> Option<u64> {
+    fn number(&mut self, value: Option<T>) -> Option<u64> {
         let value = value?;
-        self.sent += 1;
+        self.made += 1;
         self.shown = Some(value);
-        Some(self.sent)
+        Some(self.made)
     }
 
     /// The answer to the choice numbered `number` for the member: whether it
     /// settles the member (it was the last to name it). The row then shows
     /// the agent's own again.
     fn settle(&mut self, number: Option<u64>) -> bool {
-        let last = number == Some(self.sent);
+        let last = number == Some(self.made);
         if last {
             self.shown = None;
         }
@@ -137,12 +138,49 @@ impl<T> Member<T> {
     }
 }
 
-/// The model and thinking choices sent for one agent, counted per member:
-/// a choice of the thinking level never supersedes one of the model.
+/// What a taken choice's agent is given to.
+type Answered = Box<dyn FnOnce(Agent, &mut App)>;
+
+/// A choice of one agent's model or thinking level, or both: its patch, its
+/// number for each member it names, and what its taken agent is given to.
+struct Choice {
+    patch: AgentPatch,
+    numbers: Members<Option<u64>>,
+    answered: Answered,
+}
+
+impl Choice {
+    /// `later` laid over this one, member by member: a member `later` names
+    /// takes its value and its number, and one it does not name keeps this
+    /// one's. `later`'s `answered` is kept (a composer gives each choice the
+    /// same).
+    fn merged(self, later: Choice) -> Choice {
+        Choice {
+            patch: AgentPatch {
+                model: later.patch.model.or(self.patch.model),
+                effort: later.patch.effort.or(self.patch.effort),
+            },
+            numbers: Members {
+                model: later.numbers.model.or(self.numbers.model),
+                effort: later.numbers.effort.or(self.numbers.effort),
+            },
+            answered: later.answered,
+        }
+    }
+}
+
+/// The model and thinking choices made for one agent, counted per member:
+/// a choice of the thinking level never supersedes one of the model. One at
+/// a time is in flight, so the daemon writes them in the order made: those
+/// made meanwhile wait, merged into one, and go when it answers.
 #[derive(Default)]
 struct Choices {
     model: Member<Option<String>>,
     effort: Member<Option<Effort>>,
+    /// A choice was sent and is not yet answered.
+    in_flight: bool,
+    /// The choices made while one was in flight, merged.
+    waiting: Option<Choice>,
 }
 
 /// The sentence under a chat.
@@ -453,11 +491,14 @@ impl ChatsState {
     /// Sends the patch and gives the answered agent to `answered`, so the row follows even when the event is
     /// late; a refusal is said as the chat's notice (`ChatNotice::Daemon`).
     ///
-    /// From the call until its answer the row shows the choice ([`Self::shown_agent`]). Choices are counted per
-    /// agent and per member (the model, the thinking level): an answer settles only the members its patch named
-    /// and for which it is still the last choice, and is dropped when it settles none. The agent given to
-    /// `answered` is the one held with only the settled members taken from the answer. A refusal puts back only
-    /// the members it settles, and is said. With no connection the chat says so and nothing is sent.
+    /// From the call until its answer the row shows the choice ([`Self::shown_agent`]). One choice of an agent
+    /// is in flight at a time: one made meanwhile waits, merged member by member with any other waiting (a later
+    /// value of a member wins, and a member it does not name keeps the waiting value), and is sent when the one
+    /// in flight answers, taken or refused. Choices are counted per agent and per member (the model, the
+    /// thinking level): an answer settles only the members its patch named and for which it is still the last
+    /// choice, and is dropped when it settles none. The agent given to `answered` is the one held with only the
+    /// settled members taken from the answer. A refusal puts back only the members it settles, and is said.
+    /// With no connection the chat says so and nothing is sent.
     pub fn choose(
         &mut self,
         agent: AgentId,
@@ -465,32 +506,75 @@ impl ChatsState {
         answered: impl FnOnce(Agent, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let named = Members {
-            model: patch.model.is_some(),
-            effort: patch.effort.is_some(),
-        };
-        let sent = patch.clone();
-        let Some(answer) = with_commands(&self.connection, cx, |c| c.choose(agent, sent)) else {
+        if with_commands(&self.connection, cx, |_| ()).is_none() {
+            let named = Members {
+                model: patch.model.is_some(),
+                effort: patch.effort.is_some(),
+            };
             self.choice_refused(agent, &LinkError::NotConnected, named, cx);
             return;
-        };
+        }
         let choices = self.choices.entry(agent).or_default();
         let numbers = Members {
-            model: choices.model.send(patch.model),
-            effort: choices.effort.send(patch.effort),
+            model: choices.model.number(patch.model.clone()),
+            effort: choices.effort.number(patch.effort),
         };
-        tracing::debug!(agent = %agent, kind = "chose", "a chat's choice");
+        let choice = Choice {
+            patch,
+            numbers,
+            answered: Box::new(answered),
+        };
         cx.notify();
+        if choices.in_flight {
+            choices.waiting = Some(match choices.waiting.take() {
+                Some(waiting) => waiting.merged(choice),
+                None => choice,
+            });
+            tracing::debug!(agent = %agent, kind = "waits", "a chat's choice");
+            return;
+        }
+        self.send_choice(agent, choice, cx);
+    }
+
+    /// Sends `choice` for `agent`. Its answer settles it, then the choice waiting, if one does, is sent; with no
+    /// connection now, it is answered as refused for that.
+    fn send_choice(&mut self, agent: AgentId, choice: Choice, cx: &mut Context<Self>) {
+        let Choice {
+            patch,
+            numbers,
+            answered,
+        } = choice;
+        let Some(answer) = with_commands(&self.connection, cx, |c| c.choose(agent, patch)) else {
+            self.choice_answered(agent, numbers, Err(LinkError::NotConnected), cx);
+            return;
+        };
+        if let Some(choices) = self.choices.get_mut(&agent) {
+            choices.in_flight = true;
+        }
+        tracing::debug!(agent = %agent, kind = "chose", "a chat's choice");
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let taken = this.update(cx, |this, cx| {
-                this.choice_answered(agent, numbers, answer, cx)
+                let taken = this.choice_answered(agent, numbers, answer, cx);
+                this.send_waiting(agent, cx);
+                taken
             });
             if let Ok(Some(taken)) = taken {
                 cx.update(|cx| answered(taken, cx));
             }
         })
         .detach();
+    }
+
+    /// `agent`'s choice in flight answered: the choice waiting, if one does, is sent.
+    fn send_waiting(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        let Some(choices) = self.choices.get_mut(&agent) else {
+            return;
+        };
+        choices.in_flight = false;
+        if let Some(waiting) = choices.waiting.take() {
+            self.send_choice(agent, waiting, cx);
+        }
     }
 
     /// `agent` as its composer's row shows it: the choices sent for it and
