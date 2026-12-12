@@ -1008,8 +1008,11 @@ mod tests {
             ts.contains("export type TurnMode = \"ask\" | \"plan\" | \"agent\";"),
             "{ts}"
         );
+        // a message's mode follows its time, and its part's members end it
         assert!(
-            ts.contains("  created_at: string;\n  mode?: TurnMode | null;\n}"),
+            ts.contains(
+                "  created_at: string;\n  mode?: TurnMode | null;\n  kind?: PartKind | null;\n  part?: unknown;\n  open?: boolean;\n  rev?: number;\n  updated_at?: string | null;\n}"
+            ),
             "{ts}"
         );
     }
