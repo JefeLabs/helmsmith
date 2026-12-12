@@ -14,15 +14,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Icon, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    div, px, App, Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, Styled as _, Subscription, TestSupportExt as _,
+    div, px, App, Context, FocusHandle, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Subscription, TestSupportExt as _,
 };
 use smithagents_core::agent::Agent;
+use smithagents_core::ids::AgentId;
 use smithagents_theme::native::NativeTheme;
 
-use crate::agent_tools_vm::{AgentTool, ToolLight, ToolSubject, REFRESH};
+use crate::agent_tools_vm::{AgentTool, Seen, ToolLight, ToolSubject, REFRESH};
 use crate::shell_state::{RightView, ShellServices};
 use crate::theme_adapter::{agent_accent, region_paint, srgb_to_hsla, token_paint, Region};
 use crate::views::pane_heading;
@@ -171,6 +172,84 @@ pub(crate) fn redraw_on<V: 'static>(
         cx.observe(&services.intents, |_, _, cx| cx.notify()),
         cx.observe(&services.appearance, |_, _, cx| cx.notify()),
     ]
+}
+
+/// A panel that reads from the active agent's daemon: Files and Changed files.
+pub(crate) trait Follows: Sized + 'static {
+    /// Reads, or stops reading, as what the panel sees asks ([`seen`]); then redraws.
+    fn follow(&mut self, cx: &mut Context<Self>);
+}
+
+/// The observers of a panel that reads from the agent's daemon: the agents (the active
+/// agent, its state and its repository), the chrome (the right view and the dock) and the
+/// intents (the tools' lights) call its [`Follows::follow`]; the theme redraws it. The dock
+/// draws its panels from a cache, so the state reaches them through these alone.
+pub(crate) fn follow_on<V: Follows>(
+    services: &ShellServices,
+    cx: &mut Context<V>,
+) -> Vec<Subscription> {
+    vec![
+        cx.observe(&services.agents, |this, _, cx| this.follow(cx)),
+        cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
+        cx.observe(&services.intents, |this, _, cx| this.follow(cx)),
+        cx.observe(&services.appearance, |_, _, cx| cx.notify()),
+    ]
+}
+
+/// What a panel of `tool` that reads from the agent's daemon sees now: whether it is on
+/// screen, whether `tool` is bright for the active agent, and that agent and its state. The
+/// one place such a panel reads the light and the active agent.
+pub(crate) fn seen(tool: AgentTool, services: &ShellServices, cx: &App) -> Seen {
+    let agent = services.agents.read(cx).active_agent();
+    Seen {
+        shown: tool_shown(tool, services, cx),
+        applies: active_tool_light(tool, services, cx) == ToolLight::Bright,
+        agent: agent.map(|agent| agent.id),
+        state: agent.map(|agent| agent.state),
+    }
+}
+
+/// The agent whose list a panel of `tool` may draw: the active agent while `tool` is bright
+/// for it, else `None`. A panel draws what it holds only when it holds this agent's, so
+/// nothing of another agent's shows while a read is out.
+pub(crate) fn drawn_agent(tool: AgentTool, services: &ShellServices, cx: &App) -> Option<AgentId> {
+    let seen = seen(tool, services, cx);
+    seen.agent.filter(|_| seen.applies)
+}
+
+/// The colours of the rows of a panel that reads from the agent's daemon.
+pub(crate) struct RowPaint {
+    /// Icons, marks, counts and the panel's own lines.
+    pub(crate) muted: Hsla,
+    selected: Hsla,
+    selected_foreground: Hsla,
+    hover: Hsla,
+}
+
+impl RowPaint {
+    /// The colours of the theme now shown.
+    pub(crate) fn new(services: &ShellServices, cx: &App) -> Self {
+        let native = services.appearance.read(cx).shared_native_theme();
+        let token = |name: &str| token_paint(native.as_deref(), name, cx);
+        Self {
+            muted: token("muted-foreground"),
+            selected: token("accent"),
+            selected_foreground: token("accent-foreground"),
+            hover: token("muted"),
+        }
+    }
+
+    /// `row` painted as selected, or lit under the pointer while it is not.
+    pub(crate) fn row<E>(&self, row: E, selected: bool) -> E
+    where
+        E: InteractiveElement + Styled + FluentBuilder,
+    {
+        let hover = self.hover;
+        row.when(selected, |row| {
+            row.bg(self.selected).text_color(self.selected_foreground)
+        })
+        .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+    }
 }
 
 /// The element ids of one panel's frame.

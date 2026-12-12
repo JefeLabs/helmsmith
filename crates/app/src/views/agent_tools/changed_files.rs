@@ -22,19 +22,18 @@ use gpui_kit::{
 use smithagents_core::agent_files::{ChangeStatus, ChangedFile, ChangesListing};
 use smithagents_core::ids::AgentId;
 
-use super::{active_tool_light, panel, refresh_button, tool_shown, FrameIds};
+use super::{drawn_agent, follow_on, panel, refresh_button, seen, Follows, FrameIds, RowPaint};
 use super::{
     CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID,
     CHANGED_FILES_TITLE_ID,
 };
 use crate::agent_tools_vm::{
     against_line, change_counts, change_mark, changed_files_title, AgentTool, ReadCue, ReadWatch,
-    Seen, ToolLight, CHANGES_CUT, NO_CHANGES, NO_SOURCE_CONTROL, READ_FAILED,
+    CHANGES_CUT, NO_CHANGES, NO_SOURCE_CONTROL, READ_FAILED,
 };
 use crate::link::LinkError;
 use crate::shell::CHANGED_FILES_PANEL;
 use crate::shell_state::ShellServices;
-use crate::theme_adapter::token_paint;
 
 const IDS: FrameIds = FrameIds {
     title: CHANGED_FILES_TITLE_ID,
@@ -86,12 +85,7 @@ pub struct ChangedFilesPanel {
 
 impl ChangedFilesPanel {
     pub fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![
-            cx.observe(&services.agents, |this, _, cx| this.follow(cx)),
-            cx.observe(&services.chrome, |this, _, cx| this.follow(cx)),
-            cx.observe(&services.intents, |this, _, cx| this.follow(cx)),
-            cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-        ];
+        let subscriptions = follow_on(&services, cx);
         Self {
             services,
             focus: cx.focus_handle(),
@@ -104,40 +98,6 @@ impl ChangedFilesPanel {
             next_read: 0,
             _subscriptions: subscriptions,
         }
-    }
-
-    /// What the panel sees now: whether it is shown, whether Changed files applies to the
-    /// active agent, and that agent and its state.
-    fn seen(&self, cx: &App) -> Seen {
-        let agent = self.services.agents.read(cx).active_agent();
-        Seen {
-            shown: tool_shown(AgentTool::ChangedFiles, &self.services, cx),
-            applies: active_tool_light(AgentTool::ChangedFiles, &self.services, cx)
-                == ToolLight::Bright,
-            agent: agent.map(|agent| agent.id),
-            state: agent.map(|agent| agent.state),
-        }
-    }
-
-    /// Reads, or stops reading, as what the panel sees asks; then redraws.
-    fn follow(&mut self, cx: &mut Context<Self>) {
-        let seen = self.seen(cx);
-        match self.watch.next(seen) {
-            ReadCue::Nothing => {}
-            ReadCue::Read { cleared } => {
-                if cleared {
-                    self.agent = seen.agent;
-                    self.held = None;
-                    self.selected = None;
-                }
-                self.read(cx);
-            }
-            ReadCue::Drop => {
-                self.generation += 1;
-                self.reads.clear();
-            }
-        }
-        cx.notify();
     }
 
     /// Starts a new round: reads the agent's changes. The list held stays drawn until the
@@ -214,10 +174,8 @@ impl ChangedFilesPanel {
     /// What is drawn of what the panel holds: only while Changed files applies to the active
     /// agent and the list is of it.
     fn shown(&self, cx: &App) -> Option<&Held> {
-        let active = self.services.agents.read(cx).active_agent().map(|a| a.id);
-        let bright =
-            active_tool_light(AgentTool::ChangedFiles, &self.services, cx) == ToolLight::Bright;
-        if !bright || active.is_none() || active != self.agent {
+        let agent = drawn_agent(AgentTool::ChangedFiles, &self.services, cx);
+        if agent.is_none() || agent != self.agent {
             return None;
         }
         self.held.as_ref()
@@ -226,13 +184,7 @@ impl ChangedFilesPanel {
     /// Below the header: the base the changes are counted against, then the rows and the
     /// line that says the list was cut; or the one line that says there is no list.
     fn body(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let native = self.services.appearance.read(cx).shared_native_theme();
-        let paint = RowPaint {
-            muted: token_paint(native.as_deref(), "muted-foreground", cx),
-            selected: token_paint(native.as_deref(), "accent", cx),
-            selected_foreground: token_paint(native.as_deref(), "accent-foreground", cx),
-            hover: token_paint(native.as_deref(), "muted", cx),
-        };
+        let paint = RowPaint::new(&self.services, cx);
         let listing = match self.shown(cx) {
             None => return Vec::new(),
             Some(Held::Failed) => return vec![note(READ_FAILED, paint.muted)],
@@ -288,8 +240,7 @@ impl ChangedFilesPanel {
             .as_ref()
             .is_some_and(|(path, status)| *path == file.path && *status == file.status);
         let (path, status) = (file.path.clone(), file.status);
-        let hover = paint.hover;
-        h_flex()
+        let row = h_flex()
             .id((CHANGED_FILES_ROW, ix))
             .role(Role::ListItem)
             .test_support()
@@ -300,11 +251,9 @@ impl ChangedFilesPanel {
             .gap_2()
             .items_center()
             .py_0p5()
-            .px_3()
-            .when(selected, |row| {
-                row.bg(paint.selected).text_color(paint.selected_foreground)
-            })
-            .when(!selected, |row| row.hover(move |style| style.bg(hover)))
+            .px_3();
+        paint
+            .row(row, selected)
             .when_some(file.from.clone(), |row, from| {
                 let from = SharedString::from(from);
                 row.aria_description(from.clone())
@@ -341,12 +290,26 @@ impl ChangedFilesPanel {
     }
 }
 
-/// The colours of the list's rows.
-struct RowPaint {
-    muted: Hsla,
-    selected: Hsla,
-    selected_foreground: Hsla,
-    hover: Hsla,
+impl Follows for ChangedFilesPanel {
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let seen = seen(AgentTool::ChangedFiles, &self.services, cx);
+        match self.watch.next(seen) {
+            ReadCue::Nothing => {}
+            ReadCue::Read { cleared } => {
+                if cleared {
+                    self.agent = seen.agent;
+                    self.held = None;
+                    self.selected = None;
+                }
+                self.read(cx);
+            }
+            ReadCue::Drop => {
+                self.generation += 1;
+                self.reads.clear();
+            }
+        }
+        cx.notify();
+    }
 }
 
 /// A line of the panel's own: `text`, in `colour`.
