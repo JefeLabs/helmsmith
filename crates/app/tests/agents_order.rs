@@ -168,8 +168,8 @@ fn compact(cx: &mut TestAppContext, shell: &TabsShell) {
     frame(cx, shell.window);
 }
 
-/// The left pane's accent part, which the landing line is drawn in.
-fn primary() -> Hsla {
+/// The Accent part, which the landing line is drawn in.
+fn accent() -> Hsla {
     let native = dark_native();
     let accent = native
         .regions
@@ -269,7 +269,7 @@ fn dragging_a_row_moves_the_agent_and_the_compact_strip_follows(cx: &mut TestApp
     press_and_move(cx, shell.window, from, onto.center());
     assert_eq!(
         square_edge_at(cx, &shell, at(onto, 0.9, 0.) + point(px(0.), px(1.))),
-        (primary().into(), f32::from(onto.top()), 2.),
+        (accent().into(), f32::from(onto.top()), 2.),
         "a line on Mercury's top edge"
     );
     release(cx, shell.window, onto.center());
@@ -291,7 +291,7 @@ fn dragging_a_row_moves_the_agent_and_the_compact_strip_follows(cx: &mut TestApp
     press_and_move(cx, shell.window, from, onto.center());
     assert_eq!(
         round_edge_at(cx, &shell, at(onto, 0.5, 1.) - point(px(0.), px(1.))),
-        (primary(), 0., 2.),
+        (accent(), 0., 2.),
         "a line on Ceres's bottom edge"
     );
     release(cx, shell.window, onto.center());

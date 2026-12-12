@@ -31,9 +31,10 @@ use gpui_kit::{
     WeakEntity, Window,
 };
 use smithagents_core::ids::AgentId;
+use smithagents_theme::native::NativeTheme;
 
 use crate::shell_state::ShellServices;
-use crate::theme_adapter::{agent_accent, region_paint, srgb_to_hsla, Region};
+use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::view_models::{tab_title, LeftPaneMode};
 use crate::views::chat_panel::ChatPanel;
 use crate::views::overlay::dropdown_menu;
@@ -147,11 +148,34 @@ struct GroupScroll {
 }
 
 /// The `(surface, foreground)` pairs the strip paints with: the strip's own, and the shown
-/// tab's, which sits on the center's surface.
+/// tab's, which sits on the center's surface. A tab its group does not show is titled in the
+/// strip's muted text.
 #[derive(Clone, Copy)]
 struct Paint {
     strip: (Hsla, Hsla),
     shown: (Hsla, Hsla),
+    muted: Hsla,
+}
+
+impl Paint {
+    /// The colours of the strip and of its tabs in `native`, the app's theme.
+    fn new(native: Option<&NativeTheme>, cx: &App) -> Self {
+        Self {
+            strip: region_paint(native, Region::TabStrip, cx),
+            shown: region_paint(native, Region::Center, cx),
+            muted: region_token_paint(native, Region::TabStrip, "muted-foreground", cx),
+        }
+    }
+
+    /// The colour of a tab's title and close icon: the center's text on the tab its group
+    /// shows, the strip's muted text on the others.
+    fn tab_text(self, shown: bool) -> Hsla {
+        if shown {
+            self.shown.1
+        } else {
+            self.muted
+        }
+    }
 }
 
 /// Our [`TabGroupRenderer`]. One strip draws every group of its area.
@@ -216,11 +240,7 @@ impl TabStrip {
 
     /// The colours of the strip and of its shown tab, from the app's appearance.
     fn paint(&self, cx: &App) -> Paint {
-        let native = self.services.appearance.read(cx).native_theme();
-        Paint {
-            strip: region_paint(native, Region::TabStrip, cx),
-            shown: region_paint(native, Region::Center, cx),
-        }
+        Paint::new(self.services.appearance.read(cx).native_theme(), cx)
     }
 
     /// The tabs of `group`'s chats, in order.
@@ -271,7 +291,7 @@ impl TabStrip {
             accent,
         } = item;
         let shown = ix == group.active_ix();
-        let foreground = if shown { paint.shown.1 } else { paint.strip.1 };
+        let foreground = paint.tab_text(shown);
         let select = self.actions.select.clone();
         let started = self.actions.drag_started.clone();
         let drag = group.drag_panel(ix, cx).filter(|_| group.is_draggable());
@@ -633,5 +653,44 @@ impl DockAreaRenderer for TabsAreaSkin {
 
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         self.strip.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use smithagents_theme::color::Srgb;
+    use smithagents_theme::regions::Part;
+    use smithagents_theme::tokens::ThemeSet;
+
+    use super::Paint;
+    use crate::theme_adapter::srgb_to_hsla;
+
+    #[gpui_kit::test]
+    fn a_tab_its_group_does_not_show_is_titled_in_the_strips_muted_text(cx: &mut TestAppContext) {
+        let Ok(Some(mut native)) = ThemeSet::embedded().native("smith-dark") else {
+            panic!("the dark theme is built in");
+        };
+        // The strip's text, its muted text and the center's text, each a colour of its own.
+        let text = Srgb { r: 1, g: 2, b: 3 };
+        let muted = Srgb { r: 4, g: 5, b: 6 };
+        let chat = Srgb { r: 7, g: 8, b: 9 };
+        native.regions.set(Part::FrameText, text);
+        native.regions.set(Part::FrameMutedText, muted);
+        native.regions.set(Part::ChatText, chat);
+        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            let paint = Paint::new(Some(&native), cx);
+            assert_eq!(
+                paint.tab_text(false),
+                srgb_to_hsla(muted),
+                "a tab its group does not show: the Frame muted text"
+            );
+            assert_eq!(
+                paint.tab_text(true),
+                srgb_to_hsla(chat),
+                "the shown tab: the Chat text, as the center under it"
+            );
+        });
     }
 }
