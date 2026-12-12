@@ -887,6 +887,59 @@ async fn unknown_agent_is_404() {
 }
 
 #[tokio::test]
+async fn the_patch_route_reads_absent_and_null_apart() {
+    let fx = default_fx().await;
+    let repo = fx.add_repo().await;
+    let agent = fx.create_agent(&repo).await;
+    let route = format!("/v1/agents/{}", agent.id);
+    let own = |answer: &Value| (answer["model"].clone(), answer["effort"].clone());
+
+    let (status, both) = fx
+        .call(
+            Method::PATCH,
+            &route,
+            Some(json!({ "model": "haiku", "effort": "max" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{both}");
+    assert_eq!(own(&both), (json!("haiku"), json!("max")), "sets both");
+    assert_eq!(both["id"], json!(agent.id), "the answer is the agent");
+    assert_eq!(both["name"], json!(agent.name));
+
+    let (status, kept) = fx.call(Method::PATCH, &route, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept, both, "an empty body keeps both");
+
+    let (status, cleared) = fx
+        .call(Method::PATCH, &route, Some(json!({ "model": null })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(
+        own(&cleared),
+        (Value::Null, json!("max")),
+        "null clears the model and keeps the effort"
+    );
+    let (_, read) = fx.call(Method::GET, &route, None).await;
+    assert_eq!(read, cleared, "the answer is the agent as stored");
+
+    // A model that is not a model name, and an agent that is not there.
+    let (status, refused) = fx
+        .call(Method::PATCH, &route, Some(json!({ "model": "-x" })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_error(&refused, "invalid_model");
+    let (status, refused) = fx
+        .call(
+            Method::PATCH,
+            &format!("/v1/agents/{}", AgentId::new()),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_error(&refused, "agent_not_found");
+}
+
+#[tokio::test]
 async fn send_message_second_call_is_409_turn_in_progress() {
     let harness = FakeHarness::scripted(vec![vec![HarnessEvent::TurnCompleted {
         session_id: "s".into(),

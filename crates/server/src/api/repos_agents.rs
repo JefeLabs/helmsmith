@@ -263,6 +263,23 @@ pub(super) async fn get_agent(
     Ok(Json(agent))
 }
 
+/// Sets the agent's own model and thinking level (`AgentPatch`): a member
+/// left out keeps what is stored, `null` returns it to the runtime's. Answers
+/// the agent as it is then. Runs detached, so a client that goes away leaves
+/// no write half made and no event unsaid.
+pub(super) async fn patch_agent(
+    State(s): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Json<Agent>, ApiError> {
+    let id = agent_id(&id)?;
+    let patch: AgentPatch = json_body(&body)?;
+    let svc = s.service;
+    detached(&s.tasks, async move { svc.update_agent(id, patch).await })
+        .await
+        .map(Json)
+}
+
 /// Closes an agent. The body is optional: an old client sends none, which
 /// closes as ever (`discard_undelivered` false).
 pub(super) async fn close_agent(

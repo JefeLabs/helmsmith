@@ -11,7 +11,7 @@ use smithagents_core::action::{
     ActionBatch, ActionRun, ApproveBatch, ApproveRun, RunFilter, StartRunsRequest,
 };
 use smithagents_core::agent::{
-    AddRepoRequest, Agent, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
+    AddRepoRequest, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
     CreateAgentRequest, DeliverAnswer, Delivery, Effort, Isolation, ListAgentsQuery,
     ListMessagesQuery, Repo, RepoMatch, RepoMatchQuery, Role, SendMessageRequest,
     SetSourceControlRequest, TurnMode,
@@ -234,6 +234,7 @@ macro_rules! wire_types {
             Agent,
             AgentColor,
             AgentDefaults,
+            AgentPatch,
             AgentProgram,
             AgentSandbox,
             AgentState,

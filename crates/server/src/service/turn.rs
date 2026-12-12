@@ -610,22 +610,23 @@ impl AgentService {
             intent_id: agent.intent_id,
             usage_reported: false,
         };
-        // Its program's model and effort, as they are now: a change of the
-        // agent defaults reaches the next turn. A stored model that is not
-        // a model name is no model, and is logged by its kind alone.
+        // The agent's own model and effort, else its program's, as they are
+        // now: a change of either reaches the next turn. A stored model that
+        // is not a model name is no model, and is logged by its kind alone.
         let defaults = self.inner.store.agent_defaults().await?;
         let settings = defaults.programs.of(agent.program);
+        let own = self.inner.store.agent_turn_settings(id).await?;
         let request = TurnRequest {
             program: agent.program,
             prompt,
             cwd: agent.worktree_path,
             resume_session_id: agent.harness_session_id,
             model: crate::harness::programs::read_model(
-                settings.model.clone(),
+                own.model.or_else(|| settings.model.clone()),
                 "a turn",
                 &self.inner.model_notes,
             ),
-            effort: settings.effort,
+            effort: own.effort.or(settings.effort),
             system_prompt_append: self.inner.store.agent_system_prompt_append(id).await?,
             env,
             place,

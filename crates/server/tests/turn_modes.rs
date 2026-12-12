@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Role, TurnMode, KEY_SOURCE_NOTICE,
-    MODE_UNSUPPORTED, SETTINGS_KEY_NOTICE,
+    AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Effort, Role, TurnMode,
+    EFFORT_UNSUPPORTED, KEY_SOURCE_NOTICE, MODE_UNSUPPORTED, SETTINGS_KEY_NOTICE,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
@@ -304,6 +304,71 @@ async fn a_mode_the_program_does_not_declare_is_refused_and_nothing_is_kept() {
     assert!(mx.messages(agy.id).await.is_empty(), "nothing was kept");
     assert!(!mx.args_file().exists(), "fake-claude never ran a turn");
     assert!(!mx.svc.turn_in_flight(agy.id));
+}
+
+#[tokio::test]
+async fn an_effort_for_a_program_without_levels_is_refused() {
+    let mx = fixture(None).await;
+    let host = mx.claude_agent().await;
+    // The service makes no agy agent while agy cannot run: it is stored as one.
+    let agy = Agent {
+        id: AgentId::new(),
+        name: format!("{}-agy", host.name),
+        program: AgentProgram::Agy,
+        ..host.clone()
+    };
+    mx.store
+        .insert_agent(&agy)
+        .await
+        .unwrap_or_else(|e| panic!("the agy agent was not stored: {e}"));
+    async fn stored(mx: &Mx, id: AgentId) -> Agent {
+        mx.store
+            .get_agent(id)
+            .await
+            .unwrap_or_else(|e| panic!("no agent: {e}"))
+            .unwrap_or_else(|| panic!("the agent is gone"))
+    }
+    let before = stored(&mx, agy.id).await;
+
+    let high = AgentPatch {
+        effort: Some(Some(Effort::High)),
+        ..AgentPatch::default()
+    };
+    let Err(refused) = mx.svc.update_agent(agy.id, high.clone()).await else {
+        panic!("a thinking level for an agy agent was taken");
+    };
+    assert_eq!(
+        (
+            refused.status_and_code().0.as_u16(),
+            refused.status_and_code().1
+        ),
+        (400, "effort_unsupported")
+    );
+    assert_eq!(refused.to_string(), EFFORT_UNSUPPORTED);
+    assert_eq!(stored(&mx, agy.id).await, before, "nothing changed");
+
+    // `null` is no thinking level, and a model is any program's: both are taken.
+    let model_only = AgentPatch {
+        model: Some(Some("gemini-4-carbon-medium".into())),
+        effort: Some(None),
+    };
+    let agy = mx
+        .svc
+        .update_agent(agy.id, model_only)
+        .await
+        .unwrap_or_else(|e| panic!("the agy agent's model was refused: {e}"));
+    assert_eq!(
+        (agy.model.as_deref(), agy.effort),
+        (Some("gemini-4-carbon-medium"), None)
+    );
+
+    // Claude Code lists its levels: the same patch is taken.
+    let claude = mx
+        .svc
+        .update_agent(host.id, high)
+        .await
+        .unwrap_or_else(|e| panic!("Claude Code's thinking level was refused: {e}"));
+    assert_eq!(claude.effort, Some(Effort::High));
 }
 
 #[tokio::test]

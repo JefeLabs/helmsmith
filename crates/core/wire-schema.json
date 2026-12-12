@@ -38,6 +38,10 @@
       "path": "/v1/agents/{id}"
     },
     {
+      "method": "PATCH",
+      "path": "/v1/agents/{id}"
+    },
+    {
       "method": "POST",
       "path": "/v1/agents/{id}/chat"
     },
@@ -2158,6 +2162,43 @@
         }
       },
       "title": "AgentDefaults",
+      "type": "object"
+    },
+    "AgentPatch": {
+      "$defs": {
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Body of `PATCH /v1/agents/{id}`: the agent's own model and thinking\nlevel, which its turns use over the runtime's. A member left out keeps\nwhat is stored, `null` returns the agent to the runtime's, and a value\nsets it.",
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "AgentPatch",
       "type": "object"
     },
     "AgentProgram": {

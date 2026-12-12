@@ -678,6 +678,185 @@ async fn a_stored_model_that_is_not_a_model_name_warns_once_until_it_changes() {
     assert!(log.lines("flag").is_empty(), "the value was logged");
 }
 
+/// `update_agent`'s refusal as its status and code.
+fn refusal_of(result: Result<Agent, ServiceError>) -> (u16, &'static str) {
+    let Err(refused) = result else {
+        panic!("the patch was taken");
+    };
+    let (status, code) = refused.status_and_code();
+    (status.as_u16(), code)
+}
+
+#[tokio::test]
+async fn a_patch_keeps_what_it_leaves_out_and_null_returns_to_the_runtime_s() {
+    use smithagents_core::agent::{AgentPatch, Effort};
+    let fx = fixture(vec![
+        vec![completed("s1", Some("one"))],
+        vec![completed("s1", Some("two"))],
+    ])
+    .await;
+    fx.store
+        .set_setting(
+            crate::store::AGENT_DEFAULTS_KEY,
+            &claude_defaults("opus", Effort::High),
+        )
+        .await
+        .unwrap();
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+
+    let sonnet = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                model: Some(Some("sonnet".into())),
+                ..AgentPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (sonnet.model.as_deref(), sonnet.effort),
+        (Some("sonnet"), None)
+    );
+    assert_eq!(fx.agent(agent.id).await, sonnet, "the answer is as stored");
+    // Subscribed after each patch: a patch says the agent's state as it is,
+    // `done` after a turn, which is not the next turn's end.
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "one".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+
+    let low = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                effort: Some(Some(Effort::Low)),
+                ..AgentPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (low.model.as_deref(), low.effort),
+        (Some("sonnet"), Some(Effort::Low)),
+        "the model left out is kept"
+    );
+
+    let runtime_s = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                model: Some(None),
+                ..AgentPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (runtime_s.model, runtime_s.effort),
+        (None, Some(Effort::Low))
+    );
+    let mut rx = fx.live();
+    fx.svc.send_message(agent.id, "two".into()).await.unwrap();
+    until_turn_ends(&mut rx, agent.id).await;
+
+    let before = fx.agent(agent.id).await;
+    let same = fx
+        .svc
+        .update_agent(agent.id, AgentPatch::default())
+        .await
+        .unwrap();
+    assert_eq!(same, before, "an empty patch changes nothing");
+    assert_eq!(fx.agent(agent.id).await, before);
+
+    let seen: Vec<_> = fx
+        .harness
+        .requests()
+        .iter()
+        .map(|r| (r.model.clone(), r.effort))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some("sonnet".into()), Some(Effort::High)),
+            (Some("opus".into()), Some(Effort::Low))
+        ],
+        "each turn takes the agent's own over the runtime's"
+    );
+}
+
+#[tokio::test]
+async fn a_patch_is_said_with_agent_updated() {
+    use smithagents_core::agent::{AgentPatch, Effort};
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let mut rx = fx.live();
+    let patched = fx
+        .svc
+        .update_agent(
+            agent.id,
+            AgentPatch {
+                model: Some(Some("haiku".into())),
+                effort: Some(Some(Effort::Max)),
+            },
+        )
+        .await
+        .unwrap();
+    let mut updated = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let EventKind::AgentUpdated(agent) = event.kind {
+            updated.push(agent);
+        }
+    }
+    assert_eq!(updated, [patched]);
+    assert_eq!(
+        (updated[0].model.as_deref(), updated[0].effort),
+        (Some("haiku"), Some(Effort::Max))
+    );
+}
+
+#[tokio::test]
+async fn a_bad_model_or_a_closed_agent_is_refused_and_nothing_changes() {
+    use smithagents_core::agent::{AgentPatch, Effort, INVALID_MODEL};
+    let fx = fixture(vec![]).await;
+    let agent = fx.svc.create_agent(fx.repo.id).await.unwrap();
+    let set = AgentPatch {
+        model: Some(Some("sonnet".into())),
+        effort: Some(Some(Effort::High)),
+    };
+    fx.svc.update_agent(agent.id, set).await.unwrap();
+    let stored = fx.agent(agent.id).await;
+
+    let bad = AgentPatch {
+        model: Some(Some("-x".into())),
+        effort: Some(Some(Effort::Low)),
+    };
+    let refused = fx.svc.update_agent(agent.id, bad).await;
+    if let Err(e) = &refused {
+        assert_eq!(e.to_string(), INVALID_MODEL);
+    }
+    assert_eq!(refusal_of(refused), (400, "invalid_model"));
+    assert_eq!(fx.agent(agent.id).await, stored, "nothing changed");
+
+    fx.svc.close_agent(agent.id).await.unwrap();
+    let closed = fx.agent(agent.id).await;
+    let clear = AgentPatch {
+        model: Some(None),
+        effort: Some(None),
+    };
+    assert_eq!(
+        refusal_of(fx.svc.update_agent(agent.id, clear.clone()).await),
+        (409, "agent_closed")
+    );
+    assert_eq!(fx.agent(agent.id).await, closed, "nothing changed");
+    assert_eq!(
+        refusal_of(fx.svc.update_agent(AgentId::new(), clear).await),
+        (404, "agent_not_found")
+    );
+}
+
 #[tokio::test]
 async fn existing_branch_is_branch_exists_and_leaves_nothing_behind() {
     let fx = fixture(vec![]).await;
@@ -3482,6 +3661,18 @@ fn a_mode_s_refusal_is_logged_by_its_code() {
             !refused.logged().contains(&refused.to_string()),
             "{code} is logged with its sentence"
         );
+    }
+}
+
+// So is an agent's own model's or thinking level's.
+#[test]
+fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
+    for (refused, code) in [
+        (ServiceError::InvalidModel, "invalid_model"),
+        (ServiceError::EffortUnsupported, "effort_unsupported"),
+    ] {
+        assert_eq!(refused.logged(), format!("refused: {code}"));
+        assert_eq!(refused.status_and_code(), (StatusCode::BAD_REQUEST, code));
     }
 }
 

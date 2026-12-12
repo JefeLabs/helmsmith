@@ -80,6 +80,7 @@ The model and the effort of each program are part of a runtime's agent defaults,
 ```
 
 - **Per program and per runtime**, and read at the start of each turn and each polish pass: a change reaches the next one and never changes one that is running.
+- **An agent may have its own** model and effort, which its turns use over the runtime's: the agent's `model` and `effort`, each `null` for the runtime's, set with `PATCH /v1/agents/{id}` ([below](#an-agents-own-model-and-effort)). They are read at the start of each of its turns too, each on its own: an agent with its own effort and no model of its own takes the runtime's model. A polish pass has no agent and takes the runtime's.
 - **None is the program's own.** A model left out is the provider's `default_model` when its manifest has one (agy's is `gemini-4-carbon-medium`; Claude Code and Codex have none), else the program's own model, and no `--model` is given. An effort left out gives no `--effort`.
 - **A model is a model name:** 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, and not starting with `-`. A `PUT` with a model that is not one, in any of the three programs, is refused with `400 invalid_model` (`A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.`), and nothing is stored.
 - **A stored model that is not a model name is no model.** A model stored before the check existed, or a database edited by hand, can hold any text, and no such text reaches a command line: the harness leaves it out and logs, by its kind alone and never its value, `a model that is not a model name was left out of a turn's request` (`a polish pass's request`). The log line is a `warn` the first time that text is seen and a `debug` after, until the stored value changes. `GET /v1/settings/agent-defaults` reports such a model as absent, so the app's whole-record save writes it away instead of being refused with `400`. The provider's `default_model` then applies, as when the runtime names none. A model that a request itself carries and that is not a model name is no model either, and the provider's does not replace it. The harness that builds `--model` refuses one again (`a model that is not a model name was left out of claude's command line`).
@@ -87,6 +88,26 @@ The model and the effort of each program are part of a runtime's agent defaults,
 - **`SMITHAGENTS_POLISH_MODEL`**, set in the daemon's environment (blank means none), wins over the model of the defaults for Claude Code's polish passes, and for Claude Code only.
 - **A `PUT` keeps what it leaves out.** It replaces `queue_limit` and `limits` whole (a body without `limits` turns every limit off). `program` and `programs` each replace what is stored only when the body has them: a body without them keeps what is stored, so an older app's save, which sends the queue limit and the limits alone, keeps the default program and each program's model and effort (decision 119). A body with `programs` replaces all three entries whole, and a program it leaves out goes back to its own. The read of what is stored and the write are one step, so two saves at once never lose one's settings. `"program": null` and `"programs": null` are refused with `400`: leave the member out to keep it.
 - **A default program this build cannot run, `codex` or `agy`, is stored as given.** Every polish pass of that runtime then fails with `polish pass N could not start: This daemon cannot run Codex yet.` and a New agent that names no program and an intent's start that names none are refused too, with 409 `program_unavailable` and `This daemon cannot run Codex yet.`. Agents already made keep running Claude Code. A person reaches it through the API only.
+
+### An agent's own model and effort
+
+`PATCH /v1/agents/{id}` sets them. Its body has either member, both or neither:
+
+```json
+{ "model": "sonnet", "effort": "high" }
+```
+
+- **A member left out keeps what is stored, `null` returns the agent to the runtime's, and a value sets it.** So `{}` changes nothing, and `{"model": null}` clears the model and keeps the effort.
+- **The answer is the agent** (`200`), as `GET /v1/agents/{id}` then gives it, and the same agent is published as `agent_updated`.
+- **A turn in flight is not refused.** It keeps what it started with, and the next turn uses the choice.
+- **A model is a model name**, as above. One outside the models the program lists ([the status](#the-status-of-each-program)) is taken as it is, and runs.
+- **Three refusals**, each before anything is stored:
+  - **409 `agent_closed`**: the agent is closed.
+  - **400 `invalid_model`**: a model that is not a model name, with the sentence above.
+  - **400 `effort_unsupported`**, `This agent's program has no thinking levels.`: an effort for an agent whose program lists none (`efforts` in [the status](#the-status-of-each-program)), so an agent of agy, of Codex or of a program with no agent provider. `"effort": null` is taken. A daemon with no program status connected refuses no effort.
+
+  An agent that does not exist is 404 `agent_not_found`, as on every agent route.
+- **The log holds no model:** a change and a refusal log nothing, and a store that fails logs its own error.
 
 ## Each program's sign-in
 
@@ -372,7 +393,8 @@ The sentences the daemon says of a program. `PROGRAM` is its name (`Claude Code`
 | 400 `unknown_program` (Try again) | `The program is claude_code, agy or codex.` |
 | the daemon's log, for a refusal for a hold | `the program is held` |
 | the daemon's log, when a hold begins (`warn`, with the program's name and the reason's word) and ends (`info`, with the name) | `a program is held`, `a program is no longer held` |
-| 400 `invalid_model` | `A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.` |
+| 400 `invalid_model` (the agent defaults, or an agent's own) | `A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.` |
+| 400 `effort_unsupported` (an agent's own effort, for a program that lists none) | `This agent's program has no thinking levels.` |
 | 400 `mode_unsupported` (a message or chat in a mode its program does not offer) | `Claude Code is the only program with Ask and Plan.` |
 | 409 `mode_unavailable` (Ask or Plan to an agent in a Strands Box) | `Ask and Plan are not available for an agent in a Strands Box yet.` |
 | the daemon's line in the chat after an Ask or Plan turn that signed in another way | `This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |

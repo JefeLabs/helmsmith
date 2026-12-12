@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ids::{AgentId, IntentId, MessageId, RepoId};
 pub use crate::palette::next_color;
@@ -349,6 +349,10 @@ pub fn is_model_name(text: &str) -> bool {
 pub const INVALID_MODEL: &str =
     "A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.";
 
+/// What a thinking level for an agent whose program lists none is refused
+/// with (400 `effort_unsupported`).
+pub const EFFORT_UNSUPPORTED: &str = "This agent's program has no thinking levels.";
+
 /// What a mode the agent's program does not offer is refused with
 /// (400 `mode_unsupported`).
 pub const MODE_UNSUPPORTED: &str = "Claude Code is the only program with Ask and Plan.";
@@ -451,6 +455,35 @@ pub struct SendMessageRequest {
     /// The turn's mode; absent or `null`: `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<TurnMode>,
+}
+
+/// Body of `PATCH /v1/agents/{id}`: the agent's own model and thinking
+/// level, which its turns use over the runtime's. A member left out keeps
+/// what is stored, `null` returns the agent to the runtime's, and a value
+/// sets it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentPatch {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub effort: Option<Option<Effort>>,
+}
+
+/// `Some` of whatever the key holds, `null` included, so that a key that is
+/// there reads apart from one left out (`default`).
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// Body of `POST /v1/agents/{id}/close`; an empty body is `{}`.
