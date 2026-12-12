@@ -7,7 +7,14 @@ use std::collections::VecDeque;
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
 use smithagents_core::ids::AgentId;
-use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
+use smithagents_core::intent::AgentDefaults;
+use smithagents_core::program::{EngineState, ProgramsStatus};
+use smithagents_core::sandbox::{
+    RouteKind, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxState, SandboxStatus,
+    SecretRoute,
+};
+
+use super::programs::programs_status;
 
 /// One read of an agent's sandbox records, as a view sent it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,5 +51,51 @@ impl SandboxCommands for FakeSandboxes {
             Some(answer) => async move { answer }.boxed_local(),
             None => futures::future::pending().boxed_local(),
         }
+    }
+}
+
+/// `kind`'s status in `state`, with this version, sentence and warnings.
+pub fn tool_status(
+    kind: SandboxKind,
+    state: SandboxState,
+    version: Option<&str>,
+    sentence: Option<&str>,
+    warnings: &[&str],
+) -> SandboxStatus {
+    SandboxStatus {
+        provider: kind,
+        state,
+        version: version.map(Into::into),
+        path: None,
+        sentence: sentence.map(Into::into),
+        warnings: warnings
+            .iter()
+            .map(|warning| (*warning).to_owned())
+            .collect(),
+    }
+}
+
+/// `programs_status(EngineState::Unknown)` with these tools' statuses.
+pub fn with_tools(tools: Vec<SandboxStatus>) -> ProgramsStatus {
+    let mut status = programs_status(EngineState::Unknown);
+    status.sandboxes = tools;
+    status
+}
+
+/// The agent defaults with this default sandbox and nothing else set.
+pub fn sandbox_default(default: Option<SandboxKind>) -> AgentDefaults {
+    let mut defaults = AgentDefaults::default();
+    defaults.isolation.sandbox.default = default;
+    defaults.isolation.sandbox.strands_box.tools = vec!["git".to_owned()];
+    defaults
+}
+
+/// A plain route on `variable`.
+pub fn plain_route(variable: &str) -> SecretRoute {
+    SecretRoute {
+        variable: variable.to_owned(),
+        kind: RouteKind::Plain,
+        hosts: Vec::new(),
+        header: None,
     }
 }
