@@ -28,7 +28,7 @@
 
 **The brief's rules:**
 - A real run of `claude`, `agy` or `codex` spends the owner's money: no test, check or step runs one. Every test daemon passes `--claude-bin`, `--agy-bin` and `--codex-bin`; never clear `SMITHAGENTS_NO_PROGRAM_LOOKUP` or `SMITHAGENTS_NO_MISE_INSTALL`; no `#[ignore]` test that would run a real program. No test runs a real `gh`, `mise`, `work`, `docker`, `sbx` or `box`.
-- The daemon's log never holds a part's text, a tool's input or output, a diff, a plan, a to-do entry, a path, a secret's value or a label a person typed: kinds, counts, sizes and codes only. The plan file's path inside `<config>/plans/` (a home path) is never in the daemon's own fields (a part's `path`, `locations`, `rawInput`, `_meta`) or its log; the model's own reply text is never rewritten, even when it names that file (decisions 278 and 279). A Plan turn's `Write` inside `<config>/plans/` is the plan only; any other Markdown `Write` of a Plan turn, and every one when the configuration folder is unknown, is the Plan part AND a normal Write card with its path and diff (decision 319).
+- The daemon's log never holds a part's text, a tool's input or output, a diff, a plan, a to-do entry, a path, a secret's value or a label a person typed: kinds, counts, sizes and codes only. A Plan turn's plan file's path inside `<config>/plans/` (a home path) is never in the daemon's own fields (a part's `path`, `locations`, `rawInput`, `_meta`) or its log; the model's own reply text is never rewritten, even when it names that file (decisions 278 and 279). Outside a Plan turn, a Write into that folder is a card as any Write is. A Plan turn's `Write` inside `<config>/plans/` is the plan only; any other Markdown `Write` of a Plan turn, and every one when the configuration folder is unknown, is the Plan part AND a normal Write card with its path and diff (decision 319). A Plan turn's `Edit`, `MultiEdit` or `Read` of a file inside `<config>/plans/`, the folder known, makes no card; with the folder unknown it is a card (decision 325).
 - Masking: every stored part text (tool input and output, diff texts and patches, plan, to-do) goes through the daemon's existing masking, before it is bounded, stored, streamed or published.
 - `--thinking-display summarized` and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` go only to a Claude Code whose version the daemon has read at 2.1.341 or later; never to an unknown version (a container, any sandbox: a Strands Box turn does not know the version its program runs at, decision 282). Both go together, to a host turn only. Only Task 16 passes either.
 - A migration file is immutable once committed. Every sentence a person reads is the design's or one this plan's decisions write; Workspace and runtime as the vocabulary has them; guides and comments name no decision, plan, task, branch or review item.
@@ -2280,14 +2280,25 @@ The line reader keeps a mapper for the turn; this task gives it thinking.
   }
 
   #[test]
-  fn where_the_folder_is_unknown_or_spelled_otherwise_a_plan_turn_s_markdown_outside_the_folder_is_the_plan() {
+  fn where_the_folder_is_unknown_or_spelled_otherwise_the_plan_s_write_is_a_card_too() {
+      // the recorded plan: the plan, and its Write shown with its path
       for facts in [TurnFacts::default(), TurnFacts { config_dir: Some("/elsewhere/config".into()) }] {
           let events = cards_of_with("claude_cards_plan.jsonl", facts);
           assert_eq!(plans_of(&events).len(), 1);
-          assert_eq!(tools_of(&events), ["Bash"]);
+          assert_eq!(tools_of(&events), ["Bash", "Write"]);
       }
-      // written here: a Plan turn's Write of /work/app/notes.md (inside the folder): a card, no plan
-      assert!(plans_of(&cards_of_lines(&plan_turn_write_inside())).is_empty());
+  }
+
+  #[test]
+  fn a_plan_turn_s_markdown_write_in_the_agent_s_folder_is_the_plan_and_a_card() {
+      // written here: a Plan turn's Write of Markdown inside the agent's folder, whether the
+      // configuration folder is known or not: the plan, and a card with its path and diff
+      for facts in [TurnFacts::default(), config()] {
+          let inside = cards_of_with_lines(&plan_turn_write_inside(), facts);
+          assert_eq!(plans_of(&inside).len(), 1);
+          assert_eq!(tools_of(&inside), ["Write"]);
+          assert!(artifacts_of(&inside).is_empty(), "no artifact");
+      }
   }
 
   #[test]
