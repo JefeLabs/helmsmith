@@ -6,9 +6,12 @@
 //! tools.
 //! [`secrets`] has the daemon's secrets overviews, for the Secrets section's tests.
 //! [`page`] works the start page, for the tests of its operations on another machine.
+//! [`tab_groups`] opens a tabs' area of chat panels and describes its groups.
 #![allow(dead_code)]
 
 pub mod action_runs;
+pub mod agent_tools;
+pub mod chat;
 pub mod feedback;
 pub mod feedback_submit;
 pub mod hosts;
@@ -21,6 +24,7 @@ pub mod root;
 pub mod secrets;
 pub mod sign_ins;
 pub mod steps;
+pub mod tab_groups;
 pub mod tools;
 pub mod ui;
 pub mod vocabulary;
@@ -33,3 +37,25 @@ pub use smithagents_test_support::{
     daemon_bin, fake_claude, git, init_repo, no_agy_or_codex, runs_the_daemon_of, stop_daemon,
     TestHome,
 };
+
+/// Kills the process (and its group) whose pid the file holds, on drop.
+pub struct KillPidFile(pub std::path::PathBuf);
+
+impl Drop for KillPidFile {
+    fn drop(&mut self) {
+        use rustix::process::{kill_process, kill_process_group, Pid, Signal};
+        let Some(pid) = std::fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok())
+            .and_then(Pid::from_raw)
+        else {
+            return;
+        };
+        // The script's `sleep` child would outlive it: kill children first.
+        let _ = std::process::Command::new("pkill")
+            .args(["-KILL", "-P", &pid.as_raw_nonzero().get().to_string()])
+            .status();
+        let _ = kill_process_group(pid, Signal::KILL);
+        let _ = kill_process(pid, Signal::KILL);
+    }
+}

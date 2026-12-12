@@ -1,3 +1,4 @@
+pub mod agent_files;
 pub mod api;
 pub mod brief;
 mod child_env;
@@ -11,6 +12,7 @@ pub mod intents;
 pub mod lifecycle;
 pub mod limits;
 pub mod monitors;
+pub mod parts;
 pub mod paths;
 pub mod plugins;
 pub mod polish;

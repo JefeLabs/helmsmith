@@ -34,7 +34,7 @@ const OUTLASTS_PATIENCE: &str = "600";
 /// The stand-in tool's body, after the guard line `shell_script` writes.
 const TOOL_BODY: &str = r#"echo "fake-sandbox: run seam-1" >&2
 printf '%s\n' "$@" > "$SEAM_ARGS"
-{ [ -n "${HOME+x}" ] && echo HOME; [ -n "${ONLY_THIS+x}" ] && echo ONLY_THIS; [ -n "${NPM_TOKEN+x}" ] && echo NPM_TOKEN; [ -n "${ANTHROPIC_API_KEY+x}" ] && echo ANTHROPIC_API_KEY; } > "$SEAM_ENV"
+{ [ -n "${HOME+x}" ] && echo HOME; [ -n "${ONLY_THIS+x}" ] && echo ONLY_THIS; [ -n "${NPM_TOKEN+x}" ] && echo NPM_TOKEN; [ -n "${ANTHROPIC_API_KEY+x}" ] && echo ANTHROPIC_API_KEY; [ -n "${CLAUDE_CODE_ENABLE_TODO_TOOLS+x}" ] && echo CLAUDE_CODE_ENABLE_TODO_TOOLS; } > "$SEAM_ENV"
 echo "fake-sandbox: running a box" >&2
 echo "fake-sandbox error: the tool broke" >&2
 exec "$SEAM_CLAUDE" "$@""#;
@@ -62,6 +62,7 @@ impl Seam {
             system_prompt_append: None,
             env: self.run.env.clone(),
             place: TurnPlace::Sandboxed(Arc::clone(&self.run)),
+            mode: smithagents_core::agent::TurnMode::Agent,
         }
     }
 }
@@ -193,6 +194,29 @@ async fn a_sandboxed_turn_runs_what_the_adapter_builds_with_only_its_environment
     // Its environment is what the adapter gave: the route's variable, none of
     // the daemon's own (this test process has a HOME) and none held back.
     assert_eq!(lines_of(&seam.file("seam-env")), ["ONLY_THIS"]);
+}
+
+#[tokio::test]
+async fn a_box_turn_is_given_neither_option() {
+    // `seam(&[])`: a Strands Box run with `made_with: None`, as `sandbox_place` builds it, and a
+    // harness that has read 2.1.341, so the host's version is there to be misused
+    let mut seam = seam(&[]);
+    assert!(seam.run.agent.made_with.is_none());
+    seam.harness = ClaudeCodeHarness {
+        version: Some(semver::Version::new(2, 1, 341)),
+        ..ClaudeCodeHarness::new(fake_claude())
+    };
+    collect(&seam).await;
+    let calls = seam.fake.calls();
+    let [FakeCall::TurnCommand { args, .. }] = calls.as_slice() else {
+        panic!("one turn command was expected")
+    };
+    assert!(!args.iter().any(|a| a == "--thinking-display"));
+    assert_eq!(
+        lines_of(&seam.file("seam-env")),
+        ["ONLY_THIS"],
+        "no CLAUDE_CODE_ENABLE_TODO_TOOLS"
+    );
 }
 
 #[tokio::test]

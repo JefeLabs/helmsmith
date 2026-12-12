@@ -39,7 +39,7 @@ use smithagents_app::views::agent_bar::{
     OPEN_PULL_REQUEST_ID, UNCOMMITTED_LINE_ID,
 };
 use smithagents_app::views::agents::NOTICE_ID;
-use smithagents_app::views::center::CONTENT_ID;
+use smithagents_app::views::chat_panel::{chat_content_id, chat_panel_id};
 use smithagents_app::views::pull_request_form::{
     PULL_REQUEST_CANCEL_ID, PULL_REQUEST_FIRST_LINE_ID, PULL_REQUEST_FORM_ID,
 };
@@ -438,8 +438,11 @@ fn the_page_starts_under_the_bar_and_takes_its_room_back(cx: &mut TestAppContext
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         let (bar, content) = (
-            window.find(AGENT_BAR_ID).bounds(),
-            window.find(CONTENT_ID).bounds(),
+            window
+                .within(chat_panel_id(mercury.id))
+                .find(AGENT_BAR_ID)
+                .bounds(),
+            window.find(chat_content_id(mercury.id)).bounds(),
         );
         assert!(
             bar.bottom() <= content.top(),

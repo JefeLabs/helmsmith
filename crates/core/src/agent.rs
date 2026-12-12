@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{AgentId, IntentId, MessageId, RepoId};
 pub use crate::palette::next_color;
 use crate::palette::AgentColor;
+use crate::parts::{Part, PartError, PartKind};
 use crate::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 pub const PLANETS: [&str; 8] = [
@@ -184,6 +185,13 @@ impl Agent {
             Isolation::Folder => true,
         }
     }
+
+    /// Whether the daemon reads the agent's folder for its tools: false for a `container`
+    /// agent and for an agent in any sandbox, a Strands Box one included (its folder is on
+    /// this computer, [`Agent::works_on_host`]), true for every other.
+    pub fn folder_is_readable(&self) -> bool {
+        self.isolation != Isolation::Container && self.sandbox.is_none()
+    }
 }
 
 /// An agent program: what an agent runs as.
@@ -256,6 +264,40 @@ impl Effort {
     }
 }
 
+/// What a turn of the person's may do: answer, write a plan, or work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TurnMode {
+    /// Answers without changing files.
+    Ask,
+    /// Writes a plan without changing files.
+    Plan,
+    /// Works in the agent's folder.
+    #[default]
+    Agent,
+}
+
+impl TurnMode {
+    /// Every mode, in the order the composer lists them.
+    pub const ALL: [TurnMode; 3] = [TurnMode::Ask, TurnMode::Plan, TurnMode::Agent];
+
+    /// "ask", "plan", "agent": the word on the wire, and the one a log may hold.
+    pub fn word(self) -> &'static str {
+        match self {
+            TurnMode::Ask => "ask",
+            TurnMode::Plan => "plan",
+            TurnMode::Agent => "agent",
+        }
+    }
+
+    /// The mode whose word is `word`, matched exactly; `None` for a word this
+    /// build does not know.
+    pub fn from_word(word: &str) -> Option<TurnMode> {
+        Self::ALL.into_iter().find(|m| m.word() == word)
+    }
+}
+
 /// Where an agent's work is kept apart from the others' and from the
 /// repository's own checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -297,6 +339,20 @@ pub fn is_model_name(text: &str) -> bool {
 /// What a model that is not a model name ([`is_model_name`]) is refused with.
 pub const INVALID_MODEL: &str =
     "A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.";
+
+/// What a mode the agent's program does not offer is refused with
+/// (400 `mode_unsupported`).
+pub const MODE_UNSUPPORTED: &str = "Claude Code is the only program with Ask and Plan.";
+
+/// What Ask or Plan for an agent in a Strands Box is refused with
+/// (409 `mode_unavailable`).
+pub const MODE_UNAVAILABLE: &str =
+    "Ask and Plan are not available for an agent in a Strands Box yet.";
+
+/// The daemon's line in the chat after an Ask or Plan turn that signed in
+/// another way than the agent's Agent turns: an assistant message of the
+/// daemon's own, never a reply.
+pub const KEY_SOURCE_NOTICE: &str = "This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.";
 
 /// The most bytes of a `repository` (a record's identity of its repository)
 /// the daemon's match route reads.
@@ -377,6 +433,9 @@ pub struct CreateAgentRequest {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SendMessageRequest {
     pub text: String,
+    /// The turn's mode; absent or `null`: `agent`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<TurnMode>,
 }
 
 /// Body of `POST /v1/agents/{id}/close`; an empty body is `{}`.
@@ -458,6 +517,42 @@ pub struct ChatMessage {
         schemars(schema_with = "crate::schema_helpers::date_time")
     )]
     pub created_at: DateTime<Utc>,
+    /// The mode the person sent the message in; on the person's messages
+    /// only. `None` on a message stored before modes, which ran as `agent`.
+    #[serde(default)]
+    pub mode: Option<TurnMode>,
+    /// What the message is; `None` for a row stored before parts.
+    #[serde(default)]
+    pub kind: Option<PartKind>,
+    /// Its part, for every kind but `text`: folded in lists and events,
+    /// whole from the route of one message. Read it typed with
+    /// [`ChatMessage::decoded_part`].
+    #[serde(default)]
+    pub part: Option<serde_json::Value>,
+    /// The part may still change: a running tool call, or the to-do list or
+    /// an artifact of a running turn.
+    #[serde(default)]
+    pub open: bool,
+    /// The part's revision: 0 when it is stored, one more with each change.
+    #[serde(default)]
+    pub rev: u64,
+    /// When the part last changed.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::schema_helpers::opt_date_time")
+    )]
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+impl ChatMessage {
+    /// The part, typed by the message's kind; `None` when the message has no
+    /// kind or no part.
+    pub fn decoded_part(&self) -> Option<Result<Part, PartError>> {
+        let kind = self.kind?;
+        let part = self.part.clone()?;
+        Some(Part::from_value(kind, part))
+    }
 }
 
 /// First name in `pool` not in `open`. When all are taken, appends ` 2`,
@@ -615,6 +710,38 @@ mod tests {
                 ..agent(Some("agent/earth"))
             };
             assert_eq!(agent.works_on_host(), on_host, "{isolation:?} {sandbox:?}");
+        }
+    }
+
+    #[test]
+    fn folder_is_readable_is_false_in_a_container_and_in_any_sandbox() {
+        let ds = Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        });
+        let sb = Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Scoped),
+        });
+        for (isolation, sandbox, readable) in [
+            (Isolation::Folder, None, true),
+            (Isolation::Worktree, None, true),
+            (Isolation::Container, None, false),
+            (Isolation::Worktree, ds, false),
+            (Isolation::Folder, ds, false),
+            (Isolation::Worktree, sb, false),
+            (Isolation::Folder, sb, false),
+        ] {
+            let agent = Agent {
+                isolation,
+                sandbox,
+                ..agent(Some("agent/earth"))
+            };
+            assert_eq!(
+                agent.folder_is_readable(),
+                readable,
+                "{isolation:?} {sandbox:?}"
+            );
         }
     }
 
@@ -905,6 +1032,147 @@ mod tests {
         assert!(told.discard_undelivered);
         assert!(
             serde_json::from_str::<CloseAgentRequest>(r#"{"discard_undelivered":"yes"}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn a_message_from_an_older_daemon_reads_as_a_row_with_no_part() {
+        let json = format!(
+            r#"{{"id":"{}","agent_id":"{}","seq":3,"role":"tool","text":"Bash: ls","created_at":"2026-12-10T10:00:00Z"}}"#,
+            MessageId::new(),
+            AgentId::new()
+        );
+        let m: ChatMessage = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            (m.kind, m.part, m.open, m.rev, m.updated_at),
+            (None, None, false, 0, None)
+        );
+    }
+
+    #[test]
+    fn a_turn_mode_is_its_word_on_the_wire() {
+        assert_eq!(
+            TurnMode::ALL,
+            [TurnMode::Ask, TurnMode::Plan, TurnMode::Agent]
+        );
+        for (mode, word) in TurnMode::ALL.into_iter().zip(["ask", "plan", "agent"]) {
+            assert_eq!(serde_json::to_value(mode).unwrap(), json!(word));
+            assert_eq!(
+                serde_json::from_value::<TurnMode>(json!(word)).unwrap(),
+                mode
+            );
+            assert_eq!(mode.word(), word);
+            assert_eq!(TurnMode::from_word(word), Some(mode));
+        }
+        assert_eq!(TurnMode::default(), TurnMode::Agent);
+        for unknown in ["review", "", "Ask", "agent "] {
+            assert_eq!(TurnMode::from_word(unknown), None, "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn a_message_body_without_a_mode_is_agent_s() {
+        let plain: SendMessageRequest = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert_eq!(plain.mode, None);
+        let none = SendMessageRequest {
+            text: "hi".into(),
+            mode: None,
+        };
+        assert_eq!(serde_json::to_string(&none).unwrap(), r#"{"text":"hi"}"#);
+        let ask = SendMessageRequest {
+            text: "hi".into(),
+            mode: Some(TurnMode::Ask),
+        };
+        assert_eq!(
+            serde_json::to_string(&ask).unwrap(),
+            r#"{"text":"hi","mode":"ask"}"#
+        );
+        let plan: SendMessageRequest =
+            serde_json::from_str(r#"{"text":"hi","mode":"plan"}"#).unwrap();
+        assert_eq!(plan.mode, Some(TurnMode::Plan));
+        assert!(
+            serde_json::from_str::<SendMessageRequest>(r#"{"text":"hi","mode":"review"}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn a_message_s_part_is_decoded_by_its_kind() {
+        // A tool row with the JSON of a tool call.
+        let message = ChatMessage {
+            id: MessageId::new(),
+            agent_id: AgentId::new(),
+            seq: 4,
+            role: Role::Tool,
+            text: "Bash: cargo test".into(),
+            created_at: Utc::now(),
+            mode: None,
+            kind: Some(PartKind::ToolCall),
+            part: Some(json!({
+                "toolCallId": "toolu_01", "title": "cargo test", "kind": "execute",
+                "status": "in_progress", "content": [], "locations": [],
+                "_meta": {"tool": "Bash", "more": false}
+            })),
+            open: true,
+            rev: 1,
+            updated_at: Some(Utc::now()),
+        };
+        assert!(matches!(
+            message.decoded_part(),
+            Some(Ok(Part::ToolCall(_)))
+        ));
+        // A row stored before parts has no kind: whatever it holds, no part
+        // is read from it.
+        let no_kind = ChatMessage {
+            kind: None,
+            ..message.clone()
+        };
+        assert_eq!(no_kind.decoded_part(), None);
+        // A text row has no part.
+        let text_row = ChatMessage {
+            role: Role::Assistant,
+            text: "Done.".into(),
+            kind: Some(PartKind::Text),
+            part: None,
+            open: false,
+            rev: 0,
+            updated_at: None,
+            ..message
+        };
+        assert_eq!(text_row.decoded_part(), None);
+        // A text row that holds a part anyway reads as an error, never as a
+        // part.
+        let text_with_part = ChatMessage {
+            part: Some(json!({"title": "cargo test"})),
+            ..text_row
+        };
+        assert_eq!(
+            text_with_part.decoded_part(),
+            Some(Err(PartError::TextHasNoPart))
+        );
+    }
+
+    #[test]
+    fn a_message_and_a_program_status_read_without_the_new_fields() {
+        let message: ChatMessage = serde_json::from_str(
+            r#"{"id":"0b4f6c2e-7a19-4d83-9e5a-1c6d8f2b3a47","agent_id":"5e2a9d71-3c48-4f06-8b1e-9a7c4d2f6e15","seq":3,"role":"user","text":"hi","created_at":"2026-11-24T09:30:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (message.seq, message.role, message.mode),
+            (3, Role::User, None)
+        );
+        assert_eq!(message.text, "hi");
+
+        let status = serde_json::from_str::<crate::program::ProgramStatus>(
+            r#"{"program":"agy","plugin_id":"agy","name":"agy","command":"agy","state":"ok",
+                "path":"/path/to/agy","version":"1.5.18","minimum":"1.5.18","installable":true,
+                "install_url":null,"message":null,"checked_at":null,"hold":null}"#,
+        );
+        assert_eq!(
+            status
+                .map(|s| (s.program, s.modes))
+                .map_err(|e| e.to_string()),
+            Ok((AgentProgram::Agy, Vec::new()))
         );
     }
 }

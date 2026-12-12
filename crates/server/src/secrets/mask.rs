@@ -97,8 +97,15 @@
 //! of `Secret::expose` here: [`Masker::new`] takes each value's length and
 //! first byte (and masks each name once), `Masker::next` compares a value
 //! with the text, and the stderr tail's rules (`Masker::line_at`,
-//! `Masker::end_at_cut`) compare a value's lines and ends with the tail. Nothing here logs, and no error carries
-//! text.
+//! `Masker::end_at_cut`) compare a value's lines and ends with the tail; a
+//! part's line rule (`parts`) looks for a value and its lines in a text.
+//! Nothing here logs, and no error carries text.
+//!
+//! A reply's parts are masked in `parts`: a tool's output and input and a
+//! diff's texts as texts of lines, and a patch line by line, so each keeps
+//! its number of lines and its counts.
+
+mod parts;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -111,7 +118,7 @@ use smithagents_plugin_host::Secret;
 
 use super::AgentEnv;
 use crate::harness::run::STDERR_TAIL;
-use crate::harness::HarnessEvent;
+use crate::harness::{HarnessEvent, PartEvent, TodoChange};
 
 /// The shortest value masked, in bytes: a shorter one is too likely to be
 /// ordinary text.
@@ -153,6 +160,14 @@ pub(crate) struct Masker {
     multiline_lines: HashMap<String, usize>,
     /// Maximum byte length among `values`, or 0 when empty.
     max_len: usize,
+    /// The lines of `multiline_lines` that are not blank, each with its
+    /// value's index in `values`, in order: what a part's line rule looks
+    /// for inside a line.
+    value_lines: Vec<(String, usize)>,
+    /// Leftmost-longest matcher over `values` in order, then `value_lines`
+    /// in order, so of two alike the whole value is found. `None` when
+    /// `value_lines` is empty, or when it could not be built.
+    line_rule_ac: Option<AhoCorasick>,
 }
 
 fn build_ac<'a, I>(patterns: I) -> Option<AhoCorasick>
@@ -357,6 +372,8 @@ impl Masker {
             prefix_trie,
             multiline_lines: HashMap::new(),
             max_len,
+            value_lines: Vec::new(),
+            line_rule_ac: None,
         };
         let holds: Vec<bool> = masker
             .values
@@ -376,6 +393,18 @@ impl Masker {
                 }
             }
         }
+        let mut value_lines: Vec<(String, usize)> = multiline_lines
+            .iter()
+            .filter(|(line, _)| !line.trim().is_empty())
+            .map(|(line, idx)| (line.clone(), *idx))
+            .collect();
+        value_lines.sort();
+        if !value_lines.is_empty() {
+            let values = masker.values.iter().map(|(_, value)| matched(value));
+            let lines = value_lines.iter().map(|(line, _)| line.as_str());
+            masker.line_rule_ac = build_ac(values.chain(lines));
+        }
+        masker.value_lines = value_lines;
         masker.multiline_lines = multiline_lines;
 
         let mut seen_marks = HashSet::new();
@@ -696,54 +725,26 @@ impl Masker {
     /// a key already there takes the first of `KEY (2)`, `KEY (3)`, … that
     /// is not, so no entry is lost and the entries masked alike say so.
     pub(crate) fn mask_json(&self, value: &mut Value) {
+        self.mask_json_with(value, &|text| self.mask(text));
+    }
+
+    /// Every string of `value`, object keys included, through `mask`, as
+    /// [`Masker::mask_json`] walks them.
+    fn mask_json_with(&self, value: &mut Value, mask: &dyn Fn(&str) -> String) {
         if self.is_empty() {
             return;
         }
         let mut stack = vec![value];
         while let Some(value) = stack.pop() {
             match value {
-                Value::String(text) => *text = self.mask(text),
+                Value::String(text) => *text = mask(text),
                 Value::Array(items) => stack.extend(items.iter_mut()),
                 Value::Object(entries) => {
-                    self.mask_keys(entries);
+                    mask_keys(entries, mask);
                     stack.extend(entries.values_mut());
                 }
                 Value::Null | Value::Bool(_) | Value::Number(_) => {}
             }
-        }
-    }
-
-    /// Masks each key of `entries`, as [`Masker::mask_json`] says, keeping
-    /// the entries in their order.
-    fn mask_keys(&self, entries: &mut Map<String, Value>) {
-        let masked: Vec<Option<String>> = entries
-            .keys()
-            .map(|key| Some(self.mask(key)).filter(|masked| masked != key))
-            .collect();
-        if masked.iter().all(Option::is_none) {
-            return;
-        }
-        let mut taken: HashSet<String> = entries
-            .keys()
-            .zip(&masked)
-            .filter(|(_, masked)| masked.is_none())
-            .map(|(key, _)| key.clone())
-            .collect();
-        for ((key, value), masked) in std::mem::take(entries).into_iter().zip(masked) {
-            let key = match masked {
-                None => key,
-                Some(masked) => {
-                    let mut free = masked.clone();
-                    let mut n = 1;
-                    while taken.contains(&free) {
-                        n += 1;
-                        free = format!("{masked} ({n})");
-                    }
-                    taken.insert(free.clone());
-                    free
-                }
-            };
-            entries.insert(key, value);
         }
     }
 
@@ -765,6 +766,40 @@ impl Masker {
         }
         let mut chars = rest.chars();
         chars.next().map(|c| Next::Kept(c, chars.as_str()))
+    }
+}
+
+/// Masks each key of `entries` through `mask`, as [`Masker::mask_json`]
+/// says, keeping the entries in their order.
+fn mask_keys(entries: &mut Map<String, Value>, mask: &dyn Fn(&str) -> String) {
+    let masked: Vec<Option<String>> = entries
+        .keys()
+        .map(|key| Some(mask(key)).filter(|masked| masked != key))
+        .collect();
+    if masked.iter().all(Option::is_none) {
+        return;
+    }
+    let mut taken: HashSet<String> = entries
+        .keys()
+        .zip(&masked)
+        .filter(|(_, masked)| masked.is_none())
+        .map(|(key, _)| key.clone())
+        .collect();
+    for ((key, value), masked) in std::mem::take(entries).into_iter().zip(masked) {
+        let key = match masked {
+            None => key,
+            Some(masked) => {
+                let mut free = masked.clone();
+                let mut n = 1;
+                while taken.contains(&free) {
+                    n += 1;
+                    free = format!("{masked} ({n})");
+                }
+                taken.insert(free.clone());
+                free
+            }
+        };
+        entries.insert(key, value);
     }
 }
 
@@ -869,13 +904,19 @@ impl Mask {
 /// while its end could be the start of a value, and what is held is given out,
 /// masked, before the next event of another kind and at the stream's end; an event
 /// with nothing to give out yet is not sent. Tool names and summaries, result
-/// text and failure messages are masked whole.
+/// text and failure messages are masked whole. A thought's text is held and
+/// masked as assistant text is, as a text of its own; every other part (a
+/// thought's start and end, a tool call, a to-do change, a plan, an artifact)
+/// ends the text, its strings masked by its kind, and a thought's token count
+/// goes beside the text.
 ///
 /// The assistant text of a turn is one text from its start to a tool line,
 /// the turn's end (a completion or a failure) or the stream's end: there,
 /// what is held is decided as the end of a text and given out before the
 /// event. The events without text an agent wrote (a session's start, a text
-/// block's start, the usage and a plan window's reading) do not end the text
+/// block's start, the usage, a plan window's reading, a refusal's category,
+/// a sign-in reading, a refused option and a call no part shows) do not end
+/// the text
 /// (the service keeps the text on either side of them in one message, and
 /// the chat streams it as one text): each goes out unchanged, after the text
 /// that came before it; one that came while text was held waits for that
@@ -920,9 +961,28 @@ pub(crate) fn masked_events(
     .boxed()
 }
 
+/// Which text of a turn the held text is: the reply's or a thought's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextStream {
+    Reply,
+    Thought,
+}
+
+impl TextStream {
+    /// `text` as this stream's event.
+    fn event(self, text: String) -> HarnessEvent {
+        match self {
+            TextStream::Reply => HarnessEvent::AssistantText { text },
+            TextStream::Thought => HarnessEvent::Part(PartEvent::ThoughtText { text }),
+        }
+    }
+}
+
 /// A turn's events on their way through a [`Masker`].
 struct TurnMasking {
     masker: Arc<Masker>,
+    /// Which text `held` is.
+    stream: TextStream,
     /// Buffer holding the active held suffix `&self.held[self.held_start..]`.
     held: String,
     /// Byte offset where the active proper prefix begins in `self.held`.
@@ -942,6 +1002,7 @@ impl TurnMasking {
     fn new(masker: Arc<Masker>) -> TurnMasking {
         TurnMasking {
             masker,
+            stream: TextStream::Reply,
             held: String::new(),
             held_start: 0,
             prefix_state: 0,
@@ -960,14 +1021,7 @@ impl TurnMasking {
     /// whether it holds text an agent wrote and whether it ends the text.
     fn take(&mut self, event: HarnessEvent) {
         match event {
-            HarnessEvent::AssistantText { text } => {
-                if text.is_empty() {
-                    return;
-                }
-                let scan_from = self.held.len();
-                self.held.push_str(&text);
-                self.give_out_more(scan_from);
-            }
+            HarnessEvent::AssistantText { text } => self.take_text(TextStream::Reply, text),
             // What an agent wrote, masked whole; the text before it ends. The
             // summary may end with the mark of a cut, before which a part of
             // a value is masked too (`masked` with `summary`).
@@ -1016,6 +1070,84 @@ impl TurnMasking {
             HarnessEvent::Refusal(refusal) => self.beside(HarnessEvent::Refusal(refusal)),
             // A fixed word, a presence or a time, no text: nothing to mask.
             HarnessEvent::SignIn(reading) => self.beside(HarnessEvent::SignIn(reading)),
+            // No text: nothing to mask.
+            HarnessEvent::OptionRefused => self.beside(HarnessEvent::OptionRefused),
+            HarnessEvent::CallNotShown => self.beside(HarnessEvent::CallNotShown),
+            HarnessEvent::Part(event) => self.take_part(event),
+        }
+    }
+
+    /// Text of `stream`, held while its end could be the start of a value.
+    /// Text of the other stream gives out all that is held first: each
+    /// stream is a text of its own, masked on its own.
+    fn take_text(&mut self, stream: TextStream, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        if stream != self.stream {
+            self.give_out_end();
+            self.stream = stream;
+        }
+        let scan_from = self.held.len();
+        self.held.push_str(&text);
+        self.give_out_more(scan_from);
+    }
+
+    /// A part event. Every kind is named, as in [`TurnMasking::take`]. A
+    /// thought's text is a text of its own, and its token count goes beside
+    /// the text. Every other part ends the text: a thought's start and end
+    /// hold nothing the program wrote, and a tool call, a to-do change, a
+    /// plan and an artifact are each masked at once, by its kind's rule.
+    fn take_part(&mut self, event: PartEvent) {
+        match event {
+            PartEvent::ThoughtText { text } => self.take_text(TextStream::Thought, text),
+            PartEvent::ThinkingTokens { estimated } => {
+                self.beside(HarnessEvent::Part(PartEvent::ThinkingTokens { estimated }));
+            }
+            PartEvent::ThoughtStarted | PartEvent::ThoughtEnded { .. } => {
+                self.ends_text(HarnessEvent::Part(event));
+            }
+            PartEvent::ToolCall(mut call) => {
+                self.masker.mask_tool_call(&mut call);
+                self.ends_text(HarnessEvent::Part(PartEvent::ToolCall(call)));
+            }
+            PartEvent::Todo(change) => {
+                let change = self.mask_todo(change);
+                self.ends_text(HarnessEvent::Part(PartEvent::Todo(change)));
+            }
+            PartEvent::Plan(mut plan) => {
+                self.masker.mask_plan(&mut plan);
+                self.ends_text(HarnessEvent::Part(PartEvent::Plan(plan)));
+            }
+            PartEvent::Artifact(mut link) => {
+                self.masker.mask_link(&mut link);
+                self.ends_text(HarnessEvent::Part(PartEvent::Artifact(link)));
+            }
+        }
+    }
+
+    /// A to-do change with an entry's words masked as texts of lines; its
+    /// task ids are the program's own, and left.
+    fn mask_todo(&self, change: TodoChange) -> TodoChange {
+        match change {
+            TodoChange::Added {
+                task_id,
+                content,
+                active_form,
+            } => TodoChange::Added {
+                task_id,
+                content: self.masker.mask_lines(&content),
+                active_form: active_form.map(|words| self.masker.mask_lines(&words)),
+            },
+            TodoChange::Status { .. } => change,
+            TodoChange::Replaced(mut entries) => {
+                self.masker.mask_entries(&mut entries);
+                TodoChange::Replaced(entries)
+            }
+            TodoChange::Resync(mut entries) => {
+                self.masker.mask_entries(&mut entries);
+                TodoChange::Resync(entries)
+            }
         }
     }
 
@@ -1085,8 +1217,9 @@ impl TurnMasking {
                 &mut self.waiting,
                 &mut self.ready,
                 &mut text,
+                self.stream,
             );
-            put_text(&mut self.ready, &mut text);
+            put_text(&mut self.ready, &mut text, self.stream);
             self.advance_held_window(popped);
             return;
         }
@@ -1096,6 +1229,7 @@ impl TurnMasking {
             true,
             &mut self.waiting,
             &mut self.ready,
+            self.stream,
         );
         self.advance_held_window(decided);
         self.recompute_prefix_state();
@@ -1109,6 +1243,7 @@ impl TurnMasking {
                 false,
                 &mut self.waiting,
                 &mut self.ready,
+                self.stream,
             );
             self.advance_held_window(decided);
         }
@@ -1143,6 +1278,7 @@ fn emit_plain_with_waiting(
     waiting: &mut VecDeque<(usize, HarnessEvent)>,
     ready: &mut VecDeque<HarnessEvent>,
     text_out: &mut String,
+    stream: TextStream,
 ) {
     while let Some(&(after, _)) = waiting.front() {
         if after > end {
@@ -1152,7 +1288,7 @@ fn emit_plain_with_waiting(
             text_out.push_str(&slice[*cursor..after]);
             *cursor = after;
         }
-        put_text(ready, text_out);
+        put_text(ready, text_out, stream);
         if let Some((_, event)) = waiting.pop_front() {
             ready.push_back(event);
         }
@@ -1169,9 +1305,10 @@ fn emit_slice(
     more: bool,
     waiting: &mut VecDeque<(usize, HarnessEvent)>,
     ready: &mut VecDeque<HarnessEvent>,
+    stream: TextStream,
 ) -> usize {
     let Some(ac) = &masker.values_ac else {
-        return emit_slice_slow(masker, slice, more, waiting, ready);
+        return emit_slice_slow(masker, slice, more, waiting, ready, stream);
     };
     let mut wait = if more {
         masker
@@ -1187,12 +1324,12 @@ fn emit_slice(
         let m_end = pos + mat.end();
         if let Some((w, _)) = wait {
             if m_start >= w {
-                emit_plain_with_waiting(slice, &mut pos, w, waiting, ready, &mut text);
-                put_text(ready, &mut text);
+                emit_plain_with_waiting(slice, &mut pos, w, waiting, ready, &mut text, stream);
+                put_text(ready, &mut text, stream);
                 return w;
             }
         }
-        emit_plain_with_waiting(slice, &mut pos, m_start, waiting, ready, &mut text);
+        emit_plain_with_waiting(slice, &mut pos, m_start, waiting, ready, &mut text, stream);
         Mask::Name.put(&mut text, &masker.values[mat.pattern().as_usize()].0);
         pos = m_end;
         if let Some((w, _)) = wait {
@@ -1208,8 +1345,8 @@ fn emit_slice(
         Some((w, _)) if pos <= w => w,
         _ => slice.len(),
     };
-    emit_plain_with_waiting(slice, &mut pos, stop, waiting, ready, &mut text);
-    put_text(ready, &mut text);
+    emit_plain_with_waiting(slice, &mut pos, stop, waiting, ready, &mut text, stream);
+    put_text(ready, &mut text, stream);
     stop
 }
 
@@ -1219,13 +1356,14 @@ fn emit_slice_slow(
     more: bool,
     waiting: &mut VecDeque<(usize, HarnessEvent)>,
     ready: &mut VecDeque<HarnessEvent>,
+    stream: TextStream,
 ) -> usize {
     let mut rest = slice;
     let mut text = String::new();
     loop {
         let decided = slice.len() - rest.len();
         while waiting.front().is_some_and(|(after, _)| *after <= decided) {
-            put_text(ready, &mut text);
+            put_text(ready, &mut text, stream);
             if let Some((_, event)) = waiting.pop_front() {
                 ready.push_back(event);
             }
@@ -1242,16 +1380,15 @@ fn emit_slice_slow(
             Some(Next::Wait(_)) | None => break,
         };
     }
-    put_text(ready, &mut text);
+    put_text(ready, &mut text, stream);
     slice.len() - rest.len()
 }
 
-/// Puts `text` in `ready` as one assistant text, unless it is empty.
-fn put_text(ready: &mut VecDeque<HarnessEvent>, text: &mut String) {
+/// Puts `text` in `ready` as one text of `stream` (the reply's or a
+/// thought's), unless it is empty.
+fn put_text(ready: &mut VecDeque<HarnessEvent>, text: &mut String, stream: TextStream) {
     if !text.is_empty() {
-        ready.push_back(HarnessEvent::AssistantText {
-            text: std::mem::take(text),
-        });
+        ready.push_back(stream.event(std::mem::take(text)));
     }
 }
 
@@ -1265,10 +1402,12 @@ mod tests {
     use futures::FutureExt;
     use serde_json::{json, Map, Value};
     use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
+    use smithagents_core::parts::{
+        EntryMeta, EntryStatus, FoldMeta, PlanEntry, PlanForm, PlanPart, Priority, ToolKind,
+    };
     use smithagents_plugin_host::Secret;
 
     use super::*;
-    use crate::harness::claude_parser::parse_events;
     use crate::harness::run::{keep_line, tail_of, STDERR_TAIL};
     use crate::harness::HarnessEvent;
     use crate::secrets::AgentEnv;
@@ -1281,7 +1420,7 @@ mod tests {
         ]))
     }
 
-    fn env_of(vars: &[(&str, &str)]) -> AgentEnv {
+    pub(super) fn env_of(vars: &[(&str, &str)]) -> AgentEnv {
         AgentEnv::new(
             vars.iter()
                 .map(|(name, value)| ((*name).to_owned(), Secret::new(*value)))
@@ -1598,6 +1737,27 @@ mod tests {
     }
 
     #[test]
+    fn a_call_not_shown_and_a_refused_option_wait_beside_held_text_and_do_not_end_it() {
+        // "ghx-1" may start GH_TOKEN: the two marks came inside the value,
+        // and go out right after its mask, which is one
+        let events = vec![
+            text("ghx-1"),
+            HarnessEvent::CallNotShown,
+            HarnessEvent::OptionRefused,
+            text("2345-5ecret ok"),
+        ];
+        assert_eq!(
+            masked(masker(), events),
+            [
+                text("[GH_TOKEN]"),
+                HarnessEvent::CallNotShown,
+                HarnessEvent::OptionRefused,
+                text(" ok"),
+            ]
+        );
+    }
+
+    #[test]
     fn with_no_value_to_mask_the_stream_is_given_back_as_it_is() {
         let none = Masker::new(&env_of(&[("SHORT", "7-bytes")]));
         assert!(none.is_empty());
@@ -1910,15 +2070,15 @@ mod tests {
         block_on(masked_events(stream::iter(events).boxed(), m).collect())
     }
 
-    /// The event the parser makes of a `Bash` call of `command`: its summary
-    /// is the parser's own, cut after 80 characters with `…`.
+    /// A tool line's event of a `Bash` call of `command`, its summary cut
+    /// after 80 characters with `…`, as a harness that cuts it gives it.
     fn bash(command: &str) -> HarnessEvent {
-        let line = json!({"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Bash", "input": {"command": command}},
-        ]}});
-        let mut events = parse_events(&line.to_string()).unwrap_or_default();
-        assert_eq!(events.len(), 1, "one tool call");
-        events.remove(0)
+        let mut chars = command.chars();
+        let mut summary: String = chars.by_ref().take(80).collect();
+        if chars.next().is_some() {
+            summary.push('…');
+        }
+        tool("Bash", &summary)
     }
 
     /// A failure's message as the harness makes it, with the tail of `lines`.
@@ -1931,8 +2091,8 @@ mod tests {
 
     #[test]
     fn a_tool_summary_cut_through_a_long_value_shows_nothing_of_it() {
-        // 93 bytes from character 20 of the command: the parser keeps 80
-        // characters, so the summary holds the value's first 60 bytes only.
+        // 93 bytes from character 20 of the command: the summary keeps 80
+        // characters, so it holds the value's first 60 bytes only.
         let long = format!("ghx-long-{}", "5ecret-".repeat(12));
         assert_eq!(long.len(), 93);
         let event = bash(&format!("echo a-token-is-at: {long} --and-more"));
@@ -2577,5 +2737,238 @@ mod tests {
                 Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
             }
         }
+    }
+
+    fn thought_start() -> HarnessEvent {
+        HarnessEvent::Part(PartEvent::ThoughtStarted)
+    }
+
+    fn thought_text(text: &str) -> HarnessEvent {
+        HarnessEvent::Part(PartEvent::ThoughtText { text: text.into() })
+    }
+
+    fn thought_end() -> HarnessEvent {
+        HarnessEvent::Part(PartEvent::ThoughtEnded { duration_ms: None })
+    }
+
+    /// The thought's text of `events`, joined.
+    fn thought_texts(events: &[HarnessEvent]) -> String {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                HarnessEvent::Part(PartEvent::ThoughtText { text }) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A `Bash` call whose title, input and output hold `value`.
+    fn part_tool_call_holding(value: &str) -> HarnessEvent {
+        let mut call = crate::parts::fixtures::call("Bash", ToolKind::Execute);
+        call.title = format!("echo {value}");
+        call.raw_input = Some(json!({"command": format!("echo {value}")}));
+        call.content = vec![crate::parts::fixtures::text_item(value)];
+        HarnessEvent::Part(PartEvent::ToolCall(Box::new(call)))
+    }
+
+    /// The JSON of the tool call `event` holds; `null` for any other event.
+    fn tool_call_json(event: &HarnessEvent) -> Value {
+        match event {
+            HarnessEvent::Part(PartEvent::ToolCall(call)) => {
+                serde_json::to_value(call).unwrap_or_default()
+            }
+            _ => Value::Null,
+        }
+    }
+
+    #[test]
+    fn a_value_split_across_two_thought_deltas_is_masked() {
+        let out = masked(
+            masker(),
+            vec![
+                thought_start(),
+                thought_text("key ghx-123"),
+                thought_text("45-5ecret ok"),
+                thought_end(),
+            ],
+        );
+        assert_eq!(thought_texts(&out), "key [GH_TOKEN] ok");
+        assert!(out.iter().all(|e| !format!("{e:?}").contains("5ecret")));
+    }
+
+    #[test]
+    fn thought_text_and_reply_text_are_held_apart() {
+        // "a " goes out at once; "ghx-12" may start a value and is held, and
+        // the thought's start gives it out as the reply's text, before itself
+        let out = masked(
+            masker(),
+            vec![text("a ghx-12"), thought_start(), thought_text("b")],
+        );
+        assert_eq!(
+            out,
+            [
+                text("a "),
+                text("ghx-12"),
+                thought_start(),
+                thought_text("b")
+            ]
+        );
+        // and text of the other stream gives out what is held as its own
+        let out = masked(
+            masker(),
+            vec![thought_text("c ghx-12"), text("d"), thought_text("e")],
+        );
+        assert_eq!(
+            out,
+            [
+                thought_text("c "),
+                thought_text("ghx-12"),
+                text("d"),
+                thought_text("e")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tool_call_is_masked_whole_and_ends_the_text() {
+        let out = masked(
+            masker(),
+            vec![
+                text("before ghx-12"),
+                part_tool_call_holding("ghx-12345-5ecret"),
+            ],
+        );
+        assert_eq!(out[..2], [text("before "), text("ghx-12")]);
+        let call = tool_call_json(&out[2]);
+        assert_eq!(call["title"], json!("echo [GH_TOKEN]"));
+        assert!(!format!("{call:?}").contains("5ecret"));
+    }
+
+    #[test]
+    fn a_to_do_s_words_a_plan_and_an_artifact_are_masked_and_tokens_wait_beside_the_text() {
+        let entry = PlanEntry {
+            content: "use npm-5ecret-longer".into(),
+            priority: Priority::Medium,
+            status: EntryStatus::Pending,
+            meta: EntryMeta {
+                active_form: None,
+                task_id: Some("1".into()),
+            },
+        };
+        let mut link = crate::parts::fixtures::link();
+        link.name = "ghx-12345-5ecret.md".into();
+        let plan = PlanPart {
+            form: PlanForm::Markdown,
+            plan_id: "plan-1".into(),
+            content: "# Use ghx-12345-5ecret\n".into(),
+            path: None,
+            meta: FoldMeta { more: false },
+        };
+        let out = masked(
+            masker(),
+            vec![
+                thought_text("ghx-12"),
+                HarnessEvent::Part(PartEvent::ThinkingTokens { estimated: 9 }),
+                HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+                    task_id: "1".into(),
+                    content: "run ghx-12345-5ecret".into(),
+                    active_form: Some("running npm-5ecret-longer".into()),
+                })),
+                HarnessEvent::Part(PartEvent::Todo(TodoChange::Resync(vec![entry]))),
+                HarnessEvent::Part(PartEvent::Plan(Box::new(plan))),
+                HarnessEvent::Part(PartEvent::Artifact(Box::new(link))),
+            ],
+        );
+        assert_eq!(
+            out[..2],
+            [
+                thought_text("ghx-12"),
+                HarnessEvent::Part(PartEvent::ThinkingTokens { estimated: 9 })
+            ]
+        );
+        let HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+            content,
+            active_form,
+            ..
+        })) = &out[2]
+        else {
+            panic!("the to-do change is the third event");
+        };
+        assert_eq!(
+            (content.as_str(), active_form.as_deref()),
+            ("run [GH_TOKEN]", Some("running [NPM_TOKEN]"))
+        );
+        let HarnessEvent::Part(PartEvent::Todo(TodoChange::Resync(entries))) = &out[3] else {
+            panic!("the resync is the fourth event");
+        };
+        assert_eq!(entries[0].content, "use [NPM_TOKEN]");
+        let HarnessEvent::Part(PartEvent::Plan(plan)) = &out[4] else {
+            panic!("the plan is the fifth event");
+        };
+        assert_eq!(plan.content, "# Use [GH_TOKEN]\n");
+        let HarnessEvent::Part(PartEvent::Artifact(link)) = &out[5] else {
+            panic!("the artifact is the sixth event");
+        };
+        assert_eq!(link.name, "[GH_TOKEN].md");
+    }
+
+    #[test]
+    fn a_replaced_to_do_list_s_words_are_masked() {
+        // a TodoWrite's whole list
+        let entry = PlanEntry {
+            content: "use npm-5ecret-longer".into(),
+            priority: Priority::Medium,
+            status: EntryStatus::Pending,
+            meta: EntryMeta {
+                active_form: Some("using ghx-12345-5ecret".into()),
+                task_id: None,
+            },
+        };
+        let out = masked(
+            masker(),
+            vec![HarnessEvent::Part(PartEvent::Todo(TodoChange::Replaced(
+                vec![entry],
+            )))],
+        );
+        let [HarnessEvent::Part(PartEvent::Todo(TodoChange::Replaced(entries)))] = &out[..] else {
+            panic!("one list replaced");
+        };
+        assert_eq!(
+            [
+                entries[0].content.as_str(),
+                entries[0].meta.active_form.as_deref().unwrap_or_default(),
+            ],
+            ["use [NPM_TOKEN]", "using [GH_TOKEN]"]
+        );
+    }
+
+    #[test]
+    fn a_key_line_in_an_added_task_s_words_is_masked() {
+        // a task's words are a to-do tool's input: masked by lines, as a list's entries are
+        let m = Masker::new(&env_of(&[(
+            "PEM",
+            "BEGIN-KEY-LINE-ONE\nSECOND-KEY-LINE-TWO",
+        )]));
+        let out = masked(
+            m,
+            vec![HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+                task_id: "1".into(),
+                content: "Rotate BEGIN-KEY-LINE-ONE".into(),
+                active_form: Some("Rotating BEGIN-KEY-LINE-ONE".into()),
+            }))],
+        );
+        let [HarnessEvent::Part(PartEvent::Todo(TodoChange::Added {
+            content,
+            active_form,
+            ..
+        }))] = &out[..]
+        else {
+            panic!("one task added");
+        };
+        // the words compared as text: a change's Debug prints none of them
+        assert_eq!(
+            [content.as_str(), active_form.as_deref().unwrap_or_default()],
+            ["Rotate [PEM]", "Rotating [PEM]"]
+        );
     }
 }

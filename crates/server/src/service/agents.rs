@@ -427,6 +427,7 @@ impl AgentService {
         self.sandbox_undelivered(&agent, discard_undelivered)
             .await?;
         self.inner.store.close_agent(id, Utc::now()).await?;
+        self.inner.key_sources().forget(id);
         self.inner
             .bus
             .publish(EventKind::AgentClosed { agent_id: id });
@@ -498,7 +499,7 @@ impl AgentService {
     }
 
     /// Loads an agent that exists and is not closed.
-    pub(super) async fn open_agent(&self, id: AgentId) -> Result<Agent, ServiceError> {
+    pub(crate) async fn open_agent(&self, id: AgentId) -> Result<Agent, ServiceError> {
         let agent = self
             .inner
             .store

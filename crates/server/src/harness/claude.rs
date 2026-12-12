@@ -1,20 +1,24 @@
 //! Harness that drives the `claude` CLI as a child process.
 //!
-//! It holds what is Claude Code's own: its two command lines, the parser of
-//! its lines and what a refused option means. The process itself (starting
-//! it, reading it, the tail of its stderr, ending it) is [`super::run`]'s.
+//! It holds what is Claude Code's own: its command lines (a turn's, one for
+//! each mode, and a structured run's), the parser of its lines and what a
+//! refused option means. The process itself (starting it, reading it, the
+//! tail of its stderr, ending it) is [`super::run`]'s.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use smithagents_core::agent::{is_model_name, AgentProgram, Effort};
+use futures::StreamExt;
+use serde_json::Value;
+use smithagents_core::agent::{is_model_name, AgentProgram, Effort, TurnMode};
 use smithagents_core::secrets::{ProgramSignIn, SignInRules, CLAUDE_CODE_SIGN_IN};
 use tokio::process::{Child, Command};
 
-use super::claude_parser::parse_events;
+use super::claude_cards::{Cards, TurnFacts};
+use super::claude_parser::{parse_value, ParseError};
 use super::run::{self, RunParser, RunShape, STDERR_TAIL};
 use super::structured::parse_cli_result;
 use super::ContainerRun;
@@ -54,12 +58,27 @@ fn claude_code_rules() -> Arc<SignInRules> {
 /// (`claude exited with …`).
 const WORD: &str = "claude";
 
-/// Claude Code's lines, each through [`parse_events`]; its end adds nothing.
-struct ClaudeLines;
+/// Claude Code's lines, each parsed once: its events through
+/// [`parse_value`], then its part events through the turn's [`Cards`]. One
+/// per spawn; its end adds nothing.
+pub(super) struct ClaudeLines {
+    cards: Cards,
+}
+
+impl ClaudeLines {
+    pub(super) fn new(facts: TurnFacts) -> ClaudeLines {
+        ClaudeLines {
+            cards: Cards::new(facts),
+        }
+    }
+}
 
 impl RunParser for ClaudeLines {
     fn line(&mut self, line: &str) -> Result<Vec<HarnessEvent>, String> {
-        parse_events(line).map_err(|e| e.to_string())
+        let v: Value = serde_json::from_str(line).map_err(|e| ParseError::from(e).to_string())?;
+        let mut events = parse_value(&v);
+        events.extend(self.cards.line(&v));
+        Ok(events)
     }
 
     fn end(&mut self) -> Vec<HarnessEvent> {
@@ -156,9 +175,39 @@ fn model_and_effort(model: &Option<String>, effort: Option<Effort>) -> Vec<Strin
     args
 }
 
+/// An Ask turn's permissions, in place of the bypass: the three read-only
+/// tools alone, every other call denied at once without asking, no MCP
+/// server, and none of the user's own settings.
+const ASK_LINE: [&str; 9] = [
+    "--tools",
+    "Read,Grep,Glob",
+    "--permission-mode",
+    "dontAsk",
+    "--permission-prompts",
+    "none",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local",
+];
+
+/// A Plan turn's permissions, in place of the bypass: the program's own plan
+/// mode, nothing asked, no MCP server, and none of the user's own settings.
+const PLAN_LINE: [&str; 7] = [
+    "--permission-mode",
+    "plan",
+    "--permission-prompts",
+    "none",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local",
+];
+
 /// The command line of a turn. `-p` is a flag: the prompt itself is written
 /// to claude's stdin, so a prompt starting with `-` is never read as an
-/// option and its size is not bounded by the argv limit.
+/// option and its size is not bounded by the argv limit. Its permissions
+/// follow the turn's mode: an Agent turn bypasses them and keeps the user's
+/// settings and MCP servers; an Ask turn has [`ASK_LINE`] and a Plan turn
+/// [`PLAN_LINE`].
 fn build_args(req: &TurnRequest) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -166,11 +215,16 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--dangerously-skip-permissions",
     ]
     .iter()
     .map(|s| (*s).to_owned())
     .collect();
+    let permissions: &[&str] = match req.mode {
+        TurnMode::Agent => &["--dangerously-skip-permissions"],
+        TurnMode::Plan => &PLAN_LINE,
+        TurnMode::Ask => &ASK_LINE,
+    };
+    args.extend(permissions.iter().map(|s| (*s).to_owned()));
     if let Some(id) = &req.resume_session_id {
         args.extend(["--resume".into(), id.clone()]);
     }
@@ -179,6 +233,69 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
         args.extend(["--append-system-prompt".into(), s.clone()]);
     }
     args
+}
+
+/// The oldest Claude Code a turn gives `--thinking-display summarized`: the
+/// oldest version known to take it.
+pub const MIN_THINKING_DISPLAY_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// The oldest Claude Code a turn gives `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the
+/// oldest version known to have its to-do tools.
+pub const MIN_TODO_TOOLS_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// What a turn gives Claude Code beyond its command line
+/// ([`ClaudeCodeHarness::turn_options`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TurnOptions {
+    /// `--thinking-display summarized`: the thinking's text is written.
+    pub thinking_display: bool,
+    /// `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the to-do tools are offered.
+    pub todo_tools: bool,
+}
+
+impl ClaudeCodeHarness {
+    /// What a turn at `place` gets: on the host, each option whose floor
+    /// `self.version` is at or above; nothing in a container or any sandbox
+    /// (a Strands Box turn does not know the version its program runs at),
+    /// or when the version is unknown. An older program could refuse an
+    /// option it does not know, and fail every turn.
+    pub fn turn_options(&self, place: &TurnPlace) -> TurnOptions {
+        let TurnPlace::Host = place else {
+            return TurnOptions::default();
+        };
+        let at_least = |floor: &semver::Version| self.version.as_ref().is_some_and(|v| v >= floor);
+        TurnOptions {
+            thinking_display: at_least(&MIN_THINKING_DISPLAY_VERSION),
+            todo_tools: at_least(&MIN_TODO_TOOLS_VERSION),
+        }
+    }
+}
+
+/// [`build_args`]`(req)`, then `--thinking-display summarized` when
+/// `options.thinking_display`.
+fn turn_line(req: &TurnRequest, options: TurnOptions) -> Vec<String> {
+    let mut args = build_args(req);
+    if options.thinking_display {
+        args.extend(["--thinking-display".to_owned(), "summarized".to_owned()]);
+    }
+    args
+}
+
+/// The configuration folder of a host turn's command: `CLAUDE_CONFIG_DIR`
+/// when the command sets it and it is not empty, else `HOME` (when not
+/// empty) joined with `.claude`, else `None`. Read from the command's own
+/// variables: the command clears its environment and sets each one.
+fn config_folder_of(cmd: &Command) -> Option<PathBuf> {
+    let set = |name: &str| {
+        cmd.as_std()
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new(name))
+            .and_then(|(_, value)| value)
+            .filter(|value| !value.is_empty())
+    };
+    set("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| set("HOME").map(|home| Path::new(home).join(".claude")))
 }
 
 /// What a structured run is given for that run alone (`--settings`): the
@@ -236,7 +353,7 @@ const STRUCTURED_TOOLS: &str = "Read,Grep,Glob";
 /// `--tools` limits only the built-in tools. MCP servers from the user's
 /// config or plugins would still load, so `--strict-mcp-config` (with no
 /// `--mcp-config`) loads none: a structured run can only use the tools it
-/// lists. Chat turns keep them, and their command line ([`build_args`]).
+/// lists. Agent turns keep them, and their command line ([`build_args`]).
 ///
 /// This is the only command line a structured run is given. A program that
 /// refuses one of its options fails the run: nothing is tried in its place,
@@ -281,16 +398,104 @@ fn build_structured_args(req: &StructuredRequest) -> Vec<String> {
 /// daemon's own text, never the program's. Asked only of a run that failed
 /// with nothing usable on stdout.
 fn refused_option(stderr_tail: &str, args: &[String]) -> Option<&'static str> {
+    refused_among(stderr_tail, args, &STRUCTURED_OPTIONS)
+}
+
+/// The option of `options` and of `args` that the first refusal line of
+/// `stderr_tail` names, as [`refused_option`] reads it.
+fn refused_among(
+    stderr_tail: &str,
+    args: &[String],
+    options: &[&'static str],
+) -> Option<&'static str> {
     stderr_tail.lines().find_map(|line| {
         let rest = line.strip_prefix(UNKNOWN_OPTION)?;
         let (name, _) = rest.split_once('\'')?;
         if !name.starts_with("--") {
             return None;
         }
-        STRUCTURED_OPTIONS
-            .into_iter()
+        options
+            .iter()
+            .copied()
             .find(|option| *option == name && args.iter().any(|arg| arg == option))
     })
+}
+
+/// What a program that refused `option` as unknown is told. An older program
+/// and a newer one that dropped the option print the same line: its
+/// `version` tells them apart, and one that was not read is not called
+/// older. Neither error holds what the program printed.
+fn option_refusal(version: Option<&semver::Version>, option: &'static str) -> HarnessError {
+    let minimum = semver::Version::parse(MIN_STRUCTURED_VERSION).expect("a version");
+    if version.is_some_and(|version| *version < minimum) {
+        HarnessError::ProgramTooOld {
+            program: "Claude Code",
+            needs: MIN_STRUCTURED_VERSION,
+            option,
+        }
+    } else {
+        HarnessError::ProgramLacksOption {
+            program: "Claude Code",
+            option,
+        }
+    }
+}
+
+/// Every long option a turn's line may hold, a host turn's options with
+/// them: the daemon's own names.
+const TURN_OPTIONS: [&str; 14] = [
+    "--output-format",
+    "--verbose",
+    "--include-partial-messages",
+    "--dangerously-skip-permissions",
+    "--permission-mode",
+    "--permission-prompts",
+    "--tools",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "--resume",
+    "--model",
+    "--effort",
+    "--append-system-prompt",
+    "--thinking-display",
+];
+
+/// As [`refused_option`], against [`TURN_OPTIONS`], read from a failure's
+/// message after [`STDERR_TAIL`]: a message with no stderr tail holds
+/// nothing the program printed.
+fn refused_turn_option(failure: &str, args: &[String]) -> Option<&'static str> {
+    let (_, tail) = failure.split_once(STDERR_TAIL)?;
+    refused_among(tail, args, &TURN_OPTIONS)
+}
+
+/// A turn's `events`, with a failure whose stderr tail holds the program's
+/// refusal of one of the turn's own options (`args`, [`refused_turn_option`])
+/// said in the daemon's words: an [`HarnessEvent::OptionRefused`], then the
+/// failure whose message is [`option_refusal`]'s. Every other event passes as
+/// it was. Nothing runs again, in this mode or another.
+fn said_by_the_daemon(
+    events: BoxStream<'static, HarnessEvent>,
+    args: Vec<String>,
+    version: Option<semver::Version>,
+) -> BoxStream<'static, HarnessEvent> {
+    events
+        .flat_map(move |event| {
+            let refused = match &event {
+                HarnessEvent::Failed { message } => refused_turn_option(message, &args),
+                _ => None,
+            };
+            let said = match refused {
+                Some(option) => vec![
+                    HarnessEvent::OptionRefused,
+                    HarnessEvent::Failed {
+                        message: option_refusal(version.as_ref(), option).to_string(),
+                    },
+                ],
+                None => vec![event],
+            };
+            futures::stream::iter(said)
+        })
+        .boxed()
 }
 
 impl ClaudeCodeHarness {
@@ -401,6 +606,10 @@ impl Harness for ClaudeCodeHarness {
         &self,
         req: TurnRequest,
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        // The program's own arguments, wherever it runs: an option it refuses
+        // is read against them, in each of the three places.
+        let args = build_args(&req);
+        let version = self.version.clone();
         if let TurnPlace::Container(place) = &req.place {
             let cmd = self.container_command_from(&req, place, std::env::vars_os())?;
             let name = ContainerNames::of(place.labels.agent).turn;
@@ -414,11 +623,11 @@ impl Harness for ClaudeCodeHarness {
             let events = run::turn_events_with(
                 child,
                 req.prompt,
-                ClaudeLines,
+                ClaudeLines::new(TurnFacts::default()),
                 WORD,
                 container::exit_sentence,
             );
-            return Ok(guarded(events, guard));
+            return Ok(guarded(said_by_the_daemon(events, args, version), guard));
         }
         if let TurnPlace::Sandboxed(place) = &req.place {
             let (cmd, cwd) = self.sandboxed_command(&req, place);
@@ -428,16 +637,30 @@ impl Harness for ClaudeCodeHarness {
                 stop_grace: place.adapter.stop().grace,
                 stderr: Some(place.adapter.stderr_sorter(place)),
             };
-            return Ok(run::turn_events_shaped(
+            let events = run::turn_events_shaped(
                 child,
                 req.prompt,
-                ClaudeLines,
+                ClaudeLines::new(TurnFacts::default()),
                 WORD,
                 shape,
-            ));
+            );
+            return Ok(said_by_the_daemon(events, args, version));
         }
-        let child = self.spawn(build_args(&req), &req.cwd, &req.env).await?;
-        Ok(run::turn_events(child, req.prompt, ClaudeLines, WORD))
+        // On the host: the options its version allows, and the configuration
+        // folder its command gives the program. An option refused is read
+        // against the line the turn ran with, its options included.
+        let options = self.turn_options(&req.place);
+        let line = turn_line(&req, options);
+        let mut cmd = self.command(line.clone(), &req.cwd, &req.env);
+        if options.todo_tools {
+            cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
+        }
+        let facts = TurnFacts {
+            config_dir: config_folder_of(&cmd),
+        };
+        let child = run::spawn(cmd, &req.cwd, WORD).await?;
+        let events = run::turn_events(child, req.prompt, ClaudeLines::new(facts), WORD);
+        Ok(said_by_the_daemon(events, line, version))
     }
 
     async fn run_structured(
@@ -459,27 +682,8 @@ impl Harness for ClaudeCodeHarness {
         // Non-zero exit and nothing usable on stdout.
         let tail = ended.tail().await;
         if let Some(option) = refused_option(&tail, &args) {
-            // It refused the command line before the run started. An older
-            // program and a newer one that dropped the option print the same
-            // line: its version tells them apart. One it cannot read is not
-            // called older. Neither error holds what the program printed.
-            let minimum = semver::Version::parse(MIN_STRUCTURED_VERSION).expect("a version");
-            let older = self
-                .version
-                .as_ref()
-                .is_some_and(|version| *version < minimum);
-            return Err(if older {
-                HarnessError::ProgramTooOld {
-                    program: "Claude Code",
-                    needs: MIN_STRUCTURED_VERSION,
-                    option,
-                }
-            } else {
-                HarnessError::ProgramLacksOption {
-                    program: "Claude Code",
-                    option,
-                }
-            });
+            // It refused the command line before the run started.
+            return Err(option_refusal(self.version.as_ref(), option));
         }
         let mut message = format!("{WORD} exited with {status}");
         if !tail.is_empty() {
@@ -492,6 +696,9 @@ impl Harness for ClaudeCodeHarness {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use semver::Version;
+    use smithagents_core::sandbox::SandboxKind;
 
     use super::*;
 
@@ -520,6 +727,7 @@ mod tests {
             system_prompt_append: append.map(str::to_owned),
             env: AgentEnv::default(),
             place: TurnPlace::Host,
+            mode: TurnMode::Agent,
         }
     }
 
@@ -632,6 +840,114 @@ mod tests {
             build_args(&turn(Some("s-1"), Some("opus"), Some("be brief"))),
             full
         );
+    }
+
+    /// `turn(resume, model, None)` in `mode`.
+    fn turn_in(mode: TurnMode, resume: Option<&str>, model: Option<&str>) -> TurnRequest {
+        TurnRequest {
+            mode,
+            ..turn(resume, model, None)
+        }
+    }
+
+    #[test]
+    fn each_mode_s_command_line_is_what_it_was() {
+        let start = [
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+        ];
+        let plan = [
+            "--permission-mode",
+            "plan",
+            "--permission-prompts",
+            "none",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "project,local",
+        ];
+        let ask = [
+            "--tools",
+            "Read,Grep,Glob",
+            "--permission-mode",
+            "dontAsk",
+            "--permission-prompts",
+            "none",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "project,local",
+        ];
+        let end = ["--resume", "s-1", "--model", "opus", "--effort", "high"];
+        for (mode, line) in [(TurnMode::Plan, &plan[..]), (TurnMode::Ask, &ask[..])] {
+            let plain: Vec<&str> = start.iter().chain(line).copied().collect();
+            assert_eq!(build_args(&turn_in(mode, None, None)), plain, "{mode:?}");
+            let mut req = turn_in(mode, Some("s-1"), Some("opus"));
+            req.effort = Some(Effort::High);
+            let full: Vec<&str> = plain.iter().chain(&end).copied().collect();
+            let args = build_args(&req);
+            assert_eq!(args, full, "{mode:?}");
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions"),
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_turn_s_own_option_refused_as_unknown_is_read() {
+        let ask = build_args(&turn_in(TurnMode::Ask, None, None));
+        let agent = build_args(&turn(None, None, None));
+        let refused = "claude exited with exit status: 1; stderr: error: unknown option '--tools'";
+        assert_eq!(refused_turn_option(refused, &ask), Some("--tools"));
+        // Agent's line holds no `--tools`.
+        assert_eq!(refused_turn_option(refused, &agent), None);
+        // Not an option of any turn's line.
+        let other =
+            "claude exited with exit status: 1; stderr: error: unknown option '--frobnicate'";
+        assert_eq!(refused_turn_option(other, &ask), None);
+        // No stderr tail in the message: nothing the program printed.
+        assert_eq!(
+            refused_turn_option("error: unknown option '--tools'", &ask),
+            None
+        );
+        // Every option a turn's line can hold, in each mode, is one the match
+        // knows, a host turn's options with them.
+        let host = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        for mode in TurnMode::ALL {
+            let mut req = turn_in(mode, Some("s-1"), Some("opus"));
+            req.effort = Some(Effort::Max);
+            req.system_prompt_append = Some("be brief".into());
+            for arg in build_args(&req).into_iter().chain(turn_line(&req, host)) {
+                if arg.starts_with("--") {
+                    assert!(TURN_OPTIONS.contains(&arg.as_str()), "{mode:?}: {arg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_host_turn_s_refused_thinking_display_is_its_own_option() {
+        let host = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        let line = turn_line(&turn(None, None, None), host);
+        let refused = "claude exited with exit status: 1; stderr: \
+            error: unknown option '--thinking-display'";
+        assert_eq!(
+            refused_turn_option(refused, &line),
+            Some("--thinking-display")
+        );
+        // A line without it: not this turn's option.
+        let plain = turn_line(&turn(None, None, None), TurnOptions::default());
+        assert_eq!(refused_turn_option(refused, &plain), None);
     }
 
     #[test]
@@ -912,6 +1228,37 @@ mod tests {
     }
 
     #[test]
+    fn a_container_turn_carries_the_mode_s_line() {
+        let harness = ClaudeCodeHarness::for_binding(&ProgramBinding {
+            program: AgentProgram::ClaudeCode,
+            fixed_env: Vec::new(),
+            default_model: None,
+            rules: Arc::new(claude_rules()),
+        });
+        let req = TurnRequest {
+            place: TurnPlace::Container(container_run()),
+            ..turn_in(TurnMode::Plan, None, None)
+        };
+        let cmd = harness
+            .container_command_from(&req, &container_run(), os(&[("PATH", "/usr/bin")]))
+            .unwrap();
+        let args: Vec<String> = cmd
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--permission-mode", "plan"]),
+            "{args:?}"
+        );
+        assert!(
+            !args.iter().any(|a| a == "--dangerously-skip-permissions"),
+            "{args:?}"
+        );
+    }
+
+    #[test]
     fn a_container_never_overrides_the_engine_s_own_variables() {
         for name in ["HOME", "DOCKER_HOST", "PATH"] {
             let harness = ClaudeCodeHarness::for_binding(&ProgramBinding {
@@ -969,5 +1316,141 @@ mod tests {
             !text.contains("/path/to/docker") && !text.contains("smithagents-agent"),
             "{text}"
         );
+    }
+
+    /// A harness made by hand that has read `version`.
+    fn harness_at(version: Option<Version>) -> ClaudeCodeHarness {
+        ClaudeCodeHarness {
+            version,
+            ..ClaudeCodeHarness::new(PathBuf::from("claude"))
+        }
+    }
+
+    fn container_place() -> TurnPlace {
+        TurnPlace::Container(container_run())
+    }
+
+    /// A sandboxed turn's place of `kind`, its run built as `sandbox_place`
+    /// builds it: `made_with: None`.
+    fn sandbox_place(kind: SandboxKind) -> TurnPlace {
+        use crate::sandbox::fake::FakeSandbox;
+        use crate::sandbox::{SandboxRun, SandboxedAgent};
+        use smithagents_core::agent::Isolation;
+        use smithagents_core::ids::AgentId;
+        use smithagents_core::sandbox::{AgentSandbox, BoxPolicy};
+
+        let policy = (kind == SandboxKind::StrandsBox).then_some(BoxPolicy::Scoped);
+        TurnPlace::Sandboxed(Arc::new(SandboxRun {
+            agent: SandboxedAgent {
+                id: AgentId::new(),
+                kind,
+                sandbox: AgentSandbox {
+                    provider: kind,
+                    policy,
+                },
+                isolation: Isolation::Worktree,
+                program: AgentProgram::ClaudeCode,
+                folder: PathBuf::from("/path/to/work"),
+                repository: PathBuf::from("/path/to/repository"),
+                branch: None,
+                tool: PathBuf::from("/path/to/tool"),
+                fixed_env: Vec::new(),
+                made_with: None,
+            },
+            adapter: Arc::new(FakeSandbox::new()),
+            routes: crate::sandbox::routes::RouteTable::default(),
+            env: AgentEnv::default(),
+            run_id: OnceLock::new(),
+        }))
+    }
+
+    /// A command whose own variables are exactly `vars`, as a turn's command
+    /// sets each one. It is never started, and the folder is read from what
+    /// the command sets alone, so nothing it would inherit needs clearing.
+    fn command_with(vars: &[(&str, &str)]) -> Command {
+        let mut cmd = Command::new("claude");
+        for (name, value) in vars {
+            cmd.env(name, value);
+        }
+        cmd
+    }
+
+    #[test]
+    fn a_host_turn_of_2_1_341_gets_both_and_an_older_or_unknown_version_neither() {
+        let both = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        for (version, want) in [
+            (Some(Version::new(2, 1, 341)), both),
+            (Some(Version::new(2, 2, 0)), both),
+            (Some(Version::new(2, 1, 340)), TurnOptions::default()),
+            (None, TurnOptions::default()),
+        ] {
+            assert_eq!(
+                harness_at(version.clone()).turn_options(&TurnPlace::Host),
+                want,
+                "{version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_container_and_every_sandbox_get_neither() {
+        // the box's own turn is tested in `sandbox_seam.rs`; each sandboxed run here is built
+        // as `sandbox_place` builds it: `made_with: None`
+        let h = harness_at(Some(Version::new(2, 1, 341)));
+        assert_eq!(h.turn_options(&container_place()), TurnOptions::default());
+        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+            assert_eq!(
+                h.turn_options(&sandbox_place(kind)),
+                TurnOptions::default(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_option_ends_the_turn_line_and_the_structured_line_is_unchanged() {
+        let both = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        let line = turn_line(&turn(None, None, None), both);
+        assert_eq!(line[line.len() - 2..], ["--thinking-display", "summarized"]);
+        assert_eq!(
+            turn_line(&turn(None, None, None), TurnOptions::default()),
+            build_args(&turn(None, None, None))
+        );
+        // the structured line is pinned by `a_structured_command_line_is_what_it_was`
+    }
+
+    #[test]
+    fn the_configuration_folder_is_read_from_the_command() {
+        assert_eq!(
+            config_folder_of(&command_with(&[
+                ("CLAUDE_CONFIG_DIR", "/config"),
+                ("HOME", "/home/user")
+            ])),
+            Some("/config".into())
+        );
+        assert_eq!(
+            config_folder_of(&command_with(&[
+                ("CLAUDE_CONFIG_DIR", ""),
+                ("HOME", "/home/user")
+            ])),
+            Some("/home/user/.claude".into())
+        );
+        assert_eq!(
+            config_folder_of(&command_with(&[("HOME", "/home/user")])),
+            Some("/home/user/.claude".into()),
+            "no CLAUDE_CONFIG_DIR at all"
+        );
+        assert_eq!(
+            config_folder_of(&command_with(&[("HOME", "")])),
+            None,
+            "an empty HOME is no folder"
+        );
+        assert_eq!(config_folder_of(&command_with(&[])), None);
     }
 }

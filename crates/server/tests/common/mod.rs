@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod agent_files;
 pub mod clone;
 pub mod feedback;
 pub mod hosts;

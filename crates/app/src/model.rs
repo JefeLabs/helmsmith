@@ -584,8 +584,9 @@ impl ShellModel {
                 deleted,
                 ..
             } => self.plugins.apply_synced(&plugin_id, &resource, deleted),
-            // Chat content belongs to the web tab.
+            // Chat content belongs to the chats domain, which takes it from the agents domain.
             EventKind::MessageAppended(_)
+            | EventKind::MessageUpdated(_)
             | EventKind::TurnDelta { .. }
             | EventKind::SecretsUpdated {} => false,
             EventKind::ActionRunUpdated(run) => self.action_runs.upsert(vec![run]),
