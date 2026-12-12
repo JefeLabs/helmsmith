@@ -1,8 +1,9 @@
 //! What the chats domain logs: kinds and codes, never a message's text, a
-//! reply's chunk, an error chunk's text or a refusal's sentence. A message is
-//! sent and its reply streamed, then a second message is refused, on a
-//! headless shell with `FakeChat` standing in for the daemon's chat; each
-//! text is a canary. No daemon, no real window.
+//! reply's chunk, an error chunk's text, a refusal's sentence or a notice's.
+//! A message is sent and its reply streamed, a notice drawn after it, then a
+//! second message is refused, on a headless shell with `FakeChat` standing
+//! in for the daemon's chat; each text is a canary. No daemon, no real
+//! window.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log
 //! line, one record of whether anyone wants it, shared by every thread. The
@@ -15,18 +16,20 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::Utc;
-use common::chat::{message, FakeChat};
-use common::steps::frame;
+use common::chat::{message, notice, FakeChat};
+use common::steps::{drawn, frame};
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::TestAppContext;
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::tabs::SharedHost;
+use smithagents_app::views::chat::notice_text_id;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::{ClientError, ReplyChunk};
 use smithagents_core::agent::Role;
 use smithagents_core::event::{Event, EventKind};
+use smithagents_core::parts::NoticeSeverity;
 
 const SENT: &str = "CANARY-CHAT-SENT-TEXT";
 const REPLY: &str = "CANARY-CHAT-REPLY-CHUNK";
@@ -34,6 +37,7 @@ const ERROR: &str = "CANARY-CHAT-ERROR-CHUNK";
 const REFUSAL: &str = "CANARY-CHAT-REFUSAL-SENTENCE";
 const STORED: &str = "CANARY-CHAT-STORED-MESSAGE";
 const NAME: &str = "CANARY-CHAT-AGENT-NAME";
+const NOTICE: &str = "CANARY-CHAT-NOTICE-TITLE";
 
 /// A log writer that keeps everything written to it.
 #[derive(Clone, Default)]
@@ -59,8 +63,9 @@ impl io::Write for Captured {
     }
 }
 
-#[gpui_kit::test]
-fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
+/// From now on, every log line of the process, kept: the process's global
+/// subscriber at TRACE.
+fn capture() -> Captured {
     let captured = Captured::default();
     let writer = captured.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -69,7 +74,12 @@ fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
         .finish();
     tracing::subscriber::set_global_default(subscriber)
         .unwrap_or_else(|e| panic!("the one subscriber: {e}"));
+    captured
+}
 
+#[gpui_kit::test]
+fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
+    let captured = capture();
     let earth = agent(NAME);
     let fake = FakeChat::new();
     fake.store(earth.id, vec![message(earth.id, 1, Role::User, STORED)]);
@@ -101,26 +111,31 @@ fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
     chats.update(cx, |chats, cx| chats.send(earth.id, SENT.to_owned(), cx));
     frame(cx, window);
     let stored_reply = message(earth.id, 3, Role::Assistant, REPLY);
+    let stored_notice = notice(earth.id, 4, NOTICE, NoticeSeverity::Warning);
     fake.store(
         earth.id,
         vec![
             message(earth.id, 1, Role::User, STORED),
             message(earth.id, 2, Role::User, SENT),
             stored_reply.clone(),
+            stored_notice.clone(),
         ],
     );
-    // The stored reply comes by its event as well as by the read.
+    // The stored reply and the notice come by their events as well as by
+    // the read.
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    state.update(cx, |state, cx| {
-        state.dispatch(
-            Action::Event(Event {
-                seq: 2,
-                at: Utc::now(),
-                kind: EventKind::MessageAppended(stored_reply),
-            }),
-            cx,
-        );
-    });
+    for (seq, stored) in [(2, stored_reply), (3, stored_notice)] {
+        state.update(cx, |state, cx| {
+            state.dispatch(
+                Action::Event(Event {
+                    seq,
+                    at: Utc::now(),
+                    kind: EventKind::MessageAppended(stored),
+                }),
+                cx,
+            );
+        });
+    }
     for chunk in [
         ReplyChunk::Text(REPLY.to_owned()),
         ReplyChunk::Error(ERROR.to_owned()),
@@ -132,6 +147,10 @@ fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
         );
     }
     frame(cx, window);
+    assert!(
+        drawn(cx, window, notice_text_id(4)),
+        "the notice is drawn once the turn ends"
+    );
 
     fake.refuse(LinkError::Client(ClientError::Api {
         status: 409,
@@ -150,6 +169,7 @@ fn the_chat_logs_kinds_and_codes_and_no_text(cx: &mut TestAppContext) {
         (REFUSAL, "a refusal's sentence"),
         (STORED, "a stored message"),
         (NAME, "an agent's name"),
+        (NOTICE, "a notice's sentence"),
     ] {
         assert!(!log.contains(canary), "the log holds {what}");
     }

@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::Utc;
-use common::chat::{message, message_as, FakeChat};
+use common::chat::{message, message_as, notice, FakeChat};
 use common::programs::programs_with_models;
 use common::steps::{drawn, frame, label_of, with_window};
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
@@ -41,17 +41,20 @@ use smithagents_app::tabs::SharedHost;
 use smithagents_app::theme_adapter::srgb_to_hsla;
 use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
-    message_row_id, mode_mark_id, ChatView, CHAT_DETAIL_ID, CHAT_EMPTY_FIRST_ID,
-    CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID, CHAT_TITLE_ID, CHAT_WORKING_ID,
-    COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
+    message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,
+    CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID,
+    CHAT_TITLE_ID, CHAT_WORKING_ID, COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::ReplyChunk;
-use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
+use smithagents_core::agent::{
+    Agent, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
+use smithagents_core::parts::NoticeSeverity;
 use smithagents_theme::regions::Part;
 
 /// A reply's chunks, as the test sends them.
@@ -945,6 +948,134 @@ fn the_person_s_ask_and_plan_messages_are_marked(cx: &mut TestAppContext) {
         !drawn(cx, h.window, mode_mark_id(3)),
         "the Agent message is marked"
     );
+}
+
+/// Row `top`'s and row `below`'s tops, `top` drawn above `below`.
+fn above(cx: &mut TestAppContext, window: WindowHandle<Root>, top: u64, below: u64) {
+    with_window(cx, window, |window, _| {
+        let top_row = window.try_find(message_row_id(top)).map(|row| row.bounds());
+        let below_row = window
+            .try_find(message_row_id(below))
+            .map(|row| row.bounds());
+        assert!(
+            top_row.is_some() && below_row.is_some(),
+            "rows {top} and {below} are drawn"
+        );
+        if let (Some(top_row), Some(below_row)) = (top_row, below_row) {
+            assert!(
+                top_row.origin.y < below_row.origin.y,
+                "row {top} is above row {below}"
+            );
+        }
+    });
+}
+
+/// A made-up sentence of a sandbox's, drawn muted.
+const SANDBOX_SAID: &str = "Mercury's sandbox kept one file outside its folder.";
+
+#[gpui_kit::test]
+fn a_warning_notice_is_marked_after_its_reply_and_an_info_one_muted(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let stored = vec![
+        message_as(earth.id, 1, "What does it do?", TurnMode::Ask),
+        message(earth.id, 2, Role::Assistant, "It counts."),
+        notice(earth.id, 3, KEY_SOURCE_NOTICE, NoticeSeverity::Warning),
+        message(earth.id, 4, Role::User, "Count on."),
+        message(earth.id, 5, Role::Assistant, "Four."),
+        notice(earth.id, 6, SANDBOX_SAID, NoticeSeverity::Info),
+    ];
+    let h = reading(cx, &earth, stored);
+    above(cx, h.window, 2, 3);
+    above(cx, h.window, 3, 4);
+    above(cx, h.window, 5, 6);
+    assert_eq!(
+        label_of(cx, h.window, notice_text_id(3)).as_deref(),
+        Some(KEY_SOURCE_NOTICE)
+    );
+    assert_eq!(
+        label_of(cx, h.window, notice_text_id(6)).as_deref(),
+        Some(SANDBOX_SAID)
+    );
+    assert!(
+        drawn(cx, h.window, notice_mark_id(3)),
+        "the warning is marked"
+    );
+    assert!(
+        !drawn(cx, h.window, notice_mark_id(6)),
+        "the info is not marked"
+    );
+    assert!(
+        h.state_of(cx, earth.id, 3).is_none(),
+        "a notice has no text state"
+    );
+}
+
+#[gpui_kit::test]
+fn the_settings_key_notice_is_drawn_after_a_failed_turn(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let reply = h.fake.reply();
+    assert!(h.send(cx, earth.id, "look"));
+    h.fake.store(
+        earth.id,
+        vec![
+            message(earth.id, 1, Role::User, "look"),
+            message(
+                earth.id,
+                2,
+                Role::Assistant,
+                "Not logged in · Please run /login",
+            ),
+            notice(earth.id, 3, SETTINGS_KEY_NOTICE, NoticeSeverity::Warning),
+        ],
+    );
+    let sent = reply.unbounded_send(Ok(ReplyChunk::Error(
+        "The agent stopped unexpectedly.".to_owned(),
+    )));
+    assert!(sent.is_ok(), "the reply's stream is still read");
+    finish(&reply);
+    frame(cx, h.window);
+    assert!(h.turn_ended(), "the read settled the turn");
+    above(cx, h.window, 1, 2);
+    above(cx, h.window, 2, 3);
+    assert_eq!(
+        label_of(cx, h.window, notice_text_id(3)).as_deref(),
+        Some(SETTINGS_KEY_NOTICE)
+    );
+    assert!(
+        drawn(cx, h.window, notice_mark_id(3)),
+        "the warning is marked"
+    );
+}
+
+#[gpui_kit::test]
+fn a_notice_stored_mid_turn_is_drawn_in_its_place_once_the_turn_ends(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let reply = h.fake.reply();
+    assert!(h.send(cx, earth.id, "hello"));
+    text(&reply, "Hi");
+    let rows = vec![
+        message(earth.id, 1, Role::User, "hello"),
+        notice(earth.id, 2, SANDBOX_SAID, NoticeSeverity::Info),
+        message(earth.id, 3, Role::Assistant, "Hi"),
+    ];
+    h.fake.store(earth.id, rows.clone());
+    for row in rows {
+        h.append(cx, row);
+    }
+    assert!(
+        !drawn(cx, h.window, message_row_id(2)),
+        "held while the turn runs"
+    );
+    assert!(drawn(cx, h.window, CHAT_LIVE_ID), "the live reply is drawn");
+
+    finish(&reply);
+    frame(cx, h.window);
+    assert!(h.turn_ended(), "the read settled the turn");
+    above(cx, h.window, 1, 2);
+    above(cx, h.window, 2, 3);
+    assert!(!drawn(cx, h.window, CHAT_LIVE_ID), "the live reply is gone");
 }
 
 #[gpui_kit::test]

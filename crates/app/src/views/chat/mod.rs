@@ -7,7 +7,9 @@
 //! - A stored row's text state is made by the scroller's row renderer the
 //!   first time it lays the row out, into a cache the view shares with it.
 //! - A held reply's state is made when it is taken, so it parses while the
-//!   turn runs; a tool message, which is no row, gets none.
+//!   turn runs; a tool message gets none. Of those, only a notice of the
+//!   daemon's own is a row, its sentence drawn as a label: a warning's or an
+//!   error's after a mark in its tone, any other's muted.
 //! - The person's sent text gets its state when the turn begins; when its
 //!   stored message takes its place, the same state moves into the cache.
 //! - The live reply's state is made with the turn's first text and fed the
@@ -119,6 +121,17 @@ pub fn mode_mark_id(seq: u64) -> ElementId {
     ("chat-mode-mark", seq).into()
 }
 
+/// Element id of the sentence of the stored notice `seq`.
+pub fn notice_text_id(seq: u64) -> ElementId {
+    ("chat-notice-text", seq).into()
+}
+
+/// Element id of the mark before the sentence of the stored notice `seq`, a
+/// warning or an error.
+pub fn notice_mark_id(seq: u64) -> ElementId {
+    ("chat-notice-mark", seq).into()
+}
+
 /// How long at most the live reply stands in for the replies of the turn
 /// that ended while their text parses.
 const SWAP_WAIT: Duration = Duration::from_secs(1);
@@ -167,8 +180,8 @@ struct Swap {
 }
 
 /// The colours one frame of the chat paints with: the center's, the muted
-/// tier's (the composer's card), the error tone, the agent's hue, its
-/// state's dot, and the person's bubbles (the Your messages parts).
+/// tier's (the composer's card), the error and warning tones, the agent's
+/// hue, its state's dot, and the person's bubbles (the Your messages parts).
 #[derive(Clone, Copy)]
 struct Paint {
     surface: Hsla,
@@ -176,6 +189,7 @@ struct Paint {
     foreground: Hsla,
     muted_foreground: Hsla,
     error: Hsla,
+    warning: Hsla,
     accent: Hsla,
     dot: Hsla,
     bubble: Hsla,
@@ -193,6 +207,7 @@ impl Paint {
             foreground: token("foreground"),
             muted_foreground: token("muted-foreground"),
             error: token("destructive"),
+            warning: token("status-warn"),
             accent: native.map_or(foreground, |native| {
                 srgb_to_hsla(agent_accent(native, agent.color.h))
             }),
@@ -646,6 +661,8 @@ impl ChatView {
                 muted_foreground: paint.muted_foreground,
                 bubble: paint.bubble,
                 bubble_text: paint.bubble_text,
+                warning: paint.warning,
+                error: paint.error,
             };
             transcript::list(&self.scroller, parts, paint.surface).into_any_element()
         } else if ready {

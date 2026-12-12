@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::chat::{message, message_as};
+use common::chat::{message, message_as, notice, tool_call};
 use common::programs::{entry_of, programs_with_models};
 use common::ui::agent;
 use gpui_kit::component::text::TextViewState;
@@ -23,9 +23,11 @@ use smithagents_app::chat_vm::{
 };
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
+    KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
 };
 use smithagents_core::ids::{AgentId, IntentId};
 use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
+use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 
@@ -184,6 +186,184 @@ fn tool_messages_are_held_but_are_no_item() {
     transcript.begin_turn("hi".to_owned());
     transcript.take(vec![user(3, "hi"), reply(4, "Looking."), tool(5)]);
     assert_eq!(transcript.held(), vec![4]);
+}
+
+/// A made-up sentence of a sandbox's, drawn muted.
+const SANDBOX_SAID: &str = "Mercury's sandbox kept one file outside its folder.";
+
+fn noticed(seq: u64, title: &str, severity: NoticeSeverity) -> ChatMessage {
+    notice(AgentId::new(), seq, title, severity)
+}
+
+fn notice_item(seq: u64, title: &str, severity: NoticeSeverity) -> ChatItem<'_> {
+    ChatItem::Notice {
+        seq,
+        title,
+        severity,
+    }
+}
+
+#[test]
+fn a_key_source_notice_is_drawn_after_its_reply() {
+    let mut transcript = Transcript::default();
+    transcript.take_read(
+        0,
+        vec![
+            user(1, "look"),
+            reply(2, "It counts."),
+            noticed(3, KEY_SOURCE_NOTICE, NoticeSeverity::Warning),
+            user(4, "and then?"),
+            reply(5, "It stops."),
+            noticed(6, SANDBOX_SAID, NoticeSeverity::Info),
+        ],
+    );
+    assert_eq!(
+        transcript.items(),
+        vec![
+            mine(1, "look"),
+            stored(2, "It counts."),
+            notice_item(3, KEY_SOURCE_NOTICE, NoticeSeverity::Warning),
+            mine(4, "and then?"),
+            stored(5, "It stops."),
+            notice_item(6, SANDBOX_SAID, NoticeSeverity::Info),
+        ]
+    );
+    assert_eq!(
+        transcript.notice(3),
+        Some((KEY_SOURCE_NOTICE, NoticeSeverity::Warning))
+    );
+    assert_eq!(transcript.notice(2), None, "a reply is no notice");
+}
+
+#[test]
+fn the_settings_key_notice_is_drawn_after_a_failed_turn() {
+    let failure = "Not logged in · Please run /login";
+    let mut transcript = Transcript::default();
+    transcript.begin_turn("look".to_owned());
+    transcript.stream_opened();
+    transcript.stream_ended();
+    transcript.take_read(
+        0,
+        vec![
+            user(1, "look"),
+            reply(2, failure),
+            noticed(3, SETTINGS_KEY_NOTICE, NoticeSeverity::Warning),
+        ],
+    );
+    assert_eq!(transcript.settle(), Settled::Ended);
+    assert_eq!(
+        transcript.items(),
+        vec![
+            mine(1, "look"),
+            stored(2, failure),
+            notice_item(3, SETTINGS_KEY_NOTICE, NoticeSeverity::Warning),
+        ]
+    );
+}
+
+/// A notice stored while the chat's turn runs, its rows taken by events as
+/// they come (`by_read` false) or by the read after the stream ended.
+fn a_notice_mid_turn(by_read: bool) {
+    let mut transcript = Transcript::default();
+    transcript.take_read(0, vec![user(1, "before"), reply(2, "an answer")]);
+    transcript.begin_turn("hi".to_owned());
+    transcript.stream_opened();
+    let rows = vec![
+        user(3, "hi"),
+        noticed(4, SANDBOX_SAID, NoticeSeverity::Info),
+        reply(5, "Hi"),
+    ];
+    let running = vec![
+        mine(1, "before"),
+        stored(2, "an answer"),
+        mine(3, "hi"),
+        live("Hi"),
+    ];
+    transcript.push_text("Hi");
+    if by_read {
+        transcript.stream_ended();
+        transcript.take_read(2, rows.clone());
+    } else {
+        transcript.take(rows.clone());
+        assert_eq!(transcript.items(), running, "held while the reply streams");
+        transcript.stream_ended();
+    }
+    assert_eq!(transcript.items(), running, "held until the turn settles");
+    assert_eq!(
+        transcript.held(),
+        vec![5],
+        "a held notice needs no text state"
+    );
+
+    assert_eq!(transcript.settle(), Settled::Ended);
+    let settled = vec![
+        mine(1, "before"),
+        stored(2, "an answer"),
+        mine(3, "hi"),
+        notice_item(4, SANDBOX_SAID, NoticeSeverity::Info),
+        stored(5, "Hi"),
+    ];
+    assert_eq!(transcript.items(), settled, "in its place, once");
+    assert_eq!(transcript.take_read(5, rows), Vec::<u64>::new());
+    assert_eq!(transcript.items(), settled, "read again, still once");
+}
+
+#[test]
+fn a_notice_taken_mid_turn_is_held_then_drawn_once_in_its_place() {
+    a_notice_mid_turn(false);
+}
+
+#[test]
+fn a_notice_read_after_the_turn_is_held_then_drawn_once_in_its_place() {
+    a_notice_mid_turn(true);
+}
+
+#[test]
+fn another_part_and_a_notice_with_no_title_to_read_are_no_row() {
+    let agent = AgentId::new();
+    let blank = noticed(3, " \n", NoticeSeverity::Warning);
+    let no_title = ChatMessage {
+        part: Some(serde_json::json!({"severity": "warning"})),
+        ..noticed(4, "a sentence kept as text alone", NoticeSeverity::Warning)
+    };
+    let no_part = ChatMessage {
+        part: None,
+        ..noticed(5, "a sentence kept as text alone", NoticeSeverity::Info)
+    };
+    let mut transcript = Transcript::default();
+    transcript.take_read(
+        0,
+        vec![
+            user(1, "look"),
+            tool_call(agent, 2),
+            blank,
+            no_title,
+            no_part,
+            tool(6),
+        ],
+    );
+    assert_eq!(transcript.items(), vec![mine(1, "look")]);
+    for seq in 2..=6 {
+        assert_eq!(transcript.notice(seq), None, "row {seq}");
+    }
+}
+
+#[test]
+fn a_notice_whose_severity_does_not_read_is_drawn_as_other() {
+    let loud = ChatMessage {
+        part: Some(serde_json::json!({
+            "title": SANDBOX_SAID,
+            "severity": "loud",
+            "_meta": {"source": "sandbox", "more": false},
+        })),
+        ..noticed(1, SANDBOX_SAID, NoticeSeverity::Warning)
+    };
+    let mut transcript = Transcript::default();
+    transcript.take(vec![loud]);
+    assert_eq!(
+        transcript.items(),
+        vec![notice_item(1, SANDBOX_SAID, NoticeSeverity::Other)]
+    );
 }
 
 #[test]

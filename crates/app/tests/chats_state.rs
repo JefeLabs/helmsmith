@@ -50,6 +50,7 @@ enum Row {
     Mine(Option<u64>, String),
     Reply(u64, String),
     Live(String),
+    Notice(u64, String),
 }
 
 fn row(item: &ChatItem<'_>) -> Row {
@@ -57,6 +58,7 @@ fn row(item: &ChatItem<'_>) -> Row {
         ChatItem::Mine { seq, text } => Row::Mine(*seq, (*text).to_owned()),
         ChatItem::Reply { seq, text } => Row::Reply(*seq, (*text).to_owned()),
         ChatItem::Live { text } => Row::Live((*text).to_owned()),
+        ChatItem::Notice { seq, title, .. } => Row::Notice(*seq, (*title).to_owned()),
     }
 }
 
@@ -79,7 +81,7 @@ fn seqs(rows: &[Row]) -> Vec<u64> {
     rows.iter()
         .filter_map(|row| match row {
             Row::Mine(seq, _) => *seq,
-            Row::Reply(seq, _) => Some(*seq),
+            Row::Reply(seq, _) | Row::Notice(seq, _) => Some(*seq),
             Row::Live(_) => None,
         })
         .collect()

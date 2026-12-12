@@ -17,6 +17,9 @@ use smithagents_app::link::{ChatCommands, LinkError, ReplyChunks};
 use smithagents_client::{ClientError, ReplyChunk, MAX_ANSWER_BYTES};
 use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Role, TurnMode};
 use smithagents_core::ids::{AgentId, MessageId};
+use smithagents_core::parts::{
+    Notice, NoticeMeta, NoticeSeverity, Part, ToolCall, ToolCallMeta, ToolKind, ToolStatus,
+};
 
 /// How the next chat is answered.
 enum Opening {
@@ -351,6 +354,57 @@ pub fn message_as(agent: AgentId, seq: u64, text: &str, mode: TurnMode) -> ChatM
         mode: Some(mode),
         ..message(agent, seq, Role::User, text)
     }
+}
+
+/// A stored part of `agent`'s chat, made up: a tool message of the part's
+/// kind, its text `text`, the part written as the daemon writes it.
+pub fn part_message(agent: AgentId, seq: u64, text: &str, part: &Part) -> ChatMessage {
+    let value = part
+        .to_value()
+        .unwrap_or_else(|e| panic!("the part did not write: {e}"));
+    ChatMessage {
+        kind: Some(part.kind()),
+        part: Some(value),
+        ..message(agent, seq, Role::Tool, text)
+    }
+}
+
+/// A stored notice of the daemon's own in `agent`'s chat, made up: its
+/// sentence `title`, of `severity`, from the sign-in.
+pub fn notice(agent: AgentId, seq: u64, title: &str, severity: NoticeSeverity) -> ChatMessage {
+    let part = Part::Notice(Notice {
+        title: title.to_owned(),
+        severity,
+        meta: NoticeMeta {
+            source: "sign_in".to_owned(),
+            more: false,
+        },
+    });
+    part_message(agent, seq, title, &part)
+}
+
+/// A stored tool call in `agent`'s chat, made up: a finished read of a file.
+pub fn tool_call(agent: AgentId, seq: u64) -> ChatMessage {
+    let part = Part::ToolCall(ToolCall {
+        tool_call_id: "toolu_01".to_owned(),
+        title: "Read src/lib.rs".to_owned(),
+        kind: ToolKind::Read,
+        status: ToolStatus::Completed,
+        raw_input: None,
+        raw_output: None,
+        content: Vec::new(),
+        locations: Vec::new(),
+        meta: ToolCallMeta {
+            tool: "Read".to_owned(),
+            more: false,
+            ended_with_turn: false,
+            diffs: Vec::new(),
+            more_files: None,
+            diffs_folded: None,
+            sub_agent: None,
+        },
+    });
+    part_message(agent, seq, "Read src/lib.rs", &part)
 }
 
 /// What the daemon answers a message sent while the agent's turn runs, with

@@ -7,7 +7,9 @@
 //! drawn once whichever comes first. A turn is settled only by a read: until
 //! then the turn's stored replies are held and the live reply stands for
 //! them. It also keeps the `seq` up to which it holds every message, which is
-//! what the next read asks after.
+//! what the next read asks after. Of the stored parts it draws only a notice
+//! of the daemon's own, as a row of its own, held as a reply is while the
+//! turn runs; any other part is held and drawn nowhere.
 //!
 //! The rest are the sentences the chat says, the modes its turns may run in
 //! and the one the composer opens on, and the person's own text as the
@@ -17,8 +19,10 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
+use serde::Deserialize as _;
 use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
 use smithagents_core::intent::AgentDefaults;
+use smithagents_core::parts::{NoticeSeverity, PartKind};
 use smithagents_core::program::{ModelOption, ProgramStatus, ProgramsStatus};
 use smithagents_core::sandbox::SandboxKind;
 
@@ -107,6 +111,13 @@ pub enum ChatItem<'a> {
     Reply { seq: u64, text: &'a str },
     /// The reply the chat's own turn streams.
     Live { text: &'a str },
+    /// A stored notice of the daemon's own: its sentence, and how much it
+    /// asks to be seen.
+    Notice {
+        seq: u64,
+        title: &'a str,
+        severity: NoticeSeverity,
+    },
 }
 
 impl Transcript {
@@ -246,7 +257,7 @@ impl Transcript {
     }
 
     /// The running turn's held replies: the stored assistant messages after
-    /// its noted `seq` (tool messages are no item, so none of them).
+    /// its noted `seq` (a held notice is no reply, and needs no text state).
     pub fn held(&self) -> Vec<u64> {
         let Some(turn) = &self.turn else {
             return Vec::new();
@@ -261,6 +272,13 @@ impl Transcript {
     /// The stored message `seq`'s text, a held one's included.
     pub fn text(&self, seq: u64) -> Option<&str> {
         self.messages.get(&seq).map(|message| message.text.as_str())
+    }
+
+    /// The stored message `seq` as a notice of the daemon's own: its sentence
+    /// and severity, a held one's included. `None` for any other message,
+    /// and for a notice with no title to read.
+    pub fn notice(&self, seq: u64) -> Option<(&str, NoticeSeverity)> {
+        self.messages.get(&seq).and_then(notice_of)
     }
 
     /// The mode of the person's last stored message, one stored with none
@@ -300,11 +318,12 @@ impl Transcript {
             .map(|turn| turn.text.as_str())
     }
 
-    /// The rows to draw: the stored user and assistant messages in `seq`
-    /// order (tool messages are held, and are no row). While a turn runs,
-    /// its stored replies are held; its sent text follows the stored rows
-    /// until a stored message takes its place; and the live reply comes
-    /// last while the turn streams, and while it settles if it has text.
+    /// The rows to draw: the stored user and assistant messages and the
+    /// daemon's notices with a title to read, in `seq` order (any other tool
+    /// message is held, and is no row). While a turn runs, its stored replies
+    /// and notices are held; its sent text follows the stored rows until a
+    /// stored message takes its place; and the live reply comes last while
+    /// the turn streams, and while it settles if it has text.
     pub fn items(&self) -> Vec<ChatItem<'_>> {
         let held_after = self.turn.as_ref().map(|turn| turn.after);
         let mut items: Vec<ChatItem<'_>> = self
@@ -315,12 +334,16 @@ impl Transcript {
                     seq: Some(seq),
                     text: &message.text,
                 }),
-                Role::Assistant if held_after.is_some_and(|after| seq > after) => None,
+                Role::Assistant | Role::Tool if held_after.is_some_and(|after| seq > after) => None,
                 Role::Assistant => Some(ChatItem::Reply {
                     seq,
                     text: &message.text,
                 }),
-                Role::Tool => None,
+                Role::Tool => notice_of(message).map(|(title, severity)| ChatItem::Notice {
+                    seq,
+                    title,
+                    severity,
+                }),
             })
             .collect();
         if let Some(turn) = &self.turn {
@@ -370,6 +393,26 @@ impl Transcript {
 /// order.
 fn last_row(messages: &[ChatMessage]) -> Option<u64> {
     messages.iter().map(|message| message.seq).max()
+}
+
+/// `message` as a notice of the daemon's own: a tool message of kind
+/// `notice` whose part has a title that is not blank, with the part's
+/// severity (`Other` when it has none that reads). `None` for any other
+/// message, a notice with no title to read among them.
+fn notice_of(message: &ChatMessage) -> Option<(&str, NoticeSeverity)> {
+    if message.role != Role::Tool || message.kind != Some(PartKind::Notice) {
+        return None;
+    }
+    let part = message.part.as_ref()?;
+    let title = part
+        .get("title")?
+        .as_str()
+        .filter(|title| !title.trim().is_empty())?;
+    let severity = part
+        .get("severity")
+        .and_then(|severity| NoticeSeverity::deserialize(severity).ok())
+        .unwrap_or(NoticeSeverity::Other);
+    Some((title, severity))
 }
 
 /// The sentence under the chat for an agent in `state`; `None` for an agent
