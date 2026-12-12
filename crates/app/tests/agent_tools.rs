@@ -15,9 +15,10 @@ use std::time::Duration;
 use chrono::Utc;
 use common::agent_tools::{FakeAgentTools, ToolCall};
 use common::intents::{intent, model_with};
+use common::tab_groups::TabsShell;
 use common::tools::github_status;
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
-use gpui_kit::base::{test_support, Root};
+use gpui_kit::base::{test_support, Placement, Root};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -27,7 +28,7 @@ use gpui_kit::{
 };
 use smithagents_app::agent_tools_vm::{
     AgentTool, ToolLight, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT,
-    NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH,
+    NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH, UNAVAILABLE,
 };
 use smithagents_app::intent_vm::{intent_state_label, kind_label};
 use smithagents_app::layout_store::MIN_WINDOW_SIZE;
@@ -45,6 +46,7 @@ use smithagents_app::views::agent_tools::{
     CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID,
     FILES_REFRESH_ID, FILES_TITLE_ID,
 };
+use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{
     Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
 };
@@ -335,6 +337,43 @@ impl World {
 
     fn open_tab(&self, cx: &mut TestAppContext, id: AgentId) {
         self.dispatch(cx, Action::OpenTab(id));
+    }
+
+    /// The shell's tabs, as the tab groups' tests drive them.
+    fn tabs(&self) -> TabsShell {
+        TabsShell {
+            window: self.window,
+            shell: self.shell.clone(),
+            state: self.state.clone(),
+        }
+    }
+
+    /// `first` and `second` open, each in a group of its own (`second`'s on the right), and
+    /// `first` made the active agent by a press in its chat.
+    fn two_groups(&self, cx: &mut TestAppContext, first: &Agent, second: &Agent) {
+        self.open_tab(cx, first.id);
+        self.open_tab(cx, second.id);
+        self.tabs().split(cx, second, 0, Placement::Right);
+        self.click(cx, chat_content_id(first.id));
+        assert_eq!(
+            self.active_agent(cx).as_deref(),
+            Some(first.name.as_str()),
+            "a press in the first agent's chat"
+        );
+    }
+
+    /// Clicks `id` and says how many times the shell, which draws the rail, the Files panel
+    /// and the Changed files panel were each told to draw again meanwhile (see
+    /// [`World::reading_panels_told`]).
+    fn click_counting(&self, cx: &mut TestAppContext, id: ElementId) -> (usize, usize, usize) {
+        let shell = Rc::new(Cell::new(0));
+        let watch = cx.update(|cx| {
+            let told = shell.clone();
+            cx.observe(&self.shell, move |_, _| told.set(told.get() + 1))
+        });
+        let (files, changed) = self.reading_panels_told(cx, |cx| self.click(cx, id));
+        drop(watch);
+        (shell.get(), files, changed)
     }
 
     /// Clicks `id`, which must be drawn.
@@ -1166,6 +1205,84 @@ fn switching_agents_drops_the_previous_agent_s_answer(cx: &mut TestAppContext) {
         w.frame(cx);
         assert_eq!(w.rows(cx), only_new, "Mars's answer first: {mars_first}");
     }
+}
+
+#[gpui_kit::test]
+fn a_press_in_another_group_s_chat_moves_files_to_its_agent(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.two_groups(cx, &w.mercury, &w.mars);
+    // Mercury's read waits; Mars's root is answered as soon as it is read.
+    w.tools.hold_files();
+    let notes = listing(&[("notes.md", EntryKind::File)], false);
+    w.tools.answer_files(w.mars.id, "", Ok(notes));
+    let files = RailEntry::Agent(AgentTool::Files).element_id();
+    w.click(cx, files.clone());
+    assert_eq!(w.files_calls(), [files_of(&w.mercury, "")]);
+
+    let (shell, panel, _) = w.click_counting(cx, chat_content_id(w.mars.id));
+    assert_eq!(
+        w.active_agent(cx).as_deref(),
+        Some("Mars"),
+        "a press in Mars's chat"
+    );
+    assert_eq!(
+        w.files_calls(),
+        [files_of(&w.mercury, ""), files_of(&w.mars, "")],
+        "one read for Mars"
+    );
+    assert!(panel > 0, "Files was not told");
+    assert!(shell > 0, "the rail was not told");
+    let names = w.with_window(cx, |window, _| {
+        texts_within(window, &ElementId::from(FILES_PANEL))
+    });
+    assert!(names.iter().any(|text| text == "Mars"), "{names:?}");
+    assert!(!names.iter().any(|text| text == "Mercury"), "{names:?}");
+    assert_eq!(
+        w.frame_border(cx, files),
+        (2., colour_of(&w.mars)),
+        "Files' left border"
+    );
+    assert_eq!(w.rows(cx), ["notes.md"]);
+
+    // Mercury's answer comes after the press: it is dropped.
+    let late = listing(&[("late.rs", EntryKind::File)], false);
+    w.tools.release_files(w.mercury.id, "", Ok(late));
+    w.frame(cx);
+    assert_eq!(w.rows(cx), ["notes.md"], "Mercury's late answer");
+}
+
+#[gpui_kit::test]
+fn a_press_in_the_chat_of_an_agent_in_a_container_mutes_the_shown_tool(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let boxed = Agent {
+        isolation: Isolation::Container,
+        ..w.venus.clone()
+    };
+    let moved = w.state_event(&boxed, boxed.state);
+    w.dispatch(cx, moved);
+    w.two_groups(cx, &w.mercury, &w.venus);
+    w.tools.answer_changes(w.mercury.id, Ok(three_changes()));
+    let changed = RailEntry::Agent(AgentTool::ChangedFiles).element_id();
+    w.click(cx, changed.clone());
+    assert_eq!(w.changed_rows(cx).len(), 3);
+    let read = [ToolCall::Changes(w.mercury.id)];
+    assert_eq!(w.changes_calls(), read);
+
+    let (shell, _, panel) = w.click_counting(cx, chat_content_id(w.venus.id));
+    assert_eq!(
+        w.active_agent(cx).as_deref(),
+        Some("Venus"),
+        "a press in Venus's chat"
+    );
+    assert!(panel > 0, "Changed files was not told");
+    assert!(shell > 0, "the rail was not told");
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_SENTENCE_ID).as_deref(),
+        Some(UNAVAILABLE)
+    );
+    assert_eq!(w.tooltip(cx, changed).as_deref(), Some(UNAVAILABLE));
+    assert_eq!(w.changes_calls(), read, "nothing is read for Venus");
+    assert!(w.changed_rows(cx).is_empty(), "Mercury's changes are drawn");
 }
 
 #[gpui_kit::test]
