@@ -183,8 +183,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// `ClientError::Api` 404 `agent_not_found` for an agent the daemon does not know; any
-    /// transport error.
+    /// `ClientError::Api` 404 `agent_not_found` for an agent the daemon does not know, or 400
+    /// `bad_request` for a `before` below 1; any transport error.
     pub async fn sandbox_records(
         &self,
         id: AgentId,
@@ -210,8 +210,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// `ClientError::Api` 404 `not_found` for a record the agent does not have; any transport
-    /// error.
+    /// `ClientError::Api` 404 `agent_not_found` for an agent the daemon does not know, 404
+    /// `not_found` for a record the agent does not have, or 400 `bad_request` for a `record`
+    /// below 1; any transport error.
     pub async fn sandbox_record(
         &self,
         id: AgentId,

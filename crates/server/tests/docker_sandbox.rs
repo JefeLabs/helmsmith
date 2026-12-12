@@ -4907,10 +4907,11 @@ async fn a_retry_made_while_a_turn_waits_for_the_repository_s_lock_stops_the_san
 // let go.
 //
 // With a wait of 4 s, `repo_wait` and `clean_again_for` 8 s each (room for a
-// loaded machine), t0 the first turn's end and d the second turn's length
-// (about a second, sent 0.2 s after t0): the first retry takes the agent at 4 s
-// and lets it go at 12 s; the second retry's tries are at d + 4 s, d + 8 s and
-// so on, and its first finds the first retry; the third turn is sent as the
+// loaded machine), t0 the first turn's end and d the time from t0 to the
+// second turn's end (about a second: it is sent 0.2 s after t0): the first
+// retry takes the agent at 4 s and lets it go at 12 s; the second retry's
+// tries are at d + 4 s, d + 8 s and so on, and its first finds the first
+// retry; the third turn is sent as the
 // first retry lets go and is refused at 20 s; a retry that gave up at the larger
 // of the two holds (its deadline d + 4 + 8 + 4 s, so its try at d + 16 s) did
 // so with about three seconds to spare before that, and one that keeps on
