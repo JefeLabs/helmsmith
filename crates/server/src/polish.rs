@@ -73,7 +73,7 @@ pub struct Pass2Report {
 /// A fence of `=` (at least 5) that does not occur anywhere in `text`: one
 /// longer than its longest run of `=`. So nothing in the text can forge the
 /// end of its own block.
-fn fence_for(text: &str) -> String {
+pub(crate) fn fence_for(text: &str) -> String {
     let longest = text.split(|c| c != '=').map(str::len).max().unwrap_or(0);
     "=".repeat((longest + 1).max(5))
 }

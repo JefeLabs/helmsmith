@@ -6,22 +6,30 @@ mod common;
 #[path = "common/operations.rs"]
 mod operations_support;
 
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
 use chrono::Utc;
 use operations_support::{
     big_dataset_op, big_view, dataset_op, ids, ops_fixture, ops_fixture_on,
     ops_fixture_with_big_items, records_target, row_op, selection_op, shape_dataset_op,
 };
 use serde_json::json;
-use smithagents_core::agent::{AgentProgram, INVALID_MODEL};
+use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, INVALID_MODEL};
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::RepoId;
+use smithagents_core::ids::{AgentId, OperationCallId, RepoId};
 use smithagents_core::monitor::{MonitorKind, MonitorTarget, NewMonitor};
+use smithagents_core::palette::palette;
 use smithagents_core::prompt_operation::{
-    CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationTarget, PromptOperationOrigin,
+    CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationCall,
+    OperationOutcome, OperationTarget, PromptOperationOrigin,
 };
-use smithagents_server::operations::{record_line, OperationError};
+use smithagents_server::operations::{
+    record_line, remove_call_dir, sweep_call_dirs, write_records, OperationError, RecordsFile,
+};
+use smithagents_server::paths::Paths;
 use smithagents_server::store::AlertsQuery;
-use smithagents_server::store::Store;
+use smithagents_server::store::{Store, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 
@@ -761,4 +769,148 @@ async fn a_record_line_holds_the_record_and_its_address() {
     assert_eq!(line["title"], "Third ticket");
     assert_eq!(line["updated_at"], "2026-12-03T10:00:00Z");
     assert_eq!(line["fields"]["reference"], "REF-3");
+}
+
+/// A person's call, in `state`, whose agent is `agent`.
+fn person_call(state: CallState, agent: Option<AgentId>) -> OperationCall {
+    let now = Utc::now();
+    OperationCall {
+        id: OperationCallId::new(),
+        operation_id: "op".into(),
+        label: "Triage".into(),
+        started_by: CallStarter::Person,
+        state,
+        outcome: OperationOutcome::Chat,
+        agent_id: agent,
+        intent_id: None,
+        records: Vec::new(),
+        record_count: 0,
+        left_out: 0,
+        reason: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// The permission bits of `path`.
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path)
+        .unwrap_or_else(|e| panic!("no metadata: {e}"))
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[tokio::test]
+async fn the_records_folder_is_private_and_the_sweep_removes_finished_ones() {
+    let fx = ops_fixture().await;
+    let store = &fx.state.store;
+    let paths = Paths {
+        home: fx.tmp.path().join("home"),
+    };
+    let now = Utc::now();
+    let closed = Agent {
+        id: AgentId::new(),
+        name: "agent".into(),
+        color: palette()[0],
+        repo_id: fx.repo.id,
+        worktree_path: fx.tmp.path().join("worktree"),
+        branch: Some("agent/one".into()),
+        harness_session_id: None,
+        state: AgentState::Stopped,
+        created_at: now,
+        closed_at: Some(now),
+        intent_id: None,
+        program: AgentProgram::ClaudeCode,
+        isolation: Isolation::Worktree,
+        delivery: None,
+        sandbox: None,
+    };
+    store.insert_agent(&closed).await.unwrap();
+    // A call whose agent is closed is finished; one still starting is not.
+    let finished = person_call(CallState::Started, Some(closed.id));
+    let starting = person_call(CallState::Starting, None);
+    for call in [&finished, &starting] {
+        // A person's call: not automatic, as its starter says.
+        assert!(store.insert_call(call, &[], false).await.unwrap());
+    }
+    let file = RecordsFile {
+        records_jsonl: b"{\"id\":\"T1\"}\n".to_vec(),
+        fields_json: b"[]".to_vec(),
+    };
+    let finished_dir = paths.operation_call_dir(finished.id);
+    let starting_dir = paths.operation_call_dir(starting.id);
+    let stray = paths.operation_call_dir(OperationCallId::new());
+    for dir in [&finished_dir, &starting_dir, &stray] {
+        write_records(dir, &file).unwrap();
+    }
+    assert!(finished_dir.is_dir(), "the records folder was not made");
+    assert_eq!(mode(&paths.operations_dir()), 0o700);
+    assert_eq!(mode(&finished_dir), 0o700);
+    for (name, bytes) in [
+        ("records.jsonl", &file.records_jsonl),
+        ("fields.json", &file.fields_json),
+    ] {
+        assert_eq!(mode(&finished_dir.join(name)), 0o600, "{name}");
+        assert_eq!(&std::fs::read(finished_dir.join(name)).unwrap(), bytes);
+    }
+    let not_an_id = paths.operations_dir().join("not-a-call");
+    std::fs::create_dir(&not_an_id).unwrap();
+
+    assert_eq!(sweep_call_dirs(store, &paths).await.unwrap(), 3);
+    assert!(!finished_dir.exists(), "a finished call's folder was kept");
+    assert!(
+        starting_dir.is_dir(),
+        "a starting call's folder was removed"
+    );
+    assert!(!stray.exists(), "a folder naming no call was kept");
+    assert!(
+        !not_an_id.exists(),
+        "a folder whose name is no call id was kept"
+    );
+    // A folder is removed whole, and one that is not there is no error.
+    remove_call_dir(&starting_dir);
+    assert!(!starting_dir.exists());
+    remove_call_dir(&starting_dir);
+}
+
+#[tokio::test]
+async fn the_sweep_keeps_the_folder_of_a_call_it_cannot_read_that_is_not_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap();
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap();
+    // A call still starting, written with an outcome this build does not know.
+    let id = OperationCallId::new();
+    let now = Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT INTO operation_calls (id, operation_id, label, started_by, automatic, state, \
+         outcome, record_count, left_out, created_at, updated_at) \
+         VALUES (?, 'op', 'Triage', 'person', 0, 'starting', 'sing', 0, 0, ?, ?)",
+    )
+    .bind(id.to_string())
+    .bind(&now)
+    .bind(&now)
+    .execute(&raw)
+    .await
+    .unwrap();
+    let fx = ops_fixture_on(store).await;
+    let store = &fx.state.store;
+    assert!(matches!(store.call(id).await, Err(StoreError::Corrupt(_))));
+    let paths = Paths {
+        home: fx.tmp.path().join("home"),
+    };
+    let folder = paths.operation_call_dir(id);
+    let file = RecordsFile {
+        records_jsonl: Vec::new(),
+        fields_json: b"[]".to_vec(),
+    };
+    write_records(&folder, &file).unwrap();
+    assert_eq!(sweep_call_dirs(store, &paths).await.unwrap(), 0);
+    assert!(
+        folder.is_dir(),
+        "the folder of a call still starting was removed"
+    );
 }
