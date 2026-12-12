@@ -1725,3 +1725,120 @@ async fn a_turn_and_a_structured_run_get_the_daemon_s_names_and_the_given_one_an
         "a structured run",
     );
 }
+
+// ---- the two options of a known version, and the configuration folder ----
+
+/// A recorded Plan turn whose plan goes into `/config/plans/`.
+const PLAN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/claude_cards_plan.jsonl"
+);
+
+#[tokio::test]
+async fn a_turn_of_a_version_read_at_the_floor_is_given_both_and_one_unread_neither() {
+    let records = tempfile::tempdir().unwrap();
+    let values = records.path().join("values");
+    let env = setup(&[
+        ("FAKE_CLAUDE_FIXTURE", FIXTURE),
+        ("FAKE_CLAUDE_ENV_VALUES", "CLAUDE_CODE_ENABLE_TODO_TOOLS"),
+        ("FAKE_CLAUDE_ENV_VALUES_FILE", values.to_str().unwrap()),
+    ]);
+    let args = || std::fs::read_to_string(env.args_file()).unwrap();
+
+    let known = ClaudeCodeHarness {
+        version: Some(semver::Version::new(2, 1, 341)),
+        ..env.harness.clone()
+    };
+    let events: Vec<HarnessEvent> = known
+        .run_turn(req(env.dir.path(), None))
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert!(matches!(
+        events.last(),
+        Some(HarnessEvent::TurnCompleted { .. })
+    ));
+    let given = args();
+    let given: Vec<&str> = given.lines().collect();
+    assert_eq!(
+        given[given.len() - 2..],
+        ["--thinking-display", "summarized"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&values).unwrap(),
+        "CLAUDE_CODE_ENABLE_TODO_TOOLS=1\n"
+    );
+
+    // `ClaudeCodeHarness::new` reads no version.
+    collect(&env, req(env.dir.path(), None)).await;
+    assert!(!args().lines().any(|arg| arg == "--thinking-display"));
+    assert_eq!(std::fs::read_to_string(&values).unwrap(), "");
+}
+
+/// `req` with `vars` in the agent's environment (every value made up).
+fn req_with_env(cwd: &Path, vars: &[(&str, &str)]) -> TurnRequest {
+    let mut r = req(cwd, None);
+    r.env = AgentEnv::new(
+        vars.iter()
+            .map(|&(k, v)| (k.to_owned(), Secret::new(v)))
+            .collect(),
+    );
+    r
+}
+
+/// The part events of `events`, in order.
+fn parts_of(events: &[HarnessEvent]) -> Vec<PartEvent> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            HarnessEvent::Part(part) => Some(part.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A part event's words as JSON, every field as it would be stored; `null`
+/// for an event that holds none.
+fn part_json(part: &PartEvent) -> serde_json::Value {
+    use smithagents_server::harness::TodoChange;
+    match part {
+        PartEvent::ToolCall(call) => serde_json::to_value(call),
+        PartEvent::Plan(plan) => serde_json::to_value(plan),
+        PartEvent::Artifact(link) => serde_json::to_value(link),
+        PartEvent::Todo(TodoChange::Replaced(entries) | TodoChange::Resync(entries)) => {
+            serde_json::to_value(entries)
+        }
+        PartEvent::Todo(TodoChange::Added {
+            task_id,
+            content,
+            active_form,
+        }) => Ok(serde_json::json!([task_id, content, active_form])),
+        PartEvent::Todo(TodoChange::Status { task_id, .. }) => Ok(serde_json::json!(task_id)),
+        PartEvent::ThoughtText { text } => Ok(serde_json::json!(text)),
+        PartEvent::ThoughtStarted
+        | PartEvent::ThinkingTokens { .. }
+        | PartEvent::ThoughtEnded { .. } => Ok(serde_json::Value::Null),
+    }
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[tokio::test]
+async fn a_plan_turn_s_plan_reaches_the_events_without_its_folder() {
+    // the plan fixture replayed, the request's env holding CLAUDE_CONFIG_DIR=/config
+    let env = setup(&[("FAKE_CLAUDE_FIXTURE", PLAN)]);
+    let parts = parts_of(
+        &collect(
+            &env,
+            req_with_env(env.dir.path(), &[("CLAUDE_CONFIG_DIR", "/config")]),
+        )
+        .await,
+    );
+    assert!(parts.iter().any(|p| matches!(p, PartEvent::Plan(_))));
+    assert!(
+        parts
+            .iter()
+            .all(|p| !format!("{}", part_json(p)).contains("/config")),
+        "a part holds the configuration folder"
+    );
+}

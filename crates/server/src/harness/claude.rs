@@ -4,7 +4,7 @@
 //! its lines and what a refused option means. The process itself (starting
 //! it, reading it, the tail of its stderr, ending it) is [`super::run`]'s.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -196,6 +196,69 @@ fn build_args(req: &TurnRequest) -> Vec<String> {
         args.extend(["--append-system-prompt".into(), s.clone()]);
     }
     args
+}
+
+/// The oldest Claude Code a turn gives `--thinking-display summarized`: the
+/// oldest version known to take it.
+pub const MIN_THINKING_DISPLAY_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// The oldest Claude Code a turn gives `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the
+/// oldest version known to have its to-do tools.
+pub const MIN_TODO_TOOLS_VERSION: semver::Version = semver::Version::new(2, 1, 341);
+
+/// What a turn gives Claude Code beyond its command line
+/// ([`ClaudeCodeHarness::turn_options`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TurnOptions {
+    /// `--thinking-display summarized`: the thinking's text is written.
+    pub thinking_display: bool,
+    /// `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`: the to-do tools are offered.
+    pub todo_tools: bool,
+}
+
+impl ClaudeCodeHarness {
+    /// What a turn at `place` gets: on the host, each option whose floor
+    /// `self.version` is at or above; nothing in a container or any sandbox
+    /// (a Strands Box turn does not know the version its program runs at),
+    /// or when the version is unknown. An older program could refuse an
+    /// option it does not know, and fail every turn.
+    pub fn turn_options(&self, place: &TurnPlace) -> TurnOptions {
+        let TurnPlace::Host = place else {
+            return TurnOptions::default();
+        };
+        let at_least = |floor: &semver::Version| self.version.as_ref().is_some_and(|v| v >= floor);
+        TurnOptions {
+            thinking_display: at_least(&MIN_THINKING_DISPLAY_VERSION),
+            todo_tools: at_least(&MIN_TODO_TOOLS_VERSION),
+        }
+    }
+}
+
+/// [`build_args`]`(req)`, then `--thinking-display summarized` when
+/// `options.thinking_display`.
+fn turn_line(req: &TurnRequest, options: TurnOptions) -> Vec<String> {
+    let mut args = build_args(req);
+    if options.thinking_display {
+        args.extend(["--thinking-display".to_owned(), "summarized".to_owned()]);
+    }
+    args
+}
+
+/// The configuration folder of a host turn's command: `CLAUDE_CONFIG_DIR`
+/// when the command sets it and it is not empty, else `HOME` (when not
+/// empty) joined with `.claude`, else `None`. Read from the command's own
+/// variables: the command clears its environment and sets each one.
+fn config_folder_of(cmd: &Command) -> Option<PathBuf> {
+    let set = |name: &str| {
+        cmd.as_std()
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new(name))
+            .and_then(|(_, value)| value)
+            .filter(|value| !value.is_empty())
+    };
+    set("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| set("HOME").map(|home| Path::new(home).join(".claude")))
 }
 
 /// What a structured run is given for that run alone (`--settings`): the
@@ -453,8 +516,18 @@ impl Harness for ClaudeCodeHarness {
                 shape,
             ));
         }
-        let child = self.spawn(build_args(&req), &req.cwd, &req.env).await?;
-        let lines = ClaudeLines::new(TurnFacts::default());
+        // On the host: the options its version allows, and the configuration
+        // folder its command gives the program.
+        let options = self.turn_options(&req.place);
+        let mut cmd = self.command(turn_line(&req, options), &req.cwd, &req.env);
+        if options.todo_tools {
+            cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
+        }
+        let facts = TurnFacts {
+            config_dir: config_folder_of(&cmd),
+        };
+        let child = run::spawn(cmd, &req.cwd, WORD).await?;
+        let lines = ClaudeLines::new(facts);
         Ok(run::turn_events(child, req.prompt, lines, WORD))
     }
 
@@ -510,6 +583,9 @@ impl Harness for ClaudeCodeHarness {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use semver::Version;
+    use smithagents_core::sandbox::SandboxKind;
 
     use super::*;
 
@@ -987,5 +1063,131 @@ mod tests {
             !text.contains("/path/to/docker") && !text.contains("smithagents-agent"),
             "{text}"
         );
+    }
+
+    /// A harness made by hand that has read `version`.
+    fn harness_at(version: Option<Version>) -> ClaudeCodeHarness {
+        ClaudeCodeHarness {
+            version,
+            ..ClaudeCodeHarness::new(PathBuf::from("claude"))
+        }
+    }
+
+    fn container_place() -> TurnPlace {
+        TurnPlace::Container(container_run())
+    }
+
+    /// A sandboxed turn's place of `kind`, its run built as `sandbox_place`
+    /// builds it: `made_with: None`.
+    fn sandbox_place(kind: SandboxKind) -> TurnPlace {
+        use crate::sandbox::fake::FakeSandbox;
+        use crate::sandbox::{SandboxRun, SandboxedAgent};
+        use smithagents_core::agent::Isolation;
+        use smithagents_core::ids::AgentId;
+        use smithagents_core::sandbox::{AgentSandbox, BoxPolicy};
+
+        let policy = (kind == SandboxKind::StrandsBox).then_some(BoxPolicy::Scoped);
+        TurnPlace::Sandboxed(Arc::new(SandboxRun {
+            agent: SandboxedAgent {
+                id: AgentId::new(),
+                kind,
+                sandbox: AgentSandbox {
+                    provider: kind,
+                    policy,
+                },
+                isolation: Isolation::Worktree,
+                program: AgentProgram::ClaudeCode,
+                folder: PathBuf::from("/path/to/work"),
+                repository: PathBuf::from("/path/to/repository"),
+                branch: None,
+                tool: PathBuf::from("/path/to/tool"),
+                fixed_env: Vec::new(),
+                made_with: None,
+            },
+            adapter: Arc::new(FakeSandbox::new()),
+            routes: crate::sandbox::routes::RouteTable::default(),
+            env: AgentEnv::default(),
+            run_id: OnceLock::new(),
+        }))
+    }
+
+    /// A command whose own variables are exactly `vars`, as a turn's command
+    /// clears its environment and sets each one.
+    fn command_with(vars: &[(&str, &str)]) -> Command {
+        let mut cmd = Command::new("claude");
+        cmd.env_clear();
+        for (name, value) in vars {
+            cmd.env(name, value);
+        }
+        cmd
+    }
+
+    #[test]
+    fn a_host_turn_of_2_1_341_gets_both_and_an_older_or_unknown_version_neither() {
+        let both = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        for (version, want) in [
+            (Some(Version::new(2, 1, 341)), both),
+            (Some(Version::new(2, 2, 0)), both),
+            (Some(Version::new(2, 1, 340)), TurnOptions::default()),
+            (None, TurnOptions::default()),
+        ] {
+            assert_eq!(
+                harness_at(version.clone()).turn_options(&TurnPlace::Host),
+                want,
+                "{version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_container_and_every_sandbox_get_neither() {
+        // the box's own test, by its ruled name, is the seam test; each sandboxed run built as
+        // `sandbox_place` builds it: `made_with: None`
+        let h = harness_at(Some(Version::new(2, 1, 341)));
+        assert_eq!(h.turn_options(&container_place()), TurnOptions::default());
+        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+            assert_eq!(
+                h.turn_options(&sandbox_place(kind)),
+                TurnOptions::default(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_option_ends_the_turn_line_and_the_structured_line_is_unchanged() {
+        let both = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        let line = turn_line(&turn(None, None, None), both);
+        assert_eq!(line[line.len() - 2..], ["--thinking-display", "summarized"]);
+        assert_eq!(
+            turn_line(&turn(None, None, None), TurnOptions::default()),
+            build_args(&turn(None, None, None))
+        );
+        // a_structured_command_line_is_what_it_was stays as it is
+    }
+
+    #[test]
+    fn the_configuration_folder_is_read_from_the_command() {
+        assert_eq!(
+            config_folder_of(&command_with(&[
+                ("CLAUDE_CONFIG_DIR", "/config"),
+                ("HOME", "/home/user")
+            ])),
+            Some("/config".into())
+        );
+        assert_eq!(
+            config_folder_of(&command_with(&[
+                ("CLAUDE_CONFIG_DIR", ""),
+                ("HOME", "/home/user")
+            ])),
+            Some("/home/user/.claude".into())
+        );
+        assert_eq!(config_folder_of(&command_with(&[])), None);
     }
 }
