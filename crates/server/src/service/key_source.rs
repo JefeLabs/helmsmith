@@ -391,6 +391,28 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_turn_that_found_no_sign_in_is_never_explained_and_keeps_the_once() {
+        let mut sources = KeySources::default();
+        let agent = AgentId::new();
+        // An Agent turn reads the person's own settings: a missing sign-in is
+        // its own failure, with no reason to give.
+        assert!(!sources.found_no_sign_in(agent, &turn(TurnMode::Agent)));
+        assert!(
+            !sources.found_no_sign_in(agent, &turn(TurnMode::Agent)),
+            "never, however often"
+        );
+        assert!(
+            sources.found_no_sign_in(agent, &turn(TurnMode::Ask)),
+            "the Agent turns did not use up the agent's once"
+        );
+        assert!(!sources.found_no_sign_in(agent, &turn(TurnMode::Agent)));
+        assert!(
+            !sources.found_no_sign_in(agent, &turn(TurnMode::Plan)),
+            "said once"
+        );
+    }
+
+    #[test]
     fn a_removed_agent_is_explained_again_and_another_agent_once_of_its_own() {
         let mut sources = KeySources::default();
         let (removed, other) = (AgentId::new(), AgentId::new());

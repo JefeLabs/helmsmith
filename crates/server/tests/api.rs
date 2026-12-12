@@ -10,7 +10,9 @@ use axum::http::{header, Method, Request, StatusCode};
 use futures::StreamExt;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE};
+use smithagents_core::agent::{
+    Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, MessageId};
 use smithagents_core::limits::{DiskReading, MemoryReading, GIB};
@@ -27,7 +29,9 @@ use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{HarnessEvent, KeySource, PartEvent, SignInReading, TodoChange};
+use smithagents_server::harness::{
+    HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
+};
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use smithagents_server::paths::Paths;
@@ -6636,4 +6640,43 @@ async fn an_ask_chat_s_stream_holds_the_reply_as_text_and_the_key_source_notice_
         .map(|m| m["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, ["go", "one", "look", "two", KEY_SOURCE_NOTICE]);
+}
+
+// After an Ask turn that failed for want of a sign-in, the reason is a part
+// on that turn's own stream too, as the key-source notice is.
+#[tokio::test]
+async fn a_failed_ask_chat_s_stream_holds_the_settings_key_notice_as_a_part() {
+    let harness = FakeHarness::scripted(vec![vec![
+        HarnessEvent::Refusal(Refusal::NotSignedIn),
+        failed("Not logged in · Please run /login"),
+    ]]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+
+    let resp = post_chat(&fx, agent.id, json!({ "text": "look", "mode": "ask" })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let raw = chat_body(resp).await;
+    let events = parse_sse(&raw);
+    let notices: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "data-part" && e["data"]["kind"] == "notice")
+        .map(|e| &e["data"]["part"])
+        .collect();
+    assert_eq!(
+        notices,
+        [&json!({
+            "title": SETTINGS_KEY_NOTICE,
+            "severity": "warning",
+            "_meta": {"source": "sign_in", "more": false},
+        })],
+        "{raw}"
+    );
+    until_no_turn(&fx, agent.id).await;
+    let rows = list(&fx, agent.id).await;
+    let kept: Vec<(Role, Option<PartKind>)> = rows.iter().map(|m| (m.role, m.kind)).collect();
+    assert_eq!(
+        kept.last(),
+        Some(&(Role::Tool, Some(PartKind::Notice))),
+        "the notice is kept after the turn's failure: {kept:?}"
+    );
 }
