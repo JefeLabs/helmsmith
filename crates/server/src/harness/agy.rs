@@ -301,6 +301,12 @@ impl AgyHarness {
     /// call dropped). It is read to its end within `req.timeout`, and the
     /// first of its ending events decides how it ended.
     ///
+    /// Not shown contained: nothing shows that this run keeps agy's reads
+    /// inside `req.cwd`, nor that agy's network, browser and sub-agent tools
+    /// are refused in it (see `structured_settings`). So it does not meet
+    /// [`StructuredRequest`]'s rule, and no pass may be routed to it while
+    /// `programs::polishes(AgentProgram::Agy)` is false.
+    ///
     /// # Errors
     /// As `Harness::run_structured`: [`HarnessError::Failed`] with
     /// [`FOLDER_UNMADE`] or [`SCHEMA_UNWRITTEN`] when agy's folder, its log or
@@ -436,8 +442,15 @@ impl AgyHarness {
 
 /// What a structured run (a polish pass) is given for that run alone
 /// (`--settings`): no agent mode, an action that would ask refused at once,
-/// and a deny list of the tools that write or run, which wins over every
-/// allow; and, as a turn's, `modelProvider` when agy runs on a key.
+/// and a deny list, which wins over every allow, of four entries: writing a
+/// file, running a command, MCP and `execute_url`; and, as a turn's,
+/// `modelProvider` when agy runs on a key.
+///
+/// The entries name kinds of tool, not tools, and real runs showed only a
+/// file write and a command refused by them. Nothing here keeps a read
+/// inside the working folder, and agy's network, browser and sub-agent tools
+/// are not shown refused, so this run must stay unused while
+/// `programs::polishes(AgentProgram::Agy)` is false.
 fn structured_settings(on_key: bool) -> serde_json::Value {
     let mut settings = json!({
         "agentMode": "",

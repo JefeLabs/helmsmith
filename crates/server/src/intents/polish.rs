@@ -566,9 +566,9 @@ impl PassFailure {
             PassFailure::Harness(HarnessError::MissingCwd(_)) => format!(
                 "polish pass {pass} could not find the repository's folder; check that it is still there, then retry"
             ),
-            PassFailure::Harness(HarnessError::Failed(_) | HarnessError::Refused(_)) => {
-                format!("polish pass {pass} failed in {}; retry", program.name())
-            }
+            PassFailure::Harness(
+                HarnessError::Failed(_) | HarnessError::Refused(_) | HarnessError::NoFirstStep,
+            ) => format!("polish pass {pass} failed in {}; retry", program.name()),
             PassFailure::Harness(HarnessError::InvalidOutput(_)) => {
                 format!("polish pass {pass} got unreadable output from the model; retry")
             }
@@ -584,9 +584,6 @@ impl PassFailure {
             }
             PassFailure::Harness(HarnessError::ProgramUnavailable { sentence, .. }) => {
                 format!("polish pass {pass} could not start: {sentence}")
-            }
-            PassFailure::Harness(HarnessError::NoFirstStep) => {
-                format!("polish pass {pass} failed in {}; retry", program.name())
             }
             PassFailure::Output(_) => {
                 format!("polish pass {pass} got output from the model that could not be used; retry")

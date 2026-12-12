@@ -374,32 +374,53 @@ async fn an_inherited_gemini_key_counts() {
     assert_eq!(env.harness.key_use.on_key(), Some(true));
 }
 
-/// Sets a variable of this process's own environment and removes it when
-/// dropped, also when an assertion fails first.
-struct Unset(&'static str);
+/// A variable of this process's own environment, set for a test: what it held
+/// before is put back when this is dropped (or the variable removed, if it
+/// held nothing), also when an assertion fails first.
+struct ProcessVar {
+    name: &'static str,
+    earlier: Option<OsString>,
+}
 
-impl Unset {
-    fn set(name: &'static str, value: &str) -> Unset {
+impl ProcessVar {
+    fn set(name: &'static str, value: &str) -> ProcessVar {
+        let earlier = std::env::var_os(name);
         std::env::set_var(name, value);
-        Unset(name)
+        ProcessVar { name, earlier }
     }
 }
 
-impl Drop for Unset {
+impl Drop for ProcessVar {
     fn drop(&mut self) {
-        std::env::remove_var(self.0);
+        match &self.earlier {
+            Some(value) => std::env::set_var(self.name, value),
+            None => std::env::remove_var(self.name),
+        }
     }
 }
 
-/// The adapter runs in the daemon's process (this test's, here) and is handed
-/// that process's environment as a snapshot: agy is given what is built from
-/// the snapshot and nothing else. A key in the process's own environment that
-/// the snapshot does not hold never reaches agy; a key reaches it only when
-/// the person's stored key is chosen. Only names are recorded, never a value.
+#[test]
+fn a_process_variable_is_put_back_as_it_was() {
+    const NAME: &str = "AGY_HARNESS_PUT_BACK";
+    let earlier = ProcessVar::set(NAME, "made-up-earlier");
+    let later = ProcessVar::set(NAME, "made-up-later");
+    assert_eq!(std::env::var_os(NAME), Some("made-up-later".into()));
+    drop(later);
+    assert_eq!(std::env::var_os(NAME), Some("made-up-earlier".into()));
+    drop(earlier);
+    assert_eq!(std::env::var_os(NAME), None);
+}
+
+/// The adapter is handed a snapshot of the daemon's environment and gives agy
+/// what is built from it and nothing else: a key set in this process's own
+/// environment but outside the snapshot never reaches agy, and a stored key
+/// the person chose does. In the daemon the snapshot is the process's own
+/// environment, so a key it inherits does reach agy
+/// (`an_inherited_gemini_key_counts`). Only names are recorded, never a value.
 #[tokio::test]
-async fn a_key_in_the_process_environment_never_reaches_agy_unless_the_stored_key_is_chosen() {
-    let _gemini = Unset::set("GEMINI_API_KEY", "made-up-daemon-gemini-key");
-    let _google = Unset::set("GOOGLE_API_KEY", "made-up-daemon-google-key");
+async fn a_key_outside_the_snapshot_never_reaches_agy_and_a_stored_one_does() {
+    let _gemini = ProcessVar::set("GEMINI_API_KEY", "made-up-daemon-gemini-key");
+    let _google = ProcessVar::set("GOOGLE_API_KEY", "made-up-daemon-google-key");
     let (name, value) = fixture("agy_stream_hello.jsonl");
     let mut env = setup(&[(name, &value)]);
     env.harness.rules = agy_rules();
@@ -844,15 +865,59 @@ async fn the_schema_file_is_removed_after_success_failure_and_timeout() {
     assert_eq!(schema_files(&env), Vec::<String>::new(), "after a failure");
 
     // agy prints its answer and does not end: the run is read to its end,
-    // so its limit ends it.
+    // so its limit ends it, and agy's group is asked to stop. agy sets its
+    // stop trap before it copies its schema, so once the copy is there the
+    // stop is seen; a run ended before the copy is tried again, afresh and
+    // with a longer limit, as a busy machine can take seconds to start agy.
+    for limit in [2, 8, 20].map(Duration::from_secs) {
+        let (name, value) = fixture("agy_stream_structured.jsonl");
+        let env = setup(&[(name, &value), ("FAKE_AGY_SLEEP", "30")]);
+        let mut r = structured_req(&env);
+        r.timeout = limit;
+        let got = structured(&env, r).await;
+        assert!(matches!(got, Err(HarnessError::Timeout)), "{got:?}");
+        assert!(schemas(&env).is_dir(), "no schema file was made");
+        assert_eq!(schema_files(&env), Vec::<String>::new(), "after the limit");
+        if env.file("schema-copy").is_file() {
+            wait_for(&env.file("term")).await;
+            return;
+        }
+    }
+    panic!("agy never copied its schema within its limit");
+}
+
+#[tokio::test]
+async fn a_dropped_structured_run_removes_its_schema_file() {
     let (name, value) = fixture("agy_stream_structured.jsonl");
     let env = setup(&[(name, &value), ("FAKE_AGY_SLEEP", "30")]);
-    let mut r = structured_req(&env);
-    r.timeout = Duration::from_millis(300);
-    let got = structured(&env, r).await;
-    assert!(matches!(got, Err(HarnessError::Timeout)), "{got:?}");
+    let run = env
+        .harness
+        .run_structured_from(structured_req(&env), snapshot(&env));
+    // Dropped once agy has been given its schema file.
+    let copy = env.file("schema-copy");
+    tokio::select! {
+        got = run => panic!("the run ended: {got:?}"),
+        () = wait_for(&copy) => {}
+    }
     assert!(schemas(&env).is_dir(), "no schema file was made");
-    assert_eq!(schema_files(&env), Vec::<String>::new(), "after the limit");
+    assert_eq!(
+        schema_files(&env),
+        Vec::<String>::new(),
+        "after the call was dropped"
+    );
+    wait_for(&env.file("term")).await;
+}
+
+#[tokio::test]
+async fn a_structured_run_that_ends_with_no_result_fails() {
+    // agy prints its init line and exits 0 with no result.
+    let (name, value) = fixture("agy_stream_init_only.jsonl");
+    let env = setup(&[(name, &value)]);
+    let got = structured(&env, structured_req(&env)).await;
+    assert!(
+        matches!(&got, Err(HarnessError::Failed(text)) if text == "agy ended without a result"),
+        "{got:?}"
+    );
 }
 
 #[tokio::test]
