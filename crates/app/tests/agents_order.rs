@@ -32,6 +32,7 @@ use smithagents_app::views::agents::{agent_marker_id, agent_row_id, AGENT_LIST_I
 use smithagents_app::workspaces::{RuntimeId, WorkspaceId};
 use smithagents_core::agent::Agent;
 use smithagents_core::ids::AgentId;
+use smithagents_theme::regions::Part;
 
 const STUDIO: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
 const GPU: &str = "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
@@ -167,9 +168,14 @@ fn compact(cx: &mut TestAppContext, shell: &TabsShell) {
     frame(cx, shell.window);
 }
 
-/// The theme's primary colour, which the landing line is drawn in.
+/// The left pane's accent part, which the landing line is drawn in.
 fn primary() -> Hsla {
-    srgb_to_hsla(dark_native().colors["primary"])
+    let native = dark_native();
+    let accent = native
+        .regions
+        .get(Part::Accent)
+        .unwrap_or_else(|| panic!("the dark theme has an accent part"));
+    srgb_to_hsla(accent)
 }
 
 /// A row's border (square corners) is painted as a quad of its colour clipped to its edge: the

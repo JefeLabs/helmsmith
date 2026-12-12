@@ -20,7 +20,7 @@ use crate::shell_state::{
     report_agents_center_bounds, ConnectionEvent, ShellServices, WorkspaceAgentsEvent,
     WorkspaceAgentsState,
 };
-use crate::theme_adapter::{region_paint, Region};
+use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::{center_rect, OPEN_CHAT_FAILED};
 use crate::views::banner::banner;
 use crate::views::chat::ChatView;
@@ -169,6 +169,8 @@ impl CenterPanel {
     /// the hint under it. Its bounds are reported on every prepaint that lays it out.
     fn empty_center(&self, cx: &App) -> impl IntoElement {
         let agents = self.services.agents.downgrade();
+        let native = self.services.appearance.read(cx).native_theme();
+        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
         v_flex()
             .id(TABS_AREA_ID)
             .test_support()
@@ -193,7 +195,7 @@ impl CenterPanel {
                     .items_center()
                     .justify_center()
                     .text_sm()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(muted)
                     .child(EMPTY_HINT),
             )
     }
