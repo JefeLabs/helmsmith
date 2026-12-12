@@ -82,7 +82,8 @@ pub fn with_tools(tools: Vec<SandboxStatus>) -> ProgramsStatus {
     status
 }
 
-/// The agent defaults with this default sandbox and nothing else set.
+/// The agent defaults with this default sandbox and Strands Box's tools `git`, and nothing
+/// else set.
 pub fn sandbox_default(default: Option<SandboxKind>) -> AgentDefaults {
     let mut defaults = AgentDefaults::default();
     defaults.isolation.sandbox.default = default;

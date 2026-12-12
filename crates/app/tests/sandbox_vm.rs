@@ -18,7 +18,7 @@ fn a_tool_not_wanted_is_not_checked_and_offers_no_check() {
         SandboxState::Ready,
         Some("0.3.3"),
         None,
-        &[],
+        &["A warning of the test's."],
     )]);
     let line = tool_line(SandboxKind::StrandsBox, Some(&status), false);
     assert_eq!(
@@ -26,6 +26,10 @@ fn a_tool_not_wanted_is_not_checked_and_offers_no_check() {
         "Strands Box is checked only once it is chosen or an agent runs in it."
     );
     assert_eq!((line.mark, line.check), (EngineMark::Unknown, false));
+    assert!(
+        line.warnings.is_empty(),
+        "a tool not in use shows no stale warning"
+    );
 }
 
 #[test]
@@ -52,6 +56,10 @@ fn each_state_of_a_wanted_tool() {
             EngineMark::Unknown,
             true
         )
+    );
+    assert!(
+        unknown.warnings.is_empty(),
+        "a tool not checked yet shows no warning"
     );
     let ready = line(SandboxState::Ready, Some("0.55.0"), None);
     assert_eq!(
@@ -100,15 +108,22 @@ fn each_state_of_a_wanted_tool() {
         "Docker Sandboxes' state could not be read from this runtime.",
         "a state without its sentence"
     );
+    let unread = tool_line(kind, None, true);
     assert_eq!(
-        tool_line(kind, None, true).text,
+        unread.text,
         "Docker Sandboxes' state could not be read from this runtime."
     );
+    assert!(unread.warnings.is_empty());
     assert_eq!(
         tool_line(SandboxKind::StrandsBox, None, true).text,
         "Strands Box's state could not be read from this runtime."
     );
-    assert!(!format!("{missing:?}").contains("A warning"));
+    let shown = format!("{missing:?}");
+    assert!(!shown.contains("A warning"));
+    assert!(
+        !shown.contains("is not installed"),
+        "the daemon's sentence is not printed"
+    );
 }
 
 #[test]
@@ -156,6 +171,71 @@ fn the_container_note_shows_when_a_sandbox_and_a_container_are_both_defaults() {
     assert!(sandbox_group(&defaults, None, std::iter::empty()).container_note);
     defaults.isolation.sandbox.default = None;
     assert!(!sandbox_group(&defaults, None, std::iter::empty()).container_note);
+}
+
+#[test]
+fn the_group_holds_the_stored_choices_and_a_line_per_tool() {
+    let mut defaults = sandbox_default(None);
+    defaults.isolation.sandbox.strands_box.policy = BoxPolicy::Locked;
+    defaults.isolation.sandbox.strands_box.tools = vec!["git".into(), "octo-make".into()];
+    let boxed = Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
+        ..agent("Mercury")
+    };
+    let status = with_tools(vec![]);
+    let group = sandbox_group(&defaults, Some(&status), [&boxed]);
+    assert_eq!((group.selected, group.policy), (None, BoxPolicy::Locked));
+    let boxes: Vec<(&str, bool, bool)> = group
+        .boxes
+        .iter()
+        .map(|b| (b.name.as_str(), b.checked, b.disabled))
+        .collect();
+    assert_eq!(
+        boxes,
+        [
+            ("git", true, false),
+            ("cargo", false, false),
+            ("npm", false, false),
+            ("octo-make", true, false)
+        ]
+    );
+    let lines: Vec<(SandboxKind, &str, bool)> = group
+        .tools
+        .iter()
+        .map(|line| (line.kind, line.text.as_str(), line.check))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                SandboxKind::StrandsBox,
+                "Strands Box has not been checked yet. Press Check.",
+                true
+            ),
+            (
+                SandboxKind::DockerSandboxes,
+                "Docker Sandboxes is checked only once it is chosen or an agent runs in it.",
+                false
+            )
+        ],
+        "an agent in Strands Box wants it alone"
+    );
+    let chosen = sandbox_group(
+        &sandbox_default(Some(SandboxKind::DockerSandboxes)),
+        Some(&status),
+        std::iter::empty(),
+    );
+    assert_eq!(chosen.selected, Some(SandboxKind::DockerSandboxes));
+    let checks: Vec<bool> = chosen.tools.iter().map(|line| line.check).collect();
+    assert_eq!(checks, [false, true], "the default alone is wanted");
+    let shown = format!("{group:?} {:?}", group.boxes);
+    assert!(
+        !shown.contains("octo-make") && !shown.contains("has not been checked"),
+        "a tool's name or a line's sentence is printed"
+    );
 }
 
 #[test]
@@ -249,4 +329,19 @@ fn the_texts() {
     assert_eq!(policy_help(BoxPolicy::Locked), "Reads the project and changes nothing; runs no command, not even git. For agents that review or report.");
     assert_eq!(records_text(SandboxKind::StrandsBox), "Strands Box recorded the commands the agent ran, the files those commands touched, the hosts it reached and its MCP tool calls. It does not record the agent's own file reads and edits. Its record is a plain file on this computer, not tamper-proof.");
     assert_eq!(records_text(SandboxKind::DockerSandboxes), "Docker Sandboxes recorded the hosts the agent's sandbox reached, counted per host. It does not record commands, files, or the paths of requests.");
+    assert_eq!(
+        [
+            SANDBOX_CAPTION,
+            NO_SANDBOX_LABEL,
+            POLICY_CAPTION,
+            TOOLS_CAPTION,
+            INSTALL_PAGE_LABEL
+        ],
+        ["Sandbox", "None", "Policy", "Tools", "Install page"]
+    );
+    assert_eq!(BOX_TOOLS, ["git", "cargo", "npm"]);
+    assert_eq!(
+        [BoxPolicy::Open, BoxPolicy::Scoped, BoxPolicy::Locked].map(policy_label),
+        ["Open", "Scoped", "Locked"]
+    );
 }
