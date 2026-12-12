@@ -475,11 +475,11 @@ async fn repository_of(
 }
 
 /// The repository the records handed over name (their `repository` role,
-/// in lower case), when every one that names one names the same; a record
-/// that names none does not count. None when none names one, or two
-/// differ.
+/// in lower case), when every one of them names the same. None when there
+/// are none, when one names none, or when two differ: one record among
+/// many never chooses where the agent works.
 fn records_identity(g: &Gathered) -> Option<String> {
-    let mut named = g.records.iter().filter_map(|(at, item)| {
+    let mut named = g.records.iter().map(|(at, item)| {
         g.sources
             .get(*at)?
             .decl
@@ -489,6 +489,8 @@ fn records_identity(g: &Gathered) -> Option<String> {
             .filter(|value| !value.is_empty())
             .map(str::to_lowercase)
     });
-    let first = named.next()?;
-    named.all(|other| other == first).then_some(first)
+    let first = named.next()??;
+    named
+        .all(|other| other.as_ref() == Some(&first))
+        .then_some(first)
 }

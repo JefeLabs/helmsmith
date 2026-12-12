@@ -1318,6 +1318,15 @@ async fn a_call_on_one_record_starts_one_agent_with_the_message() {
     assert!(!dir.exists());
 }
 
+/// A call on the `ticket` view in the fixture's repository: only `T3` of the
+/// view names one, so the records do not choose it.
+fn view_call_in(fx: &operations_support::OpsFx, preview: bool) -> OperationCallRequest {
+    OperationCallRequest {
+        repository: Some(fx.repo.id),
+        ..view_call(preview)
+    }
+}
+
 #[tokio::test]
 async fn preview_starts_nothing() {
     let fx = ops_fixture().await;
@@ -1326,7 +1335,11 @@ async fn preview_starts_nothing() {
         .create(dataset_op("Sweep", "Sort {count} tickets."))
         .await
         .unwrap();
-    let CallAnswer::Preview(p) = fx.operations().call(&op.id, view_call(true)).await.unwrap()
+    let CallAnswer::Preview(p) = fx
+        .operations()
+        .call(&op.id, view_call_in(&fx, true))
+        .await
+        .unwrap()
     else {
         panic!("preview")
     };
@@ -1354,7 +1367,7 @@ async fn a_dataset_call_hands_its_records_in_a_file_outside_the_worktree() {
         .unwrap();
     let CallAnswer::Started(call) = fx
         .operations()
-        .call(&op.id, view_call(false))
+        .call(&op.id, view_call_in(&fx, false))
         .await
         .unwrap()
     else {
@@ -1470,6 +1483,32 @@ async fn the_repository_is_the_call_s_then_the_operation_s_then_the_record_s_the
 }
 
 #[tokio::test]
+async fn a_view_where_only_some_records_name_a_repository_runs_in_the_last_used_one() {
+    // Only T3 of the view's five names a repository, the fixture's: one
+    // record among many does not choose where the agent works.
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "Sort {count} tickets."))
+        .await
+        .unwrap();
+    let ops = fx.operations();
+    let answer = ops.call(&op.id, view_call(true)).await;
+    assert!(
+        matches!(&answer, Err(e) if e.code() == "no_repository"),
+        "with none used before: {answer:?}"
+    );
+    let other = fx.add_repo("other").await;
+    fx.agent_in(other.id).await; // this daemon's newest agent works in `other`
+    let answer = ops.call(&op.id, view_call(true)).await;
+    assert!(
+        matches!(&answer, Ok(CallAnswer::Preview(p)) if p.repository == other.id),
+        "the last used is {}: {answer:?}",
+        other.id
+    );
+}
+
+#[tokio::test]
 async fn a_held_program_makes_nothing_and_says_why() {
     let fx = ops_fixture_with_programs().await;
     fx.programs()
@@ -1537,7 +1576,7 @@ async fn a_refused_sign_in_makes_nothing_and_says_why() {
         .unwrap();
     let e = fx
         .operations()
-        .call(&op.id, view_call(false))
+        .call(&op.id, view_call_in(&fx, false))
         .await
         .unwrap_err();
     assert_eq!(e.code(), "agent_env_unresolved");
@@ -1588,7 +1627,7 @@ async fn a_closed_agent_s_records_folder_is_removed() {
         .unwrap();
     let CallAnswer::Started(call) = fx
         .operations()
-        .call(&op.id, view_call(false))
+        .call(&op.id, view_call_in(&fx, false))
         .await
         .unwrap()
     else {
@@ -1621,7 +1660,7 @@ async fn an_agent_whose_records_cannot_be_written_is_closed_and_its_call_failed(
     std::fs::write(&operations, b"").unwrap();
     let e = fx
         .operations()
-        .call(&op.id, view_call(false))
+        .call(&op.id, view_call_in(&fx, false))
         .await
         .unwrap_err();
     assert_eq!(e.code(), "internal");
