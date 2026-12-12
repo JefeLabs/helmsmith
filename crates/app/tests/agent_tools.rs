@@ -17,7 +17,10 @@ use common::agent_tools::{FakeAgentTools, ToolCall};
 use common::intents::{intent, model_with};
 use common::tab_groups::TabsShell;
 use common::tools::github_status;
-use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
+use common::ui::{
+    agent, applied_selected_tile, dark_native, fake_connection, open_shell_options, painted_at,
+    painted_at_centre_of,
+};
 use gpui_kit::base::{test_support, Placement, Root};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -919,6 +922,32 @@ fn a_muted_tool_s_button_still_closes_its_own_shown_panel(cx: &mut TestAppContex
     assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
     w.click(cx, files.element_id());
     assert!(!w.dock_open(cx), "its button closed the dock");
+}
+
+#[gpui_kit::test]
+fn a_muted_tool_whose_panel_is_shown_keeps_its_tile(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let files = RailEntry::Agent(AgentTool::Files);
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, files.element_id());
+    let tile = applied_selected_tile(cx, &w.shell);
+    assert_eq!(
+        painted_at_centre_of(cx, w.window, files.element_id()),
+        tile,
+        "bright and shown"
+    );
+
+    // Every tab closed: Files is muted, and its panel is still shown.
+    w.dispatch(cx, Action::CloseTab(w.mercury.id));
+    assert_eq!(w.tooltip(cx, files.element_id()).as_deref(), Some(NO_AGENT));
+    assert_eq!(w.rail_active(cx), Some(files), "the panel stays");
+    assert_eq!(
+        painted_at_centre_of(cx, w.window, files.element_id()),
+        tile,
+        "muted and shown"
+    );
+    let selected = w.with_window(cx, |window, _| window.find(files.element_id()).selected());
+    assert_eq!(selected, Some(true), "drawn selected");
 }
 
 #[gpui_kit::test]

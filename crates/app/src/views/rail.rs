@@ -289,12 +289,12 @@ pub struct AgentToolButton {
 
 /// One of the agent's tools in its frame, whose 2 px left border is the
 /// agent's colour while the tool is bright and transparent otherwise, so the
-/// icons keep their places. Bright: the icon in `foreground`, the tool's name
-/// as its tooltip, drawn selected (on `tile`) while `active`, a click calling
-/// `on_select`. Muted: the icon in `muted` and its sentence as its tooltip;
-/// it never opens its panel, so it is disabled, except while `active`: then
-/// its click calls `on_close`, which closes the dock its panel is shown in
-/// and never shows anything.
+/// icons keep their places. Either way it is drawn selected (on `tile`)
+/// while `active`, its panel on screen. Bright: the icon in `foreground`, the
+/// tool's name as its tooltip, a click calling `on_select`. Muted: the icon
+/// in `muted` and its sentence as its tooltip; it never opens its panel, so
+/// it is disabled, except while `active`: then its click calls `on_close`,
+/// which closes the dock its panel is shown in and never shows anything.
 fn agent_tool_button(
     tool: AgentToolButton,
     active: bool,
@@ -311,7 +311,7 @@ fn agent_tool_button(
         ),
         ToolLight::Muted(sentence) => {
             // The sentence replaces the label as the tooltip; the label stays its name.
-            let button = rail_button(entry, false, muted, tile).tooltip(sentence);
+            let button = rail_button(entry, active, muted, tile).tooltip(sentence);
             let button = if active {
                 button.on_click(move |_, window, cx| on_close(entry, window, cx))
             } else {
