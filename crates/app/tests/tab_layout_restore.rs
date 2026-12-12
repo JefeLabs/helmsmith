@@ -16,7 +16,8 @@ use common::steps::frame;
 use common::tab_groups::TabsShell;
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::base::Placement;
-use gpui_kit::component::dock::{DockPlacement, PanelInfo, PanelState};
+use gpui_kit::component::dock::{DockPlacement, PaneRef, PanelInfo, PanelState};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, AppContext as _, Axis, Bounds, Pixels, TestAppContext};
 use serde_json::{json, Value};
 use smithagents_app::app_state::AppStateStore;
@@ -131,17 +132,19 @@ fn group(tabs: Vec<PanelState>, shown: usize) -> PanelState {
     }
 }
 
-/// A saved row of `groups`, side by side, with `sizes`, as the area saves it.
-fn row(groups: Vec<PanelState>, sizes: &[f32]) -> Value {
+/// A saved split of `groups` along `axis`, with `sizes`, as the area saves it.
+fn stack(axis: Axis, groups: Vec<PanelState>, sizes: &[f32]) -> Value {
     let state = PanelState {
         panel_name: "StackPanel".into(),
         children: groups,
-        info: PanelInfo::stack(
-            sizes.iter().map(|size| px(*size)).collect(),
-            Axis::Horizontal,
-        ),
+        info: PanelInfo::stack(sizes.iter().map(|size| px(*size)).collect(), axis),
     };
     serde_json::to_value(state).unwrap_or_else(|e| panic!("a layout is JSON: {e}"))
+}
+
+/// A saved row of `groups`, side by side, with `sizes`, as the area saves it.
+fn row(groups: Vec<PanelState>, sizes: &[f32]) -> Value {
+    stack(Axis::Horizontal, groups, sizes)
 }
 
 /// The number of groups in a saved layout.
@@ -166,6 +169,68 @@ fn inside_the_window(bounds: Bounds<Pixels>) -> bool {
 /// The width of the shown chat of `agent`.
 fn chat_width(cx: &mut TestAppContext, shell: &TabsShell, agent: &Agent) -> Pixels {
     shell.bounds(cx, chat_panel_id(agent.id)).size.width
+}
+
+/// The heights of the shown chats of `agents`.
+fn chat_heights(cx: &mut TestAppContext, shell: &TabsShell, agents: &[&Agent]) -> Vec<f32> {
+    agents
+        .iter()
+        .map(|agent| f32::from(shell.bounds(cx, chat_panel_id(agent.id)).size.height))
+        .collect()
+}
+
+/// Whether `now` is `then`, each within a pixel.
+fn near(now: &[f32], then: &[f32]) -> bool {
+    now.len() == then.len() && now.iter().zip(then).all(|(a, b)| (a - b).abs() <= 1.)
+}
+
+/// Gives the first stacked split of `shell`'s tabs' area, as tall as the area, unequal
+/// heights: 200 px over the rest.
+fn size_the_column(cx: &mut TestAppContext, shell: &TabsShell) {
+    let room = shell.bounds(cx, TABS_AREA_ID).size.height;
+    let area = shell.area(cx);
+    let found = cx.read(|cx| {
+        let tree = area.read(cx).layout(DockPlacement::Center)?;
+        let mut column = None;
+        tree.root().walk(&mut |node| {
+            if let (None, PaneRef::Split { axis, .. }) = (column, node.kind()) {
+                column = (axis == Axis::Vertical).then(|| node.id());
+            }
+        });
+        column
+    });
+    let Some(column) = found else {
+        panic!("the tabs' area has no stacked split");
+    };
+    shell.edit(cx, |area, window, cx| {
+        area.set_split_sizes(column, vec![px(200.), room - px(200.)], window, cx);
+    });
+}
+
+/// Sizes the stacked split `shell` shows (as [`size_the_column`]), restarts over `home` and
+/// checks that the chats of `stacked`, one per stacked group, come back at their heights.
+fn heights_come_back(
+    cx: &mut TestAppContext,
+    home: &Path,
+    shell: TabsShell,
+    stacked: &[&Agent],
+    all: &[&Agent],
+) {
+    size_the_column(cx, &shell);
+    let text = shell.text(cx);
+    let then = chat_heights(cx, &shell, stacked);
+    let unequal = then.windows(2).all(|pair| (pair[0] - pair[1]).abs() > 50.);
+    assert!(unequal, "the stacked groups have unequal heights: {then:?}");
+    wait_for_saves(cx, 2);
+
+    let second = reopen(cx, home, shell, NARROW);
+    connect(cx, &second, all);
+    assert_eq!(second.text(cx), text);
+    let now = chat_heights(cx, &second, stacked);
+    assert!(
+        near(&now, &then),
+        "the saved heights {then:?} come back: {now:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -212,6 +277,71 @@ fn the_groups_tabs_shown_tabs_and_sizes_come_back(cx: &mut TestAppContext) {
         .zip([400., 800.])
         .all(|(width, want)| (f32::from(*width) - want).abs() <= 1.);
     assert!(near, "the saved widths come back: {widths:?}");
+}
+
+#[gpui_kit::test]
+fn stacked_groups_get_their_saved_heights_back(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (mercury, venus, mars) = (agent("Mercury"), agent("Venus"), agent("Mars"));
+    let all = [&mercury, &venus, &mars];
+    let first = open(cx, home.path(), ShellModel::new(), NARROW);
+    connect(cx, &first, &all);
+    for agent in all {
+        first.dispatch(cx, Action::OpenTab(agent.id));
+    }
+    first.split(cx, &mars, 0, Placement::Bottom);
+    assert_eq!(first.text(cx), "V([Mercury,Venus*] / [Mars*])");
+    heights_come_back(cx, home.path(), first, &[&venus, &mars], &all);
+}
+
+#[gpui_kit::test]
+fn a_column_in_a_row_gets_its_saved_heights_back(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (mercury, venus, mars) = (agent("Mercury"), agent("Venus"), agent("Mars"));
+    let all = [&mercury, &venus, &mars];
+    let first = open(cx, home.path(), ShellModel::new(), NARROW);
+    connect(cx, &first, &all);
+    for agent in all {
+        first.dispatch(cx, Action::OpenTab(agent.id));
+    }
+    first.split(cx, &venus, 0, Placement::Right);
+    first.split(cx, &mars, 1, Placement::Bottom);
+    assert_eq!(first.text(cx), "H([Mercury*] | V([Venus*] / [Mars*]))");
+    heights_come_back(cx, home.path(), first, &[&venus, &mars], &all);
+}
+
+#[gpui_kit::test]
+fn ctrl_tab_follows_the_strip_after_a_restore(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (mercury, venus, mars) = (agent("Mercury"), agent("Venus"), agent("Mars"));
+    let all = [&mercury, &venus, &mars];
+    let tabs = vec![chat(&mercury), chat(&venus), chat(&mars)];
+    write_layout(home.path(), &row(vec![group(tabs, 1)], &[900.]));
+    let shell = open(cx, home.path(), ShellModel::new(), NARROW);
+    connect(cx, &shell, &all);
+    assert_eq!(shell.text(cx), "[Mercury,Venus*,Mars]");
+    let active = |cx: &TestAppContext| {
+        let id = shell.active(cx);
+        all.iter()
+            .find(|agent| Some(agent.id) == id)
+            .map_or("none", |agent| agent.name.as_str())
+    };
+    let mut cycled = vec![active(cx)];
+    for _ in 0..3 {
+        let pressed = cx.update_window(shell.window.into(), |_, window, cx| {
+            window.press("ctrl-tab", cx);
+        });
+        if let Err(e) = pressed {
+            panic!("the shell's window: {e}");
+        }
+        frame(cx, shell.window);
+        cycled.push(active(cx));
+    }
+    assert_eq!(
+        cycled,
+        ["Venus", "Mars", "Mercury", "Venus"],
+        "Ctrl-Tab goes as the strip shows the tabs"
+    );
 }
 
 #[gpui_kit::test]
@@ -352,7 +482,7 @@ fn saved_sizes_wider_than_the_window_still_show_every_group(cx: &mut TestAppCont
     let home = tempfile::tempdir().unwrap();
     let (mercury, venus) = (agent("Mercury"), agent("Venus"));
     let groups = vec![group(vec![chat(&mercury)], 0), group(vec![chat(&venus)], 0)];
-    write_layout(home.path(), &row(groups, &[3000., 3000.]));
+    write_layout(home.path(), &row(groups, &[3000., 1000.]));
     let shell = open(cx, home.path(), ShellModel::new(), NARROW);
     connect(cx, &shell, &[&mercury, &venus]);
     assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
@@ -365,6 +495,36 @@ fn saved_sizes_wider_than_the_window_still_show_every_group(cx: &mut TestAppCont
             agent.name
         );
     }
+    let widths = [
+        f32::from(chat_width(cx, &shell, &mercury)),
+        f32::from(chat_width(cx, &shell, &venus)),
+    ];
+    assert!(
+        (widths[0] - widths[1]).abs() <= 1.,
+        "the groups share the width equally: {widths:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn saved_heights_taller_than_the_area_give_each_group_an_equal_share(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (mercury, venus) = (agent("Mercury"), agent("Venus"));
+    let groups = vec![group(vec![chat(&mercury)], 0), group(vec![chat(&venus)], 0)];
+    // Taller than the tabs' area, though not wider than it.
+    write_layout(home.path(), &stack(Axis::Vertical, groups, &[900., 300.]));
+    let shell = open(cx, home.path(), ShellModel::new(), WIDE);
+    connect(cx, &shell, &[&mercury, &venus]);
+    assert_eq!(shell.text(cx), "V([Mercury*] / [Venus*])");
+    let room = shell.bounds(cx, TABS_AREA_ID).size;
+    assert!(
+        room.height < px(1200.) && room.width >= px(1200.),
+        "{room:?}"
+    );
+    let heights = chat_heights(cx, &shell, &[&mercury, &venus]);
+    assert!(
+        (heights[0] - heights[1]).abs() <= 1.,
+        "the groups share the height equally: {heights:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -389,4 +549,35 @@ fn a_pending_save_is_written_at_shut_down(cx: &mut TestAppContext) {
         2,
         "the split was written at shut-down"
     );
+}
+
+#[gpui_kit::test]
+fn nothing_is_saved_after_the_shut_down(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (mercury, venus) = (agent("Mercury"), agent("Venus"));
+    let tabs = vec![chat(&mercury), chat(&venus)];
+    write_layout(home.path(), &row(vec![group(tabs, 0)], &[900.]));
+    let shell = open(cx, home.path(), ShellModel::new(), NARROW);
+    connect(cx, &shell, &[&mercury, &venus]);
+    assert_eq!(shell.text(cx), "[Mercury*,Venus]");
+    wait_for_saves(cx, 2);
+    shell.split(cx, &venus, 0, Placement::Right);
+
+    // The window stays open: the area could still save.
+    shell
+        .shell
+        .update(cx, |shell, cx| shell.shut_down(None, cx));
+    cx.run_until_parked();
+    let file = home.path().join("app-state.json");
+    let at_shut_down = fs::read_to_string(&file).unwrap();
+    wait_for_saves(cx, 4);
+    let now = fs::read_to_string(&file).unwrap();
+    assert!(
+        now == at_shut_down,
+        "nothing is written after the shut-down"
+    );
+    let Some(layout) = saved(home.path()) else {
+        panic!("a layout is saved");
+    };
+    assert_eq!(saved_groups(&layout), 2, "the split, written at shut-down");
 }

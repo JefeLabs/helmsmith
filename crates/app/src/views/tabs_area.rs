@@ -32,8 +32,8 @@ use crate::views::agent_bar::AgentBar;
 use crate::views::center::CenterPanel;
 use crate::views::chat_panel::ChatPanel;
 use crate::views::tab_layout::{
-    arrangement_of, group_count, layout_of, nearest_before, prune_saved, restore_order,
-    saved_tab_count, settle_drop, GroupTabs, SavedNode, TabKind,
+    arrangement_of, first_shown, group_count, layout_of, nearest_before, prune_saved,
+    saved_tab_count, saved_tabs, settle_drop, GroupTabs, SavedNode, TabKind,
 };
 use crate::views::tab_strip::{TabStrip, TabStripActions, TabsAreaSkin, WindowAction};
 
@@ -107,8 +107,9 @@ pub(crate) struct TabsArea {
     arranged: Vec<GroupTabs>,
     /// The agent whose tab the person last started to drag, until a drop settles it.
     dragged: Rc<Cell<Option<AgentId>>>,
-    /// The size the tabs' area's place was last painted at.
-    painted: Rc<Cell<Option<Size<Pixels>>>>,
+    /// The size the center was last painted at: the room the tabs' area has once connected,
+    /// with no banner drawn above it.
+    room: Rc<Cell<Option<Size<Pixels>>>>,
     /// A snapshot from the daemon has come.
     snapshot_seen: bool,
     /// The saved arrangement was put back (or there was nothing to put back): from then on
@@ -154,7 +155,7 @@ impl TabsArea {
             owes_focus: false,
             arranged: Vec::new(),
             dragged,
-            painted: Rc::new(Cell::new(None)),
+            room: Rc::new(Cell::new(None)),
             snapshot_seen: false,
             restored: false,
             pending_save: None,
@@ -166,9 +167,10 @@ impl TabsArea {
         &self.area
     }
 
-    /// Where the center keeps the size it last painted the tabs' area's place at.
-    pub(crate) fn painted(&self) -> Rc<Cell<Option<Size<Pixels>>>> {
-        self.painted.clone()
+    /// Where the center keeps the size it was last painted at: the room the tabs' area has
+    /// once no banner is drawn above it.
+    pub(crate) fn room(&self) -> Rc<Cell<Option<Size<Pixels>>>> {
+        self.room.clone()
     }
 
     /// A snapshot from the daemon has come: the saved arrangement may come back now.
@@ -202,30 +204,32 @@ impl TabsArea {
             let agents = self.services.agents.read(cx);
             prune_saved(&state, &|agent| agents.has_agent(agent))
         };
-        let (groups, tabs) = node.as_ref().map_or((0, 0), |node| {
-            (group_count(node), restore_order(node).len())
-        });
+        let tabs = node.as_ref().map_or(0, |node| saved_tabs(node).len());
         let left_out = saved_tab_count(&state).saturating_sub(tabs);
-        if let Some(node) = node {
-            self.restore(&node, window, cx);
-        }
+        let Some(node) = node else {
+            tracing::info!(left_out, "no saved tab came back");
+            return;
+        };
+        self.restore(&node, window, cx);
+        let groups = group_count(&node);
         tracing::info!(groups, tabs, left_out, "restored the tab layout");
     }
 
-    /// Makes `node` the area's arrangement in one pass: a panel for each tab, the layout, and
-    /// an open of each tab in the model, in [`restore_order`], so each group shows its saved
-    /// tab and the first group's is the active one. Nothing may come between: a follow before
-    /// the panels are known would close them.
+    /// Makes `node` the area's arrangement in one pass: a panel for each tab, the layout (which
+    /// says the tab each group shows), and an open of each tab in the model in the strips'
+    /// order, so Ctrl-Tab goes as the strips do. The first group's shown tab is then opened
+    /// again, which makes it the active one and leaves its place in the model's tabs. Nothing
+    /// may come between: a follow before the panels are known would close them.
     fn restore(&mut self, node: &SavedNode, window: &mut Window, cx: &mut Context<CenterPanel>) {
-        let order = restore_order(node);
+        let tabs = saved_tabs(node);
         let mut chats = HashMap::new();
-        for &agent in &order {
+        for &agent in &tabs {
             let (services, bar) = (self.services.clone(), self.bar.clone());
             let panel = cx.new(|cx| ChatPanel::new(agent, services, bar, window, cx));
             chats.insert(agent, panel_handle(panel.clone()));
             self.panels.insert(agent, panel);
         }
-        let extent = self.painted.get().unwrap_or_else(|| window.viewport_size());
+        let extent = self.room.get().unwrap_or_else(|| window.viewport_size());
         let mut make = |kind: TabKind, agent: AgentId| match (kind, chats.get(&agent)) {
             (TabKind::Chat, Some(chat)) => chat.clone(),
             (TabKind::Chat, None) => unreachable!("a panel is made for every tab first"),
@@ -233,7 +237,7 @@ impl TabsArea {
         let layout = layout_of(node, extent, &mut make, cx);
         self.area
             .update(cx, |area, cx| area.set_center(layout, window, cx));
-        for agent in order {
+        for agent in tabs.into_iter().chain(first_shown(node)) {
             ShellDispatcher::dispatch(&self.services, Action::OpenTab(agent), cx);
         }
         self.arranged = self.arrangement(cx);
@@ -248,7 +252,12 @@ impl TabsArea {
         // Replacing the task cancels the wait before: a debounce.
         self.pending_save = Some(cx.spawn(async move |center, cx| {
             cx.background_executor().timer(LAYOUT_SAVE_DELAY).await;
-            let _ = center.update(cx, |center, cx| center.tabs_mut().save_layout(cx));
+            let _ = center.update(cx, |center, cx| {
+                let tabs = center.tabs_mut();
+                // The wait is over: a shut-down from now on has nothing waiting to save.
+                tabs.pending_save = None;
+                tabs.save_layout(cx);
+            });
         }));
     }
 

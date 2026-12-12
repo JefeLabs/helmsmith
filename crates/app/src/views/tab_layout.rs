@@ -12,7 +12,7 @@ use gpui_kit::component::dock::{
 use gpui_kit::{px, App, Axis, Pixels, Size};
 use smithagents_core::ids::AgentId;
 
-use crate::views::chat_panel::{saved_agent, ChatPanel};
+use crate::views::chat_panel::{chat_agent_in, ChatPanel};
 
 /// How far past its room a split's saved sizes may add up and still be kept: what measuring a
 /// split in floating point leaves over.
@@ -121,22 +121,35 @@ fn prune_group(
     (!tabs.is_empty()).then_some(SavedNode::Tabs { tabs, shown })
 }
 
-/// The kind and agent of the saved tab `leaf`, when it comes back.
+/// The kind and agent of the saved tab `leaf`, when it comes back. Its kind is told by its
+/// name alone; its agent is then read as that kind saves it.
 fn kept_tab(
     leaf: &PanelState,
     present: &dyn Fn(AgentId) -> bool,
     seen: &mut HashSet<AgentId>,
 ) -> Option<(TabKind, AgentId)> {
     let kind = tab_kind(&leaf.panel_name)?;
-    let agent = saved_agent(leaf).filter(|agent| present(*agent))?;
+    let agent = match kind {
+        TabKind::Chat => chat_agent_in(&leaf.info),
+    };
+    let agent = agent.filter(|agent| present(*agent))?;
     seen.insert(agent).then_some((kind, agent))
 }
 
-/// The layout for the area of `node`, each tab's panel made by `make`. A split keeps its sizes
-/// while they fit `extent` along its axis; else its groups share it equally.
+/// The layout for the area of `node`, each tab's panel made by `make`: [`fitted`] to `extent`,
+/// so a split keeps its sizes only while they fit its room.
 pub(crate) fn layout_of(
     node: &SavedNode,
     extent: Size<Pixels>,
+    make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn BasePanelView>,
+    cx: &App,
+) -> DockLayout {
+    build(&fitted(node, extent), make, cx)
+}
+
+/// The layout of `node`, its sizes as they are.
+fn build(
+    node: &SavedNode,
     make: &mut dyn FnMut(TabKind, AgentId) -> Arc<dyn BasePanelView>,
     cx: &App,
 ) -> DockLayout {
@@ -150,14 +163,9 @@ pub(crate) fn layout_of(
                 Axis::Horizontal => DockLayout::h_split(),
                 Axis::Vertical => DockLayout::v_split(),
             };
-            let room = match axis {
-                Axis::Horizontal => extent.width,
-                Axis::Vertical => extent.height,
-            };
-            let sizes = fitting_sizes(sizes.as_deref(), room);
             for (ix, child) in children.iter().enumerate() {
-                let size = sizes.and_then(|sizes| sizes.get(ix).copied());
-                split = split.child(layout_of(child, extent, make, cx), size);
+                let size = sizes.as_ref().and_then(|sizes| sizes.get(ix).copied());
+                split = split.child(build(child, make, cx), size);
             }
             split
         }
@@ -171,6 +179,46 @@ pub(crate) fn layout_of(
     }
 }
 
+/// `node` in `extent`: a split keeps its sizes while their sum fits its room along its axis
+/// (else its children share the room equally), and each child has its share of the room, its
+/// size or an equal part, along that axis.
+fn fitted(node: &SavedNode, extent: Size<Pixels>) -> SavedNode {
+    let SavedNode::Split {
+        axis,
+        children,
+        sizes,
+    } = node
+    else {
+        return node.clone();
+    };
+    let room = match axis {
+        Axis::Horizontal => extent.width,
+        Axis::Vertical => extent.height,
+    };
+    let sizes = fitting_sizes(sizes.as_deref(), room).map(<[Pixels]>::to_vec);
+    let equal = px(f32::from(room) / children.len().max(1) as f32);
+    let children = children
+        .iter()
+        .enumerate()
+        .map(|(ix, child)| {
+            let share = sizes
+                .as_ref()
+                .and_then(|sizes| sizes.get(ix).copied())
+                .unwrap_or(equal);
+            let extent = match axis {
+                Axis::Horizontal => Size::new(share, extent.height),
+                Axis::Vertical => Size::new(extent.width, share),
+            };
+            fitted(child, extent)
+        })
+        .collect();
+    SavedNode::Split {
+        axis: *axis,
+        children,
+        sizes,
+    }
+}
+
 /// `sizes` while their sum fits `room`; `None` when it is wider.
 fn fitting_sizes(sizes: Option<&[Pixels]>, room: Pixels) -> Option<&[Pixels]> {
     sizes.filter(|sizes| {
@@ -179,29 +227,23 @@ fn fitting_sizes(sizes: Option<&[Pixels]>, room: Pixels) -> Option<&[Pixels]> {
     })
 }
 
-/// The agents of `node`'s tabs in the order to open them: every tab a group does not show,
-/// depth first, then each group's shown tab, the first group's last, so it is the active one.
-pub(crate) fn restore_order(node: &SavedNode) -> Vec<AgentId> {
+/// The agents of `node`'s tabs as its strips show them, depth first: the order to open them
+/// in, so Ctrl-Tab goes as the strips do.
+pub(crate) fn saved_tabs(node: &SavedNode) -> Vec<AgentId> {
     let mut groups = Vec::new();
     groups_of(node, &mut groups);
-    let mut order: Vec<AgentId> = groups
+    groups
         .iter()
-        .flat_map(|(tabs, shown)| {
-            tabs.iter()
-                .enumerate()
-                .filter(move |(ix, _)| ix != shown)
-                .map(|(_, (_, agent))| *agent)
-        })
-        .collect();
-    let mut shown: Vec<AgentId> = groups
-        .iter()
-        .filter_map(|(tabs, shown)| tabs.get(*shown).map(|(_, agent)| *agent))
-        .collect();
-    if !shown.is_empty() {
-        shown.rotate_left(1);
-    }
-    order.extend(shown);
-    order
+        .flat_map(|(tabs, _)| tabs.iter().map(|(_, agent)| *agent))
+        .collect()
+}
+
+/// The agent of the tab the first group of `node` shows, depth first: the active one.
+pub(crate) fn first_shown(node: &SavedNode) -> Option<AgentId> {
+    let mut groups = Vec::new();
+    groups_of(node, &mut groups);
+    let (tabs, shown) = groups.first()?;
+    tabs.get(*shown).map(|(_, agent)| *agent)
 }
 
 /// The groups of `node`, depth first: each one's tabs and shown index.
@@ -440,11 +482,11 @@ mod tests {
 #[cfg(test)]
 mod saved_tests {
     use gpui_kit::component::dock::{PanelInfo, PanelState};
-    use gpui_kit::{px, Axis, Pixels};
+    use gpui_kit::{px, Axis, Pixels, Size};
     use serde_json::{json, Value};
     use smithagents_core::ids::AgentId;
 
-    use super::{fitting_sizes, prune_saved, restore_order, SavedNode, TabKind};
+    use super::{first_shown, fitted, fitting_sizes, prune_saved, saved_tabs, SavedNode, TabKind};
     use crate::views::chat_panel::ChatPanel;
 
     fn leaf(name: &str, info: Value) -> PanelState {
@@ -608,8 +650,84 @@ mod saved_tests {
         assert_eq!(fitting_sizes(None, room), None);
     }
 
+    /// A split of `children` along `axis`, with `sizes`.
+    fn node(axis: Axis, children: Vec<SavedNode>, sizes: Option<Vec<Pixels>>) -> SavedNode {
+        SavedNode::Split {
+            axis,
+            children,
+            sizes,
+        }
+    }
+
+    /// The sizes the split `node` keeps.
+    fn sizes_of(node: &SavedNode) -> Option<Vec<Pixels>> {
+        match node {
+            SavedNode::Split { sizes, .. } => sizes.clone(),
+            SavedNode::Tabs { .. } => None,
+        }
+    }
+
+    /// The child `ix` of the split `node`.
+    fn child(node: &SavedNode, ix: usize) -> &SavedNode {
+        match node {
+            SavedNode::Split { children, .. } => &children[ix],
+            SavedNode::Tabs { .. } => panic!("a group has no children"),
+        }
+    }
+
     #[test]
-    fn restore_order_ends_with_the_first_groups_shown_tab() {
+    fn a_split_keeps_its_sizes_only_while_they_fit_its_own_room() {
+        let [a, b, c, d] = [(); 4].map(|()| AgentId::new());
+        let area = Size::new(px(1200.), px(500.));
+        let groups = || vec![kept(&[a], 0), kept(&[b], 0)];
+        // Wider than the area: equal shares.
+        let wide = node(Axis::Horizontal, groups(), sizes(&[3000., 1000.]));
+        assert_eq!(sizes_of(&fitted(&wide, area)), None);
+        // Taller than the area, though not wider: a column is held to the height.
+        let tall = node(Axis::Vertical, groups(), sizes(&[300., 300.]));
+        assert_eq!(sizes_of(&fitted(&tall, area)), None);
+        let column = node(Axis::Vertical, groups(), sizes(&[200., 300.]));
+        assert_eq!(sizes_of(&fitted(&column, area)), sizes(&[200., 300.]));
+        // H([a] 400 | V([b] / H([c] | [d]))): the inner row has the column's 800 px, not the
+        // area's 1200, so its 500 + 500 does not fit.
+        let inner = node(
+            Axis::Horizontal,
+            vec![kept(&[c], 0), kept(&[d], 0)],
+            sizes(&[500., 500.]),
+        );
+        let column = node(Axis::Vertical, vec![kept(&[b], 0), inner], None);
+        let outer = node(
+            Axis::Horizontal,
+            vec![kept(&[a], 0), column],
+            sizes(&[400., 800.]),
+        );
+        let fit = fitted(&outer, area);
+        assert_eq!(sizes_of(&fit), sizes(&[400., 800.]));
+        assert_eq!(sizes_of(child(child(&fit, 1), 1)), None);
+        // With the outer row's sizes dropped, the column has an equal part of the area, 600 px,
+        // where the inner row's 350 + 340 does not fit; 250 + 340 does.
+        let nested = |inner_sizes: &[f32]| {
+            let inner = node(
+                Axis::Horizontal,
+                vec![kept(&[c], 0), kept(&[d], 0)],
+                sizes(inner_sizes),
+            );
+            let column = node(Axis::Vertical, vec![kept(&[b], 0), inner], None);
+            let outer = node(
+                Axis::Horizontal,
+                vec![kept(&[a], 0), column],
+                sizes(&[900., 900.]),
+            );
+            fitted(&outer, area)
+        };
+        assert_eq!(sizes_of(&nested(&[350., 340.])), None);
+        assert_eq!(sizes_of(child(child(&nested(&[350., 340.]), 1), 1)), None);
+        let fit = nested(&[250., 340.]);
+        assert_eq!(sizes_of(child(child(&fit, 1), 1)), sizes(&[250., 340.]));
+    }
+
+    #[test]
+    fn tabs_open_as_the_strips_show_them_and_the_first_groups_shown_tab_is_active() {
         let [a, b, c, d, e] = [(); 5].map(|()| AgentId::new());
         // H(V([a, b*] / [c*]) | [d*, e])
         let column = SavedNode::Split {
@@ -622,7 +740,9 @@ mod saved_tests {
             children: vec![column, kept(&[d, e], 0)],
             sizes: None,
         };
-        assert_eq!(restore_order(&node), vec![a, e, c, d, b]);
-        assert_eq!(restore_order(&kept(&[a, b], 0)), vec![b, a]);
+        assert_eq!(saved_tabs(&node), vec![a, b, c, d, e]);
+        assert_eq!(first_shown(&node), Some(b));
+        assert_eq!(saved_tabs(&kept(&[a, b], 0)), vec![a, b]);
+        assert_eq!(first_shown(&kept(&[a, b], 0)), Some(a));
     }
 }

@@ -162,7 +162,6 @@ impl CenterPanel {
     /// the hint under it. Its bounds are reported on every prepaint that lays it out.
     fn empty_center(&self, cx: &App) -> impl IntoElement {
         let agents = self.services.agents.downgrade();
-        let painted = self.tabs.painted();
         v_flex()
             .id(TABS_AREA_ID)
             .test_support()
@@ -170,7 +169,6 @@ impl CenterPanel {
             .min_h_0()
             .w_full()
             .on_prepaint(move |bounds, window, cx| {
-                painted.set(Some(bounds.size));
                 report_center_bounds(&agents, bounds, window, cx);
             })
             .child(empty_strip(
@@ -241,7 +239,7 @@ impl Render for CenterPanel {
         let native = self.services.appearance.read(cx).native_theme();
         let (surface, foreground) = region_paint(native, Region::Center, cx);
         let area = (!self.tabs.is_empty()).then(|| self.tabs.area().clone());
-        let painted = self.tabs.painted();
+        let room = self.tabs.room();
 
         v_flex()
             .id(CENTER_PANEL_ID)
@@ -250,6 +248,9 @@ impl Render for CenterPanel {
             .size_full()
             .bg(surface)
             .text_color(foreground)
+            // The banner is the center's only other child: once connected, the tabs' area has
+            // all of the center.
+            .on_prepaint(move |bounds, _, _| room.set(Some(bounds.size)))
             .when_some(banner_vm, |this, vm| this.child(banner(&vm, cx)))
             .map(|this| match area {
                 Some(area) => this.child(
@@ -259,7 +260,6 @@ impl Render for CenterPanel {
                         .flex_1()
                         .min_h_0()
                         .w_full()
-                        .on_prepaint(move |bounds, _, _| painted.set(Some(bounds.size)))
                         .child(area),
                 ),
                 None => this.child(self.empty_center(cx)),
