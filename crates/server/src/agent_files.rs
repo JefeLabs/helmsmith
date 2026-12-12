@@ -83,7 +83,9 @@ pub(crate) async fn list_folder_of(
         .map_err(refused)?;
     if !repo.is_plain() {
         let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
-        let ignored = git::ignored_names(&folder.path, &names).await?;
+        let ignored = git::ignored_names(&folder.path, &names)
+            .await
+            .map_err(git_refused)?;
         entries.retain(|entry| !ignored.contains(&entry.name));
     }
     let mut listing = sorted_and_cut(entries);
@@ -115,15 +117,19 @@ pub(crate) async fn list_changes_of(
     // The agent's folder is opened before git runs there: one that is gone, or a file in its
     // place, is refused first.
     let folder = open_folder(&agent.worktree_path, &[]).await?;
-    let start = git::start_of(&folder.path, base).await?;
+    let start = git::start_of(&folder.path, base)
+        .await
+        .map_err(git_refused)?;
     let mut changes: Vec<Change> = git::tracked_changes(&folder.path, &start)
-        .await?
+        .await
+        .map_err(git_refused)?
         .into_iter()
         .map(Change::Tracked)
         .collect();
     changes.extend(
         git::untracked_paths(&folder.path)
-            .await?
+            .await
+            .map_err(git_refused)?
             .into_iter()
             .map(Change::untracked),
     );
@@ -319,6 +325,16 @@ async fn lines_of(file: tokio::fs::File, size: u64, limit: u64) -> (Adds, u64) {
 
 fn invalid_path() -> ServiceError {
     ServiceError::AgentFiles(FilesRefusal::InvalidPath)
+}
+
+/// A git error of the agent's folder as the routes answer it: git that could not start
+/// because the folder went away after it was opened (the agent removed it meanwhile) is a
+/// path that is not there; any other error is git's.
+fn git_refused(e: GitError) -> ServiceError {
+    match e {
+        GitError::Io(io) if io.kind() == io::ErrorKind::NotFound => invalid_path(),
+        e => ServiceError::Git(e),
+    }
 }
 
 /// Whether `name` is git's own folder (or a worktree's `.git` file), in any case: `.GIT`

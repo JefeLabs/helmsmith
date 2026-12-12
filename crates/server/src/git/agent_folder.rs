@@ -12,8 +12,10 @@ use super::*;
 ///
 /// # Errors
 ///
-/// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
-/// when git fails (what it printed is not kept); `Io` when it cannot be run.
+/// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
+/// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
+/// as missing then); `Failed` when git fails (what it printed is not kept); `Io` when it
+/// cannot be run.
 pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<String>, GitError> {
     if names.is_empty() {
         return Ok(HashSet::new());
@@ -36,9 +38,10 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
         .env_remove("GIT_GLOB_PATHSPECS")
         .env_remove("GIT_NOGLOB_PATHSPECS")
         .env_remove("GIT_ICASE_PATHSPECS");
-    let ran = run(cmd, local_timeout(), Some(&input), OUTPUT_MAX)
-        .await
-        .map_err(missing_program)?;
+    let ran = match run(cmd, local_timeout(), Some(&input), OUTPUT_MAX).await {
+        Ok(ran) => ran,
+        Err(e) => return Err(not_started_in(folder, e).await),
+    };
     match ran.status.code() {
         // Each ignored name as it was given, `./` first, ended by NUL.
         Some(0) => Ok(ran
@@ -58,9 +61,30 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
 async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
     let mut cmd = isolated_command(folder, args);
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    run(cmd, local_timeout(), None, OUTPUT_MAX)
-        .await
-        .map_err(missing_program)
+    match run(cmd, local_timeout(), None, OUTPUT_MAX).await {
+        Ok(ran) => Ok(ran),
+        Err(e) => Err(not_started_in(folder, e).await),
+    }
+}
+
+/// [`missing_program`] for git that could not run in `folder`, which the agent may remove at
+/// any moment (a build's folder, or its own): a start that failed because `folder` is no
+/// longer a folder is no missing git, so the error stays `Io` of kind `NotFound` and git is
+/// not recorded as missing. The caller answers it as a path that is not there.
+async fn not_started_in(folder: &Path, e: GitError) -> GitError {
+    match e {
+        GitError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
+            let there = tokio::fs::metadata(folder)
+                .await
+                .is_ok_and(|meta| meta.is_dir());
+            if there {
+                missing_program(GitError::Io(io))
+            } else {
+                GitError::Io(io)
+            }
+        }
+        e => missing_program(e),
+    }
 }
 
 /// The commit (or tree) the changes of `folder` are counted from: where its `HEAD` left
@@ -70,9 +94,10 @@ async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
 ///
 /// # Errors
 ///
-/// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Failed`
-/// when git fails (what it printed is not kept), and when `HEAD` names a commit that is not
-/// there; `Io` when it cannot be run.
+/// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
+/// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
+/// as missing then); `Failed` when git fails (what it printed is not kept), and when `HEAD`
+/// names a commit that is not there; `Io` when it cannot be run.
 pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
@@ -338,6 +363,40 @@ mod tests {
         assert_eq!(
             parse_tracked(b"M\0a.txt\0A\0b.t", b"1\t0\ta.txt\0"),
             [changed("a.txt", ChangeStatus::Modified, None, Some((1, 0)))]
+        );
+    }
+
+    /// A scratch folder, and a git program that is not there in it: nothing can start.
+    fn scratch() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+        let program = tmp.path().join("no-git");
+        (tmp, program)
+    }
+
+    fn not_found<T>(result: &Result<T, GitError>) -> bool {
+        matches!(result, Err(GitError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    #[tokio::test]
+    async fn git_that_cannot_start_in_a_folder_that_is_gone_is_no_missing_git() {
+        let (tmp, program) = scratch();
+        let gone = tmp.path().join("gone");
+        let names = vec!["a.rs".to_owned()];
+        let ignored = with_git_program(program.clone(), ignored_names(&gone, &names)).await;
+        assert!(not_found(&ignored), "check-ignore: {:?}", ignored.err());
+        let start = with_git_program(program, start_of(&gone, "main")).await;
+        assert!(not_found(&start), "merge-base: {:?}", start.err());
+    }
+
+    #[tokio::test]
+    async fn git_that_cannot_start_in_a_folder_that_is_there_is_not_installed() {
+        let (tmp, program) = scratch();
+        let names = vec!["a.rs".to_owned()];
+        let ignored = with_git_program(program, ignored_names(tmp.path(), &names)).await;
+        assert!(
+            matches!(ignored, Err(GitError::NotInstalled)),
+            "{:?}",
+            ignored.err()
         );
     }
 }

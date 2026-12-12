@@ -932,6 +932,31 @@ async fn the_changes_of_an_agent_s_folder_that_is_gone_are_refused_before_git_st
 }
 
 #[tokio::test]
+async fn a_folder_gone_between_two_of_git_s_calls_is_refused_and_git_is_not_missing() {
+    let w = World::new().await;
+    let dir = w.folder("work");
+    write(&dir, "keep.rs", "");
+    w.commit_all(&dir);
+    let agent = w.agent(&dir, true).await;
+    // The agent removes its folder once the daemon's first git there has run.
+    let remove = format!("rm -rf '{}'", dir.display());
+    let git = w.stand_in_around("merge-base", "", &remove);
+
+    let (status, body) = w.get_with(&git, &changes(agent.id)).await;
+    assert!(!dir.exists(), "the folder was not removed");
+    assert!(
+        !body.to_string().contains(&*w.root.to_string_lossy()),
+        "the answer names a folder"
+    );
+    assert_eq!(refusal((status, body)), (400, "invalid_path".to_owned()));
+    assert_ne!(
+        installed_as_last_found(),
+        Some(false),
+        "git was recorded as missing"
+    );
+}
+
+#[tokio::test]
 async fn a_file_named_as_the_start_commit_is_listed_as_added() {
     let w = World::new().await;
     let dir = w.folder("work");
