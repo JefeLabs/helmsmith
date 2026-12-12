@@ -10,7 +10,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use operations_support::{
@@ -1718,7 +1718,11 @@ async fn a_sign_in_change_is_not_refused_while_a_container_call_s_clone_runs() {
         async move { ops.call(&op.id, req).await }
     });
     let held = fake.dir().join("hang.pid");
-    wait_until(|| held.exists() || calling.is_finished()).await;
+    // No bound of time: the wait ends because the call either reaches its clone, which the
+    // engine holds, or ends. A loaded computer only makes it longer.
+    while !(held.exists() || calling.is_finished()) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert!(held.exists(), "the call ended before its clone");
     let quiet = tokio::time::timeout(
         Duration::from_secs(2),
@@ -1820,7 +1824,7 @@ async fn a_call_names_its_agent_before_the_message_is_sent() {
         .unwrap();
     let store = &fx.state.store;
     fx.operations()
-        .recover()
+        .recover(&fx.state.tasks)
         .await
         .unwrap_or_else(|e| panic!("the start step failed: {e}"));
     let paths = Paths { home: fx.home() };
@@ -1885,7 +1889,7 @@ async fn calls_left_starting_with_nothing_sent_are_failed_and_their_agent_closed
         assert!(store.insert_call(call, &[], false).await.unwrap());
     }
     fx.operations()
-        .recover()
+        .recover(&fx.state.tasks)
         .await
         .unwrap_or_else(|e| panic!("the start step failed: {e}"));
     let mut back = Vec::new();
@@ -1902,10 +1906,155 @@ async fn calls_left_starting_with_nothing_sent_are_failed_and_their_agent_closed
             failed(None, STOPPED_BEFORE_INTENT),
         ]
     );
-    let closed = store.get_agent(agent).await.unwrap().unwrap();
+    // Closed on the daemon's task scope, after the start step.
     assert!(
-        closed.closed_at.is_some(),
+        closed_soon(store, agent).await,
         "the agent never sent its message is still open"
+    );
+}
+
+/// Whether `agent` is closed, looking every 10 ms for up to 10 seconds.
+async fn closed_soon(store: &Store, agent: AgentId) -> bool {
+    let began = Instant::now();
+    while began.elapsed() < WAIT {
+        let read = store
+            .get_agent(agent)
+            .await
+            .unwrap_or_else(|e| panic!("the agent did not read: {e}"));
+        if read.is_some_and(|a| a.closed_at.is_some()) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// A `chat` call of `op` by a person, left `starting` by a stopped daemon,
+/// naming `agent`.
+fn left_starting(op: &str, agent: Option<AgentId>) -> OperationCall {
+    let now = Utc::now();
+    OperationCall {
+        id: OperationCallId::new(),
+        operation_id: op.to_owned(),
+        label: "Sweep".into(),
+        started_by: CallStarter::Person,
+        state: CallState::Starting,
+        outcome: OperationOutcome::Chat,
+        agent_id: agent,
+        intent_id: None,
+        records: Vec::new(),
+        record_count: 0,
+        left_out: 0,
+        reason: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+// A container agent's close runs the engine, which can take minutes: the start step leaves the
+// closes of the agents never sent their message to the daemon's task scope.
+#[tokio::test]
+async fn a_start_does_not_wait_for_the_close_of_an_agent_never_sent_its_message() {
+    let fx = ops_fixture_with_containers().await;
+    let agent = fx
+        .state
+        .service
+        .create_agent_with_program(fx.repo.id, None, None, Some(Isolation::Container))
+        .await
+        .unwrap_or_else(|e| panic!("the agent was not made: {e}"));
+    assert_eq!(agent.isolation, Isolation::Container);
+    let call = left_starting("made-up-operation", Some(agent.id));
+    let store = &fx.state.store;
+    assert!(store.insert_call(&call, &[], false).await.unwrap());
+    // The engine holds the close where it first asks for the agent's volumes.
+    let fake = fx.fake();
+    fake.set("hang", "volume");
+    let held = fake.dir().join("hang.pid");
+    let recovering = tokio::spawn({
+        let ops = fx.operations();
+        let tasks = fx.state.tasks.clone();
+        async move { ops.recover(&tasks).await }
+    });
+    // Whichever comes first: the start step's end, or the close held by the engine.
+    wait_until(|| recovering.is_finished() || held.exists()).await;
+    let returned_first = recovering.is_finished();
+    wait_until(|| held.exists()).await;
+    // The close is let go before anything is asserted.
+    fake.set("hang", "");
+    kill_pid(&fake.dir().join("hang.child.pid"));
+    assert!(
+        returned_first,
+        "the start step waited for the agent's close"
+    );
+    tokio::time::timeout(WAIT, recovering)
+        .await
+        .unwrap_or_else(|_| panic!("the start step did not end"))
+        .unwrap_or_else(|e| panic!("the start step's task failed: {e}"))
+        .unwrap_or_else(|e| panic!("the start step failed: {e}"));
+    let back = store.call(call.id).await.unwrap().unwrap();
+    assert_eq!(
+        (back.state, back.reason.as_deref()),
+        (CallState::Failed, Some(STOPPED_BEFORE_START))
+    );
+    assert!(
+        closed_soon(store, agent.id).await,
+        "the agent is still open"
+    );
+}
+
+// A daemon that stopped after an `intent` call's intent was made, and before the call was
+// written `started`, left the call `starting` with no intent: the next start finds the intent
+// by its origin.
+#[tokio::test]
+async fn an_intent_made_before_a_stop_is_found_by_its_origin_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap();
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap();
+    let fx = ops_fixture_on(store).await;
+    let op = intent_op(&fx).await;
+    let mut made = Vec::new();
+    for _ in 0..2 {
+        let CallAnswer::Started(call) = fx
+            .operations()
+            .call(&op, view_call_in(&fx, false))
+            .await
+            .unwrap()
+        else {
+            panic!("started")
+        };
+        made.push((call.id, call.intent_id.unwrap()));
+    }
+    let left_so = |call: OperationCallId| {
+        sqlx::query("UPDATE operation_calls SET state = 'starting', intent_id = NULL WHERE id = ?")
+            .bind(call.to_string())
+            .execute(&raw)
+    };
+    let ((found, intent), (lost, unreadable)) = (made[0], made[1]);
+    left_so(found).await.unwrap();
+    left_so(lost).await.unwrap();
+    // The second's intent has an origin this build cannot read.
+    sqlx::query("UPDATE intents SET origin_json = '{not json' WHERE id = ?")
+        .bind(unreadable.to_string())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let store = &fx.state.store;
+    fx.operations()
+        .recover(&fx.state.tasks)
+        .await
+        .unwrap_or_else(|e| panic!("the start step failed: {e}"));
+    let back = store.call(found).await.unwrap().unwrap();
+    assert_eq!(
+        (back.state, back.intent_id, back.reason),
+        (CallState::Started, Some(intent), None)
+    );
+    let back = store.call(lost).await.unwrap().unwrap();
+    assert_eq!(
+        (back.state, back.intent_id, back.reason.as_deref()),
+        (CallState::Failed, None, Some(STOPPED_BEFORE_INTENT))
     );
 }
 

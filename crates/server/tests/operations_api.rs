@@ -340,7 +340,8 @@ async fn every_refusal_has_its_status_code_and_sentence() {
             r.path
         );
     }
-    // Past the body limit, not the type, an unknown member: the shared extractor's answers.
+    // Past the body limit: the shared extractor's answer. Not the type, an unknown member: the
+    // route's own sentence.
     let big = op_with("prompt", json!("x".repeat(70 * 1024)));
     assert_eq!(
         fx.route(Method::POST, "/v1/prompt-operations", Some(big))
@@ -352,7 +353,11 @@ async fn every_refusal_has_its_status_code_and_sentence() {
         let (status, answer) = fx
             .route(Method::POST, "/v1/prompt-operations", Some(body))
             .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+        assert_eq!(
+            (status, answer["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("invalid_operation")),
+            "{answer}"
+        );
     }
     // No repository at all.
     let bare = ops_fixture_without_repos().await;
@@ -374,6 +379,77 @@ async fn every_refusal_has_its_status_code_and_sentence() {
         (status, body["error"].as_str()),
         (StatusCode::CONFLICT, Some("no_repository"))
     );
+}
+
+/// What a body that is not JSON is answered with, on every route.
+const NOT_JSON: (StatusCode, &str, &str) = (
+    StatusCode::BAD_REQUEST,
+    "bad_request",
+    "the body is not JSON",
+);
+
+#[tokio::test]
+async fn a_body_a_route_cannot_read_is_answered_with_a_fixed_sentence() {
+    let fx = ops_fixture().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let one = format!("/v1/prompt-operations/{}", row.id);
+    let calls = format!("{one}/calls");
+    let caps = "/v1/settings/operation-caps";
+    let refused = |code: &'static str, says: &'static str| (StatusCode::BAD_REQUEST, code, says);
+    let operation = refused(
+        "invalid_operation",
+        "the body is not a prompt-based operation: it has a key an operation does not take, \
+         or lacks or mistypes one it needs",
+    );
+    let call = refused(
+        "invalid_call",
+        "the body is not a call of an operation: it has a key a call does not take, \
+         or lacks or mistypes one it needs",
+    );
+    let caps_body = refused(
+        "invalid_caps",
+        "the body is not the caps' defaults: both record_cap and run_cap are needed, \
+         each a number or null",
+    );
+    // A value the parser would quote back, in a member it reads.
+    let marker = "Marker-5e2a";
+    let ops = "/v1/prompt-operations";
+    let not_json = "{not json".to_owned();
+    let mistyped = op_with("outcome", json!(marker)).to_string();
+    let unknown = op_with("on_alert", json!({})).to_string();
+    let no_target = json!({"target": {"on": marker}}).to_string();
+    let extra = json!({"target": on_t3(), "after": 1}).to_string();
+    let bad_cap = json!({"record_cap": marker, "run_cap": 5}).to_string();
+    let one_cap = json!({"record_cap": 5}).to_string();
+    let cases = [
+        (Method::POST, ops, &not_json, NOT_JSON),
+        (Method::POST, ops, &mistyped, operation),
+        (Method::POST, ops, &unknown, operation),
+        (Method::PUT, one.as_str(), &not_json, NOT_JSON),
+        (Method::PUT, one.as_str(), &mistyped, operation),
+        (Method::POST, calls.as_str(), &not_json, NOT_JSON),
+        (Method::POST, calls.as_str(), &no_target, call),
+        (Method::POST, calls.as_str(), &extra, call),
+        (Method::PUT, caps, &not_json, NOT_JSON),
+        (Method::PUT, caps, &bad_cap, caps_body),
+        (Method::PUT, caps, &one_cap, caps_body),
+    ];
+    for (method, path, body, (status, code, says)) in cases {
+        let (got, answer) = fx.route_text(method.clone(), path, body).await;
+        assert_eq!(
+            (got, answer["error"].as_str(), answer["message"].as_str()),
+            (status, Some(code), Some(says)),
+            "{method} {path} {body}"
+        );
+    }
+    // Nothing was made or changed by them.
+    let (_, listed) = fx.route(Method::GET, "/v1/prompt-operations", None).await;
+    assert!(!listed.to_string().contains(marker), "{listed}");
+    assert!(fx.harness.requests().is_empty());
 }
 
 #[tokio::test]

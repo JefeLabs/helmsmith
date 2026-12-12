@@ -879,11 +879,13 @@ impl Store {
     }
 
     /// Every call still `starting`, by what its row names, in one
-    /// transaction, updated at `at`: one whose agent's message was recorded
-    /// (a `user` message of that agent), or that names its intent, becomes
-    /// `started`; every other becomes `failed`, with `intent_reason` for an
-    /// `intent` call and `agent_reason` for a `chat` one. No call is left
-    /// `starting`.
+    /// transaction, updated at `at`: an `intent` call that names no intent
+    /// first names the newest intent whose stored origin names the call (an
+    /// origin that is not JSON names none); then one whose agent's message
+    /// was recorded (a `user` message of that agent), or that names its
+    /// intent, becomes `started`; every other becomes `failed`, with
+    /// `intent_reason` for an `intent` call and `agent_reason` for a `chat`
+    /// one. No call is left `starting`.
     ///
     /// # Errors
     ///
@@ -896,6 +898,18 @@ impl Store {
     ) -> Result<SettledCalls, StoreError> {
         let at = ts(at);
         let mut tx = self.state.begin_write().await?;
+        // The intent is made before its call is written `started`: a stop
+        // between the two leaves an intent whose call names none.
+        sqlx::query(
+            "UPDATE operation_calls SET intent_id = \
+             (SELECT i.id FROM intents i WHERE i.origin_json IS NOT NULL AND \
+              CASE WHEN json_valid(i.origin_json) THEN \
+              json_extract(i.origin_json, '$.operation.call_id') = operation_calls.id ELSE 0 END \
+              ORDER BY i.created_at DESC, i.id DESC LIMIT 1) \
+             WHERE state = 'starting' AND outcome = 'intent' AND intent_id IS NULL",
+        )
+        .execute(&mut *tx)
+        .await?;
         let started = sqlx::query(
             "UPDATE operation_calls SET state = 'started', reason = NULL, updated_at = ? \
              WHERE state = 'starting' AND (intent_id IS NOT NULL OR EXISTS \

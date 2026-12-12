@@ -529,7 +529,7 @@ async fn run(
         intents.clone(),
         Some(monitors.clone()),
     );
-    operations.recover().await?;
+    operations.recover(&tasks).await?;
     operations.start_housekeeping(&tasks).await;
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.

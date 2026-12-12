@@ -5,8 +5,9 @@
 //! resource `items` made, read, changed and deleted; a refusal a client
 //! meets, with its code.
 //!
-//! Nothing reaches the network or runs a command: the fixture's address is
-//! `fixture.invalid`, its plugin stays off, and no operation is called.
+//! Nothing reaches the network: the fixture's address is `fixture.invalid`
+//! and its plugin stays off. The one operation called starts an agent of the
+//! stand-in program in a plain folder.
 
 mod common;
 
@@ -15,9 +16,10 @@ use std::io;
 use std::path::Path;
 
 use smithagents_client::{ClientError, SpawnOptions};
+use smithagents_core::agent::AddSourceControl;
 use smithagents_core::prompt_operation::{
-    CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallsQuery, OperationCaps,
-    OperationOutcome, OperationScope, OperationTarget,
+    CallState, CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallsQuery,
+    OperationCaps, OperationOutcome, OperationScope, OperationTarget,
 };
 use smithagents_plugins_tool::pack_fixtures_once;
 
@@ -178,4 +180,83 @@ async fn a_persons_operation_is_made_read_changed_and_deleted_through_the_client
         .err()
         .unwrap_or_else(|| panic!("the deleted operation is still read"));
     assert!(answered(&gone, 404, "operation_not_found"), "{gone:?}");
+}
+
+// A preview, then the call itself, waited for as an agent's making is, in a plain folder added
+// to the daemon. The plugin is off and has listed nothing, so its view holds no record; the
+// agent is the stand-in's.
+#[tokio::test]
+async fn an_operation_is_previewed_and_called_through_the_client() {
+    let home = home_with_the_fixture();
+    let client = ensure_ready(&home, daemon_bin(), &options(home.path())).await;
+    let log = || home.log();
+    let scratch = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let folder = scratch.path().join("folder");
+    fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("the folder was not made: {e}"));
+    let repo = client
+        .add_repo(&folder, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    let op = client
+        .create_prompt_operation(&sweep())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let view = CallTarget::View {
+        plugin_id: "fixture-wasm".into(),
+        resource: "items".into(),
+        q: None,
+        sort: None,
+        filter: None,
+        parent: None,
+    };
+    let preview = client
+        .preview_prompt_operation(&op.id, &view, Some(repo.id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert_eq!(
+        (preview.operation_id.as_str(), preview.repository),
+        (op.id.as_str(), repo.id)
+    );
+    assert_eq!((preview.records, preview.left_out), (0, 0));
+    assert!(
+        preview.message.starts_with("Sort these 0 items."),
+        "{}",
+        preview.message
+    );
+    // The preview started nothing.
+    assert!(client
+        .operation_calls(&OperationCallsQuery::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_empty());
+    let call = client
+        .call_prompt_operation(&op.id, &view, Some(repo.id))
+        .await
+        .unwrap_or_else(|e| panic!("{e}; daemon log:\n{}", log()));
+    assert_eq!(
+        (call.operation_id.as_str(), call.state, call.record_count),
+        (op.id.as_str(), CallState::Started, 0)
+    );
+    let agent = call
+        .agent_id
+        .unwrap_or_else(|| panic!("the call names no agent"));
+    let calls = client
+        .operation_calls(&OperationCallsQuery::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(calls, vec![call]);
+    let agents = client
+        .list_agents(false)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(agents.iter().any(|a| a.id == agent), "{agents:?}");
+    let refused = client
+        .preview_prompt_operation("no-such-operation", &view, Some(repo.id))
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("an operation that does not exist was previewed"));
+    assert!(
+        answered(&refused, 404, "operation_not_found"),
+        "{refused:?}"
+    );
 }

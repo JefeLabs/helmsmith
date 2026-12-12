@@ -17,6 +17,23 @@ use crate::operations::{CallAnswer, OperationError, OperationService};
 
 const RECORD_CAP_RANGE: &str = "a record cap is 1 to 100000, or null for no limit";
 const RUN_CAP_RANGE: &str = "a run cap is 1 to 1000, or null for no limit";
+const NOT_AN_OPERATION: &str = "the body is not a prompt-based operation: it has a key an \
+                                operation does not take, or lacks or mistypes one it needs";
+const NOT_A_CALL: &str = "the body is not a call of an operation: it has a key a call does not \
+                          take, or lacks or mistypes one it needs";
+const NOT_CAPS: &str = "the body is not the caps' defaults: both record_cap and run_cap are \
+                        needed, each a number or null";
+
+/// A person's operation, as `POST` and `PUT` take it.
+fn operation_body(body: &Bytes) -> Result<NewPromptOperation, ApiError> {
+    read_body(body, || {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_operation",
+            NOT_AN_OPERATION,
+        )
+    })
+}
 
 impl From<OperationError> for ApiError {
     /// The Texts table's status, code and sentence; the agent, intent and
@@ -81,7 +98,7 @@ pub(super) async fn create_prompt_operation(
     State(s): State<AppState>,
     ApiBytes(body): ApiBytes,
 ) -> Result<(StatusCode, Json<PromptOperation>), ApiError> {
-    let new: NewPromptOperation = json_body(&body)?;
+    let new = operation_body(&body)?;
     let ops = operations_of(&s);
     let made = detached(&s.tasks, async move { ops.create(new).await }).await?;
     Ok((StatusCode::CREATED, Json(made)))
@@ -102,7 +119,7 @@ pub(super) async fn update_prompt_operation(
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<PromptOperation>, ApiError> {
-    let new: NewPromptOperation = json_body(&body)?;
+    let new = operation_body(&body)?;
     let ops = operations_of(&s);
     let changed = detached(&s.tasks, async move { ops.update(&id, new).await }).await?;
     Ok(Json(changed))
@@ -125,7 +142,9 @@ pub(super) async fn call_prompt_operation(
     ApiPath(id): ApiPath<String>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Response, ApiError> {
-    let req: OperationCallRequest = json_body(&body)?;
+    let req: OperationCallRequest = read_body(&body, || {
+        ApiError::new(StatusCode::BAD_REQUEST, "invalid_call", NOT_A_CALL)
+    })?;
     let ops = operations_of(&s);
     let answer = detached(&s.tasks, async move { ops.call(&id, req).await }).await?;
     Ok(match answer {
@@ -173,7 +192,9 @@ pub(super) async fn put_operation_caps(
     State(s): State<AppState>,
     ApiBytes(body): ApiBytes,
 ) -> Result<Json<OperationCaps>, ApiError> {
-    let asked: OperationCaps = json_body(&body)?;
+    let asked: OperationCaps = read_body(&body, || {
+        ApiError::new(StatusCode::BAD_REQUEST, "invalid_caps", NOT_CAPS)
+    })?;
     let caps = checked_caps(asked)?;
     s.store
         .set_operation_caps(&caps)

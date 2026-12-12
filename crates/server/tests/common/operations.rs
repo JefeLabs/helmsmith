@@ -719,20 +719,35 @@ impl OpsFx {
     }
 
     /// One request with the token; the answer's status and body (`Null` for
-    /// none, the text for a body that is not JSON).
+    /// none, the text for an answer that is not JSON).
     pub async fn route(
         &self,
         method: Method,
         path: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
+        self.route_body(
+            method,
+            path,
+            body.map_or_else(Body::empty, |b| Body::from(b.to_string())),
+        )
+        .await
+    }
+
+    /// The same with `body` sent as it is written, JSON or not.
+    pub async fn route_text(&self, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
+        self.route_body(method, path, Body::from(body.to_owned()))
+            .await
+    }
+
+    async fn route_body(&self, method: Method, path: &str, body: Body) -> (StatusCode, Value) {
         let req = Request::builder()
             .method(method)
             .uri(path)
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::HOST, "127.0.0.1")
             .header(header::CONTENT_TYPE, "application/json")
-            .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+            .body(body)
             .unwrap_or_else(|e| panic!("a request did not build: {e}"));
         let resp = router(self.state.clone())
             .oneshot(req)

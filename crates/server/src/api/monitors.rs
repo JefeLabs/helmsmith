@@ -98,8 +98,9 @@ pub(super) fn monitor_service(s: &AppState) -> Result<MonitorService, ApiError> 
     })
 }
 
-/// A body read as JSON, then as `T`; each failure is a fixed sentence.
-fn read_body<T: DeserializeOwned>(
+/// A body read as JSON, then as `T`; each failure is a fixed sentence, which
+/// quotes nothing of the body.
+pub(super) fn read_body<T: DeserializeOwned>(
     body: &Bytes,
     wrong: impl FnOnce() -> ApiError,
 ) -> Result<T, ApiError> {

@@ -259,23 +259,31 @@ impl OperationService {
 
     /// At a start, before [`Self::start_housekeeping`]: settles the calls the
     /// last daemon left `starting`. One whose agent's message was recorded
-    /// is `started` and keeps its agent; one whose agent was never sent its
-    /// message is `failed` ([`STOPPED_BEFORE_START`]) and its agent closed;
-    /// one with no agent is `failed` by its outcome ([`STOPPED_BEFORE_START`]
-    /// or [`STOPPED_BEFORE_INTENT`]). An agent that cannot be closed is
-    /// logged and fails nothing.
+    /// is `started` and keeps its agent; an `intent` call whose intent was
+    /// made is `started` and names it; one whose agent was never sent its
+    /// message is `failed` ([`STOPPED_BEFORE_START`]) and its agent closed,
+    /// on `tasks`, after this returns; one with no agent is `failed` by its
+    /// outcome ([`STOPPED_BEFORE_START`] or [`STOPPED_BEFORE_INTENT`]). An
+    /// agent that cannot be closed is logged and fails nothing.
     ///
     /// # Errors
     ///
     /// [`StoreError`] when the calls cannot be read or written: the start
     /// fails, as when the store cannot be opened.
-    pub async fn recover(&self) -> Result<(), StoreError> {
+    pub async fn recover(&self, tasks: &TaskScope) -> Result<(), StoreError> {
         let settled = self
             .store
             .settle_starting_calls(STOPPED_BEFORE_START, STOPPED_BEFORE_INTENT, Utc::now())
             .await?;
-        for agent in settled.unsent {
-            self.intents.discard_agent(agent).await;
+        if !settled.unsent.is_empty() {
+            // A container agent's close runs the engine, which can take
+            // minutes: the daemon listens meanwhile.
+            let intents = self.intents.clone();
+            tasks.spawn(async move {
+                for agent in settled.unsent {
+                    intents.discard_agent(agent).await;
+                }
+            });
         }
         if settled.started > 0 {
             tracing::info!(
