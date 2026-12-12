@@ -441,8 +441,9 @@ fn option_refusal(version: Option<&semver::Version>, option: &'static str) -> Ha
     }
 }
 
-/// Every long option a turn's line may hold: the daemon's own names.
-const TURN_OPTIONS: [&str; 13] = [
+/// Every long option a turn's line may hold, a host turn's options with
+/// them: the daemon's own names.
+const TURN_OPTIONS: [&str; 14] = [
     "--output-format",
     "--verbose",
     "--include-partial-messages",
@@ -456,6 +457,7 @@ const TURN_OPTIONS: [&str; 13] = [
     "--model",
     "--effort",
     "--append-system-prompt",
+    "--thinking-display",
 ];
 
 /// As [`refused_option`], against [`TURN_OPTIONS`], read from a failure's
@@ -913,17 +915,39 @@ mod tests {
             None
         );
         // Every option a turn's line can hold, in each mode, is one the match
-        // knows.
+        // knows, a host turn's options with them.
+        let host = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
         for mode in TurnMode::ALL {
             let mut req = turn_in(mode, Some("s-1"), Some("opus"));
             req.effort = Some(Effort::Max);
             req.system_prompt_append = Some("be brief".into());
-            for arg in build_args(&req) {
+            for arg in build_args(&req).into_iter().chain(turn_line(&req, host)) {
                 if arg.starts_with("--") {
                     assert!(TURN_OPTIONS.contains(&arg.as_str()), "{mode:?}: {arg}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_host_turn_s_refused_thinking_display_is_its_own_option() {
+        let host = TurnOptions {
+            thinking_display: true,
+            todo_tools: true,
+        };
+        let line = turn_line(&turn(None, None, None), host);
+        let refused = "claude exited with exit status: 1; stderr: \
+            error: unknown option '--thinking-display'";
+        assert_eq!(
+            refused_turn_option(refused, &line),
+            Some("--thinking-display")
+        );
+        // A line without it: not this turn's option.
+        let plain = turn_line(&turn(None, None, None), TurnOptions::default());
+        assert_eq!(refused_turn_option(refused, &plain), None);
     }
 
     #[test]
