@@ -32,6 +32,9 @@ use crate::views::rail::RailEntry;
 /// layout as `$name`: drawn only while the right view is the tool's entry (so the dock's
 /// group has one visible panel and draws no tab bar), never closed or zoomed, and without
 /// the dock's title bar (the panel draws its own title).
+///
+/// Every panel struct it is used on needs the fields `services` ([`ShellServices`]), which
+/// says whether the panel is drawn, and `focus` ([`FocusHandle`]), its focus.
 macro_rules! agent_tool_panel {
     ($panel:ty, $tool:expr, $name:expr) => {
         impl gpui_kit::component::dock::BasePanel for $panel {

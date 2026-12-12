@@ -32,15 +32,16 @@ use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
 use smithagents_app::tools_vm::tool_button_id;
 use smithagents_app::views::agent_tools::{
-    tool_shown, AGENT_INTENT_BAR_ID, CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID,
-    CHANGED_FILES_SENTENCE_ID, FILES_BAR_ID, FILES_REFRESH_ID, FILES_TITLE_ID,
+    tool_shown, IntentToolPanel, AGENT_INTENT_BAR_ID, AGENT_INTENT_SENTENCE_ID,
+    CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, FILES_BAR_ID,
+    FILES_REFRESH_ID, FILES_TITLE_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{EntryKind, FolderEntry, FolderListing};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{IntentState, Phase};
+use smithagents_core::intent::{Intent, IntentState, Phase};
 use smithagents_core::palette::AgentColor;
 
 /// A repository under Git on `main`, or a plain folder.
@@ -77,6 +78,8 @@ struct World {
     mercury: Agent,
     /// In a plain folder, working on no intent.
     mars: Agent,
+    /// Mercury's intent, the one the model's intent list holds.
+    zoom: Intent,
     /// Answers the reads of the agent's folder.
     tools: Rc<FakeAgentTools>,
     /// The sequence number of the next event sent.
@@ -102,7 +105,7 @@ impl World {
             ..agent_in("Mars", 20., &plain)
         };
         let model = model_with(
-            vec![zoom],
+            vec![zoom.clone()],
             vec![mercury.clone(), mars.clone()],
             vec![git, plain],
         );
@@ -121,6 +124,7 @@ impl World {
             state,
             mercury,
             mars,
+            zoom,
             tools,
             // The model's snapshot is at 1.
             seq: Cell::new(2),
@@ -154,6 +158,36 @@ impl World {
         self.state
             .update(cx, |state, cx| state.dispatch(action, cx));
         self.frame(cx);
+    }
+
+    /// The Intent panel, as the right dock holds it.
+    fn intent_panel(&self, cx: &mut TestAppContext) -> Entity<IntentToolPanel> {
+        let dock = self.shell.read_with(cx, |shell, _| shell.dock().clone());
+        dock.read_with(cx, |dock, _| {
+            dock.layout(DockPlacement::Right)
+                .into_iter()
+                .flat_map(|tree| tree.panels())
+                .find_map(|id| dock.panel(id)?.view().downcast().ok())
+        })
+        .unwrap_or_else(|| panic!("the right dock holds no Intent panel"))
+    }
+
+    /// Dispatches `action` and says how many times the shell, which draws the rail, and the
+    /// Intent panel were each told to draw again meanwhile. A test frame draws every view
+    /// again whether it was told or not, so only this shows that they are.
+    fn dispatch_counting(&self, cx: &mut TestAppContext, action: Action) -> (usize, usize) {
+        let (shell, panel) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let intent_panel = self.intent_panel(cx);
+        let watches = cx.update(|cx| {
+            let (s, p) = (shell.clone(), panel.clone());
+            [
+                cx.observe(&self.shell, move |_, _| s.set(s.get() + 1)),
+                cx.observe(&intent_panel, move |_, _| p.set(p.get() + 1)),
+            ]
+        });
+        self.dispatch(cx, action);
+        drop(watches);
+        (shell.get(), panel.get())
     }
 
     fn open_tab(&self, cx: &mut TestAppContext, id: AgentId) {
@@ -626,6 +660,44 @@ fn a_panel_s_header_carries_the_agent_s_colour_and_name(cx: &mut TestAppContext)
     });
     assert_eq!(refreshes, 0, "Intent has no refresh");
     assert!(!w.is_drawn(cx, CHANGED_FILES_REFRESH_ID));
+}
+
+#[gpui_kit::test]
+fn the_intent_tool_follows_the_intents_list_alone(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.open_tab(cx, w.mercury.id);
+    let intent = RailEntry::Agent(AgentTool::Intent).element_id();
+    let known =
+        |known: bool| Action::IntentsLoaded(known.then(|| w.zoom.clone()).into_iter().collect());
+
+    // On the rail, with no panel shown: only the intents list changes.
+    let (rail, _) = w.dispatch_counting(cx, known(false));
+    assert!(rail > 0, "the rail was not told");
+    assert_eq!(
+        w.disabled(cx, intent.clone()),
+        Some(true),
+        "the intent ended"
+    );
+    assert_eq!(w.tooltip(cx, intent.clone()).as_deref(), Some(NO_INTENT));
+    let (rail, _) = w.dispatch_counting(cx, known(true));
+    assert!(rail > 0, "the rail was not told");
+    assert!(w.enabled(cx, intent.clone()), "the intent started");
+    assert_eq!(w.tooltip(cx, intent.clone()).as_deref(), Some("Intent"));
+
+    // Its panel shown: it says so, then not.
+    w.click(cx, intent.clone());
+    assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
+    let (_, panel) = w.dispatch_counting(cx, known(false));
+    assert!(panel > 0, "the panel was not told");
+    assert_eq!(
+        w.text_of(cx, AGENT_INTENT_SENTENCE_ID).as_deref(),
+        Some(NO_INTENT)
+    );
+    assert_eq!(w.tooltip(cx, intent.clone()).as_deref(), Some(NO_INTENT));
+    let (_, panel) = w.dispatch_counting(cx, known(true));
+    assert!(panel > 0, "the panel was not told");
+    assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
+    assert_eq!(w.tooltip(cx, intent).as_deref(), Some("Intent"));
 }
 
 #[gpui_kit::test]

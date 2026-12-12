@@ -547,4 +547,13 @@ mod tests {
         }
         assert!(matches!(segments(""), Ok(found) if found.is_empty()));
     }
+
+    #[test]
+    fn a_link_read_as_a_folder_while_the_path_is_resolved_is_refused_as_the_path() {
+        // What resolving answers when a folder on the way is a link for a moment.
+        assert!(matches!(
+            not_a_folder(io::Error::from(Errno::INVAL)),
+            ServiceError::AgentFiles(FilesRefusal::InvalidPath)
+        ));
+    }
 }

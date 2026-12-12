@@ -298,12 +298,8 @@ fn agent_tool_button(
             tool.accent.unwrap_or_else(transparent_black),
         ),
         ToolLight::Muted(sentence) => {
-            let button = Button::new(entry.element_id())
-                .icon(Icon::new(entry.icon()).text_color(muted))
-                .ghost()
-                .small()
-                .tooltip(sentence)
-                .accessibility_label(entry.label());
+            // The sentence replaces the label as the tooltip; the label stays its name.
+            let button = rail_button(entry, false, muted).tooltip(sentence);
             let button = if active {
                 button.on_click(move |_, window, cx| on_select(entry, window, cx))
             } else {
