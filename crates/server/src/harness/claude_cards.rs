@@ -73,6 +73,16 @@ enum Held {
     Plan(String),
 }
 
+/// Where a Plan turn's Write of its plan goes ([`Cards::plan_file`]).
+enum PlanFile {
+    /// Into the configuration folder's `plans`: the plan alone, its path on
+    /// no card.
+    InPlans,
+    /// Anywhere else: the plan, and a card of the Write with its path, as
+    /// every Write has.
+    Elsewhere,
+}
+
 /// What a running thought's lines have said of it so far.
 struct RunningThought {
     /// Its block's index in its message: the stop of this index ends it.
@@ -175,7 +185,7 @@ impl Cards {
     /// A block's start: a thought's begins; a tool call's is made
     /// `pending`, its tool's name for its title, and kept by its id. A Plan
     /// turn's Write waits for its input, whose path says whether it is the
-    /// plan's, which makes no card.
+    /// plan's in the configuration folder, which makes no card.
     fn block_started(&mut self, block: &Value, index: Option<u64>) -> Vec<PartEvent> {
         match str_at(block, "type") {
             Some("thinking") => {
@@ -239,7 +249,8 @@ impl Cards {
 
     /// A `tool_use` block's input: a to-do call is kept for its result,
     /// save a TodoWrite, whose list is given now; the plan is kept for its
-    /// result or given now; any other call runs.
+    /// result or given now; any other call runs, a Plan turn's Write of its
+    /// plan outside the configuration folder's `plans` too.
     fn tool_use(&mut self, block: &Value) -> Option<PartEvent> {
         let (id, tool) = (str_at(block, "id")?, str_at(block, "name")?);
         let input = block.get("input").unwrap_or(&Value::Null);
@@ -255,36 +266,55 @@ impl Cards {
                 let content = str_at(input, "plan")?.to_owned();
                 return Some(self.plan(id, content));
             }
-            "Write" if self.plan_turn && self.is_plan_file(input) => {
-                let content = str_at(input, "content")?.to_owned();
-                self.plan_id.get_or_insert_with(|| id.to_owned());
-                Held::Plan(content)
-            }
+            "Write" if self.plan_turn => return self.plan_turn_write(block, id, input),
             _ => return self.call_input(block),
         };
         self.held.insert(id.to_owned(), held);
         None
     }
 
-    /// Whether a Plan turn's Write of `input` is the plan's: a file in the
-    /// configuration folder's `plans` when that folder is known, or any
-    /// Markdown file, wherever it is. A Plan turn writes only its plan, and
-    /// the program may spell a folder otherwise than the daemon does, so
-    /// the plan's path is never put on a card.
-    fn is_plan_file(&self, input: &Value) -> bool {
-        let Some(path) = str_at(input, "file_path").map(Path::new) else {
-            return false;
+    /// A Plan turn's Write: of its plan ([`Cards::plan_file`]), the plan
+    /// kept for its result, and a card too unless the file is in the
+    /// configuration folder's `plans`; of any other file, a card.
+    fn plan_turn_write(&mut self, block: &Value, id: &str, input: &Value) -> Option<PartEvent> {
+        let Some(file) = self.plan_file(input) else {
+            return self.call_input(block);
         };
+        let content = str_at(input, "content")?.to_owned();
+        self.plan_id.get_or_insert_with(|| id.to_owned());
+        self.held.insert(id.to_owned(), Held::Plan(content));
+        match file {
+            PlanFile::InPlans => None,
+            PlanFile::Elsewhere => self.call_input(block),
+        }
+    }
+
+    /// Where a Plan turn's Write of `input` puts its plan, when it writes
+    /// one: a file in the configuration folder's `plans`, when that folder is
+    /// known, is the plan alone, and its path (a home path) is put on no
+    /// card; any other Markdown file, wherever it is (a project may keep its
+    /// plans in its own folder), is the plan and is shown as a Write card
+    /// with its path, so no file a Plan turn changes is hidden. With the
+    /// folder unknown, every Markdown file is shown so.
+    fn plan_file(&self, input: &Value) -> Option<PlanFile> {
+        let path = Path::new(str_at(input, "file_path")?);
         let in_plans = self
             .facts
             .config_dir
             .as_ref()
             .is_some_and(|config| is_inside(path, &config.join("plans")));
-        in_plans || is_markdown(path)
+        if in_plans {
+            Some(PlanFile::InPlans)
+        } else if is_markdown(path) {
+            Some(PlanFile::Elsewhere)
+        } else {
+            None
+        }
     }
 
     /// The plan part of `content`, under the turn's plan id (`id` when the
-    /// turn has none yet). It has no path.
+    /// turn has none yet). It has no path: a plan written elsewhere than the
+    /// configuration folder shows its path on its Write's card.
     fn plan(&mut self, id: &str, content: String) -> PartEvent {
         let plan_id = self.plan_id.get_or_insert_with(|| id.to_owned()).clone();
         PartEvent::Plan(Box::new(PlanPart {
@@ -347,28 +377,25 @@ impl Cards {
             .collect()
     }
 
-    /// A `tool_result` block: a held call's part when it did not fail;
-    /// else its call's end, then the artifact a Write made.
+    /// A `tool_result` block: its call's end, then the artifact a Write
+    /// made; then a held call's part when it did not fail. A plan's Write
+    /// shown as a card gives its card's end and the plan, never an artifact.
     fn result(&mut self, result: &Value, tool_use_result: Option<&Value>) -> Vec<PartEvent> {
         let Some(id) = str_at(result, "tool_use_id") else {
             return Vec::new();
         };
-        if let Some(held) = self.held.remove(id) {
-            let failed = result.get("is_error").and_then(Value::as_bool) == Some(true);
-            let given = tool_use_result.filter(|_| !failed);
-            return given
-                .and_then(|given| self.held_result(id, held, given))
-                .into_iter()
-                .collect();
-        }
-        let Some(ended) = self.call_ended(result, tool_use_result) else {
-            return Vec::new();
-        };
-        let artifact = match &ended {
-            PartEvent::ToolCall(call) => self.artifact(call, tool_use_result),
+        let held = self.held.remove(id);
+        let ended = self.call_ended(result, tool_use_result);
+        let artifact = match (&ended, &held) {
+            (Some(PartEvent::ToolCall(call)), None) => self.artifact(call, tool_use_result),
             _ => None,
         };
-        std::iter::once(ended).chain(artifact).collect()
+        let failed = result.get("is_error").and_then(Value::as_bool) == Some(true);
+        let part = held.and_then(|held| {
+            let given = tool_use_result.filter(|_| !failed)?;
+            self.held_result(id, held, given)
+        });
+        ended.into_iter().chain(artifact).chain(part).collect()
     }
 
     /// The part a held call's result gives: a task added, a task's status
@@ -1076,9 +1103,14 @@ mod tests {
                 && diff.new_text == plans[0].content)));
     }
 
+    /// The path of each location of `call`.
+    fn paths_of(call: &ToolCall) -> Vec<&str> {
+        call.locations.iter().map(|l| l.path.as_str()).collect()
+    }
+
     #[test]
-    fn where_the_folder_is_unknown_or_spelled_otherwise_a_plan_turn_s_markdown_outside_the_folder_is_the_plan(
-    ) {
+    fn where_the_folder_is_unknown_or_spelled_otherwise_the_plan_s_write_is_a_card_too() {
+        // the recorded plan: its Write is shown too, with its path
         for facts in [
             TurnFacts::default(),
             TurnFacts {
@@ -1087,13 +1119,85 @@ mod tests {
         ] {
             let events = cards_of_with("claude_cards_plan.jsonl", facts);
             assert_eq!(plans_of(&events).len(), 1);
-            assert_eq!(tools_of(&events), ["Bash"]);
+            assert_eq!(tools_of(&events), ["Bash", "Write"]);
+            let calls = last_call_by_id(&events);
+            assert!(paths_of(&calls[1])[0].starts_with("/config/plans/"));
         }
+    }
+
+    #[test]
+    fn a_plan_turn_s_markdown_write_in_the_agent_s_folder_is_the_plan_and_a_card() {
         // written here: a Plan turn's Write of Markdown inside the folder, as a project's own
-        // plans folder puts it: the plan too, no card and no artifact
-        let inside = cards_of_lines(&plan_turn_write_inside());
-        assert_eq!(plans_of(&inside).len(), 1);
-        assert!(tools_of(&inside).is_empty() && artifacts_of(&inside).is_empty());
+        // plans folder puts it: the plan, and a card with its path and its diff, and no
+        // artifact, whether the folder is known or not
+        for facts in [TurnFacts::default(), config()] {
+            let inside = cards_of_with_lines(&plan_turn_write_inside(), facts);
+            let plans = plans_of(&inside);
+            assert_eq!(
+                plans
+                    .iter()
+                    .map(|p| (p.content.as_str(), p.path.as_deref()))
+                    .collect::<Vec<_>>(),
+                [("# Plan\n", None)]
+            );
+            assert_eq!(tools_of(&inside), ["Write"]);
+            assert!(artifacts_of(&inside).is_empty(), "no artifact");
+            let card = &last_call_by_id(&inside)[0];
+            assert_eq!(card.status, ToolStatus::Completed);
+            assert_eq!(paths_of(card), ["/work/app/plans-here/a-plan.md"]);
+            assert_eq!(card.meta.diffs[0].path, "/work/app/plans-here/a-plan.md");
+            // the card's end, then the plan
+            let ended = inside.iter().position(|e| {
+                matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call))
+                    if call.status == ToolStatus::Completed)
+            });
+            let plan = inside
+                .iter()
+                .position(|e| matches!(e, HarnessEvent::Part(PartEvent::Plan(_))));
+            assert_eq!(plan, ended.map(|at| at + 1));
+        }
+    }
+
+    #[test]
+    fn unrecorded_a_plan_turn_s_write_of_claude_md_is_shown_with_its_path() {
+        // written here: a Plan turn that writes the project's CLAUDE.md, the configuration
+        // folder known, then a Markdown write that failed
+        let mut lines = vec![init_line("/work/app", "plan")];
+        lines.extend(write_lines(
+            "toolu_fx_89",
+            "/work/app/CLAUDE.md",
+            "Run the tests first.\n",
+            "update",
+        ));
+        let events = cards_of_with_lines(&lines, config());
+        assert_eq!(tools_of(&events), ["Write"]);
+        let card = &last_call_by_id(&events)[0];
+        assert_eq!(
+            (card.title.as_str(), card.status),
+            ("/work/app/CLAUDE.md", ToolStatus::Completed)
+        );
+        assert_eq!(paths_of(card), ["/work/app/CLAUDE.md"]);
+        assert_eq!(
+            plans_of(&events).len(),
+            1,
+            "a Plan turn's Markdown is its plan too"
+        );
+        lines.extend(write_lines(
+            "toolu_fx_90",
+            "/work/app/docs/x.md",
+            "y\n",
+            "create",
+        ));
+        if let Some(last) = lines.last_mut() {
+            last["message"]["content"][0]["is_error"] = json!(true);
+        }
+        let events = cards_of_with_lines(&lines, config());
+        let calls = last_call_by_id(&events);
+        assert_eq!(
+            calls.iter().map(|c| c.status).collect::<Vec<_>>(),
+            [ToolStatus::Completed, ToolStatus::Failed]
+        );
+        assert_eq!(plans_of(&events).len(), 1, "the failed write is no plan");
     }
 
     #[test]
