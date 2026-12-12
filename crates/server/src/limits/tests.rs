@@ -15,13 +15,14 @@ use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::limits::{
-    DiskReading, DiskStatus, Hold, Limits, LimitsStatus, MemoryReading, PlanStatus, PlanWindow,
-    TurnUsage, GIB,
+    DiskReading, DiskStatus, Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus,
+    PlanWindow, TurnUsage, GIB,
 };
 use tempfile::TempDir;
 
 use super::{FixedClock, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
 use crate::events::EventBus;
+use crate::programs::plan_unread;
 use crate::store::AGENT_DEFAULTS_KEY;
 use crate::store::{RunKind, RunUsageRow, Store};
 use crate::test_log::Log;
@@ -1272,4 +1273,37 @@ async fn recheck_holds_publishes_and_wakes_the_queue() {
     m.recheck_holds().await;
     assert_eq!(f.published().len(), before + 1, "one limits_updated");
     assert!(scheduler.took_a_kick(), "the queue was not woken");
+}
+
+#[tokio::test]
+async fn a_plan_note_is_listed_until_cleared() {
+    let f = fx().await;
+    // Set on a clone, as the program service's; read on the original.
+    let service = f.m.clone();
+    let agy = AgentProgram::Agy;
+    let note = PlanNote {
+        program: agy,
+        message: "agy's plan limits could not be read. Check again to try again.".into(),
+    };
+    let last_notes = || f.published().last().map(|status| status.plan_notes.clone());
+    let before = f.published().len();
+    service.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(f.m.status().await.unwrap().plan_notes, vec![note.clone()]);
+    assert_eq!(f.published().len(), before + 1, "one limits_updated");
+    assert_eq!(last_notes(), Some(vec![note.clone()]));
+
+    service.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(f.published().len(), before + 1, "the same note again");
+
+    service.set_plan_note(agy, None).await;
+    assert_eq!(f.m.status().await.unwrap().plan_notes, []);
+    assert_eq!(f.published().len(), before + 2, "cleared: published again");
+    assert_eq!(last_notes(), Some(vec![]));
+
+    // Every start and Check again clears the notes of programs with no plan
+    // run: clearing a note that is not there publishes nothing.
+    for program in AgentProgram::ALL {
+        service.set_plan_note(program, None).await;
+    }
+    assert_eq!(f.published().len(), before + 2, "no note to clear");
 }

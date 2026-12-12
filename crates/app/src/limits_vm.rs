@@ -410,24 +410,31 @@ pub fn window_name(window: &str) -> String {
     }
 }
 
+/// The label of the button beside a plan note's line in the `Now` block.
+pub const PLAN_NOTE_CHECK_LABEL: &str = "Check again";
+
 /// One line of the `Now` block, with its element id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NowLine {
     pub id: String,
     pub text: String,
+    /// The line has a Check again button beside it (a plan note's line).
+    pub check_again: bool,
 }
 
 fn now_line(id: impl Into<String>, text: impl Into<String>) -> NowLine {
     NowLine {
         id: id.into(),
         text: text.into(),
+        check_again: false,
     }
 }
 
 /// The `Now` block, in order: CPU, memory, disk, today, this week, then one
-/// line per plan window (or [`PLAN_NOT_KNOWN`]). Ids: "limits-now-cpu",
-/// "-memory", "-disk", "-day", "-week", "limits-now-plan-<window>" (or
-/// "limits-now-plan").
+/// line per plan window (or [`PLAN_NOT_KNOWN`]), then one per plan note,
+/// each with a Check again beside it. Ids: "limits-now-cpu", "-memory",
+/// "-disk", "-day", "-week", "limits-now-plan-<window>" (or
+/// "limits-now-plan"), "limits-now-plan-note-<program>".
 ///
 /// A machine reading that is not available says so; the disk is the least
 /// free of those with a reading. `limits` gives the CPU limit and the
@@ -479,6 +486,11 @@ pub fn now_lines(
             format!("limits-now-plan-{}", window.window),
             window_text(window, now, zone),
         )
+    }));
+    lines.extend(status.plan_notes.iter().map(|note| NowLine {
+        id: format!("limits-now-plan-note-{}", note.program.adapter()),
+        text: note.message.clone(),
+        check_again: true,
     }));
     lines
 }

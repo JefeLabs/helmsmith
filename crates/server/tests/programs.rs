@@ -18,7 +18,7 @@ use futures::stream::BoxStream;
 use futures::StreamExt;
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::{Event, EventKind};
-use smithagents_core::limits::PlanWindow;
+use smithagents_core::limits::{PlanNote, PlanWindow};
 use smithagents_core::plugin::AGENT_COMMAND_LOOKED_UP;
 use smithagents_core::program::{GitState, ProgramState, ProgramStatus, ProgramsStatus};
 use smithagents_core::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
@@ -1747,9 +1747,9 @@ fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
 
 /// agy's plan run in a program service: [`AgyFx`] whose wrapper starts with
 /// [`plan_wrapper_lines`], and a service given agy's folders, a limits
-/// monitor and a task scope for its plan readings, and its holds, on one
-/// store and one clock; the monitor and a secrets service on the daemon's
-/// home publish on `bus`.
+/// monitor (`limits`, a clone of the service's) and a task scope for its
+/// plan readings, and its holds, on one store and one clock; the monitor and
+/// a secrets service on the daemon's home publish on `bus`.
 struct PlanFx {
     agy: AgyFx,
     store: Store,
@@ -1758,6 +1758,7 @@ struct PlanFx {
     manager: PluginManager,
     bus: EventBus,
     secrets: SecretsService,
+    limits: LimitsMonitor,
     service: ProgramService,
 }
 
@@ -1824,7 +1825,7 @@ impl PlanFx {
                 .collect();
             service = service.with_agent_env_names(secrets.clone(), inherited);
         }
-        let mut service = service.with_plan_readings(limits, tasks.clone());
+        let mut service = service.with_plan_readings(limits.clone(), tasks.clone());
         if let Some(limit) = limit {
             service = service.with_plan_run_timeout(limit);
         }
@@ -1840,6 +1841,7 @@ impl PlanFx {
             manager,
             bus,
             secrets,
+            limits,
             service,
         }
     }
@@ -1919,6 +1921,15 @@ impl PlanFx {
             .into_iter()
             .filter(|window| window.program == AgentProgram::Agy)
             .collect()
+    }
+
+    /// The plan notes the limits monitor lists now.
+    async fn plan_notes(&self) -> Vec<PlanNote> {
+        self.limits
+            .status()
+            .await
+            .unwrap_or_else(|e| panic!("no limits status: {e}"))
+            .plan_notes
     }
 
     /// What `plan_run(Agy)` answers.
@@ -2152,6 +2163,76 @@ async fn a_pinned_unknown_runs_again_only_after_check_again() {
         pin.fixture().await.pins_until_check_again(pin).await;
         pin.fixture().await.pin_ends_with_a_new_version(pin).await;
     }
+}
+
+/// agy's note while its plan run's answer is pinned.
+fn agy_unread() -> PlanNote {
+    PlanNote {
+        program: AgentProgram::Agy,
+        message: "agy's plan limits could not be read. Check again to try again.".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_unknown_puts_a_note_and_a_reading_takes_it_away() {
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.answer().await, Some(PINNED));
+    assert_eq!(fx.plan_notes().await, [agy_unread()]);
+    // `/usage` prints its four lines again.
+    fx.uncontrol("usage");
+    fx.check().await;
+    assert_eq!(fx.runs(), 2, "Check again ran it");
+    assert_eq!(fx.plan_notes().await, [], "a reading takes the note away");
+    assert_eq!(
+        fx.agy_windows().await.len(),
+        4,
+        "and its windows are recorded"
+    );
+}
+
+#[tokio::test]
+async fn an_unpinned_unknown_puts_no_note() {
+    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_EXIT", "1")]).await;
+    fx.check().await;
+    assert_eq!(
+        fx.answer().await,
+        Some(PlanRunAnswer::Unknown { pinned: false })
+    );
+    assert_eq!(fx.plan_notes().await, []);
+}
+
+#[tokio::test]
+async fn four_disabled_windows_put_no_note() {
+    let usage = std::fs::read_to_string(agy_fixture("agy_usage.txt"))
+        .unwrap_or_else(|e| panic!("agy_usage.txt: {e}"));
+    let text: String = usage
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            format!("{}\t{}\tdisabled\t\n", fields[0], fields[1])
+        })
+        .collect();
+    assert_eq!(text.lines().count(), 4, "{text:?}");
+    let fx = PlanFx::new(&[]).await;
+    let file = fx.agy.dir("disabled-usage.txt");
+    std::fs::write(&file, text).unwrap_or_else(|e| panic!("the disabled lines: {e}"));
+    fx.control("usage", &file.to_string_lossy());
+    fx.check().await;
+    assert_eq!(fx.answer().await, Some(PlanRunAnswer::Read(vec![])));
+    assert_eq!(fx.plan_notes().await, []);
+    assert_eq!(fx.agy_windows().await, [], "agy has no stored window");
+}
+
+#[tokio::test]
+async fn a_note_goes_when_agy_no_longer_runs() {
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.plan_notes().await, [agy_unread()]);
+    std::fs::remove_file(&fx.agy.agy).unwrap_or_else(|e| panic!("the wrapper: {e}"));
+    let agy = fx.check().await;
+    assert_eq!(agy.state, ProgramState::Missing);
+    assert_eq!(fx.plan_notes().await, [], "no plan run, no note");
 }
 
 #[tokio::test]

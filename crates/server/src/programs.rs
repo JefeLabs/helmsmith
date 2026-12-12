@@ -96,6 +96,14 @@ pub fn not_shown_to_polish(program: AgentProgram) -> String {
     )
 }
 
+/// `PROGRAM's plan limits could not be read. Check again to try again.`
+pub fn plan_unread(program: AgentProgram) -> String {
+    format!(
+        "{}'s plan limits could not be read. Check again to try again.",
+        program.name()
+    )
+}
+
 /// `PROGRAM did not say its version; SmithAgents runs it anyway.`: the one
 /// place the sentence is written. The warning logs it; a program's status
 /// gives it as its `message`.
@@ -825,11 +833,25 @@ impl ProgramService {
         self.plans
             .last()
             .insert(program, (run.file, run.version, made.clone()));
+        self.note_plan_run(program, &made.answer).await;
         if let PlanRunAnswer::Read(readings) = &made.answer {
             self.record_plan_readings(program, readings, made.at).await;
         }
         self.publish_if_changed();
         Some(made)
+    }
+
+    /// Sets `program`'s plan note ([`plan_unread`]) after a new run pinned as
+    /// unknown, and clears it after any other: a refusal of its own folder
+    /// says its own sentence in the programs status.
+    async fn note_plan_run(&self, program: AgentProgram, answer: &PlanRunAnswer) {
+        let Some(limits) = &self.limits else {
+            return;
+        };
+        let pinned = matches!(answer, PlanRunAnswer::Unknown { pinned: true });
+        limits
+            .set_plan_note(program, pinned.then(|| plan_unread(program)))
+            .await;
     }
 
     /// The last plan run of `run`'s program when it ran `run`'s file and
@@ -872,7 +894,9 @@ impl ProgramService {
     }
 
     /// Each program's plan run ([`Self::plan_run`]), one after another; with
-    /// `again` (Check again), each pinned answer is forgotten first.
+    /// `again` (Check again), each pinned answer is forgotten first. A
+    /// program with no plan run (removed, turned off or no longer found)
+    /// loses its plan note, so a note never outlives the run it speaks of.
     async fn plan_runs(&self, again: bool) {
         if again {
             self.plans.last().retain(|_, (_, _, run)| {
@@ -880,7 +904,11 @@ impl ProgramService {
             });
         }
         for program in AgentProgram::ALL {
-            self.plan_run(program).await;
+            if self.plan_run(program).await.is_none() {
+                if let Some(limits) = &self.limits {
+                    limits.set_plan_note(program, None).await;
+                }
+            }
         }
     }
 

@@ -13,7 +13,7 @@ use smithagents_core::daemon::HostInfo;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::limits::{
-    Hold, LimitsStatus, MachineStatus, PeriodUsage, PlanStatus, PlanWindow, UsageStatus,
+    Hold, LimitsStatus, MachineStatus, PeriodUsage, PlanNote, PlanStatus, PlanWindow, UsageStatus,
 };
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{EngineState, ProgramsStatus};
@@ -642,6 +642,7 @@ fn status(cpu: Option<f64>) -> LimitsStatus {
         },
         plan: vec![],
         holds: vec![],
+        plan_notes: vec![],
     }
 }
 
@@ -707,7 +708,8 @@ fn a_status_read_again_unchanged_is_kept_without_a_redraw() {
     m.apply(ev(1, EventKind::LimitsUpdated(latest.clone())));
     assert_eq!((m.limits(), m.revision()), (Some(&latest), r));
 
-    // The usage, the plan and the holds each count, as the machine does.
+    // The usage, the plan, the holds and the plan notes each count, as the
+    // machine does.
     let changed = [
         LimitsStatus {
             usage: UsageStatus {
@@ -732,6 +734,14 @@ fn a_status_read_again_unchanged_is_kept_without_a_redraw() {
         },
         LimitsStatus {
             holds: vec![Hold::Spacing { until: t(31) }],
+            ..base.clone()
+        },
+        // A changed plan note is a change.
+        LimitsStatus {
+            plan_notes: vec![PlanNote {
+                program: AgentProgram::Agy,
+                message: "agy's plan limits could not be read. Check again to try again.".into(),
+            }],
             ..base.clone()
         },
     ];

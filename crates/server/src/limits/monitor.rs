@@ -23,7 +23,7 @@
 //! network volume blocks in the kernel for good, and each would keep a
 //! thread.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::panic::AssertUnwindSafe;
@@ -40,7 +40,7 @@ use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::limits::{
     DiskReading, DiskStatus, Hold, LimitsStatus, MachineStatus, MemoryReading, PeriodUsage,
-    PlanWindow, RateLimitReading, TurnUsage, UsageStatus,
+    PlanNote, PlanWindow, RateLimitReading, TurnUsage, UsageStatus,
 };
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -114,6 +114,8 @@ struct Inner {
     usage_cache: Mutex<Option<CachedUsage>>,
     /// Local calendar date of the most recent `run_usage` retention prune.
     last_pruned_day: Mutex<Option<NaiveDate>>,
+    /// Each program's plan note, in memory only: a restart clears them.
+    plan_notes: Mutex<BTreeMap<AgentProgram, String>>,
     /// Number of times `status()` queried SQLite for `usage_between` (for tests).
     #[cfg(any(test, feature = "test-util"))]
     usage_db_reads: AtomicUsize,
@@ -195,6 +197,7 @@ impl LimitsMonitor {
                 waiting: AtomicUsize::new(0),
                 usage_cache: Mutex::default(),
                 last_pruned_day: Mutex::default(),
+                plan_notes: Mutex::default(),
                 #[cfg(any(test, feature = "test-util"))]
                 usage_db_reads: AtomicUsize::new(0),
             }),
@@ -396,6 +399,35 @@ impl LimitsMonitor {
         self.kick_queue();
     }
 
+    /// Sets (`Some`) or clears `program`'s note, kept in memory only (a restart clears
+    /// it) and shared by every clone, then publishes the status when it changed.
+    pub async fn set_plan_note(&self, program: AgentProgram, message: Option<String>) {
+        let changed = {
+            let mut notes = lock(&self.inner.plan_notes);
+            match message {
+                Some(message) => notes
+                    .insert(program, message.clone())
+                    .is_none_or(|old| old != message),
+                None => notes.remove(&program).is_some(),
+            }
+        };
+        if changed {
+            debug!(program = program.name(), "a plan note changed");
+            self.publish(true).await;
+        }
+    }
+
+    /// The plan notes ([`Self::set_plan_note`]), in program order.
+    fn plan_notes(&self) -> Vec<PlanNote> {
+        lock(&self.inner.plan_notes)
+            .iter()
+            .map(|(&program, message)| PlanNote {
+                program,
+                message: message.clone(),
+            })
+            .collect()
+    }
+
     /// What the monitor knows now, holds included.
     pub async fn status(&self) -> Result<LimitsStatus, StoreError> {
         let inner = &self.inner;
@@ -487,6 +519,7 @@ impl LimitsMonitor {
             usage: UsageStatus { day, week },
             plan: rules::shown_plan(&plan, now),
             holds,
+            plan_notes: self.plan_notes(),
         })
     }
 

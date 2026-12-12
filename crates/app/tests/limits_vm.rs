@@ -12,7 +12,7 @@ use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
 use smithagents_core::limits::{
-    Hold, Limits, LimitsStatus, MemoryReading, PlanStatus, PlanWindow, GIB,
+    Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus, PlanWindow, GIB,
 };
 use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
@@ -637,6 +637,36 @@ fn what_is_not_known_is_said_or_left_out() {
             ("limits-now-plan-seven_day", text)
         );
     }
+}
+
+#[test]
+fn a_plan_note_is_a_line_with_a_check_again() {
+    let message = "agy's plan limits could not be read. Check again to try again.";
+    let note = NowLine {
+        id: "limits-now-plan-note-agy".to_owned(),
+        text: message.to_owned(),
+        check_again: true,
+    };
+    let plain = now_lines(&example(), &Limits::default(), now(), &zone());
+    let noted = LimitsStatus {
+        plan_notes: vec![PlanNote {
+            program: AgentProgram::Agy,
+            message: message.to_owned(),
+        }],
+        ..example()
+    };
+    let lines = now_lines(&noted, &Limits::default(), now(), &zone());
+    assert_eq!(lines.last(), Some(&note), "the note's line comes last");
+    assert_eq!(lines[..lines.len() - 1], plain[..], "the others as before");
+    assert!(plain.iter().all(|line| !line.check_again), "{plain:?}");
+
+    // After the line that says the plan is not known yet, too.
+    let mut unread = noted;
+    unread.plan.clear();
+    let lines = now_lines(&unread, &Limits::default(), now(), &zone());
+    let ids: Vec<&str> = lines[5..].iter().map(|line| line.id.as_str()).collect();
+    assert_eq!(ids, ["limits-now-plan", "limits-now-plan-note-agy"]);
+    assert_eq!(PLAN_NOTE_CHECK_LABEL, "Check again");
 }
 
 #[test]

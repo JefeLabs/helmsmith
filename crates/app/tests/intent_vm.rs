@@ -787,6 +787,7 @@ fn holding(holds: Vec<Hold>) -> LimitsStatus {
         },
         plan: Vec::new(),
         holds,
+        plan_notes: Vec::new(),
     }
 }
 

@@ -2254,6 +2254,7 @@ mod tests {
             },
             plan: Vec::new(),
             holds: Vec::new(),
+            plan_notes: Vec::new(),
         }
     }
 
