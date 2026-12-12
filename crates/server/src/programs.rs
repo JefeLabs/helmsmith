@@ -712,8 +712,14 @@ impl ProgramService {
     /// version; else a new run (one at a time). A pinned `Unknown` means
     /// "could not read", never "signed out". `None` when its provider has no
     /// plan run, when it does not derive `Run` (the own-folder refusal
-    /// aside), or without agy's folders.
+    /// aside; a refusal its check finds is published), or without agy's
+    /// folders. The run is agy's alone: its command line is agy's (its own
+    /// folder and log), so another program's provider that declares a run of
+    /// its own has none.
     pub async fn plan_run(&self, program: AgentProgram) -> Option<PlanRun> {
+        if program != AgentProgram::Agy {
+            return None;
+        }
         let provider = self.provider(program)?;
         if provider.plan_windows() != PlanWindows::OwnRun {
             return None;
@@ -730,6 +736,9 @@ impl ProgramService {
             .await
             .ok()?;
         let Derived::Run(run) = self.derive_found(program, Some(&held)) else {
+            // The check may have found a change (a program now missing or
+            // too old) that every client is told of.
+            self.publish_if_changed();
             return None;
         };
         let _one = self.plans.run.lock().await;

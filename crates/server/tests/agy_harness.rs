@@ -1002,10 +1002,9 @@ async fn a_plan_run_reads_the_usage_lines() {
         Some(&["--gemini_dir", home.as_str(), "--log-file"][..])
     );
     let log = Path::new(words.get(3).copied().unwrap_or_default());
-    assert_eq!(
-        log.parent(),
-        Some(env.home.join("logs").join("agy").join("plan").as_path())
-    );
+    let plan_logs = env.home.join("logs").join("agy").join("plan");
+    assert_eq!(log.parent(), Some(plan_logs.as_path()));
+    assert_eq!(mode_of(&plan_logs), 0o700, "a private folder");
     let name = log.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     assert!(is_log_name(name), "{name}");
     assert_eq!(words.get(4..), Some(&["-p", "/usage"][..]));

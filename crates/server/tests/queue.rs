@@ -201,7 +201,7 @@ struct Fx {
     agents: AgentService,
     svc: IntentService,
     sched: Option<SchedulerHandle>,
-    _program_handle: Option<ProgramServiceHandle>,
+    program_handle: Option<ProgramServiceHandle>,
     repo: Repo,
     repo_dir: PathBuf,
     /// The limits monitor connected to `agents`, the machine it reads and
@@ -307,7 +307,7 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
         agents,
         svc,
         sched: Some(sched),
-        _program_handle: None,
+        program_handle: None,
         repo,
         repo_dir,
         probe,
@@ -407,7 +407,7 @@ async fn programs_fx_with(
     base.svc = svc;
     base.limits = limits;
     base.sched = Some(sched);
-    base._program_handle = Some(handle);
+    base.program_handle = Some(handle);
     (base, plugins)
 }
 
@@ -2169,7 +2169,7 @@ async fn a_plan_reading_with_room_releases_a_held_agy_intent_by_itself() {
     // A `programs_updated` of the program service's start would wake the
     // queue too, at any time: its tasks are stopped first, so that after the
     // pass below only the reading can.
-    if let Some(handle) = f._program_handle.take() {
+    if let Some(handle) = f.program_handle.take() {
         handle.shutdown().await;
     }
     f.set_agy_model("gemini-3.8-flash-medium").await;

@@ -1711,8 +1711,7 @@ fn plan_start() -> DateTime<Utc> {
 /// run agy refuses for its folder exits before fake-agy logs it); `control/`
 /// read at each run (`version`, exported as `FAKE_AGY_VERSION`; `refuse`,
 /// which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1` while it is there; `usage`, the
-/// file `/usage` prints); `/usage`'s own log in `records/usage-log` and its
-/// pid in `records/pid`; then `extra`.
+/// file `/usage` prints); a run's pid in `records/pid`; then `extra`.
 fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
     let at = |path: &str| sh_quoted(&tmp.join(path).to_string_lossy());
     let control = at("control");
@@ -1721,10 +1720,8 @@ fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
          if [ -f {control}/version ]; then FAKE_AGY_VERSION=$(cat {control}/version); export FAKE_AGY_VERSION; fi\n\
          if [ -f {control}/refuse ]; then export FAKE_AGY_REFUSE_GEMINI_DIR=1; fi\n\
          export FAKE_AGY_CONTROL_DIR={control}\n\
-         export FAKE_AGY_USAGE_LOG={usage_log}\n\
          export FAKE_AGY_PID_FILE={pid}\n",
         runs = at("records/runs"),
-        usage_log = at("records/usage-log"),
         pid = at("records/pid"),
     );
     for (name, value) in extra {
@@ -1964,6 +1961,15 @@ async fn two_checks_within_a_minute_make_one_run() {
 }
 
 #[tokio::test]
+async fn a_plan_run_exactly_a_minute_old_is_made_again() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    fx.later(60);
+    fx.check().await;
+    assert_eq!(fx.runs(), 2, "exactly a minute on");
+}
+
+#[tokio::test]
 async fn a_turns_end_makes_one_when_the_last_is_older() {
     let fx = PlanFx::new(&[]).await;
     fx.check().await;
@@ -2079,6 +2085,74 @@ async fn a_provider_without_a_plan_run_has_none() {
     stand_in(&bin, "claude", "2.1.332 (Claude Code)");
     assert_eq!(fx.service.plan_run(AgentProgram::ClaudeCode).await, None);
     assert_eq!(runs_of(&bin, "claude"), Vec::<String>::new(), "nothing ran");
+}
+
+/// A made-up provider of Claude Code whose manifest declares a plan run of its
+/// own, with the arguments agy's has.
+const OWN_RUN_PROVIDER: &str = "id = \"own-run\"\nname = \"Agent own-run\"\nversion = \"0.1.0\"\ncontract = 1\nhost = \"in-process\"\n\n\
+     [[commands]]\nname = \"own-cli\"\nlabel = \"own CLI\"\nmin_version = \"1.0.0\"\n\n\
+     [provides.agent]\nsign_in_variables = [\"OWN_KEY\"]\nplan_windows = \"own_run\"\n\n\
+     [provides.agent.command]\nadapter = \"claude_code\"\ncommand = \"own-cli\"\nplan_windows_args = [\"-p\", \"/usage\"]\n";
+
+#[tokio::test]
+async fn another_providers_own_run_never_gets_agys_command() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no bin folder: {e}"));
+    stand_in(&bin, "own-cli", "1.0.0");
+    let finder = CommandFinder::new(vec![bin.clone()]);
+    let service = ProgramService::new(manager_of(vec![builtin(OWN_RUN_PROVIDER)], finder).await)
+        .with_agy(AgyFolders::of(&Paths {
+            home: tmp.path().join("home"),
+        }));
+    assert_eq!(service.plan_run(AgentProgram::ClaudeCode).await, None);
+    // Its version may be read; agy's folders and `/usage` never reach it.
+    assert!(
+        !runs_of(&bin, "own-cli").iter().any(|run| run == "run"),
+        "{:?}",
+        runs_of(&bin, "own-cli")
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_the_plan_runs_check_finds_is_published() {
+    let fx = PlanFx::new(&[]).await;
+    let id = fx.service.status().await.programs[1].plugin_id.clone();
+    let id = id.unwrap_or_else(|| panic!("agy has no plugin"));
+    let bus = EventBus::new(64);
+    let mut events = bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    let _handle = fx.service.start(bus.clone(), CancellationToken::new());
+    // The start's check is published, then its plan run records.
+    next_programs_updated(&mut events).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while fx.agy_windows().await.len() < 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the start's plan run never recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // agy is now too old, and its check says so; nothing has published it.
+    fx.control("version", "1.5.0");
+    fx.manager
+        .checked_commands(&id, Duration::ZERO)
+        .await
+        .unwrap_or_else(|e| panic!("agy was not checked: {e}"));
+    assert!(no_programs_updated(&mut events), "published before the run");
+    // The plan run's own check reads the refusal: it runs nothing and says so.
+    assert_eq!(fx.answer().await, None);
+    assert!(
+        !no_programs_updated(&mut events),
+        "the refusal the plan run found was not published"
+    );
+    assert_eq!(fx.runs(), 1, "only the start's plan run ran");
+    assert_eq!(
+        fx.service.status().await.programs[1].state,
+        ProgramState::TooOld
+    );
 }
 
 #[tokio::test]
