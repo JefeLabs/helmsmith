@@ -7,6 +7,7 @@ mod common;
 mod operations_support;
 
 use axum::http::{Method, StatusCode};
+use chrono::Utc;
 use operations_support::{
     dataset_op, desk_row_op, ops_fixture, ops_fixture_on, ops_fixture_with_containers,
     ops_fixture_with_programs, ops_fixture_without_repos, row_op, selection_op, view_call,
@@ -15,7 +16,7 @@ use operations_support::{
 use serde_json::{json, Value};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::AlertId;
+use smithagents_core::ids::{AlertId, RepoId};
 use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
     CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
@@ -346,15 +347,7 @@ async fn every_refusal_has_its_status_code_and_sentence() {
             r.path
         );
     }
-    // Past the body limit: the shared extractor's answer. Not the type, an unknown member: the
-    // route's own sentence.
-    let big = op_with("prompt", json!("x".repeat(70 * 1024)));
-    assert_eq!(
-        fx.route(Method::POST, "/v1/prompt-operations", Some(big))
-            .await
-            .0,
-        StatusCode::PAYLOAD_TOO_LARGE
-    );
+    // Not the type, an unknown member: the route's own sentence.
     for body in [json!([1]), op_with("on_alert", json!({}))] {
         let (status, answer) = fx
             .route(Method::POST, "/v1/prompt-operations", Some(body))
@@ -460,6 +453,28 @@ async fn a_body_a_route_cannot_read_is_answered_with_a_fixed_sentence() {
     let (_, listed) = fx.route(Method::GET, "/v1/prompt-operations", None).await;
     assert!(!listed.to_string().contains(marker), "{listed}");
     assert!(fx.harness.requests().is_empty());
+}
+
+// A prompt is bounded in characters: 20,000 of four bytes each fit an operation's body, made and
+// replaced; a body past the routes' limit is refused by both.
+#[tokio::test]
+async fn an_operation_s_body_holds_a_prompt_of_20000_four_byte_characters() {
+    let fx = ops_fixture().await;
+    let value = "{row.title}";
+    let prompt = format!("{}{value}", "\u{20000}".repeat(20_000 - value.len()));
+    assert_eq!((prompt.chars().count(), prompt.len()), (20_000, 79_967));
+    let body = op_with("prompt", json!(prompt));
+    let ops = "/v1/prompt-operations";
+    let (status, made) = fx.route(Method::POST, ops, Some(body.clone())).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let one = format!("{ops}/{}", id_of(&made));
+    let (status, replaced) = fx.route(Method::PUT, &one, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    let big = op_with("prompt", json!("x".repeat(130 * 1024)));
+    for (method, path) in [(Method::POST, ops), (Method::PUT, one.as_str())] {
+        let (status, _) = fx.route(method.clone(), path, Some(big.clone())).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{method} {path}");
+    }
 }
 
 #[tokio::test]
@@ -784,6 +799,88 @@ async fn a_new_monitor_with_on_alert_is_still_refused() {
     body["on_alert"] = json!({"operation_id": "x"});
     let (status, _) = fx.route(Method::POST, "/v1/monitors", Some(body)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+// Pins present behaviour: three refusals the service's tests reach, answered through the routes.
+#[tokio::test]
+async fn an_operation_in_use_past_the_limit_or_whose_repository_is_gone_is_a_conflict() {
+    let fx = ops_fixture().await;
+    let said = |(status, body): (StatusCode, Value)| {
+        let text = |key: &str| body[key].as_str().map(str::to_owned);
+        (status, text("error"), text("message"))
+    };
+    let conflict = |code: &str, says: &str| {
+        (
+            StatusCode::CONFLICT,
+            Some(code.to_owned()),
+            Some(says.to_owned()),
+        )
+    };
+    // A monitor runs it: it is neither deleted nor applied to something else.
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let on_alert = json!({"operation_id": row.id, "run_cap": "default"});
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let (status, set) = fx.route(Method::PUT, &path, Some(on_alert)).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    let one = format!("/v1/prompt-operations/{}", row.id);
+    let in_use = conflict(
+        "operation_in_use",
+        "a monitor runs this operation when it alerts: take it off that monitor first",
+    );
+    assert_eq!(said(fx.route(Method::DELETE, &one, None).await), in_use);
+    let retargeted = to_json(&dataset_op("Triage", "{count}"));
+    assert_eq!(
+        said(fx.route(Method::PUT, &one, Some(retargeted)).await),
+        in_use
+    );
+    // The two hundred and first.
+    for i in 1..200 {
+        fx.operations()
+            .create(row_op(&format!("op {i}"), "{row.title}"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let more = to_json(&row_op("One more", "{row.title}"));
+    assert_eq!(
+        said(
+            fx.route(Method::POST, "/v1/prompt-operations", Some(more))
+                .await
+        ),
+        conflict(
+            "operation_limit",
+            "this daemon already has 200 prompt-based operations"
+        )
+    );
+    // No route removes a repository: a stored operation naming one not added stands in.
+    let stale = NewPromptOperation {
+        repository: Some(RepoId::new()),
+        ..row_op("Stale", "{row.title}")
+    };
+    fx.state
+        .store
+        .insert_user_operation("stale", &stale, Utc::now())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let preview = json!({"target": on_t3(), "preview": true});
+    assert_eq!(
+        said(
+            fx.route(
+                Method::POST,
+                "/v1/prompt-operations/stale/calls",
+                Some(preview)
+            )
+            .await
+        ),
+        conflict(
+            "operation_repository_gone",
+            "the repository this operation names is no longer added to this daemon"
+        )
+    );
 }
 
 /// The fixture over a store in a file, and a second pool on that file.

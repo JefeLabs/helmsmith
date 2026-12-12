@@ -34,7 +34,6 @@ use crate::service::{AgentService, ServiceError};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
-const RUN_CAP_RANGE: &str = "a run cap is 1 to 1000";
 const NOTE_GONE: &str = "the operation this monitor names no longer exists";
 const NOTE_NOT_APPLIES: &str = "the operation no longer applies to what this monitor watches";
 const NOTE_PLACE: &str = "an automatic run of this operation will not run: it starts an agent \
@@ -356,7 +355,9 @@ impl OperationService {
         let monitors = self.monitor_service()?;
         let monitor = monitors.get(monitor_id).await?;
         if matches!(on_alert.run_cap, CapSetting::Limit(n) if !(1..=MAX_RUN_CAP).contains(&n)) {
-            return Err(OperationError::InvalidOnAlert(RUN_CAP_RANGE.to_owned()));
+            return Err(OperationError::InvalidOnAlert(format!(
+                "a run cap is 1 to {MAX_RUN_CAP}"
+            )));
         }
         let seen = Seen::now(self).await?;
         {
@@ -536,7 +537,7 @@ impl OperationService {
         if settled.started > 0 {
             tracing::info!(
                 count = settled.started,
-                "calls of prompt-based operations left starting whose message was sent were marked started"
+                "calls of prompt-based operations left starting whose agent was sent its message or whose intent was made were marked started"
             );
         }
         if settled.failed > 0 {

@@ -15,8 +15,6 @@ use crate::operations::{CallAnswer, OperationError, OperationService};
 // log only a fixed line (a store failure, by its class); the service's lines
 // name a call by its id.
 
-const RECORD_CAP_RANGE: &str = "a record cap is 1 to 100000, or null for no limit";
-const RUN_CAP_RANGE: &str = "a run cap is 1 to 1000, or null for no limit";
 const NOT_AN_OPERATION: &str = "the body is not a prompt-based operation: it has a key an \
                                 operation does not take, or lacks or mistypes one it needs";
 const NOT_A_CALL: &str = "the body is not a call of an operation: it has a key a call does not \
@@ -205,15 +203,20 @@ pub(super) async fn put_operation_caps(
     Ok(Json(caps))
 }
 
-/// `caps` within their bounds, a zero read as no limit.
+/// `caps` within their bounds, a zero read as no limit; a refusal names the
+/// bound passed.
 fn checked_caps(caps: OperationCaps) -> Result<OperationCaps, ApiError> {
-    let within = |cap: Option<u32>, most: u32, says: &'static str| match cap {
-        Some(n) if n > most => Err(ApiError::new(StatusCode::BAD_REQUEST, "invalid_caps", says)),
+    let within = |cap: Option<u32>, most: u32, what: &str| match cap {
+        Some(n) if n > most => Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_caps",
+            format!("a {what} cap is 1 to {most}, or null for no limit"),
+        )),
         other => Ok(other.filter(|&n| n > 0)),
     };
     Ok(OperationCaps {
-        record_cap: within(caps.record_cap, MAX_RECORD_CAP, RECORD_CAP_RANGE)?,
-        run_cap: within(caps.run_cap, MAX_RUN_CAP, RUN_CAP_RANGE)?,
+        record_cap: within(caps.record_cap, MAX_RECORD_CAP, "record")?,
+        run_cap: within(caps.run_cap, MAX_RUN_CAP, "run")?,
     })
 }
 
@@ -255,10 +258,20 @@ mod tests {
             said(StoreError::Io(std::io::Error::other("secret-marker"))),
             internal("internal error")
         );
-        // The agent service's store failure is answered the same way.
+        // The agent service's store failure is answered the same way, alone or inside the
+        // intent service's error.
         let answer = ApiError::from(OperationError::from(ServiceError::Store(
             StoreError::Corrupt("secret-marker".into()),
         )));
+        assert_eq!(
+            (answer.status, answer.code.into_owned(), answer.message),
+            internal("internal error")
+        );
+        let nested = OperationError::from(IntentError::Service(ServiceError::Store(
+            StoreError::Corrupt("secret-marker".into()),
+        )));
+        assert_eq!(nested.reason(), "unreadable");
+        let answer = ApiError::from(nested);
         assert_eq!(
             (answer.status, answer.code.into_owned(), answer.message),
             internal("internal error")
@@ -293,13 +306,18 @@ mod tests {
             checked(caps(Some(MAX_RECORD_CAP), Some(MAX_RUN_CAP))),
             Ok(caps(Some(MAX_RECORD_CAP), Some(MAX_RUN_CAP)))
         );
+        // Each refusal names its bound.
         assert_eq!(
             checked(caps(Some(MAX_RECORD_CAP + 1), None)),
-            Err(RECORD_CAP_RANGE.to_owned())
+            Err(format!(
+                "a record cap is 1 to {MAX_RECORD_CAP}, or null for no limit"
+            ))
         );
         assert_eq!(
             checked(caps(None, Some(MAX_RUN_CAP + 1))),
-            Err(RUN_CAP_RANGE.to_owned())
+            Err(format!(
+                "a run cap is 1 to {MAX_RUN_CAP}, or null for no limit"
+            ))
         );
     }
 }

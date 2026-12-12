@@ -12,7 +12,6 @@
 mod common;
 
 use std::fs;
-use std::io;
 use std::path::Path;
 
 use smithagents_client::{ClientError, SpawnOptions};
@@ -21,56 +20,28 @@ use smithagents_core::prompt_operation::{
     CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert, OperationAppliesTo,
     OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
 };
-use smithagents_plugins_tool::pack_fixtures_once;
 
-use common::{chmod, daemon_bin, ensure_ready, fake_claude, no_agy_or_codex, TestHome};
-
-/// The packed wasm fixture's entry file.
-const FIXTURE_ENTRY: &str = "smithagents_plugin_fixture_wasm.wasm";
+use common::{
+    answered, daemon_bin, ensure_ready, fake_claude, install_fixture, no_agy_or_codex, TestHome,
+};
 
 /// The monitor the fixture's manifest declares, as the daemon names it.
 const DECLARED: &str = "fixture-wasm:many-items";
 
-/// Installs the packed wasm fixture as `fixture-wasm` in `home`'s
-/// `plugins/` directory, under a manifest of contract 2 with the resource
+/// The fixture's manifest past its head, under contract 2: the resource
 /// `items` and one monitor over it, `many-items`, a count that alerts at
 /// 1000. An installed plugin starts disabled, and so does its monitor.
-fn install_the_fixture(home: &Path) -> io::Result<()> {
-    let dir = home.join("plugins").join("fixture-wasm");
-    fs::create_dir_all(&dir)?;
-    chmod(home, 0o700);
-    chmod(&home.join("plugins"), 0o755);
-    let wasm = dir.join(FIXTURE_ENTRY);
-    fs::copy(
-        pack_fixtures_once()
-            .dir
-            .join("fixture-wasm")
-            .join(FIXTURE_ENTRY),
-        &wasm,
-    )?;
-    chmod(&wasm, 0o644);
-    let manifest = dir.join("plugin.toml");
-    fs::write(
-        &manifest,
-        format!(
-            "id = \"fixture-wasm\"\nname = \"Fixture\"\nversion = \"0.1.0\"\ncontract = 2\n\
-             host = \"wasm\"\nentry = \"{FIXTURE_ENTRY}\"\nhosts = [\"fixture.invalid\"]\n\
-             [[settings]]\nkey = \"url\"\nlabel = \"Address\"\nkind = \"text\"\nrequired = true\n\
-             [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
-             [[monitors]]\nid = \"many-items\"\nlabel = \"Many items\"\nresource = \"items\"\n\
-             kind = \"count\"\nalert_at = 1000\n"
-        ),
-    )?;
-    chmod(&manifest, 0o644);
-    chmod(&dir, 0o755);
-    Ok(())
-}
+const WITH_A_MONITOR: &str =
+    "[[settings]]\nkey = \"url\"\nlabel = \"Address\"\nkind = \"text\"\nrequired = true\n\
+     [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
+     [[monitors]]\nid = \"many-items\"\nlabel = \"Many items\"\nresource = \"items\"\n\
+     kind = \"count\"\nalert_at = 1000\n";
 
 /// A home with the fixture installed.
 fn home_with_the_fixture() -> TestHome {
     let home = TestHome::new();
     fs::create_dir_all(home.path()).unwrap_or_else(|e| panic!("the home was not made: {e}"));
-    install_the_fixture(home.path())
+    install_fixture(home.path(), 2, WITH_A_MONITOR)
         .unwrap_or_else(|e| panic!("the fixture was not installed: {e}"));
     home
 }
@@ -83,11 +54,6 @@ fn options(home: &Path) -> SpawnOptions {
         args,
         env: Vec::new(),
     }
-}
-
-/// Whether `err` is the daemon's answer `status` with `code`.
-fn answered(err: &ClientError, status: u16, code: &str) -> bool {
-    matches!(err, ClientError::Api { status: s, code: c, .. } if *s == status && c == code)
 }
 
 /// A person's dataset operation over the fixture's `items`.

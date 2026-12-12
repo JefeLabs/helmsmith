@@ -92,8 +92,8 @@ use crate::ui_stream::{Chunk, DONE_SSE, STREAM_HEADER};
 
 pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// The most a person's prompt-based operation's body is: a label, a target
-/// and a prompt of at most 20,000 characters.
-pub(super) const MAX_OPERATION_BODY_BYTES: usize = 64 * 1024;
+/// and a prompt of at most 20,000 characters, each up to four bytes.
+pub(super) const MAX_OPERATION_BODY_BYTES: usize = 128 * 1024;
 pub(super) const COMPRESSION_MIN_BYTES: u64 = 1024;
 pub(super) const MAX_MESSAGE_LIMIT: u32 = 1000;
 pub(super) const DEFAULT_LIST_LIMIT: u32 = 200;

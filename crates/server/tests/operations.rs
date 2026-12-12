@@ -2079,6 +2079,7 @@ async fn a_start_does_not_wait_for_the_close_of_an_agent_never_sent_its_message(
 // by its origin.
 #[tokio::test]
 async fn an_intent_made_before_a_stop_is_found_by_its_origin_at_the_next_start() {
+    let logs = common::logs::logs();
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("smithagents.db");
     let store = Store::open(&db).await.unwrap();
@@ -2128,6 +2129,13 @@ async fn an_intent_made_before_a_stop_is_found_by_its_origin_at_the_next_start()
         (back.state, back.intent_id, back.reason.as_deref()),
         (CallState::Failed, None, Some(STOPPED_BEFORE_INTENT))
     );
+    // The start's line counts a call whose intent was made, with no message sent.
+    let said = logs.lines_with(&[
+        "calls of prompt-based operations left starting whose agent was sent its message \
+         or whose intent was made were marked started",
+        "count=1",
+    ]);
+    assert!(!said.is_empty(), "the start's line is not there");
 }
 
 #[tokio::test]
