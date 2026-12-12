@@ -20,7 +20,7 @@ use crate::service::ServiceError;
 use crate::store::StoreError;
 
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};
-pub use files::{remove_call_dir, sweep_call_dirs, write_records};
+pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};
 pub use records::{gather, gather_for_alert, record_line, AlertContext, Gather, Gathered, Source};
 pub use service::OperationService;
 

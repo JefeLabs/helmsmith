@@ -6,6 +6,7 @@ mod common;
 #[path = "common/operations.rs"]
 mod operations_support;
 
+use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -1122,7 +1123,8 @@ async fn the_records_folder_is_private_and_the_sweep_removes_finished_ones() {
     let not_an_id = paths.operations_dir().join("not-a-call");
     std::fs::create_dir(&not_an_id).unwrap();
 
-    assert_eq!(sweep_call_dirs(store, &paths).await.unwrap(), 3);
+    let swept = sweep_call_dirs(store, &paths).await.unwrap();
+    assert_eq!((swept.removed, swept.failed.len()), (3, 0));
     assert!(!finished_dir.exists(), "a finished call's folder was kept");
     assert!(
         starting_dir.is_dir(),
@@ -1134,9 +1136,89 @@ async fn the_records_folder_is_private_and_the_sweep_removes_finished_ones() {
         "a folder whose name is no call id was kept"
     );
     // A folder is removed whole, and one that is not there is no error.
-    remove_call_dir(&starting_dir);
+    remove_call_dir(&starting_dir).unwrap();
     assert!(!starting_dir.exists());
-    remove_call_dir(&starting_dir);
+    remove_call_dir(&starting_dir).unwrap();
+}
+
+/// Sets the permission bits of `path` to `mode`.
+fn set_mode(path: &Path, mode: u32) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .unwrap_or_else(|e| panic!("the mode was not set: {e}"));
+}
+
+#[tokio::test]
+async fn a_records_folder_that_cannot_be_removed_is_said_by_its_call() {
+    let fx = ops_fixture().await;
+    let store = &fx.state.store;
+    let paths = Paths {
+        home: fx.tmp.path().join("home"),
+    };
+    let finished = person_call(CallState::Failed, None);
+    assert!(store.insert_call(&finished, &[], false).await.unwrap());
+    let dir = paths.operation_call_dir(finished.id);
+    let file = RecordsFile {
+        records_jsonl: Vec::new(),
+        fields_json: b"[]".to_vec(),
+    };
+    write_records(&dir, &file).unwrap();
+    // A folder in it whose file this user may not remove.
+    let locked = dir.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("file"), b"x").unwrap();
+    set_mode(&locked, 0o500);
+    let refused = remove_call_dir(&dir);
+    let swept = sweep_call_dirs(store, &paths).await;
+    set_mode(&locked, 0o700);
+    assert_eq!(
+        refused.map_err(|e| e.kind()),
+        Err(ErrorKind::PermissionDenied)
+    );
+    let swept = swept.unwrap();
+    assert_eq!(swept.removed, 0);
+    assert_eq!(
+        swept.failed,
+        [(Some(finished.id), ErrorKind::PermissionDenied)]
+    );
+    // Once it can be, it is; a folder that is gone is no error.
+    remove_call_dir(&dir).unwrap();
+    assert!(!dir.exists());
+    remove_call_dir(&dir).unwrap();
+    // The operations folder cannot be listed: said with no call.
+    let all = paths.operations_dir();
+    set_mode(&all, 0o300);
+    let swept = sweep_call_dirs(store, &paths).await;
+    set_mode(&all, 0o700);
+    assert_eq!(swept.unwrap().failed, [(None, ErrorKind::PermissionDenied)]);
+}
+
+#[tokio::test]
+async fn the_records_folder_is_never_reached_through_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        home: tmp.path().join("home"),
+    };
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let file = RecordsFile {
+        records_jsonl: b"{}\n".to_vec(),
+        fields_json: b"[]".to_vec(),
+    };
+    // A link at the call's folder.
+    std::fs::create_dir_all(paths.operations_dir()).unwrap();
+    let id = OperationCallId::new();
+    std::os::unix::fs::symlink(&elsewhere, paths.operation_call_dir(id)).unwrap();
+    assert!(write_records(&paths.operation_call_dir(id), &file).is_err());
+    // A link at the operations folder.
+    std::fs::remove_dir_all(paths.operations_dir()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, paths.operations_dir()).unwrap();
+    let id = OperationCallId::new();
+    assert!(write_records(&paths.operation_call_dir(id), &file).is_err());
+    assert_eq!(
+        std::fs::read_dir(&elsewhere).unwrap().count(),
+        0,
+        "something was written through a link"
+    );
 }
 
 #[tokio::test]
@@ -1173,7 +1255,7 @@ async fn the_sweep_keeps_the_folder_of_a_call_it_cannot_read_that_is_not_finishe
         fields_json: b"[]".to_vec(),
     };
     write_records(&folder, &file).unwrap();
-    assert_eq!(sweep_call_dirs(store, &paths).await.unwrap(), 0);
+    assert_eq!(sweep_call_dirs(store, &paths).await.unwrap().removed, 0);
     assert!(
         folder.is_dir(),
         "the folder of a call still starting was removed"

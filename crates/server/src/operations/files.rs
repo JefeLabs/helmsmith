@@ -1,6 +1,7 @@
 //! The folder of a call's records file: under this daemon's home, outside
 //! every worktree, readable by this user only, and removed once the call is
-//! finished. Nothing here logs.
+//! finished. Nothing here logs: a folder that could not be removed is
+//! returned, by its call, for the caller to log.
 
 use std::ffi::OsStr;
 use std::io;
@@ -9,61 +10,96 @@ use std::path::{Path, PathBuf};
 use smithagents_core::ids::OperationCallId;
 
 use super::compose::{RecordsFile, FIELDS_FILE, RECORDS_FILE};
-use crate::paths::{ensure_private_dir, replace_private_file, Paths};
+use crate::paths::{ensure_private_real_dir, replace_private_file, Paths};
 use crate::store::{Store, StoreError};
 
 /// Writes `file` into `dir`: `dir`'s parent (`Paths::operations_dir`) and
-/// `dir` made private with `ensure_private_dir`, 0700; the files 0600.
+/// `dir` made private with `ensure_private_real_dir`, 0700, which refuses a
+/// link at either; the files 0600.
 ///
 /// # Errors
 ///
-/// The file system's.
+/// The file system's, and a link, a file or another user's folder at
+/// `dir` or its parent.
 pub fn write_records(dir: &Path, file: &RecordsFile) -> io::Result<()> {
     if let Some(parent) = dir.parent() {
-        ensure_private_dir(parent)?;
+        ensure_private_real_dir(parent)?;
     }
-    ensure_private_dir(dir)?;
+    ensure_private_real_dir(dir)?;
     replace_private_file(&dir.join(RECORDS_FILE), &file.records_jsonl)?;
     replace_private_file(&dir.join(FIELDS_FILE), &file.fields_json)
 }
 
+/// What a sweep did: how many folders it removed, and each it could not
+/// remove or list, by the call its folder names (`None` for a folder that
+/// names none, and for the operations folder itself) and the error's kind.
+#[derive(Debug, Default)]
+pub struct Swept {
+    pub removed: u64,
+    pub failed: Vec<(Option<OperationCallId>, io::ErrorKind)>,
+}
+
 /// Removes `dir` and everything in it; a missing folder is not an error.
-pub fn remove_call_dir(dir: &Path) {
-    remove(dir);
+///
+/// # Errors
+///
+/// The file system's, but `NotFound`.
+pub fn remove_call_dir(dir: &Path) -> io::Result<()> {
+    remove(dir).map(|_| ())
 }
 
 /// Removes the folder of every finished call (`Store::finished_call_ids`)
-/// and every folder under `operations_dir` that names no call; how many. A
-/// call that is not finished keeps its folder even when this build cannot
-/// read its row.
+/// and every folder under `operations_dir` that names no call. A call that
+/// is not finished keeps its folder even when this build cannot read its
+/// row. A folder that cannot be removed does not stop the sweep: it is in
+/// [`Swept::failed`].
 ///
 /// # Errors
 ///
 /// The store's.
-pub async fn sweep_call_dirs(store: &Store, paths: &Paths) -> Result<u64, StoreError> {
-    let mut removed = 0;
+pub async fn sweep_call_dirs(store: &Store, paths: &Paths) -> Result<Swept, StoreError> {
+    let mut swept = Swept::default();
     for id in store.finished_call_ids().await? {
-        removed += u64::from(remove(&paths.operation_call_dir(id)));
+        swept.note(Some(id), remove(&paths.operation_call_dir(id)));
     }
-    for dir in folders(&paths.operations_dir()) {
+    let dirs = match folders(&paths.operations_dir()) {
+        Ok(dirs) => dirs,
+        Err(e) => {
+            swept.failed.push((None, e.kind()));
+            Vec::new()
+        }
+    };
+    for dir in dirs {
         let name = dir.file_name().unwrap_or_default();
         if !names_a_call(store, name).await? {
-            removed += u64::from(remove(&dir));
+            swept.note(None, remove(&dir));
         }
     }
-    Ok(removed)
+    Ok(swept)
 }
 
-/// The folders in `dir`; none when it cannot be read.
-fn folders(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+impl Swept {
+    /// Counts a folder removed, or keeps why it was not.
+    fn note(&mut self, call: Option<OperationCallId>, removed: io::Result<bool>) {
+        match removed {
+            Ok(removed) => self.removed += u64::from(removed),
+            Err(e) => self.failed.push((call, e.kind())),
+        }
+    }
+}
+
+/// The folders in `dir`; none when it is not there.
+fn folders(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
-    entries
+    Ok(entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.path())
-        .collect()
+        .collect())
 }
 
 /// Whether `name` is the id of a call this daemon keeps, written as
@@ -86,6 +122,10 @@ async fn names_a_call(store: &Store, name: &OsStr) -> Result<bool, StoreError> {
 }
 
 /// Removes `dir` and everything in it; whether there was one to remove.
-fn remove(dir: &Path) -> bool {
-    std::fs::remove_dir_all(dir).is_ok()
+fn remove(dir: &Path) -> io::Result<bool> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }

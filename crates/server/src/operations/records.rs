@@ -18,6 +18,7 @@ use smithagents_core::prompt_operation::{
 };
 use smithagents_plugin_protocol::{Filter, ResourceDecl, SortDir};
 
+use super::compose::record_text;
 use super::rules::applies;
 use super::OperationError;
 use crate::monitors::{
@@ -305,13 +306,12 @@ impl Budget {
         }
     }
 
-    /// Whether `item`'s line still fits.
+    /// Whether `item`'s line, as [`record_text`] writes it, still fits.
     fn takes(&mut self, source: &Source, item: &ResourceItem) -> bool {
         if self.stopped {
             return false;
         }
-        let line =
-            serde_json::to_vec(&record_line(source, item)).map_or(u64::MAX, |l| count(l.len()));
+        let line = count(record_text(&record_line(source, item)).len());
         let size = line.saturating_add(1);
         if self.used.saturating_add(size) > MAX_RECORDS_FILE_BYTES {
             self.stopped = true;
@@ -703,5 +703,36 @@ fn takes_monitor(catalog: &Catalog, op: &PromptOperation, target: &MonitorTarget
         ) => catalog
             .resource(plugin_id, resource)
             .is_some_and(|w| applies(op_target, plugin_id, &w.decl)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_budget_counts_a_line_as_the_records_file_holds_it() {
+        let source = Source {
+            plugin_id: "tickets".into(),
+            plugin_name: "Tickets".into(),
+            decl: serde_json::from_value(
+                json!({"kind": "ticket", "label": "Tickets", "interval_secs": 3600}),
+            )
+            .unwrap(),
+        };
+        // Each U+200B is three bytes as it is, six escaped.
+        let item = ResourceItem {
+            id: "T1".into(),
+            title: "\u{200b}".repeat(100),
+            url: None,
+            updated_at: None,
+            version: None,
+            fields: json!({}),
+            synced_at: Utc::now(),
+        };
+        let mut budget = Budget::new();
+        assert!(budget.takes(&source, &item));
+        let line = record_text(&record_line(&source, &item));
+        assert_eq!(budget.used, count(line.len() + 1));
     }
 }
