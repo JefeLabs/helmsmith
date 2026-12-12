@@ -1074,40 +1074,36 @@ mod tests {
     #[test]
     fn a_secrets_choice_with_no_variable_keeps_the_cannot_run_sentence_of_a_program_this_daemon_cannot_run(
     ) {
-        for (program, sentence) in [
-            (AgentProgram::Codex, "This daemon cannot run Codex yet."),
-            (AgentProgram::Agy, "This daemon cannot run agy yet."),
-        ] {
-            let row = agents_row(&AgentsFacts {
-                gone: true,
-                ..assigned(program, SignInChoice::Secrets, None)
-            })
-            .row;
-            assert_eq!(
-                (row.state, row.message.as_deref()),
-                (SignInState::Unknown, Some(sentence))
-            );
-            // The `gone` hold the sign-in service sets (a polish pass under a
-            // default of this program asks its environment before the
-            // harness refuses it) says nothing more than the sentence does.
-            let held = agents_row(&AgentsFacts {
-                gone: true,
-                hold: Some(HoldView {
-                    reason: HoldReason::Gone,
-                    since: "2026-12-06T10:00:00Z".parse().unwrap(),
-                    owned: true,
-                    origin: Origin::Check,
-                    digest: Some("a".repeat(64)),
-                }),
-                ..assigned(program, SignInChoice::Secrets, None)
-            })
-            .row;
-            assert_eq!(
-                (held.state, held.message.as_deref()),
-                (SignInState::Unknown, Some(sentence))
-            );
-            assert!(held.agents.is_some_and(|agents| agents.hold.is_some()));
-        }
+        let (program, sentence) = (AgentProgram::Codex, "This daemon cannot run Codex yet.");
+        let row = agents_row(&AgentsFacts {
+            gone: true,
+            ..assigned(program, SignInChoice::Secrets, None)
+        })
+        .row;
+        assert_eq!(
+            (row.state, row.message.as_deref()),
+            (SignInState::Unknown, Some(sentence))
+        );
+        // The `gone` hold the sign-in service sets (a polish pass under a
+        // default of this program asks its environment before the harness
+        // refuses it) says nothing more than the sentence does.
+        let held = agents_row(&AgentsFacts {
+            gone: true,
+            hold: Some(HoldView {
+                reason: HoldReason::Gone,
+                since: "2026-12-06T10:00:00Z".parse().unwrap(),
+                owned: true,
+                origin: Origin::Check,
+                digest: Some("a".repeat(64)),
+            }),
+            ..assigned(program, SignInChoice::Secrets, None)
+        })
+        .row;
+        assert_eq!(
+            (held.state, held.message.as_deref()),
+            (SignInState::Unknown, Some(sentence))
+        );
+        assert!(held.agents.is_some_and(|agents| agents.hold.is_some()));
         // A program that runs still says the pointer is gone.
         let claude = agents_row(&AgentsFacts {
             gone: true,
@@ -1753,12 +1749,15 @@ mod tests {
             codex.row.sign_out.unwrap().run,
             Some(vec!["codex".into(), "logout".into()])
         );
+    }
 
+    #[test]
+    fn agys_row_is_unchecked_and_runs_nothing() {
         let agy = agents_row(&assigned(AgentProgram::Agy, SignInChoice::Machine, None));
         assert_eq!(agy.row.id, "agents:agy");
         assert_eq!(
-            agy.row.message.as_deref(),
-            Some("This daemon cannot run agy yet.")
+            (agy.row.state, agy.row.message.as_deref(), agy.check.clone()),
+            (SignInState::Unchecked, None, RowCheck::None)
         );
         assert_eq!(
             agy.row.sign_in,
@@ -1773,6 +1772,25 @@ mod tests {
         assert_eq!(
             (agy_out.run, agy_out.help.as_deref(), agy_out.by_daemon),
             (None, Some("Run agy, then type /logout."), false)
+        );
+        // A refusal of a turn holds agy: the row reads the hold's sentence.
+        let held = agents_row(&AgentsFacts {
+            hold: Some(HoldView {
+                reason: HoldReason::Refused,
+                since: "2026-12-06T10:00:00Z".parse().unwrap(),
+                owned: false,
+                origin: Origin::Turn,
+                digest: None,
+            }),
+            ..assigned(AgentProgram::Agy, SignInChoice::Machine, None)
+        });
+        assert_eq!(
+            (held.row.state, held.row.message.as_deref(), held.check),
+            (
+                SignInState::Refused,
+                Some("agy refused its sign-in, so its agents wait. Sign it in again on this runtime, then press Try again in Settings, Agent defaults."),
+                RowCheck::None
+            )
         );
     }
 
@@ -2052,41 +2070,37 @@ mod tests {
 
     #[test]
     fn a_program_this_daemon_cannot_run_keeps_the_cannot_run_sentence_whatever_its_hold_says() {
-        for (program, sentence) in [
-            (AgentProgram::Codex, "This daemon cannot run Codex yet."),
-            (AgentProgram::Agy, "This daemon cannot run agy yet."),
+        let (program, sentence) = (AgentProgram::Codex, "This daemon cannot run Codex yet.");
+        for reason in [
+            HoldReason::SignedOut,
+            HoldReason::Refused,
+            HoldReason::AccountOnHold,
+            HoldReason::Organization,
+            HoldReason::OtherSignIn,
+            HoldReason::Gone,
+            HoldReason::Limit,
+            HoldReason::Failing,
         ] {
-            for reason in [
-                HoldReason::SignedOut,
-                HoldReason::Refused,
-                HoldReason::AccountOnHold,
-                HoldReason::Organization,
-                HoldReason::OtherSignIn,
-                HoldReason::Gone,
-                HoldReason::Limit,
-                HoldReason::Failing,
-            ] {
-                let row = agents_row(&AgentsFacts {
-                    hold: Some(HoldView {
-                        reason,
-                        since: "2026-12-06T10:00:00Z".parse().unwrap(),
-                        owned: true,
-                        origin: Origin::Turn,
-                        digest: Some("a".repeat(64)),
-                    }),
-                    ..assigned(program, SignInChoice::Secrets, None)
-                })
-                .row;
-                assert_eq!(
-                    (row.state, row.message.as_deref()),
-                    (SignInState::Unknown, Some(sentence)),
-                    "{program:?} held for {reason:?}"
-                );
-                assert!(
-                    row.agents.is_some_and(|agents| agents.hold.is_some()),
-                    "the hold stays on the row"
-                );
-            }
+            let row = agents_row(&AgentsFacts {
+                hold: Some(HoldView {
+                    reason,
+                    since: "2026-12-06T10:00:00Z".parse().unwrap(),
+                    owned: true,
+                    origin: Origin::Turn,
+                    digest: Some("a".repeat(64)),
+                }),
+                ..assigned(program, SignInChoice::Secrets, None)
+            })
+            .row;
+            assert_eq!(
+                (row.state, row.message.as_deref()),
+                (SignInState::Unknown, Some(sentence)),
+                "{program:?} held for {reason:?}"
+            );
+            assert!(
+                row.agents.is_some_and(|agents| agents.hold.is_some()),
+                "the hold stays on the row"
+            );
         }
     }
 }

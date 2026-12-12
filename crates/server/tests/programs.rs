@@ -29,20 +29,23 @@ use smithagents_server::engine::container::{InFlight, Labels, Limits};
 use smithagents_server::engine::lookup::EngineLookup;
 use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::EventBus;
+use smithagents_server::harness::agy::AgyFolders;
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
     ContainerRun, Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
 };
+use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
 };
 use smithagents_server::programs::{
-    unknown_version_sentence, MissingWhy, ProgramService, Unusable, REFUSES_FOR, USABLE_FOR,
+    not_shown_to_polish, unknown_version_sentence, MissingWhy, ProgramService, Unusable,
+    REFUSES_FOR, USABLE_FOR,
 };
 use smithagents_server::secrets::AgentEnv;
 use smithagents_server::store::Store;
 use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::FakeDocker;
+use smithagents_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -1315,8 +1318,9 @@ async fn a_provider_s_default_model_is_given_when_the_runtime_names_none() {
 /// for a polish pass alike, whichever way it was read.
 #[tokio::test]
 async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn_and_a_pass() {
-    // The only test of this binary that gives a run a bad model, so the
-    // seam's lines in the shared log are this test's own.
+    // The only test of this binary whose bad model reaches the shared log
+    // (agy's warns to its own thread's subscriber), so the seam's lines
+    // there are this test's own.
     let logs = logs();
     let (bin, records) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     wrapped_claude(bin.path(), records.path());
@@ -1428,6 +1432,251 @@ async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn_and_a_pa
 }
 
 // ---------------------------------------------------------------------------
+// agy, given its folders
+
+/// agy's model when the runtime names none: its embedded manifest's.
+const AGY_DEFAULT_MODEL: &str = "gemini-3.8-flash-medium";
+
+/// A temp folder holding `bin/agy` (a guarded wrapper of fake-agy that
+/// replays the hello stream and records each run's arguments in
+/// `records/args`; its `--version` says `1.5.18` and records nothing), an
+/// empty `cwd` and the daemon's `home`.
+struct AgyFx {
+    tmp: TempDir,
+    agy: PathBuf,
+}
+
+impl AgyFx {
+    fn new() -> AgyFx {
+        let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+        for name in ["bin", "records", "cwd", "home"] {
+            std::fs::create_dir(tmp.path().join(name))
+                .unwrap_or_else(|e| panic!("no {name} folder: {e}"));
+        }
+        let mut body = String::new();
+        for (name, value) in [
+            ("FAKE_AGY_FIXTURE", agy_fixture("agy_stream_hello.jsonl")),
+            (
+                "FAKE_AGY_ARGS_FILE",
+                tmp.path().join("records").join("args"),
+            ),
+        ] {
+            body.push_str(&format!(
+                "export {name}={}\n",
+                sh_quoted(&value.to_string_lossy())
+            ));
+        }
+        body.push_str(&format!(
+            "exec {} \"$@\"",
+            sh_quoted(&fake_agy().to_string_lossy())
+        ));
+        let agy = shell_script(&tmp.path().join("bin").join("agy"), &body);
+        AgyFx { tmp, agy }
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    /// A program service whose finder gives agy's flag the wrapper and looks
+    /// up the other programs in `bin`; with agy's folders in `home` when
+    /// `folders`.
+    async fn service(&self, folders: bool) -> ProgramService {
+        let finder = CommandFinder::new(vec![self.dir("bin")]).with_override(
+            "agy",
+            CommandOverride {
+                flag: "--agy-bin".into(),
+                to: OverrideTo::Path(self.agy.clone()),
+            },
+        );
+        let service = ProgramService::new(manager(finder).await);
+        if folders {
+            service.with_agy(AgyFolders::of(&Paths {
+                home: self.dir("home"),
+            }))
+        } else {
+            service
+        }
+    }
+
+    /// Whether agy ran anything but `--version`.
+    fn ran(&self) -> bool {
+        self.dir("records").join("args").exists()
+    }
+
+    /// The arguments of agy's last run.
+    fn args(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir("records").join("args"))
+            .unwrap_or_else(|e| panic!("agy recorded no arguments: {e}"))
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// One turn of `req` through `programs`, to its end.
+    async fn turn(&self, programs: &Programs, req: TurnRequest) -> Vec<HarnessEvent> {
+        match programs.run_turn(req).await {
+            Ok(stream) => stream.collect().await,
+            Err(e) => panic!("agy's turn was refused: {e}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn with_its_folders_agy_is_checked_and_runs() {
+    let fx = AgyFx::new();
+    let service = fx.service(true).await;
+    let status = checked(&service, &fx.dir("bin")).await;
+    let agy = &status.programs[1];
+    assert_eq!(
+        (
+            agy.program,
+            agy.state,
+            agy.version.as_deref(),
+            agy.path.as_deref(),
+            agy.message.as_deref()
+        ),
+        (
+            AgentProgram::Agy,
+            ProgramState::Ok,
+            Some("1.5.18"),
+            fx.agy.to_str(),
+            None
+        )
+    );
+    let programs = Programs::new(service, TaskScope::new());
+    let events = fx
+        .turn(&programs, turn(AgentProgram::Agy, &fx.dir("cwd")))
+        .await;
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::AssistantText { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "hello\n", "{events:?}");
+    assert!(
+        matches!(
+            events.last(),
+            Some(HarnessEvent::TurnCompleted {
+                is_error: false,
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+    let own_folder = fx.dir("home").join("agy-home").display().to_string();
+    assert_eq!(fx.args()[..2], ["--gemini_dir".to_owned(), own_folder]);
+}
+
+#[tokio::test]
+async fn without_its_folders_agy_stays_unsupported() {
+    let fx = AgyFx::new();
+    let service = fx.service(false).await;
+    let status = checked(&service, &fx.dir("bin")).await;
+    let agy = &status.programs[1];
+    assert_eq!(
+        (agy.program, agy.state, agy.message.as_deref()),
+        (
+            AgentProgram::Agy,
+            ProgramState::Unsupported,
+            Some("This daemon cannot run agy yet.")
+        )
+    );
+    let programs = Programs::new(service, TaskScope::new());
+    let cwd = fx.dir("cwd");
+    let Err(turn_err) = programs.run_turn(turn(AgentProgram::Agy, &cwd)).await else {
+        panic!("agy's turn ran without its folders")
+    };
+    let Err(pass_err) = programs
+        .run_structured(structured(AgentProgram::Agy, &cwd))
+        .await
+    else {
+        panic!("agy's pass ran without its folders")
+    };
+    for err in [turn_err, pass_err] {
+        assert_eq!(err.to_string(), "This daemon cannot run agy yet.");
+    }
+    assert!(!fx.ran(), "nothing ran");
+}
+
+#[tokio::test]
+async fn agy_gets_the_default_model_when_the_stored_one_is_not_a_name() {
+    // The bad model's warning goes to this thread's own subscriber, never to
+    // the binary's shared log, whose lines of it another test counts.
+    let _own_log = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .finish(),
+    );
+    let fx = AgyFx::new();
+    let programs = Programs::new(fx.service(true).await, TaskScope::new());
+    for (stored, given) in [
+        ("-p rm", AGY_DEFAULT_MODEL),
+        ("gemini-3.8-flash-high", "gemini-3.8-flash-high"),
+    ] {
+        let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
+        req.model = Some(stored.into());
+        fx.turn(&programs, req).await;
+        let args = fx.args();
+        assert!(
+            args.windows(2).any(|w| w == ["--model", given]),
+            "{stored}: {args:?}"
+        );
+        assert!(!args.iter().any(|a| a == "-p rm"), "{stored}: {args:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_polish_pass_under_agy_does_not_start() {
+    let fx = AgyFx::new();
+    let programs = Programs::new(fx.service(true).await, TaskScope::new());
+    let cwd = fx.dir("cwd");
+    match programs
+        .run_structured(structured(AgentProgram::Agy, &cwd))
+        .await
+    {
+        Err(HarnessError::ProgramUnavailable { program, sentence }) => assert_eq!(
+            (program, sentence),
+            (AgentProgram::Agy, not_shown_to_polish(AgentProgram::Agy))
+        ),
+        other => panic!("agy's pass was not refused: {other:?}"),
+    }
+    assert!(!fx.ran(), "nothing ran");
+    assert!(
+        !fx.dir("home").join("logs").exists() && !fx.dir("home").join("run").exists(),
+        "no log or schema file was made"
+    );
+    let codex = programs
+        .run_structured(structured(AgentProgram::Codex, &cwd))
+        .await
+        .map_err(|e| e.to_string());
+    assert_eq!(
+        codex.err().as_deref(),
+        Some("This daemon cannot run Codex yet.")
+    );
+}
+
+#[tokio::test]
+async fn an_agy_runs_key_use_reaches_the_services_own_note() {
+    let fx = AgyFx::new();
+    let service = fx.service(true).await;
+    // The note the limits monitor is given: a clone is the same cell.
+    let note = service.agy_key_use();
+    assert_eq!(note.on_key(), None);
+    let programs = Programs::new(service, TaskScope::new());
+    let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
+    req.env = AgentEnv::new(vec![(
+        "GEMINI_API_KEY".into(),
+        Secret::new("sa-made-up-gemini-key"),
+    )]);
+    fx.turn(&programs, req).await;
+    assert!(fx.ran(), "agy ran");
+    assert_eq!(note.on_key(), Some(true));
+}
+
+// ---------------------------------------------------------------------------
 // A service with holds
 
 /// How many `programs_updated` a service publishes from its start until its
@@ -1492,7 +1741,7 @@ async fn a_binding_needs_no_file_on_this_computer() {
         .rules
         .rule(AgentProgram::ClaudeCode)
         .is_some_and(|r| r.variables.iter().any(|v| v == "CLAUDE_CODE_OAUTH_TOKEN")));
-    // agy has a provider and no adapter: its binding is given; the container check refuses it.
+    // agy has a provider: its binding is given; the container check refuses it.
     assert!(service.binding(AgentProgram::Agy).is_ok());
 }
 
@@ -1623,6 +1872,24 @@ async fn a_container_turn_of_another_program_is_refused_and_runs_nothing() {
         );
     }
     assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn an_agy_turn_in_a_container_is_refused_with_the_containers_sentence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeDocker::new(tmp.path());
+    claude_in_container(&fake, tmp.path());
+    match container_turn_of(AgentProgram::Agy, &fake, tmp.path(), &[], false).await {
+        Err(HarnessError::ProgramUnavailable { program, sentence }) => assert_eq!(
+            (program, sentence.as_str()),
+            (
+                AgentProgram::Agy,
+                "agy does not run in a container yet. Choose Claude Code, or a worktree."
+            )
+        ),
+        other => panic!("agy's container turn was not refused: {other:?}"),
+    }
+    assert!(fake.calls().is_empty(), "no engine call");
 }
 
 #[tokio::test]

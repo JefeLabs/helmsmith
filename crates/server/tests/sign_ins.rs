@@ -3195,6 +3195,18 @@ async fn only_an_own_folder_is_signed_out_from_here_and_codex_is_refused_whateve
 }
 
 #[tokio::test]
+async fn agys_sign_out_is_not_own_folder() {
+    // agy keeps one login for the whole user: no folder of its own, so its
+    // sign-out is refused before any program would run.
+    let fx = must(Fx::start(Opts::default()).await, "the fixture");
+    let refused = fx.svc.sign_out(AgentProgram::Agy).await;
+    assert!(
+        matches!(refused, Err(SignInError::NotOwnFolder)),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_logout_never_runs_when_the_own_folder_cannot_be_made() {
     let fx = must(
         Fx::start(Opts {

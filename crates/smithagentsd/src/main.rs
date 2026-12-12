@@ -32,6 +32,7 @@ use smithagents_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOK
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::git;
+use smithagents_server::harness::agy::AgyFolders;
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::Harness;
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
@@ -435,6 +436,7 @@ async fn run(
     let program_service = ProgramService::new(plugins.clone())
         .with_engine(engine.clone())
         .with_sandboxes(sandboxes)
+        .with_agy(AgyFolders::of(paths))
         .with_holds(store.clone(), Arc::new(SystemClock))
         .await?;
     // After `mark_stale_running_agents_dead`: a crash's agents are open

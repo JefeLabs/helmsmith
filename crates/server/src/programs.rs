@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
-use crate::harness::agy::AgyKeyUse;
+use crate::harness::agy::{AgyFolders, AgyKeyUse};
 use crate::limits::{SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
@@ -61,9 +61,11 @@ pub fn flag_of(program: AgentProgram) -> &'static str {
     }
 }
 
-/// Whether this build has an adapter that runs `program`: Claude Code alone.
+/// Whether this build has an adapter that runs `program`: Claude Code and
+/// agy. agy runs only in a service given its folders
+/// ([`ProgramService::with_agy`]).
 pub fn can_run(program: AgentProgram) -> bool {
-    matches!(program, AgentProgram::ClaudeCode)
+    matches!(program, AgentProgram::ClaudeCode | AgentProgram::Agy)
 }
 
 /// Whether a polish pass may run under `program`: one shown to keep its reads
@@ -326,6 +328,9 @@ pub struct ProgramService {
     sandboxes: Option<SandboxService>,
     /// Where every agy run of this service records whether it runs on a key.
     agy_key_use: AgyKeyUse,
+    /// agy's folders in the daemon's home; none until
+    /// [`ProgramService::with_agy`], and without them agy is `unsupported`.
+    agy: Option<AgyFolders>,
 }
 
 /// A probe claim's place in the program's slot: its own number, the agent
@@ -593,6 +598,7 @@ impl ProgramService {
             engine: None,
             sandboxes: None,
             agy_key_use: AgyKeyUse::default(),
+            agy: None,
         }
     }
 
@@ -617,10 +623,29 @@ impl ProgramService {
         self.sandboxes.as_ref()
     }
 
+    /// agy's folders: without them agy is `unsupported`. Called right after
+    /// `new`, before `start` and before any clone.
+    #[must_use]
+    pub fn with_agy(mut self, folders: AgyFolders) -> ProgramService {
+        self.agy = Some(folders);
+        self
+    }
+
+    /// agy's folders [`ProgramService::with_agy`] gave, if any.
+    pub fn agy_folders(&self) -> Option<&AgyFolders> {
+        self.agy.as_ref()
+    }
+
+    /// Whether this service can run `program`: [`can_run`], and for agy its
+    /// folders.
+    fn adapter_ready(&self, program: AgentProgram) -> bool {
+        can_run(program) && (program != AgentProgram::Agy || self.agy.is_some())
+    }
+
     /// The daemon's start: from now on publishes `programs_updated` on `bus`
     /// when the status changes, follows its providers' `plugin_updated`, and
-    /// checks once, in the background, each program this build can run. git
-    /// is not checked here. Never waits.
+    /// checks once, in the background, each program this service can run.
+    /// git is not checked here. Never waits.
     pub fn start(&self, bus: EventBus, cancel: CancellationToken) -> ProgramServiceHandle {
         // The baseline is derived before any check begins, so a daemon that
         // checks nothing changes nothing and publishes nothing.
@@ -788,7 +813,7 @@ impl ProgramService {
             Ok(provider) => provider,
             Err(unusable) => return Derived::Refused(unusable),
         };
-        if !can_run(program) {
+        if !self.adapter_ready(program) {
             return Derived::Refused(Unusable::Unsupported { program });
         }
         let decl = provider.command();
@@ -1047,10 +1072,10 @@ impl ProgramService {
     }
 
     /// The one check behind [`Self::check`]: each program whose plugin may
-    /// run and that is looked up, only those [`can_run`] when
-    /// `only_runnable`; git too when `with_git`. All at once, in the
-    /// caller's task (never spawned), so a caller's task-local git, the
-    /// tests' hook, reaches git's check.
+    /// run and that is looked up, only those this service can run
+    /// (`adapter_ready`) when `only_runnable`; git too when `with_git`. All
+    /// at once, in the caller's task (never spawned), so a caller's
+    /// task-local git, the tests' hook, reaches git's check.
     async fn check_programs(&self, only_runnable: bool, with_git: bool) {
         let view = self.plugins.view();
         let finder = self.plugins.finder();
@@ -1058,7 +1083,7 @@ impl ProgramService {
             .providers
             .iter()
             .filter(|(program, provider)| {
-                (!only_runnable || can_run(*program))
+                (!only_runnable || self.adapter_ready(*program))
                     && view.commands_usable(&provider.plugin_id)
                     && {
                         let name = &provider.command().name;

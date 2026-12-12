@@ -14,12 +14,13 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use smithagents_core::agent::{is_model_name, AgentProgram};
 
+use super::agy::{place_refusal, AgyHarness};
 use super::claude::ClaudeCodeHarness;
 use super::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
     TurnRequest,
 };
-use crate::programs::{ProgramRun, ProgramService, Unusable};
+use crate::programs::{not_shown_to_polish, polishes, ProgramRun, ProgramService, Unusable};
 use crate::tasks::TaskScope;
 
 /// The daemon's harness: each request to the adapter of its `program`, which
@@ -65,6 +66,9 @@ impl Programs {
             AgentProgram::ClaudeCode => {
                 ClaudeCodeHarness::for_binding(&binding).run_turn(req).await
             }
+            // A bound turn is never on the host: its place refuses agy.
+            AgentProgram::Agy => Err(place_refusal(AgentProgram::Agy, &req.place)
+                .unwrap_or_else(|| agy_unsupported(|u| u.for_message()))),
             program => Err(unsupported(program, |u| u.for_message())),
         }
     }
@@ -72,6 +76,18 @@ impl Programs {
     /// What a run of `program` runs, or why it does not.
     async fn runnable(&self, program: AgentProgram) -> Result<ProgramRun, Unusable> {
         self.service.runnable(program).await
+    }
+
+    /// agy's harness of `run`, in the service's folders for agy, writing the
+    /// service's own key note; none when the service has no folders (then
+    /// `runnable` refuses agy, so it is not reached).
+    fn agy(&self, run: &ProgramRun) -> Option<AgyHarness> {
+        let folders = self.service.agy_folders()?.clone();
+        Some(AgyHarness::from_run(
+            run,
+            folders,
+            self.service.agy_key_use(),
+        ))
     }
 }
 
@@ -151,6 +167,10 @@ impl Harness for Programs {
         let sandboxed = matches!(req.place, TurnPlace::Sandboxed(_));
         let started = match run.program {
             AgentProgram::ClaudeCode => ClaudeCodeHarness::from_run(&run).run_turn(req).await,
+            AgentProgram::Agy => match self.agy(&run) {
+                Some(agy) => agy.run_turn(req).await,
+                None => Err(agy_unsupported(|u| u.for_message())),
+            },
             program => Err(unsupported(program, |u| u.for_message())),
         };
         // The file the check found is not there: the turn fails at once, and
@@ -176,6 +196,14 @@ impl Harness for Programs {
                 sentence: unusable.for_polish(),
             }
         })?;
+        // A pass runs only under a program shown to keep its reads inside
+        // the repository's folder.
+        if !polishes(run.program) {
+            return Err(HarnessError::ProgramUnavailable {
+                program: run.program,
+                sentence: not_shown_to_polish(run.program),
+            });
+        }
         req.model = read_model(
             req.model.take().or_else(|| run.default_model.clone()),
             "a polish pass",
@@ -183,6 +211,10 @@ impl Harness for Programs {
         );
         match run.program {
             AgentProgram::ClaudeCode => ClaudeCodeHarness::from_run(&run).run_structured(req).await,
+            AgentProgram::Agy => match self.agy(&run) {
+                Some(agy) => agy.run_structured(req).await,
+                None => Err(agy_unsupported(|u| u.for_polish())),
+            },
             program => Err(unsupported(program, |u| u.for_polish())),
         }
     }
@@ -193,8 +225,21 @@ impl Harness for Programs {
 /// this equal to [`can_run`](crate::programs::can_run).
 fn has_adapter(program: AgentProgram) -> bool {
     match program {
-        AgentProgram::ClaudeCode => true,
-        AgentProgram::Agy | AgentProgram::Codex => false,
+        AgentProgram::ClaudeCode | AgentProgram::Agy => true,
+        AgentProgram::Codex => false,
+    }
+}
+
+/// agy refused with what `runnable` says of a service without agy's folders.
+/// Built here, never by [`unsupported`], whose check fails for a program that
+/// has an adapter.
+fn agy_unsupported(sentence: fn(&Unusable) -> String) -> HarnessError {
+    let unusable = Unusable::Unsupported {
+        program: AgentProgram::Agy,
+    };
+    HarnessError::ProgramUnavailable {
+        program: AgentProgram::Agy,
+        sentence: sentence(&unusable),
     }
 }
 
