@@ -11,8 +11,14 @@ mod watch;
 
 pub use engine::MonitorEngine;
 pub use eval::{evaluate, is_stale, Change, Evaluation};
+// A record's value as text, as a monitor's message reads it, for the
+// operations' messages to read the same way. Nothing reads it through here
+// yet, hence the `allow`.
+#[allow(unused_imports)]
+pub(crate) use eval::item_value;
 pub use service::{MonitorError, MonitorService};
 pub use sources::{Declared, Sources, Watched};
+pub(crate) use watch::compare;
 pub use watch::{
     check_target, depends_on_time, records_by_shape, resolve, Resolved, ShapeError, ShapeSort,
     WatchedFilter,

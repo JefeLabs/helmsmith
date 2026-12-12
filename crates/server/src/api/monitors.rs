@@ -366,17 +366,8 @@ struct RecordsParams {
 
 /// `title`, `title:desc`, `updated_at` or `updated_at:desc`; no other.
 fn shape_sort(value: &str) -> Result<ShapeSort, ApiError> {
-    match value {
-        "title" => Ok(ShapeSort::Title(SortDir::Asc)),
-        "title:desc" => Ok(ShapeSort::Title(SortDir::Desc)),
-        "updated_at" => Ok(ShapeSort::UpdatedAt(SortDir::Asc)),
-        "updated_at:desc" => Ok(ShapeSort::UpdatedAt(SortDir::Desc)),
-        _ => Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_sort",
-            BAD_SORT,
-        )),
-    }
+    ShapeSort::parse(value)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_sort", BAD_SORT))
 }
 
 /// A filter as JSON, at most 4096 bytes.

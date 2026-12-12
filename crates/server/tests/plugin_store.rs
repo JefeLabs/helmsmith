@@ -477,6 +477,101 @@ fn hex(text: &str) -> String {
     text.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Thirty issues: every third titled "Crash on save", the rest "Typo"; the even
+/// ones open; every fifth in repository `r1`, the rest `r2`; `comments` is 0 to 29.
+async fn store_with_thirty_issues() -> Store {
+    let store = Store::open_in_memory()
+        .await
+        .unwrap_or_else(|e| panic!("the store did not open: {e}"));
+    let issues = (0..30)
+        .map(|n| {
+            let title = if n % 3 == 0 {
+                format!("Crash on save {n}")
+            } else {
+                format!("Typo {n}")
+            };
+            Item::new(format!("i{n:02}"), title).with_fields(json!({
+                "status": if n % 2 == 0 { "open" } else { "closed" },
+                "repository": if n % 5 == 0 { "r1" } else { "r2" },
+                "comments": n,
+            }))
+        })
+        .collect();
+    apply(&store, &typed_manifest(), "issue", issues, &[]).await;
+    store
+}
+
+#[tokio::test]
+async fn a_count_is_what_the_listing_pages_through() {
+    let store = store_with_thirty_issues().await;
+    let decl = typed_resource();
+    // A query's filter, a three-letter `q` (the text index), a two-letter one (LIKE), a
+    // parent, and a sort on a field, alone and together.
+    type Case = (
+        Option<&'static str>,
+        Option<Value>,
+        Option<&'static str>,
+        &'static str,
+        u64,
+    );
+    let cases: [Case; 7] = [
+        (None, None, None, "updated_at", 30),
+        (
+            None,
+            Some(json!({"status": ["open"]})),
+            None,
+            "updated_at",
+            15,
+        ),
+        (Some("cra"), None, None, "title", 10),
+        (Some("ty"), None, None, "title", 20),
+        (None, None, Some("r1"), "comments", 6),
+        (
+            Some("typ"),
+            Some(json!({"status": ["open"]})),
+            Some("r2"),
+            "comments",
+            8,
+        ),
+        (Some("zzz"), None, None, "title", 0),
+    ];
+    for (q, raw, parent, sort_key, expected) in cases {
+        let filter = raw.map(|r| Filter::parse(&r, &decl).unwrap());
+        let query = ItemsQuery {
+            limit: 7,
+            after: None,
+            q,
+            sort: (sort_key, SortDir::Asc),
+            filter: filter.as_ref(),
+            parent,
+        };
+        let paged = walk_query(&store, &decl, query, time(AT)).await.len() as u64;
+        assert_eq!(paged, expected, "{query:?}");
+        assert_eq!(
+            store
+                .count_listing("p", &decl, &query, time(AT))
+                .await
+                .unwrap(),
+            paged,
+            "{query:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_count_refuses_what_the_listing_refuses() {
+    let store = store_with_thirty_issues().await;
+    let decl = typed_resource();
+    let query = ItemsQuery {
+        sort: ("summary", SortDir::Asc),
+        ..listing()
+    };
+    assert!(matches!(
+        store.count_listing("p", &decl, &query, time(AT)).await,
+        Err(StoreError::BadQuery(_))
+    ));
+}
+
 #[tokio::test]
 async fn config_round_trips_and_is_absent_by_default() {
     let store = Store::open_in_memory().await.unwrap();

@@ -26,8 +26,8 @@ use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
 use smithagents_core::ids::RepoId;
 use smithagents_core::prompt_operation::{
-    CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
-    OperationTarget,
+    CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome,
+    OperationScope, OperationTarget, PromptOperation,
 };
 use smithagents_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, StaticSecrets};
 use smithagents_plugin_protocol::{
@@ -40,7 +40,7 @@ use smithagents_server::harness::fake::FakeHarness;
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::SystemClock;
 use smithagents_server::monitors::MonitorService;
-use smithagents_server::operations::OperationService;
+use smithagents_server::operations::{gather, Gather, Gathered, OperationError, OperationService};
 use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
@@ -221,13 +221,21 @@ pub struct OpsFx {
 
 /// The fixture over a program service with no holds kept and none to find.
 pub async fn ops_fixture() -> OpsFx {
-    build(false, memory().await).await
+    build(false, memory().await, None).await
 }
 
 /// The same over a store the test opened (one on a file, for a test that
 /// writes a row of its own through a second pool).
 pub async fn ops_fixture_on(store: Store) -> OpsFx {
-    build(false, store).await
+    build(false, store, None).await
+}
+
+/// The same, but no plugin is on, and the store holds only `count` tickets `B00`,
+/// `B01`, … of `tickets`, each with a `body` of 1 MiB, newest last. A plugin's
+/// sync never gives a record's fields more than 64 KiB, so these are written to
+/// the store as a page the runtime already validated.
+pub async fn ops_fixture_with_big_items(count: usize) -> OpsFx {
+    build(false, memory().await, Some(count)).await
 }
 
 async fn memory() -> Store {
@@ -241,7 +249,26 @@ async fn memory() -> Store {
 /// through `smithagents_test_support`), found by a `CommandFinder` of the
 /// test's own folder.
 pub async fn ops_fixture_with_programs() -> OpsFx {
-    build(true, memory().await).await
+    build(true, memory().await, None).await
+}
+
+/// `count` tickets with a 1 MiB `body` each, `B00` the oldest.
+fn big_tickets(count: usize) -> Vec<Item> {
+    (0..count)
+        .map(|n| {
+            Item::new(format!("B{n:02}"), format!("Big ticket {n}"))
+                .with_fields(json!({
+                    "reference": format!("BIG-{n}"),
+                    "state": "open",
+                    "repository": "",
+                    "body": "x".repeat(1024 * 1024),
+                }))
+                .with_updated_at(Some(
+                    time("2026-12-01T10:00:00Z")
+                        + chrono::TimeDelta::minutes(i64::try_from(n).unwrap_or_default()),
+                ))
+        })
+        .collect()
 }
 
 /// A git repository at `<tmp>/repo` with one commit and `origin` at
@@ -352,7 +379,7 @@ fn agent_services(
     (service, intents, repo_coord)
 }
 
-async fn build(with_programs: bool, store: Store) -> OpsFx {
+async fn build(with_programs: bool, store: Store, big: Option<usize>) -> OpsFx {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let bus = EventBus::new(1024);
     let events = bus
@@ -439,7 +466,10 @@ async fn build(with_programs: bool, store: Store) -> OpsFx {
         seen: Mutex::new(Vec::new()),
         _programs: handle,
     };
-    fx.synced().await;
+    match big {
+        Some(count) => fx.seed_big_tickets(count).await,
+        None => fx.synced().await,
+    }
     fx
 }
 
@@ -447,6 +477,23 @@ impl OpsFx {
     /// The operation service the fixture built, shared by every call.
     pub fn operations(&self) -> OperationService {
         self.ops.clone()
+    }
+
+    /// The records `target` names for `op`, as the operations part reads them at
+    /// this moment.
+    pub async fn gather(
+        &self,
+        op: &PromptOperation,
+        target: CallTarget,
+        cap: Option<u32>,
+    ) -> Result<Gathered, OperationError> {
+        let g = Gather {
+            store: &self.state.store,
+            plugins: &self.state.plugins,
+            monitors: self.state.monitors.as_ref(),
+            now: Utc::now(),
+        };
+        gather(&g, op, &target, cap).await
     }
 
     /// One request with the token; the answer's status and body (`Null` for
@@ -497,6 +544,41 @@ impl OpsFx {
             }
         }
         seen.clone()
+    }
+
+    /// Writes the big tickets to the store, outside any sync.
+    async fn seed_big_tickets(&self, count: usize) {
+        self.seed(TICKETS, "ticket", big_tickets(count)).await;
+    }
+
+    /// Writes one open case `id` of `desk`, last updated on 2026-11-01, before
+    /// every big ticket, outside any sync.
+    pub async fn seed_old_case(&self, id: &str) {
+        let case = Item::new(id, "Old case")
+            .with_fields(json!({ "state": "open" }))
+            .with_updated_at(Some(time("2026-11-01T10:00:00Z")));
+        self.seed(DESK, "case", vec![case]).await;
+    }
+
+    /// Writes `items` to `resource` of the plugin `manifest` declares, as a page
+    /// its runtime already validated.
+    async fn seed(&self, manifest: &str, resource: &str, items: Vec<Item>) {
+        let manifest = Manifest::parse(manifest)
+            .unwrap_or_else(|e| panic!("a test manifest does not parse: {e}"));
+        self.state
+            .store
+            .apply_page(
+                manifest.id().as_ref(),
+                resource,
+                "seed",
+                &SyncPage::new(items),
+                Utc::now(),
+                None,
+                false,
+                &manifest,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("the items were not stored: {e}"));
     }
 
     /// Turns each plugin on and waits, by looking every 10 ms for up to 10
@@ -555,4 +637,54 @@ pub fn row_op(label: &str, prompt: &str) -> NewPromptOperation {
 /// `chat`.
 pub fn dataset_op(label: &str, prompt: &str) -> NewPromptOperation {
     operation(label, prompt, OperationScope::Dataset)
+}
+
+/// An operation on the selected records of `tickets:ticket`, with outcome
+/// `chat`.
+pub fn selection_op(label: &str, prompt: &str) -> NewPromptOperation {
+    operation(label, prompt, OperationScope::Selection)
+}
+
+/// An operation on the records of a view over the `ticket` shape, with outcome
+/// `chat`.
+pub fn shape_dataset_op(label: &str, prompt: &str) -> NewPromptOperation {
+    let mut new = operation(label, prompt, OperationScope::Dataset);
+    new.applies_to.target = OperationTarget::Shape {
+        shape: "ticket".into(),
+    };
+    new
+}
+
+/// The dataset operation of [`ops_fixture_with_big_items`]'s tickets.
+pub fn big_dataset_op() -> NewPromptOperation {
+    dataset_op("Sweep the big tickets", "Read these {count} tickets.")
+}
+
+/// Every ticket of [`ops_fixture_with_big_items`], newest first.
+pub fn big_view() -> CallTarget {
+    CallTarget::View {
+        plugin_id: "tickets".into(),
+        resource: "ticket".into(),
+        q: None,
+        sort: Some("updated_at:desc".into()),
+        filter: None,
+        parent: None,
+    }
+}
+
+/// These `tickets:ticket` records, as a call on a row or a selection names them.
+pub fn records_target(ids: &[&str]) -> CallTarget {
+    CallTarget::Records {
+        plugin_id: "tickets".into(),
+        resource: "ticket".into(),
+        ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+    }
+}
+
+/// The ids of the records a call was given, in order.
+pub fn ids(got: &Gathered) -> Vec<&str> {
+    got.records
+        .iter()
+        .map(|(_, item)| item.id.as_str())
+        .collect()
 }

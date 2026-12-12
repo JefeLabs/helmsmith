@@ -441,7 +441,19 @@ pub enum ShapeSort {
 }
 
 impl ShapeSort {
-    fn parts(self) -> (&'static str, SortDir) {
+    /// `title`, `title:desc`, `updated_at` or `updated_at:desc`; no other.
+    pub fn parse(value: &str) -> Option<ShapeSort> {
+        match value {
+            "title" => Some(ShapeSort::Title(SortDir::Asc)),
+            "title:desc" => Some(ShapeSort::Title(SortDir::Desc)),
+            "updated_at" => Some(ShapeSort::UpdatedAt(SortDir::Asc)),
+            "updated_at:desc" => Some(ShapeSort::UpdatedAt(SortDir::Desc)),
+            _ => None,
+        }
+    }
+
+    /// The store's sort key and direction.
+    pub(crate) fn parts(self) -> (&'static str, SortDir) {
         match self {
             ShapeSort::Title(dir) => ("title", dir),
             ShapeSort::UpdatedAt(dir) => (UPDATED_AT, dir),
@@ -535,7 +547,7 @@ fn merge(
 
 /// Two records in `sort`'s order; ties go by where a record came from, so
 /// the order is the same every time.
-fn compare(a: &ShapeRecord, b: &ShapeRecord, sort: ShapeSort) -> Ordering {
+pub(crate) fn compare(a: &ShapeRecord, b: &ShapeRecord, sort: ShapeSort) -> Ordering {
     let (by, dir) = match sort {
         // As the store orders a title: ignoring (ASCII) case.
         ShapeSort::Title(dir) => (

@@ -795,7 +795,7 @@ fn rfc3339(at: DateTime<Utc>) -> String {
 
 /// What a message's `{key}` says of a record: a built-in member or a field,
 /// as text; `None` for an absent value or a key that is neither.
-fn item_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
+pub(crate) fn item_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
     match key {
         "id" => Some(item.id.clone()),
         "title" => Some(item.title.clone()),

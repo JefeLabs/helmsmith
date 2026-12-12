@@ -4,6 +4,7 @@
 //! why a call on them was refused. No log line and no `Debug` here holds a
 //! prompt, a label or a record's text.
 
+mod records;
 mod rules;
 mod service;
 
@@ -16,6 +17,7 @@ use crate::monitors::MonitorError;
 use crate::service::ServiceError;
 use crate::store::StoreError;
 
+pub use records::{gather, gather_for_alert, record_line, AlertContext, Gather, Gathered, Source};
 pub use service::OperationService;
 
 const NOT_FOUND: &str = "no such prompt-based operation";
