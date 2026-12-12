@@ -22,8 +22,8 @@ use smithagents_plugin_protocol::{CommandDecl, MAX_PAGE_BYTES};
 
 use crate::mise::{MiseInstallError, MiseInstaller, WriteReason, MISE_PLACE, MISE_VERSION};
 use crate::secrets::{
-    run_command, run_mise_use, Discard, FirstLine, MiseInstalls, OneLine, RunError, Secret, Stdout,
-    COMMAND_TIMEOUT, GH_ENV_ALLOWLIST, PROVIDER_ENV_ALLOWLIST,
+    run_command, run_mise_use, set_command_env, Discard, FirstLine, MiseInstalls, OneLine,
+    RunError, Secret, Stdout, COMMAND_TIMEOUT, GH_ENV_ALLOWLIST, PROVIDER_ENV_ALLOWLIST,
 };
 
 /// Where mise's own installation is explained: the page `mise_missing`
@@ -1119,13 +1119,27 @@ async fn mise_use(
     }
 }
 
+/// `env`, then [`CHECK_ENV`]: the variables every version check and plan run
+/// is given, the check's own last, so they win over a variable of `env` of
+/// the same name.
+fn check_env<'a>(env: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    env.iter().copied().chain(CHECK_ENV).collect()
+}
+
+/// Gives `cmd` the environment every command check runs with: the daemon's
+/// allowlisted variables, `env`, then the check's own (`MISE_*`); no
+/// `SMITHAGENTS_*` name.
+pub fn set_check_env(cmd: &mut tokio::process::Command, env: &[(&str, &str)]) {
+    set_command_env(cmd, &[], &check_env(env), &[], MiseInstalls::Never);
+}
+
 /// `<path> --version` as every check runs it, the one place each goes
 /// through: from `/`, for at most 10 s, with no secret, given `env` and then
 /// [`CHECK_ENV`], which wins over a variable of `env` of the same name. The
 /// first line it printed, trimmed; `None` when it printed none or failed.
 async fn version_line(path: &Path, env: &[(&str, &str)]) -> Option<String> {
     let args = ["--version".to_string()];
-    let own: Vec<(&str, &str)> = env.iter().copied().chain(CHECK_ENV).collect();
+    let own = check_env(env);
     run_command(
         command_at(path, &args),
         &[],
@@ -1626,5 +1640,71 @@ mod tests {
             o("/bin/fake").map(|o| o.flag).as_deref(),
             Some("--claude-bin")
         );
+    }
+
+    /// The lines `cmd` printed, run to its end with stdin closed.
+    #[cfg(unix)]
+    async fn printed(mut cmd: tokio::process::Command) -> Vec<String> {
+        let out = cmd
+            .stdin(std::process::Stdio::null())
+            .output()
+            .await
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.status);
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_check_environment_has_the_given_and_no_smithagents_variable() {
+        assert!(
+            std::env::var_os("SMITHAGENTS_NO_PROGRAM_LOOKUP").is_some(),
+            "cargo sets one in this test's own environment"
+        );
+        let mut cmd = tokio::process::Command::new("/usr/bin/env");
+        set_check_env(&mut cmd, &[("AGY_CLI_DISABLE_AUTO_UPDATE", "true")]);
+        let lines = printed(cmd).await;
+        // A failure names the variable alone: the lines are this machine's.
+        for wanted in [
+            "AGY_CLI_DISABLE_AUTO_UPDATE=true",
+            "MISE_NOT_FOUND_AUTO_INSTALL=false",
+        ] {
+            assert!(lines.iter().any(|line| line == wanted), "no {wanted}");
+        }
+        assert!(
+            !lines.iter().any(|line| line.starts_with("SMITHAGENTS_")),
+            "a SMITHAGENTS_ variable was given"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_check_and_the_plan_run_get_the_same_variables() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut wanted = vec![("A", "b")];
+        wanted.extend(CHECK_ENV);
+        assert_eq!(check_env(&[("A", "b")]), wanted);
+
+        // A stand-in that prints what it was given, as one line.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("print-check-env");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\n[ -z \"$STAND_IN_WARM_UP\" ] || exit 0\n\
+             echo \"$AGY_CLI_DISABLE_AUTO_UPDATE:$MISE_STATE_DIR:${SMITHAGENTS_NO_PROGRAM_LOOKUP-unset}:${HOME:+home}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = [("AGY_CLI_DISABLE_AUTO_UPDATE", "true")];
+        let line = "true:/dev/null/mise:unset:home";
+        // The command first: it has no limit, and the file's first run is the slow one.
+        let mut cmd = tokio::process::Command::new(&path);
+        set_check_env(&mut cmd, &env);
+        assert_eq!(printed(cmd).await, [line]);
+        assert_eq!(version_line(&path, &env).await.as_deref(), Some(line));
     }
 }

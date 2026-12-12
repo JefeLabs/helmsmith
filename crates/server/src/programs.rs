@@ -17,6 +17,7 @@ use chrono::Utc;
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
+use smithagents_core::limits::RateLimitReading;
 use smithagents_core::program::{
     GitState, GitStatus, HoldReason, ProgramHold, ProgramState, ProgramStatus, ProgramsStatus,
 };
@@ -177,6 +178,26 @@ pub enum MissingWhy {
     FlagFile { flag: String, path: PathBuf },
     /// Never looked up: the program guard, and no flag.
     Guarded { flag: &'static str },
+}
+
+/// What one plan run of a program said: window names, shares and times, no
+/// text of agy's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlanRunAnswer {
+    /// Exit 0 with at least one line of `/usage`'s shape
+    /// ([`usage_lines`](crate::harness::agy_usage::usage_lines)): the
+    /// readings, in the order printed; empty when every such line gave none
+    /// (`disabled`).
+    Read(Vec<RateLimitReading>),
+    /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
+    /// its own folder.
+    RefusesOwnFolder,
+    /// Anything else: nothing could be read. `pinned` when the run exited 0
+    /// with output and no line of `/usage`'s shape, or was killed at its
+    /// limit (either may have been a model turn): kept for that file and
+    /// version until the version changes, Check again, or the daemon starts
+    /// again. "Could not read", never "signed out".
+    Unknown { pinned: bool },
 }
 
 impl Unusable {

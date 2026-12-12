@@ -1,8 +1,9 @@
 //! agy's adapter runs a turn and a structured run: its folders, its logs, its
 //! command line, its environment, the schema file, how a structured run ends,
-//! and what it does with a run that never begins. Every test runs
-//! `fake-agy` through a wrapper, with a made-up snapshot of the daemon's
-//! environment, so the shell that runs cargo decides nothing.
+//! and what it does with a run that never begins; and agy's plan run, which
+//! reads `/usage`. Every turn and structured run runs `fake-agy` through a
+//! wrapper, with a made-up snapshot of the daemon's environment, so the shell
+//! that runs cargo decides nothing.
 
 mod common;
 
@@ -21,11 +22,13 @@ use smithagents_plugin_host::Secret;
 use smithagents_server::harness::agy::{
     AgyFolders, AgyHarness, FOLDER_UNMADE, LOGS_KEPT, SCHEMA_UNWRITTEN,
 };
+use smithagents_server::harness::agy_usage::{read_usage, run_plan, PLAN_RUN_TIMEOUT};
 use smithagents_server::harness::{
     HarnessError, HarnessEvent, Refusal, StructuredRequest, StructuredResult, TurnPlace,
     TurnRequest,
 };
 use smithagents_server::polish::pass1_schema;
+use smithagents_server::programs::PlanRunAnswer;
 use smithagents_server::secrets::AgentEnv;
 use smithagents_test_support::{agy_fixture, fake_agy, shell_script};
 
@@ -107,6 +110,9 @@ fn setup(vars: &[(&str, &str)]) -> Env {
         ("FAKE_AGY_ENV_NAMES_FILE", "env-names"),
         ("FAKE_AGY_TERM_FILE", "term"),
         ("FAKE_AGY_SCHEMA_COPY", "schema-copy"),
+        ("FAKE_AGY_CWD_FILE", "cwd"),
+        ("FAKE_AGY_USAGE_LOG", "usage-log"),
+        ("FAKE_AGY_PID_FILE", "pid"),
     ] {
         body.push_str(&format!(
             "export {name}={}\n",
@@ -861,5 +867,217 @@ async fn a_structured_run_stuck_at_init_is_no_first_step() {
         schema_files(&env),
         Vec::<String>::new(),
         "the schema file is gone"
+    );
+}
+
+// The plan run: `agy -p /usage`.
+
+/// A `/usage` line that reads.
+const GOOD_LINE: &str = "Gemini Models\tWeekly Limit Remaining\t50%\t2026-12-04T18:00:00Z";
+
+/// What a plan run of `/usage` with the binding's fixed variable said, given
+/// `limit`. A test whose subject is not the limit gives it [`RUN_LIMIT`].
+async fn plan(env: &Env, limit: Duration) -> PlanRunAnswer {
+    let args = ["-p".to_owned(), "/usage".to_owned()];
+    let fixed = [("AGY_CLI_DISABLE_AUTO_UPDATE".to_owned(), "true".to_owned())];
+    let run = run_plan(&env.harness.bin, &args, &fixed, &env.harness.folders, limit);
+    tokio::time::timeout(PATIENCE, run)
+        .await
+        .unwrap_or_else(|_| panic!("the plan run did not end"))
+}
+
+/// [`setup`] with `/usage` printing `text`, from a file of its own that lives
+/// as long as the returned one.
+fn with_usage(text: &str) -> (Env, tempfile::NamedTempFile) {
+    let file = tempfile::NamedTempFile::new().unwrap_or_else(|e| panic!("no usage file: {e}"));
+    std::fs::write(file.path(), text).unwrap_or_else(|e| panic!("usage file: {e}"));
+    let path = file.path().display().to_string();
+    (setup(&[("FAKE_AGY_USAGE", &path)]), file)
+}
+
+/// The text of `agy_usage.txt`: four windows, as `/usage` prints them.
+fn usage_fixture() -> String {
+    std::fs::read_to_string(agy_fixture("agy_usage.txt"))
+        .unwrap_or_else(|e| panic!("agy_usage.txt: {e}"))
+}
+
+/// Whether the process still runs. One of this process's children that has
+/// ended and is not yet reaped does not; it is looked at without reaping it.
+fn pid_alive(pid: i32) -> bool {
+    use rustix::process::{test_kill_process, waitid, Pid, WaitId, WaitIdOptions};
+    let Some(pid) = Pid::from_raw(pid) else {
+        return false;
+    };
+    let peek = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    match waitid(WaitId::Pid(pid), peek) {
+        Ok(ended) => ended.is_none(),
+        Err(_) => test_kill_process(pid).is_ok(),
+    }
+}
+
+#[tokio::test]
+async fn a_plan_run_reads_the_usage_lines() {
+    let env = setup(&[]);
+    let got = plan(&env, PLAN_RUN_TIMEOUT).await;
+    assert!(
+        matches!(&got, PlanRunAnswer::Read(readings) if readings.len() == 4),
+        "{got:?}"
+    );
+    assert_eq!(got, PlanRunAnswer::Read(read_usage(&usage_fixture())));
+
+    // agy's own folder and a log of its own, then the arguments.
+    let usage_log = std::fs::read_to_string(env.file("usage-log")).unwrap_or_default();
+    let lines: Vec<&str> = usage_log.lines().collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let words: Vec<&str> = lines[0].split(' ').collect();
+    let home = env.home.join("agy-home").display().to_string();
+    assert_eq!(
+        words.get(..3),
+        Some(&["--gemini_dir", home.as_str(), "--log-file"][..])
+    );
+    let log = Path::new(words.get(3).copied().unwrap_or_default());
+    assert_eq!(
+        log.parent(),
+        Some(env.home.join("logs").join("agy").as_path())
+    );
+    let name = log.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    assert!(is_log_name(name), "{name}");
+    assert_eq!(words.get(4..), Some(&["-p", "/usage"][..]));
+
+    // In agy's plan folder, which is private and holds nothing after.
+    let plan_dir = env.home.join("agy-plan");
+    let cwd = std::fs::read_to_string(env.file("cwd")).unwrap_or_default();
+    assert_eq!(
+        Path::new(cwd.trim_end()).canonicalize().ok(),
+        plan_dir.canonicalize().ok()
+    );
+    assert_eq!(mode_of(&plan_dir), 0o700);
+    let inside = std::fs::read_dir(&plan_dir)
+        .map(Iterator::count)
+        .unwrap_or_else(|e| panic!("agy-plan: {e}"));
+    assert_eq!(inside, 0, "the plan folder holds nothing");
+}
+
+#[tokio::test]
+async fn the_plan_run_has_the_check_environment() {
+    assert!(
+        std::env::var_os("SMITHAGENTS_NO_PROGRAM_LOOKUP").is_some(),
+        "cargo sets one in this test's own environment"
+    );
+    let env = setup(&[]);
+    plan(&env, RUN_LIMIT).await;
+    // A failure names the variable alone: the list would be this machine's.
+    let names = env.names();
+    for wanted in ["AGY_CLI_DISABLE_AUTO_UPDATE", "MISE_NOT_FOUND_AUTO_INSTALL"] {
+        assert!(names.iter().any(|name| name == wanted), "no {wanted}");
+    }
+    assert!(
+        !names.iter().any(|name| name.starts_with("SMITHAGENTS_")),
+        "a SMITHAGENTS_ variable reached agy"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_folder_flag_is_refuses_own_folder() {
+    let env = setup(&[("FAKE_AGY_REFUSE_GEMINI_DIR", "1")]);
+    assert_eq!(plan(&env, RUN_LIMIT).await, PlanRunAnswer::RefusesOwnFolder);
+}
+
+#[tokio::test]
+async fn four_disabled_windows_are_read_and_not_pinned() {
+    let text: String = usage_fixture()
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            format!("{}\t{}\tdisabled\t\n", fields[0], fields[1])
+        })
+        .collect();
+    assert_eq!(text.lines().count(), 4, "{text:?}");
+    let (env, _usage) = with_usage(&text);
+    assert_eq!(plan(&env, RUN_LIMIT).await, PlanRunAnswer::Read(vec![]));
+}
+
+#[tokio::test]
+async fn anything_else_is_unknown() {
+    let env = setup(&[("FAKE_AGY_USAGE_EXIT", "1")]);
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: false },
+        "a failure without gemini_dir"
+    );
+    assert!(env.file("usage-log").is_file(), "agy ran");
+
+    let (env, _usage) = with_usage("");
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: false },
+        "nothing printed"
+    );
+    assert!(env.file("usage-log").is_file(), "agy ran");
+}
+
+#[tokio::test]
+async fn text_without_a_window_or_a_run_past_the_limit_is_pinned() {
+    let (env, _usage) = with_usage("a made-up answer of the model\n");
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: true }
+    );
+
+    // Past its limit it is killed. On a busy machine 300 ms may end it before
+    // it wrote its pid: then a longer limit is tried, until one did.
+    let env = setup(&[("FAKE_AGY_USAGE_SLEEP", "30")]);
+    let pid_file = env.file("pid");
+    for limit in [300, 2_000, 10_000].map(Duration::from_millis) {
+        let _ = std::fs::remove_file(&pid_file);
+        assert_eq!(
+            plan(&env, limit).await,
+            PlanRunAnswer::Unknown { pinned: true },
+            "{limit:?}"
+        );
+        let written = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        let Ok(pid) = written.trim().parse::<i32>() else {
+            continue;
+        };
+        let start = std::time::Instant::now();
+        while pid_alive(pid) {
+            assert!(start.elapsed() < Duration::from_secs(2), "agy still runs");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        return;
+    }
+    panic!("agy never reached its sleep");
+}
+
+#[tokio::test]
+async fn the_plan_run_logs_no_line_of_agy() {
+    let logs = common::logs::logs();
+    let env = setup(&[]);
+    let got = plan(&env, RUN_LIMIT).await;
+    assert!(
+        matches!(&got, PlanRunAnswer::Read(readings) if readings.len() == 4),
+        "{got:?}"
+    );
+    let text = logs.text();
+    assert!(
+        text.contains("agy's plan run was read"),
+        "the run's own line was captured"
+    );
+    let home = env.home.display().to_string();
+    for line in text.lines() {
+        assert!(!line.contains("Gemini Models"), "{line}");
+        assert!(!line.contains(&home), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn only_the_first_4_kib_is_read() {
+    assert_eq!(read_usage(GOOD_LINE).len(), 1, "the last line reads");
+    let filler = format!("{}\n", "x".repeat(99)).repeat(50);
+    assert_eq!(filler.len(), 5_000);
+    let (env, _usage) = with_usage(&format!("{filler}{GOOD_LINE}\n"));
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: true }
     );
 }

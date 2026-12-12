@@ -17,6 +17,7 @@ mod secrets;
 mod services;
 mod wasm;
 
+pub use commands::set_check_env;
 pub use commands::version_of_file;
 pub use commands::{
     check_command, find_command, install_command, CommandFinder, CommandOverride, CommandRun,

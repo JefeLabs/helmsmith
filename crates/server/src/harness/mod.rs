@@ -2,6 +2,7 @@
 
 pub mod agy;
 pub(crate) mod agy_parser;
+pub mod agy_usage;
 pub mod claude;
 pub mod claude_parser;
 #[cfg(feature = "test-util")]
