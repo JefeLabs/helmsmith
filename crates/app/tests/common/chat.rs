@@ -1,7 +1,8 @@
 //! The chat commands for the tests: [`FakeChat`] stands in for the link's
 //! [`ChatCommands`]. It keeps the messages a test stores and answers the reads
 //! from them, records each call, opens a chat when the test says so, and
-//! answers a choice with the agent it holds, changed. Every value is made up
+//! answers a choice with the agent it holds, changed, at once or when the
+//! test releases the answer. Every value is made up
 //! but [`turn_in_progress`]'s sentence, which is the daemon's.
 
 use std::cell::{Cell, RefCell};
@@ -91,6 +92,7 @@ pub struct FakeChat {
     held: RefCell<HashMap<AgentId, Agent>>,
     chosen: RefCell<Vec<(AgentId, AgentPatch)>>,
     choice_refusals: RefCell<VecDeque<LinkError>>,
+    choice_releases: RefCell<VecDeque<oneshot::Receiver<()>>>,
 }
 
 impl FakeChat {
@@ -183,6 +185,17 @@ impl FakeChat {
     /// The next choice answers `error` and changes nothing.
     pub fn refuse_choice(&self, error: LinkError) {
         self.choice_refusals.borrow_mut().push_back(error);
+    }
+
+    /// The next choice's answer waits until the test sends on the sender
+    /// given back. The answer is decided at the call, as the daemon's write
+    /// is: the held copy changes then, and the answer is that copy as it was
+    /// then (or the queued refusal). A sender dropped unsent answers
+    /// `LinkError::Stopped`.
+    pub fn later_choice(&self) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        self.choice_releases.borrow_mut().push_back(rx);
+        tx
     }
 
     /// The agent and patch of every choice, in order, refused ones too.
@@ -301,7 +314,16 @@ impl ChatCommands for FakeChat {
                 Ok(changed.clone())
             }
         };
-        async move { answer }.boxed_local()
+        let release = self.choice_releases.borrow_mut().pop_front();
+        async move {
+            if let Some(release) = release {
+                if release.await.is_err() {
+                    return Err(LinkError::Stopped);
+                }
+            }
+            answer
+        }
+        .boxed_local()
     }
 }
 

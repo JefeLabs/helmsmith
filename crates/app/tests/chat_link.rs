@@ -386,6 +386,88 @@ fn the_fake_chat_records_each_choice_and_answers_the_agent_changed() {
     );
 }
 
+#[test]
+fn the_fake_chat_answers_a_late_choice_with_the_copy_of_its_call() {
+    let fake = FakeChat::new();
+    let earth = common::ui::agent("Earth");
+    fake.hold(earth.clone());
+    let sonnet = AgentPatch {
+        model: Some(Some("sonnet".to_owned())),
+        effort: None,
+    };
+    let high = AgentPatch {
+        model: None,
+        effort: Some(Some(Effort::High)),
+    };
+    let first_release = fake.later_choice();
+    let second_release = fake.later_choice();
+    let mut first = fake.choose(earth.id, sonnet.clone());
+    let mut second = fake.choose(earth.id, high.clone());
+    assert!(
+        (&mut first).now_or_never().is_none(),
+        "the first answer waits for its release"
+    );
+    assert!(
+        (&mut second).now_or_never().is_none(),
+        "the second answer waits for its release"
+    );
+    assert_eq!(
+        fake.chosen(),
+        [(earth.id, sonnet), (earth.id, high)],
+        "each choice is recorded at its call"
+    );
+
+    assert!(second_release.send(()).is_ok(), "the second still waits");
+    let Some(second) = second.now_or_never() else {
+        panic!("the released answer still waits");
+    };
+    let second = ok("a choice", second);
+    assert_eq!(
+        (second.model.as_deref(), second.effort),
+        (Some("sonnet"), Some(Effort::High)),
+        "the held copy changed at the first call"
+    );
+    assert!(first_release.send(()).is_ok(), "the first still waits");
+    let Some(first) = first.now_or_never() else {
+        panic!("the released answer still waits");
+    };
+    let first = ok("a choice", first);
+    assert_eq!(
+        (first.model.as_deref(), first.effort),
+        (Some("sonnet"), None),
+        "the first answers the copy as it was at its call"
+    );
+
+    fake.refuse_choice(LinkError::Client(ClientError::Api {
+        status: 400,
+        code: "invalid_model".to_owned(),
+        message: INVALID_MODEL.to_owned(),
+    }));
+    let release = fake.later_choice();
+    let mut refused = fake.choose(earth.id, AgentPatch::default());
+    assert!(
+        (&mut refused).now_or_never().is_none(),
+        "a refusal waits for its release too"
+    );
+    assert!(release.send(()).is_ok(), "the refusal still waits");
+    match refused.now_or_never() {
+        Some(Err(LinkError::Client(ClientError::Api { code, .. }))) => {
+            assert_eq!(code, "invalid_model");
+        }
+        Some(Err(e)) => panic!("the choice was refused otherwise: {}", e.logged()),
+        Some(Ok(_)) => panic!("the refused choice was taken"),
+        None => panic!("the released refusal still waits"),
+    }
+
+    let dropped = fake.later_choice();
+    let stopped = fake.choose(earth.id, AgentPatch::default());
+    drop(dropped);
+    assert!(
+        matches!(stopped.now_or_never(), Some(Err(LinkError::Stopped))),
+        "a release dropped unsent answers that the link stopped"
+    );
+}
+
 #[tokio::test]
 async fn a_second_message_during_a_turn_is_turn_in_progress() {
     let home = TestHome::new();
