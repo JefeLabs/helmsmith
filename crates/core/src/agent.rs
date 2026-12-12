@@ -1008,6 +1008,8 @@ mod tests {
         let json = r#"{"id":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10","name":"Mercury","color":{"l":0.5,"c":0.25,"h":180.0},"repo_id":"2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35","worktree_path":"/tmp/wt","branch":"b","harness_session_id":null,"state":"idle","created_at":"2026-11-24T09:00:00Z","closed_at":null}"#;
         let agent: Agent = serde_json::from_str(json).unwrap();
         assert_eq!(agent.intent_id, None);
+        assert_eq!(agent.model, None, "an absent model is the runtime's");
+        assert_eq!(agent.effort, None, "an absent effort is the runtime's");
     }
 
     #[test]

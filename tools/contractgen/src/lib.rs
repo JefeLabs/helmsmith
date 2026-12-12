@@ -635,8 +635,8 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
                 } else {
                     None
                 },
-                model: None,
-                effort: None,
+                model: (*state == AgentState::Working).then(|| "sonnet".to_owned()),
+                effort: (*state == AgentState::Working).then_some(Effort::High),
             })
         })
         .collect()

@@ -187,6 +187,9 @@ impl Store {
         Ok(programs)
     }
 
+    /// Inserts the agent row. The agent's own `model` and `effort` are not
+    /// written: only [`Store::set_agent_turn_settings`] writes them.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
@@ -195,6 +198,8 @@ impl Store {
     }
 
     /// Inserts the agent row together with its system prompt append, atomically.
+    /// As in [`Store::insert_agent`], the agent's own `model` and `effort` are
+    /// not written.
     ///
     /// # Errors
     ///
