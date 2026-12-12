@@ -91,8 +91,9 @@ fn open_with(
     open_in(cx, overview, connected, remote, home, None, TALL)
 }
 
-/// Tall enough for every section, so each row of Secrets is painted.
-const TALL: f32 = 3300.;
+/// Tall enough for every section, so each row of Secrets is painted, with
+/// the room the Isolation and Sandbox groups of Agent defaults take.
+const TALL: f32 = 4900.;
 
 /// [`open_with`], remembering its state in `home`, and its dock layout in
 /// `layout` when there is one, in a window `height` high; its tools'

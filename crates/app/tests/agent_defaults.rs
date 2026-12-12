@@ -136,9 +136,9 @@ fn open_at(
             ..Default::default()
         },
         // Tall enough for every section, so each limit, in the last, can be
-        // clicked (the theme gallery and the Isolation group above them need
-        // the room they take).
-        (1200., 2700.),
+        // clicked (the theme gallery and the Isolation and Sandbox groups
+        // above them need the room they take).
+        (1200., 4300.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -1081,7 +1081,9 @@ fn open_isolation_with(
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        (1200., 2600.),
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups take.
+        (1200., 4200.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

@@ -17,6 +17,7 @@ use super::isolation::{
 };
 use super::limits::limit_error_id;
 use super::radio_group::Paint;
+use super::sandbox::{SandboxGroup, BOX_POLICY_ERROR_ID, BOX_TOOLS_ERROR_ID, SANDBOX_ERROR_ID};
 use crate::intent_vm::{intent_error_text, queue_limit_label, QUEUE_LIMIT_CHOICES};
 use crate::limits_vm::LimitField;
 use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, IntentsState};
@@ -63,6 +64,12 @@ pub(super) enum DefaultsControl {
     ContainerMemory,
     /// The container's CPUs menu.
     ContainerCpus,
+    /// The Sandbox radio.
+    Sandbox,
+    /// Strands Box's policy radio.
+    BoxPolicy,
+    /// Strands Box's tool checkboxes.
+    BoxTools,
 }
 
 impl DefaultsControl {
@@ -74,6 +81,9 @@ impl DefaultsControl {
             DefaultsControl::ContainerImage => OWN_IMAGE_ERROR_ID.into(),
             DefaultsControl::ContainerMemory => MEMORY_ERROR_ID.into(),
             DefaultsControl::ContainerCpus => CPUS_ERROR_ID.into(),
+            DefaultsControl::Sandbox => SANDBOX_ERROR_ID.into(),
+            DefaultsControl::BoxPolicy => BOX_POLICY_ERROR_ID.into(),
+            DefaultsControl::BoxTools => BOX_TOOLS_ERROR_ID.into(),
         }
     }
 }
@@ -237,6 +247,7 @@ pub(super) struct AgentDefaultsSection {
     intents: Entity<IntentsState>,
     coordinator: Entity<DefaultsCoordinator>,
     isolation: Entity<IsolationGroup>,
+    sandbox: Entity<SandboxGroup>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -246,6 +257,7 @@ impl AgentDefaultsSection {
         intents: Entity<IntentsState>,
         coordinator: Entity<DefaultsCoordinator>,
         isolation: Entity<IsolationGroup>,
+        sandbox: Entity<SandboxGroup>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
@@ -253,12 +265,14 @@ impl AgentDefaultsSection {
             cx.observe(&intents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.observe(&isolation, |_, _, cx| cx.notify()),
+            cx.observe(&sandbox, |_, _, cx| cx.notify()),
         ];
         Self {
             appearance,
             intents,
             coordinator,
             isolation,
+            sandbox,
             _subscriptions: subscriptions,
         }
     }
@@ -311,6 +325,7 @@ impl Render for AgentDefaultsSection {
                 .text_color(paint.muted_foreground),
             )
             .child(self.isolation.clone())
+            .child(self.sandbox.clone())
     }
 }
 

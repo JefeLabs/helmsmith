@@ -24,23 +24,22 @@ use gpui_kit::{
     Window,
 };
 use smithagents_core::agent::Isolation;
-use smithagents_theme::native::NativeTheme;
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
-use super::radio_group::{next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint};
+use super::radio_group::{
+    mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
+};
 use crate::intent_vm::intent_error_text;
 use crate::isolation_vm::{
-    cpus_label, isolation_group, memory_label, own_image_input, with_isolation_change, EngineMark,
-    ImageRowVm, IsolationChange, IsolationGroupVm, BUILD_CONFIRM_TEXT, BUILD_IMAGE_LABEL,
-    CHECK_LABEL, CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE,
-    ISOLATION_CAPTION, ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL,
-    WORKTREE_LABEL,
+    cpus_label, isolation_group, memory_label, own_image_input, with_isolation_change, ImageRowVm,
+    IsolationChange, IsolationGroupVm, BUILD_CONFIRM_TEXT, BUILD_IMAGE_LABEL, CHECK_LABEL,
+    CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE, ISOLATION_CAPTION,
+    ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL, WORKTREE_LABEL,
 };
 use crate::shell_state::{
     AppearanceState, ConnectionEvent, ConnectionState, IntentsState, ShellServices,
     WorkspaceAgentsState,
 };
-use crate::theme_adapter::{region_token_paint, Region};
 use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
@@ -368,15 +367,6 @@ fn stored_image(intents: &Entity<IntentsState>, cx: &App) -> String {
         .agent_defaults()
         .and_then(|defaults| defaults.isolation.container.image.clone())
         .unwrap_or_default()
-}
-
-/// The colors of the engine line's marks, from the theme's status tokens.
-fn mark_color(mark: EngineMark, native: Option<&NativeTheme>, paint: &Paint, cx: &App) -> Hsla {
-    match mark {
-        EngineMark::Ready => region_token_paint(native, Region::Settings, "status-ok", cx),
-        EngineMark::Warning => region_token_paint(native, Region::Settings, "status-warn", cx),
-        EngineMark::Unknown => paint.muted_foreground,
-    }
 }
 
 impl Render for IsolationGroup {

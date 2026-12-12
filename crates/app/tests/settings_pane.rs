@@ -179,7 +179,8 @@ struct Setup {
     commands: Rc<FakeRepos>,
     command_timeout: Option<Duration>,
     /// The window's size; by default tall enough for every section, Limits,
-    /// the last and tallest, included.
+    /// the last and tallest, included, with the room the Isolation and
+    /// Sandbox groups of Agent defaults take.
     size: (f32, f32),
     /// The open Workspace, named `build box`, has its runtime on another
     /// machine.
@@ -194,7 +195,7 @@ impl Setup {
             system: FakeAppearance::new(Appearance::Dark),
             commands: Rc::new(FakeRepos::default()),
             command_timeout: None,
-            size: (1200., 2600.),
+            size: (1200., 4200.),
             remote: false,
         }
     }
@@ -787,9 +788,10 @@ fn reopening_with_the_same_home_restores_every_choice(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     // Tall enough that, at the larger monospace text, where the theme cards
     // take two rows, the pane still has empty card below its sections where
-    // `painted` looks.
+    // `painted` looks, with the room the Isolation and Sandbox groups of
+    // Agent defaults take.
     let setup = Setup {
-        size: (1200., 2800.),
+        size: (1200., 4400.),
         ..Setup::new().home(home.path())
     };
     let (window, _, state) = setup.open(cx);
@@ -1610,8 +1612,9 @@ fn an_offline_shell_says_it_is_not_connected(cx: &mut TestAppContext) {
             ..Default::default()
         },
         // Tall enough for Source repositories' path field below the theme
-        // gallery, the Agent defaults, Sign-ins and Secrets.
-        (1200., 2300.),
+        // gallery, the Agent defaults (with the room their Isolation and
+        // Sandbox groups take), Sign-ins and Secrets.
+        (1200., 3900.),
     );
     frame(cx, window);
     type_path(cx, window, "/src/app");

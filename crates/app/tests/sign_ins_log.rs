@@ -231,7 +231,9 @@ fn open_shell(
             clock: Some(fixed_clock("2026-12-07T10:00:00Z")),
             ..Default::default()
         },
-        (1200., 3200.),
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups of Agent defaults take.
+        (1200., 4800.),
     );
     let state = shell.read_with(cx, |shell: &Shell, _| shell.state().clone());
     frame(cx, window);
