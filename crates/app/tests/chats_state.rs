@@ -323,7 +323,7 @@ impl Chats {
     fn box_text(&self, cx: &mut TestAppContext, agent: AgentId) -> String {
         self.shell.read_with(cx, |shell, cx| {
             let center = shell.center_panel().read(cx);
-            let Some(chat) = center.chat(agent) else {
+            let Some(chat) = center.chat(agent, cx) else {
                 panic!("the open tab has no chat view");
             };
             chat.read(cx).composer().read(cx).value().to_string()
@@ -334,7 +334,7 @@ impl Chats {
     fn has_pending(&self, cx: &mut TestAppContext, agent: AgentId) -> bool {
         self.shell.read_with(cx, |shell, cx| {
             let center = shell.center_panel().read(cx);
-            let Some(chat) = center.chat(agent) else {
+            let Some(chat) = center.chat(agent, cx) else {
                 panic!("the open tab has no chat view");
             };
             chat.read(cx).pending_state().is_some()

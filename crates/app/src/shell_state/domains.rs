@@ -131,8 +131,9 @@ impl Drop for FacadeGuard {
 
 /// Authoritative [`AppState`] holder shared by [`ChromeState`],
 /// [`WorkspaceAgentsState`], and the [`ShellState`] facade so mutations to
-/// `last_repo_id`, `right_pane`, `bottom_tool`, and `collapsed_sections` never
-/// overwrite each other when persisting `app-state.json`.
+/// its keys (`last_repo_id`, `collapsed_settings_sections`, `right_pane`,
+/// `bottom_tool`, `tab_layout` and `agent_order`, as [`AppStateKey`] names
+/// them) never overwrite each other when persisting `app-state.json`.
 pub(crate) struct AppStateHolder {
     pub(crate) store: Option<AppStateStore>,
     pub(crate) state: AppState,
@@ -1072,6 +1073,8 @@ pub enum WorkspaceAgentsEvent {
     /// A message an agent stored, as its event brought it: the chats domain
     /// takes it.
     MessageAppended(ChatMessage),
+    /// A snapshot from the daemon replaced the agents and repositories.
+    SnapshotApplied,
 }
 
 pub struct WorkspaceAgentsState {
@@ -1141,10 +1144,48 @@ impl WorkspaceAgentsState {
         self.compat = Some(compat);
     }
 
+    /// The agents in the order the person gave the list: those the saved order names, in its
+    /// order, then the rest by when they were created. An agent the order names twice comes
+    /// where it is first named; an id of no present agent is passed over.
     pub fn agents(&self) -> Vec<&Agent> {
-        let mut agents: Vec<&Agent> = self.agents.iter().collect();
-        agents.sort_by_key(|a| (a.created_at, a.id.0));
+        let mut rest: Vec<&Agent> = self.agents.iter().collect();
+        rest.sort_by_key(|a| (a.created_at, a.id.0));
+        let holder = self.app_state.borrow();
+        let Some(order) = &holder.state.agent_order else {
+            return rest;
+        };
+        let mut agents = Vec::with_capacity(rest.len());
+        for id in order {
+            if let Some(at) = rest.iter().position(|a| a.id == *id) {
+                agents.push(rest.remove(at));
+            }
+        }
+        agents.extend(rest);
         agents
+    }
+
+    /// Moves `agent` to place `to` of the list (the last place at most), and saves the whole
+    /// list as it then is, so an agent that has closed leaves the saved order. Nothing changes
+    /// when the agent is not in the list or is already there. Only a move writes the order: a
+    /// snapshot never does, since the list is empty before the first one.
+    pub fn move_agent(&mut self, agent: AgentId, to: usize, cx: &mut Context<Self>) {
+        let mut order: Vec<AgentId> = self.agents().into_iter().map(|a| a.id).collect();
+        let Some(from) = order.iter().position(|id| *id == agent) else {
+            return;
+        };
+        let to = to.min(order.len() - 1);
+        if from == to {
+            return;
+        }
+        order.remove(from);
+        order.insert(to, agent);
+        tracing::debug!(%agent, from, to, "agent moved in the list");
+        {
+            let mut holder = self.app_state.borrow_mut();
+            holder.state.agent_order = Some(order);
+            holder.save(AppStateKey::AgentOrder);
+        }
+        cx.notify();
     }
 
     pub fn agent(&self, id: AgentId) -> Option<&Agent> {
@@ -1167,7 +1208,9 @@ impl WorkspaceAgentsState {
         &self.tabs_list
     }
 
-    pub fn active_tab(&self) -> Option<AgentId> {
+    /// The active agent: the shown tab of the group of tabs the person last used. The agent
+    /// bar's actions, ⌘W and the tab cycling act on it.
+    pub fn active_agent(&self) -> Option<AgentId> {
         self.active_tab
     }
 
@@ -1190,6 +1233,21 @@ impl WorkspaceAgentsState {
         }
         holder.state.last_repo_id = Some(id);
         holder.save(AppStateKey::LastRepoId);
+    }
+
+    /// How this runtime's tabs were arranged when last saved, as the tabs' area saved it.
+    pub fn tab_layout(&self) -> Option<serde_json::Value> {
+        self.app_state.borrow().state.tab_layout.clone()
+    }
+
+    /// Keeps `layout` as this runtime's arrangement of tabs, and saves it when it changed.
+    pub fn set_tab_layout(&mut self, layout: serde_json::Value) {
+        let mut holder = self.app_state.borrow_mut();
+        if holder.state.tab_layout.as_ref() == Some(&layout) {
+            return;
+        }
+        holder.state.tab_layout = Some(layout);
+        holder.save(AppStateKey::TabLayout);
     }
 
     pub fn set_center_bounds_listener(
@@ -1295,6 +1353,7 @@ impl WorkspaceAgentsState {
                 self.repos = repos;
                 self.drop_missing_tabs(&mut effects);
                 self.fix_selection();
+                cx.emit(WorkspaceAgentsEvent::SnapshotApplied);
                 changed = true;
             }
             Action::SelectAgent(id) => {

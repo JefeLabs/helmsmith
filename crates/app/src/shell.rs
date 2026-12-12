@@ -183,7 +183,7 @@ pub const LEFT_PANE_RESIZE_ID: &str = "left-pane-resize";
 const DOCK_AREA_ID: &str = "smithagents-shell";
 /// Layout changes (a resize drag fires many) are written this long after the
 /// last one.
-const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Registers the shell's key bindings and the app-wide [`Quit`]:
 /// - `cmd-q` quits (anywhere, also with no window focused);
@@ -192,7 +192,7 @@ const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 ///   and the Intents pane, or hide the right dock when that pane is already
 ///   on screen (as the rail does);
 /// - `cmd-w` closes the active tab, `ctrl-tab` and `ctrl-shift-tab` cycle
-///   the tabs;
+///   the tabs in the order they are drawn;
 /// - `cmd-+` (also `cmd-=`, the same key without Shift), `cmd--` and
 ///   `cmd-0` make the text larger, smaller and its default size, bound
 ///   without a context so they act wherever the focus is in the window, a
@@ -1178,7 +1178,8 @@ impl Shell {
     }
 
     /// Ends this shell's work; harmless to call again. Saves the layout now
-    /// (a debounced save is dropped), shuts its tabs down (on
+    /// (a debounced save is dropped), and the tabs' arrangement when a save
+    /// of it is waiting, shuts its tabs down (on
     /// [`ShellTabs`](crate::engine::ShellTabs): closes them on the engine)
     /// and stops its daemon link (the daemon keeps running).
     ///
@@ -1188,6 +1189,8 @@ impl Shell {
     /// with it, so quitting and closing pass `None`.
     pub fn shut_down(&mut self, window: Option<&mut Window>, cx: &mut App) {
         self.annotator_occlusion = None;
+        self.center
+            .update(cx, |center, cx| center.save_pending_layout(cx));
         self.pending_save = None;
         self.save_layout(cx);
         self.services
@@ -1738,7 +1741,7 @@ impl Shell {
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.agents.read(cx).active_tab() else {
+        let Some(active) = self.services.agents.read(cx).active_agent() else {
             return;
         };
         tracing::debug!(source = "shortcut", agent = %active, "close tab");
@@ -1753,14 +1756,21 @@ impl Shell {
         self.cycle_tab(false, cx);
     }
 
-    /// Activates the tab after (or before) the active one, wrapping around;
-    /// nothing without a tab.
+    /// Activates the tab after (or before) the active one in the order the
+    /// tabs are drawn (each group's strip, the groups in turn), wrapping
+    /// around; the model's order of the open tabs while the tabs' area holds
+    /// none. Nothing without a tab.
     fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         let next = {
+            let drawn = self.center.read(cx).tab_order(cx);
             let agents = self.services.agents.read(cx);
-            let tabs = agents.tabs();
+            let tabs = if drawn.is_empty() {
+                agents.tabs()
+            } else {
+                drawn.as_slice()
+            };
             let at = agents
-                .active_tab()
+                .active_agent()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
                 (0, _) => None,
@@ -1986,7 +1996,7 @@ impl Render for Shell {
                 chrome.update_state().clone(),
             )
         };
-        let has_active_tab = self.services.agents.read(cx).active_tab().is_some();
+        let has_active_tab = self.services.agents.read(cx).active_agent().is_some();
         let annotating = self.annotator.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();
