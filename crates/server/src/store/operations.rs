@@ -85,6 +85,20 @@ pub struct AutomaticInFlight {
     pub intents: Vec<IntentId>,
 }
 
+/// What [`Store::settle_starting_calls`] did to the calls a stopped daemon
+/// left `starting`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettledCalls {
+    /// Calls marked `started`: their agent's message was recorded, or their
+    /// intent was made.
+    pub started: u64,
+    /// Calls marked `failed`.
+    pub failed: u64,
+    /// The open agents of the calls marked `failed`, which were never sent
+    /// their message.
+    pub unsent: Vec<AgentId>,
+}
+
 fn unreadable_operation() -> StoreError {
     StoreError::Corrupt(UNREADABLE_OPERATION.into())
 }
@@ -864,26 +878,57 @@ impl Store {
         ))
     }
 
-    /// Every call still `starting` becomes `failed` with `reason`, updated at
-    /// `at`; how many.
+    /// Every call still `starting`, by what its row names, in one
+    /// transaction, updated at `at`: one whose agent's message was recorded
+    /// (a `user` message of that agent), or that names its intent, becomes
+    /// `started`; every other becomes `failed`, with `intent_reason` for an
+    /// `intent` call and `agent_reason` for a `chat` one. No call is left
+    /// `starting`.
     ///
     /// # Errors
     ///
     /// [`StoreError::Sqlx`] on a database failure.
-    pub async fn fail_starting_calls(
+    pub async fn settle_starting_calls(
         &self,
-        reason: &str,
+        agent_reason: &str,
+        intent_reason: &str,
         at: DateTime<Utc>,
-    ) -> Result<u64, StoreError> {
-        let done = sqlx::query(
-            "UPDATE operation_calls SET state = 'failed', reason = ?, updated_at = ? \
+    ) -> Result<SettledCalls, StoreError> {
+        let at = ts(at);
+        let mut tx = self.state.begin_write().await?;
+        let started = sqlx::query(
+            "UPDATE operation_calls SET state = 'started', reason = NULL, updated_at = ? \
+             WHERE state = 'starting' AND (intent_id IS NOT NULL OR EXISTS \
+             (SELECT 1 FROM messages m \
+              WHERE m.agent_id = operation_calls.agent_id AND m.role = 'user'))",
+        )
+        .bind(&at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        let unsent: Vec<String> = sqlx::query_scalar(
+            "SELECT c.agent_id FROM operation_calls c JOIN agents a ON a.id = c.agent_id \
+             WHERE c.state = 'starting' AND a.closed_at IS NULL ORDER BY c.created_at, c.id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let failed = sqlx::query(
+            "UPDATE operation_calls SET state = 'failed', \
+             reason = CASE outcome WHEN 'intent' THEN ? ELSE ? END, updated_at = ? \
              WHERE state = 'starting'",
         )
-        .bind(reason)
-        .bind(ts(at))
-        .execute(self.state.writer())
-        .await?;
-        Ok(done.rows_affected())
+        .bind(intent_reason)
+        .bind(agent_reason)
+        .bind(&at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(SettledCalls {
+            started,
+            failed,
+            unsent: unsent.iter().filter_map(|id| id.parse().ok()).collect(),
+        })
     }
 
     /// Removes the calls made before `before` whose agent is closed or that

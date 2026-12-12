@@ -25,10 +25,12 @@ pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};
 pub use records::{gather, gather_for_alert, record_line, AlertContext, Gather, Gathered, Source};
 pub use service::{CallAnswer, OperationService};
 
-/// The reason of a call a previous daemon left `starting`, marked failed at
-/// a start.
+/// The reason of a `chat` call a previous daemon left `starting` with no
+/// message sent, marked failed at a start.
 pub const STOPPED_BEFORE_START: &str =
     "the daemon stopped before the operation's agent was started";
+/// The same for an `intent` call whose intent was not made.
+pub const STOPPED_BEFORE_INTENT: &str = "the daemon stopped before the operation's intent was made";
 
 const NOT_FOUND: &str = "no such prompt-based operation";
 const NOT_EDITABLE: &str = "a prompt-based operation a plugin ships cannot be changed or deleted";

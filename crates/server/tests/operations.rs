@@ -36,7 +36,7 @@ use smithagents_core::prompt_operation::{
 use smithagents_server::intents::PolishRunner;
 use smithagents_server::operations::{
     gather, record_line, remove_call_dir, sweep_call_dirs, write_records, CallAnswer, Gather,
-    OperationError, RecordsFile, STOPPED_BEFORE_START,
+    OperationError, RecordsFile, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START,
 };
 use smithagents_server::paths::Paths;
 use smithagents_server::store::AlertsQuery;
@@ -1806,8 +1806,9 @@ async fn a_call_names_its_agent_before_the_message_is_sent() {
             Some(agent.to_string().as_str())
         )
     );
-    // A daemon that stops there leaves the row so; the next start marks it failed, and its
-    // records folder stays while its agent is open.
+    // A daemon that stops there leaves the row so; its message was recorded, so the next
+    // start marks it started with its agent, and its records folder stays while the agent is
+    // open.
     wait_for_requests(&fx.harness, 1).await;
     wait_until(|| !fx.state.service.turn_in_flight(agent)).await;
     sqlx::query("UPDATE operation_calls SET state = ?, agent_id = ? WHERE id = ?")
@@ -1818,13 +1819,10 @@ async fn a_call_names_its_agent_before_the_message_is_sent() {
         .await
         .unwrap();
     let store = &fx.state.store;
-    assert_eq!(
-        store
-            .fail_starting_calls(STOPPED_BEFORE_START, Utc::now())
-            .await
-            .unwrap(),
-        1
-    );
+    fx.operations()
+        .recover()
+        .await
+        .unwrap_or_else(|e| panic!("the start step failed: {e}"));
     let paths = Paths { home: fx.home() };
     sweep_call_dirs(store, &paths).await.unwrap();
     let folder = paths.operation_call_dir(call.id);
@@ -1835,11 +1833,105 @@ async fn a_call_names_its_agent_before_the_message_is_sent() {
     let back = store.call(call.id).await.unwrap().unwrap();
     assert_eq!(
         (back.state, back.agent_id, back.reason.as_deref()),
-        (CallState::Failed, Some(agent), Some(STOPPED_BEFORE_START))
+        (CallState::Started, Some(agent), None)
+    );
+    let kept = store.get_agent(agent).await.unwrap().unwrap();
+    assert_eq!(
+        kept.closed_at, None,
+        "the agent sent its message was closed"
     );
     // It goes once the agent is closed.
     fx.state.service.close_agent(agent).await.unwrap();
     wait_until(|| !folder.exists()).await;
+}
+
+// What a stopped daemon left before any message was sent: a `chat` call naming an agent
+// never sent its message, one that made no agent, and an `intent` call whose intent was not
+// made. The next start fails each with the sentence of what was not done, and closes the
+// agent.
+#[tokio::test]
+async fn calls_left_starting_with_nothing_sent_are_failed_and_their_agent_closed() {
+    let fx = ops_fixture().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "{count}"))
+        .await
+        .unwrap();
+    let agent = fx.agent_in(fx.repo.id).await.id;
+    let now = Utc::now();
+    let left = |outcome, agent_id| OperationCall {
+        id: OperationCallId::new(),
+        operation_id: op.id.clone(),
+        label: "Sweep".into(),
+        started_by: CallStarter::Person,
+        state: CallState::Starting,
+        outcome,
+        agent_id,
+        intent_id: None,
+        records: Vec::new(),
+        record_count: 0,
+        left_out: 0,
+        reason: None,
+        created_at: now,
+        updated_at: now,
+    };
+    let calls = [
+        left(OperationOutcome::Chat, Some(agent)),
+        left(OperationOutcome::Chat, None),
+        left(OperationOutcome::Intent, None),
+    ];
+    let store = &fx.state.store;
+    for call in &calls {
+        assert!(store.insert_call(call, &[], false).await.unwrap());
+    }
+    fx.operations()
+        .recover()
+        .await
+        .unwrap_or_else(|e| panic!("the start step failed: {e}"));
+    let mut back = Vec::new();
+    for call in &calls {
+        let call = store.call(call.id).await.unwrap().unwrap();
+        back.push((call.state, call.agent_id, call.reason));
+    }
+    let failed = |agent, reason: &str| (CallState::Failed, agent, Some(reason.to_owned()));
+    assert_eq!(
+        back,
+        [
+            failed(Some(agent), STOPPED_BEFORE_START),
+            failed(None, STOPPED_BEFORE_START),
+            failed(None, STOPPED_BEFORE_INTENT),
+        ]
+    );
+    let closed = store.get_agent(agent).await.unwrap().unwrap();
+    assert!(
+        closed.closed_at.is_some(),
+        "the agent never sent its message is still open"
+    );
+}
+
+#[tokio::test]
+async fn a_container_call_reads_the_agent_s_environment_once() {
+    let fx = ops_fixture_with_containers().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "{count}"))
+        .await
+        .unwrap();
+    let before = fx.env_reads();
+    let answer = fx.operations().call(&op.id, view_call_in(&fx, false)).await;
+    let Ok(CallAnswer::Started(call)) = answer else {
+        panic!("the call did not start: {:?}", answer.err())
+    };
+    let agent = fx
+        .state
+        .store
+        .get_agent(call.agent_id.unwrap_or_else(|| panic!("no agent")))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(agent.isolation, Isolation::Container);
+    // Resolved once for the call, and handed to the container's check and the message.
+    assert_eq!(fx.env_reads() - before, 1);
 }
 
 #[tokio::test]

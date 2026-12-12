@@ -14,6 +14,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -227,6 +228,8 @@ pub struct OpsFx {
     _programs: Option<ProgramServiceHandle>,
     /// The engine of [`ops_fixture_with_containers`].
     fake: Option<FakeDocker>,
+    /// How many times the agent service asked for an agent's environment.
+    env_reads: Arc<AtomicUsize>,
 }
 
 /// The sign-in's refusal of [`ops_fixture_with_env`]'s tests.
@@ -291,8 +294,12 @@ pub async fn ops_fixture_with_env(env: Result<AgentEnv, String>) -> OpsFx {
     build(setup, memory().await).await
 }
 
-/// A source of agent environments that answers one fixed answer.
-struct FixedEnv(Result<AgentEnv, String>);
+/// A source of agent environments that answers one fixed answer and counts
+/// how many times it was asked.
+struct FixedEnv {
+    answer: Result<AgentEnv, String>,
+    reads: Arc<AtomicUsize>,
+}
 
 #[async_trait::async_trait]
 impl AgentEnvSource for FixedEnv {
@@ -305,8 +312,19 @@ impl AgentEnvSource for FixedEnv {
     }
 
     async fn agent_env(&self) -> Result<AgentEnv, String> {
-        self.0.clone()
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.answer.clone()
     }
+}
+
+/// A [`FixedEnv`] answering `answer`, counting its reads in `reads`; none
+/// without an answer.
+fn env_source(
+    answer: Option<Result<AgentEnv, String>>,
+    reads: &Arc<AtomicUsize>,
+) -> Option<Arc<dyn AgentEnvSource>> {
+    let reads = reads.clone();
+    answer.map(|answer| Arc::new(FixedEnv { answer, reads }) as Arc<dyn AgentEnvSource>)
 }
 
 async fn memory() -> Store {
@@ -483,7 +501,7 @@ async fn ticket_plugins(store: &Store, bus: &EventBus) -> PluginManager {
 
 /// The agent and intent services over `harness`, and the coordinator of the
 /// repositories they share; `connected`, the program service and the
-/// environments' answer, each if any.
+/// environments' source, each if any.
 fn agent_services(
     store: &Store,
     bus: &EventBus,
@@ -491,9 +509,9 @@ fn agent_services(
     tasks: &TaskScope,
     paths: &Paths,
     harness: &FakeHarness,
-    connected: (Option<ProgramService>, Option<Result<AgentEnv, String>>),
+    connected: (Option<ProgramService>, Option<Arc<dyn AgentEnvSource>>),
 ) -> (AgentService, IntentService, RepoCoordinator) {
-    let (programs, env) = connected;
+    let (programs, agent_env) = connected;
     let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
@@ -506,7 +524,7 @@ fn agent_services(
         repo_coord: repo_coord.clone(),
         limits: None,
         programs,
-        agent_env: env.map(|env| Arc::new(FixedEnv(env)) as Arc<dyn AgentEnvSource>),
+        agent_env,
     });
     let intents = IntentService::new(IntentServiceConfig {
         store: store.clone(),
@@ -544,6 +562,8 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         (None, None)
     };
     let harness = FakeHarness::scripted(vec![]);
+    let env_reads = Arc::new(AtomicUsize::new(0));
+    let agent_env = env_source(setup.env, &env_reads);
     let (service, intents, repo_coord) = agent_services(
         &store,
         &bus,
@@ -551,7 +571,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         &tasks,
         &paths,
         &harness,
-        (programs.clone(), setup.env),
+        (programs.clone(), agent_env),
     );
     let plugins = ticket_plugins(&store, &bus).await;
     let secrets = SecretsService::new(
@@ -609,6 +629,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         seen: Mutex::new(Vec::new()),
         _programs: handle,
         fake,
+        env_reads,
     };
     match setup.big {
         Some(count) => fx.seed_big_tickets(count).await,
@@ -621,6 +642,12 @@ impl OpsFx {
     /// The operation service the fixture built, shared by every call.
     pub fn operations(&self) -> OperationService {
         self.ops.clone()
+    }
+
+    /// How many times the agent service has asked for an agent's environment
+    /// (none without one connected).
+    pub fn env_reads(&self) -> usize {
+        self.env_reads.load(Ordering::SeqCst)
     }
 
     /// This daemon's home folder.

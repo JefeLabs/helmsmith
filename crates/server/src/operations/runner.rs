@@ -389,14 +389,16 @@ async fn send(
         Some(SandboxKind::DockerSandboxes) => SandboxChoice::DockerSandboxes,
         None => SandboxChoice::None,
     };
+    // The environment resolved for this call: a container's check and a
+    // sandbox's use it, so it is resolved once.
     let agent = svc
         .agents
-        .create_agent_with_sandbox(
+        .create_agent_with_env(
             p.repo.id,
             None,
             Some(p.program),
-            Some(p.isolation),
-            Some(choice),
+            (Some(p.isolation), Some(choice)),
+            Some(env.clone()),
         )
         .await?;
     *made = Some(agent.id);

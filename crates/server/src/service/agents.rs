@@ -74,6 +74,27 @@ impl AgentService {
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
     ) -> Result<Agent, ServiceError> {
+        self.create_agent_with_env(repo_id, base, program, (isolation, sandbox), None)
+            .await
+    }
+
+    /// As [`Self::create_agent_with_sandbox`] (`place`: the isolation and the
+    /// sandbox asked for), with the environment the caller already resolved
+    /// for a container or a sandboxed agent, whose checks then use it
+    /// instead of resolving it a second time (`None`: they resolve it).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::create_agent_with_sandbox`].
+    pub(crate) async fn create_agent_with_env(
+        &self,
+        repo_id: RepoId,
+        base: Option<&str>,
+        program: Option<AgentProgram>,
+        place: (Option<Isolation>, Option<SandboxChoice>),
+        env: Option<crate::secrets::AgentEnv>,
+    ) -> Result<Agent, ServiceError> {
+        let (isolation, sandbox) = place;
         let repo = self
             .inner
             .store
@@ -111,6 +132,7 @@ impl AgentService {
                 Isolation::Worktree
             },
             sandbox,
+            env: (in_container || sandbox.is_some()).then_some(env).flatten(),
             ..Default::default()
         };
         match base {

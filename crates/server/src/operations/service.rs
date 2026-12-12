@@ -18,14 +18,14 @@ use tokio_util::sync::CancellationToken;
 
 use super::files::{remove_call_dir, sweep_call_dirs};
 use super::rules::{check_new, declared, user};
-use super::{runner, OperationError};
+use super::{runner, OperationError, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
 use crate::intents::IntentService;
 use crate::monitors::MonitorService;
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
 use crate::service::AgentService;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
 /// Whether `id` is a plugin's operation (`<plugin id>:<operation id>`).
@@ -251,6 +251,41 @@ impl OperationService {
             monitor_id: stored.alert.monitor_id,
             automatic: false,
         })
+    }
+
+    /// At a start, before [`Self::start_housekeeping`]: settles the calls the
+    /// last daemon left `starting`. One whose agent's message was recorded
+    /// is `started` and keeps its agent; one whose agent was never sent its
+    /// message is `failed` ([`STOPPED_BEFORE_START`]) and its agent closed;
+    /// one with no agent is `failed` by its outcome ([`STOPPED_BEFORE_START`]
+    /// or [`STOPPED_BEFORE_INTENT`]). An agent that cannot be closed is
+    /// logged and fails nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the calls cannot be read or written: the start
+    /// fails, as when the store cannot be opened.
+    pub async fn recover(&self) -> Result<(), StoreError> {
+        let settled = self
+            .store
+            .settle_starting_calls(STOPPED_BEFORE_START, STOPPED_BEFORE_INTENT, Utc::now())
+            .await?;
+        for agent in settled.unsent {
+            self.intents.discard_agent(agent).await;
+        }
+        if settled.started > 0 {
+            tracing::info!(
+                count = settled.started,
+                "calls of prompt-based operations left starting whose message was sent were marked started"
+            );
+        }
+        if settled.failed > 0 {
+            tracing::info!(
+                count = settled.failed,
+                "calls of prompt-based operations left starting were marked failed"
+            );
+        }
+        Ok(())
     }
 
     /// At a start: removes finished calls' folders and calls kept past 30

@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::{
-    Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
+    Agent, AgentProgram, AgentState, Effort, Isolation, Repo, Role, SourceControl,
 };
 use smithagents_core::ids::{AgentId, AlertId, IntentId, OperationCallId, RepoId};
 use smithagents_core::palette::palette;
@@ -15,7 +15,9 @@ use smithagents_core::prompt_operation::{
     OperationCall, OperationCallsQuery, OperationCaps, OperationOutcome, OperationScope,
     OperationTarget,
 };
-use smithagents_server::store::{AgentTurnSettings, AutomaticInFlight, Store, StoreError};
+use smithagents_server::store::{
+    AgentTurnSettings, AutomaticInFlight, SettledCalls, Store, StoreError,
+};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -739,25 +741,82 @@ async fn calls_made_at_one_instant_list_the_last_written_first() {
 }
 
 #[tokio::test]
-async fn calls_left_starting_are_failed_at_a_start() {
+async fn calls_left_starting_are_settled_by_what_was_made_at_a_start() {
     let store = memory().await;
-    let c = call_of(AlertId::new(), CallState::Starting);
-    store.insert_call(&c, &[], true).await.unwrap();
+    let repo = add_repo(&store, "/path/to/delta").await;
+    let now = Utc::now();
+    let sent = add_agent(&store, repo, now, None).await;
+    store
+        .append_message(sent, Role::User, "Sort 3 tickets.")
+        .await
+        .unwrap();
+    let unsent = add_agent(&store, repo, now, None).await;
+    // An answer alone is no message the call sent.
+    store
+        .append_message(unsent, Role::Assistant, "Ready.")
+        .await
+        .unwrap();
+    let closed = add_agent(&store, repo, now, Some(now)).await;
+    let call = |outcome, agent: Option<AgentId>, intent: Option<IntentId>| {
+        let mut c = call_of(AlertId::new(), CallState::Starting);
+        (c.outcome, c.agent_id, c.intent_id) = (outcome, agent, intent);
+        c
+    };
+    let chat = OperationOutcome::Chat;
+    let intent = OperationOutcome::Intent;
+    let made = [
+        call(chat, Some(sent), None),
+        call(chat, Some(unsent), None),
+        call(chat, Some(closed), None),
+        call(chat, None, None),
+        call(intent, None, None),
+        call(intent, None, Some(IntentId::new())),
+    ];
     let done = call_of(AlertId::new(), CallState::Started);
-    store.insert_call(&done, &[], true).await.unwrap();
-    let reason = "the daemon stopped before the operation's agent was started";
+    for c in made.iter().chain([&done]) {
+        store.insert_call(c, &[], true).await.unwrap();
+    }
+    let (agent_reason, intent_reason) = ("no agent message", "no intent");
+    let settled = store
+        .settle_starting_calls(agent_reason, intent_reason, Utc::now())
+        .await
+        .unwrap();
     assert_eq!(
-        store.fail_starting_calls(reason, Utc::now()).await.unwrap(),
-        1
+        settled,
+        SettledCalls {
+            started: 2,
+            failed: 4,
+            unsent: vec![unsent],
+        }
     );
-    let back = store.call(c.id).await.unwrap().unwrap();
+    let mut back = Vec::new();
+    for c in &made {
+        let c = store.call(c.id).await.unwrap().unwrap();
+        back.push((c.state, c.agent_id, c.reason));
+    }
+    let failed = |agent, reason: &str| (CallState::Failed, agent, Some(reason.to_owned()));
     assert_eq!(
-        (back.state, back.reason.as_deref()),
-        (CallState::Failed, Some(reason))
+        back,
+        [
+            (CallState::Started, Some(sent), None),
+            failed(Some(unsent), agent_reason),
+            failed(Some(closed), agent_reason),
+            failed(None, agent_reason),
+            failed(None, intent_reason),
+            (CallState::Started, None, None),
+        ]
     );
     assert_eq!(
         store.call(done.id).await.unwrap().unwrap().state,
         CallState::Started
+    );
+    // Nothing is left starting, so a second start settles nothing.
+    assert_eq!(
+        store
+            .settle_starting_calls(agent_reason, intent_reason, Utc::now())
+            .await
+            .unwrap(),
+        SettledCalls::default()
     );
 }
 
