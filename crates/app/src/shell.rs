@@ -107,7 +107,8 @@ use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::action_runs_watch::ActionRunsWatch;
 use crate::views::agent_tools::{
-    active_agent, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel, IntentToolPanel,
+    active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
+    IntentToolPanel,
 };
 use crate::views::agents::AgentsPane;
 use crate::views::alerts::AlertsView;
@@ -1286,7 +1287,7 @@ impl Shell {
     /// bright or muted by its own rule, a bright one bordered in the agent's
     /// colour.
     fn agent_tool_buttons(&self, native: Option<&NativeTheme>, cx: &App) -> Vec<AgentToolButton> {
-        let accent = active_agent(self.services.agents.read(cx))
+        let accent = active_agent_of(self.services.agents.read(cx))
             .and_then(|agent| agent_colour(agent, native));
         AgentTool::ALL
             .into_iter()

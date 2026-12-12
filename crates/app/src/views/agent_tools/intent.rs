@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use smithagents_core::intent::Intent;
 
-use super::{active_agent, active_tool_light, panel, redraw_on, FrameIds};
+use super::{active_agent_of, active_tool_light, panel, redraw_on, FrameIds};
 use super::{AGENT_INTENT_BAR_ID, AGENT_INTENT_SENTENCE_ID, AGENT_INTENT_TITLE_ID};
 use super::{AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID};
 use crate::agent_tools_vm::{AgentTool, ToolLight, OPEN_IN_INTENTS};
@@ -55,7 +55,7 @@ impl IntentToolPanel {
         if active_tool_light(AgentTool::Intent, &self.services, cx) != ToolLight::Bright {
             return None;
         }
-        let id = active_agent(self.services.agents.read(cx))?.intent_id?;
+        let id = active_agent_of(self.services.agents.read(cx))?.intent_id?;
         self.services.intents.read(cx).intent(id)
     }
 

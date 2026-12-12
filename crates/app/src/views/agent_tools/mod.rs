@@ -6,7 +6,7 @@
 //! is muted, the sentence that says why. With no active agent there is no header, only the
 //! sentence. A shown panel follows the active agent and never switches the dock by itself.
 //! Which agent is active is [`WorkspaceAgentsState::active_agent`]'s to say (read through
-//! [`active_agent`]), and whether a tool applies is [`AgentTool::light`]'s.
+//! [`active_agent_of`]), and whether a tool applies is [`AgentTool::light`]'s.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -132,7 +132,7 @@ pub const AGENT_INTENT_OPEN_ID: &str = "agent-intent-open";
 /// intent, read from the state, then the tool's own rule.
 pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) -> ToolLight {
     let agents = services.agents.read(cx);
-    let Some(agent) = active_agent(agents) else {
+    let Some(agent) = active_agent_of(agents) else {
         return tool.light(None);
     };
     let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
@@ -149,7 +149,7 @@ pub fn active_tool_light(tool: AgentTool, services: &ShellServices, cx: &App) ->
 /// The active agent ([`WorkspaceAgentsState::active_agent`]) as the app holds it: `None`
 /// with no tab open or when that agent is gone. The rail's agent tools and their panels ask
 /// it and nothing else.
-pub(crate) fn active_agent(agents: &WorkspaceAgentsState) -> Option<&Agent> {
+pub(crate) fn active_agent_of(agents: &WorkspaceAgentsState) -> Option<&Agent> {
     agents.agent(agents.active_agent()?)
 }
 
@@ -213,7 +213,7 @@ pub(crate) fn follow_on<V: Follows>(
 /// such a panel reads the light and the active agent.
 pub(crate) fn seen(tool: AgentTool, services: &ShellServices, cx: &App) -> Seen {
     let agents = services.agents.read(cx);
-    let agent = active_agent(agents).map(|agent| agent.id);
+    let agent = active_agent_of(agents).map(|agent| agent.id);
     Seen {
         shown: tool_shown(tool, services, cx),
         applies: active_tool_light(tool, services, cx) == ToolLight::Bright,
@@ -301,7 +301,7 @@ pub(crate) fn panel(
     let (surface, foreground) = region_paint(native, Region::RightPane, cx);
     let muted = region_token_paint(native, Region::RightPane, "muted-foreground", cx);
     let light = active_tool_light(tool, services, cx);
-    let agent = active_agent(services.agents.read(cx));
+    let agent = active_agent_of(services.agents.read(cx));
     let header = agent.map(|agent| {
         let colour = agent_colour(agent, native);
         h_flex()
