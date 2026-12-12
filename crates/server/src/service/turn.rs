@@ -1,4 +1,4 @@
-use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE};
+use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
 
 use super::containers::is_container;
 use super::key_source::KeyTurn;
@@ -528,10 +528,11 @@ impl AgentService {
     /// keeps the notice as an assistant message of the daemon's own
     /// ([`KEY_SOURCE_NOTICE`]; [`super::key_source`]). An Ask or Plan turn
     /// that found no sign-in ([`signed_in_apart`]) read no source: it did not
-    /// sign in at all, so it never says it signed in another way. Nothing
-    /// for a turn with no [`KeyTurn`] (in a container or a sandbox), nor
-    /// while the daemon stops. A notice that cannot be kept is logged and
-    /// the turn ends as it would have.
+    /// sign in at all, so it never says it signed in another way; while the
+    /// agent's Agent turns read one, it says the reason alone
+    /// ([`SETTINGS_KEY_NOTICE`]). Nothing for a turn with no [`KeyTurn`] (in
+    /// a container or a sandbox), nor while the daemon stops. A line that
+    /// cannot be kept is logged and the turn ends as it would have.
     async fn tell_key_source(
         &self,
         id: AgentId,
@@ -545,18 +546,25 @@ impl AgentService {
         if self.inner.tasks.token().is_cancelled() {
             return;
         }
-        let source = watch
-            .key_source()
-            .filter(|_| !signed_in_apart(turn.mode, watch));
-        if !self.inner.key_sources().turn_ended(id, turn, source) {
+        let line = if signed_in_apart(turn.mode, watch) {
+            self.inner
+                .key_sources()
+                .found_no_sign_in(id, turn)
+                .then_some((SETTINGS_KEY_NOTICE, "a turn found no sign-in"))
+        } else {
+            self.inner
+                .key_sources()
+                .turn_ended(id, turn, watch.key_source())
+                .then_some((
+                    KEY_SOURCE_NOTICE,
+                    "a turn signed in another way than the agent's Agent turns",
+                ))
+        };
+        let Some((line, said)) = line else {
             return;
-        }
-        tracing::debug!(
-            agent_id = %id,
-            mode = turn.mode.word(),
-            "a turn signed in another way than the agent's Agent turns"
-        );
-        if let Err(e) = self.append(id, Role::Assistant, KEY_SOURCE_NOTICE).await {
+        };
+        tracing::debug!(agent_id = %id, mode = turn.mode.word(), "{said}");
+        if let Err(e) = self.append(id, Role::Assistant, line).await {
             tracing::error!(
                 agent_id = %id,
                 "could not record the key-source notice: {}",
@@ -831,8 +839,9 @@ impl AgentService {
 /// Plan leave out the person's own Claude Code settings, so a key or key
 /// helper set there reaches Agent turns only: such a turn says nothing of
 /// the sign-in the Agent turns use. It is not counted toward the program's
-/// hold and tells the agents' source nothing; the turn's own failure, in the
-/// program's words, is what the chat shows.
+/// hold and tells the agents' source nothing; the chat shows the turn's own
+/// failure, in the program's words, and after it, while the agent's Agent
+/// turns read a key source, the reason ([`SETTINGS_KEY_NOTICE`]).
 fn signed_in_apart(mode: TurnMode, watch: &RunWatch) -> bool {
     mode != TurnMode::Agent && watch.not_signed_in()
 }
