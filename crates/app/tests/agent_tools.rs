@@ -8,7 +8,7 @@
 
 mod common;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -21,12 +21,13 @@ use gpui_kit::base::{test_support, Root};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    px, transparent_black, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, Pixels,
-    Role, ScaledPixels, TestAppContext, WindowHandle,
+    px, size, transparent_black, App, AppContext as _, Background, Bounds, Context, ElementId,
+    Empty, Entity, Hsla, IntoElement, Pixels, Point, Render, Role, ScaledPixels, TestAppContext,
+    Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use smithagents_app::agent_tools_vm::{
-    AgentTool, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL,
-    OPEN_IN_INTENTS, READ_FAILED, REFRESH,
+    AgentTool, ToolLight, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT,
+    NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH,
 };
 use smithagents_app::intent_vm::{intent_state_label, kind_label};
 use smithagents_app::layout_store::MIN_WINDOW_SIZE;
@@ -44,8 +45,12 @@ use smithagents_app::views::agent_tools::{
     CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID,
     FILES_REFRESH_ID, FILES_TITLE_ID,
 };
-use smithagents_app::views::intents::Screen;
-use smithagents_app::views::rail::{RailEntry, RAIL_TOOLS_ID};
+use smithagents_app::views::intents::{
+    Screen, DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
+};
+use smithagents_app::views::rail::{
+    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_TOOLS_ID,
+};
 use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{
     ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
@@ -186,6 +191,75 @@ impl World {
         self.state
             .update(cx, |state, cx| state.dispatch_all(actions, cx));
         self.frame(cx);
+    }
+
+    /// The link connects (the world opens before it has).
+    fn connect(&self, cx: &mut TestAppContext) {
+        self.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    }
+
+    /// The connection lost, then back, each told on its own.
+    fn reconnect(&self, cx: &mut TestAppContext) {
+        for action in self.lost_and_back() {
+            self.dispatch(cx, action);
+        }
+    }
+
+    /// The link's news that the connection was lost, then that it is back.
+    fn lost_and_back(&self) -> Vec<Action> {
+        vec![
+            Action::ConnectionChanged(Connection::Reconnecting),
+            Action::ConnectionChanged(Connection::Connected),
+        ]
+    }
+
+    /// The daemon's whole list again, as the link sends it on connecting, with Mercury in
+    /// `mercury` and the others as the app holds them.
+    fn snapshot(&self, cx: &mut TestAppContext, mercury: AgentState) {
+        let services = self.services(cx);
+        let (agents, repos) = services.agents.read_with(cx, |agents, _| {
+            let list: Vec<Agent> = agents
+                .agents()
+                .into_iter()
+                .map(|agent| Agent {
+                    state: if agent.id == self.mercury.id {
+                        mercury
+                    } else {
+                        agent.state
+                    },
+                    ..agent.clone()
+                })
+                .collect();
+            (list, agents.repos().to_vec())
+        });
+        let latest_seq = self.seq.replace(self.seq.get() + 1);
+        self.dispatch(
+            cx,
+            Action::Snapshot {
+                agents,
+                repos,
+                latest_seq,
+            },
+        );
+    }
+
+    /// Runs `change` and says how many times the Intent panel was told to draw again
+    /// meanwhile (see [`World::reading_panels_told`]).
+    fn intent_panel_told(
+        &self,
+        cx: &mut TestAppContext,
+        change: impl FnOnce(&mut TestAppContext),
+    ) -> usize {
+        let told = Rc::new(Cell::new(0));
+        let panel = self.intent_panel(cx);
+        let watch = cx.update(|cx| {
+            let told = told.clone();
+            cx.observe(&panel, move |_, _| told.set(told.get() + 1))
+        });
+        change(cx);
+        cx.run_until_parked();
+        drop(watch);
+        told.get()
     }
 
     /// The panel of type `P`, as the right dock holds it.
@@ -1403,31 +1477,7 @@ fn a_turn_that_ended_while_the_link_was_away_reads_the_folder_again(cx: &mut Tes
     assert_eq!(w.files_calls(), std::slice::from_ref(&read));
 
     // The link comes back with a snapshot in which Mercury is done.
-    let services = w.services(cx);
-    let (agents, repos) = services.agents.read_with(cx, |agents, _| {
-        let list: Vec<Agent> = agents
-            .agents()
-            .into_iter()
-            .map(|agent| Agent {
-                state: if agent.id == w.mercury.id {
-                    AgentState::Done
-                } else {
-                    agent.state
-                },
-                ..agent.clone()
-            })
-            .collect();
-        (list, agents.repos().to_vec())
-    });
-    let latest_seq = w.seq.replace(w.seq.get() + 1);
-    w.dispatch(
-        cx,
-        Action::Snapshot {
-            agents,
-            repos,
-            latest_seq,
-        },
-    );
+    w.snapshot(cx, AgentState::Done);
     assert_eq!(w.files_calls(), [read.clone(), read], "one more read");
 }
 
@@ -1483,9 +1533,9 @@ fn the_reading_panels_follow_the_connection(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_failed_folder_read_is_read_again_when_the_connection_returns(cx: &mut TestAppContext) {
+fn the_folder_is_read_again_each_time_the_connection_returns(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    w.connect(cx);
     w.tools
         .answer_files(w.mercury.id, "", Err(LinkError::NotConnected));
     w.open_tab(cx, w.mercury.id);
@@ -1510,16 +1560,31 @@ fn a_failed_folder_read_is_read_again_when_the_connection_returns(cx: &mut TestA
     assert_eq!(w.files_calls(), [read.clone(), read.clone()], "read again");
     assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
 
-    // Nothing failed now: the connection coming back again reads nothing.
-    w.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
-    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
-    assert_eq!(w.files_calls(), [read.clone(), read], "nothing failed");
+    // Nothing failed now: each return still reads the tree, the open folder too.
+    let lib = listing(&[("lib.rs", EntryKind::File)], false);
+    w.tools.answer_files(w.mercury.id, "src", Ok(lib.clone()));
+    w.click(cx, row(0));
+    let src = files_of(&w.mercury, "src");
+    w.tools.answer_files(w.mercury.id, "", Ok(root()));
+    w.tools.answer_files(w.mercury.id, "src", Ok(lib));
+    w.reconnect(cx);
+    assert_eq!(
+        w.files_calls()[2..],
+        [src.clone(), read.clone(), src],
+        "the tree and its open folder"
+    );
+
+    // A closed folder is not read.
+    w.click(cx, row(0));
+    w.reconnect(cx);
+    assert_eq!(w.files_calls().len(), 6);
+    assert_eq!(w.files_calls()[5], read, "the agent's folder alone");
 }
 
 #[gpui_kit::test]
-fn a_failed_changes_read_is_read_again_when_the_connection_returns(cx: &mut TestAppContext) {
+fn the_changes_are_read_again_each_time_the_connection_returns(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    w.connect(cx);
     w.tools
         .answer_changes(w.mercury.id, Err(LinkError::NotConnected));
     w.open_tab(cx, w.mercury.id);
@@ -1551,15 +1616,147 @@ fn a_failed_changes_read_is_read_again_when_the_connection_returns(cx: &mut Test
     );
     assert_eq!(w.changed_rows(cx).len(), 3);
 
-    // A failure held while the panel is hidden is not read when the connection returns.
+    // Nothing failed now: each return still reads.
+    w.reconnect(cx);
+    assert_eq!(w.changes_calls().len(), 3, "read on the next return too");
+
+    // Nothing is read while the panel is hidden; it reads when shown again.
+    w.click(cx, RailEntry::Settings.element_id());
+    w.reconnect(cx);
+    assert_eq!(w.changes_calls().len(), 3, "Settings is shown");
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    assert_eq!(w.changes_calls().len(), 4, "shown again");
+}
+
+#[gpui_kit::test]
+fn a_reconnect_told_in_one_batch_reads_the_folder_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.connect(cx);
+    w.tools
+        .answer_files(w.mercury.id, "", Err(LinkError::NotConnected));
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    assert!(w.files_draws(cx, READ_FAILED));
+
+    w.tools.answer_files(w.mercury.id, "", Ok(root()));
+    w.dispatch_batch(cx, w.lost_and_back());
+    let read = files_of(&w.mercury, "");
+    assert_eq!(
+        w.files_calls(),
+        [read.clone(), read],
+        "lost and back at once"
+    );
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+    assert!(!w.files_draws(cx, READ_FAILED));
+}
+
+#[gpui_kit::test]
+fn a_reconnect_told_in_one_batch_reads_the_changes_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.connect(cx);
     w.tools
         .answer_changes(w.mercury.id, Err(LinkError::NotConnected));
-    w.click(cx, CHANGED_FILES_REFRESH_ID.into());
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
     assert!(w.changed_draws(cx, READ_FAILED));
-    w.click(cx, RailEntry::Settings.element_id());
+
+    w.tools.answer_changes(w.mercury.id, Ok(three_changes()));
+    w.dispatch_batch(cx, w.lost_and_back());
+    let read = ToolCall::Changes(w.mercury.id);
+    assert_eq!(
+        w.changes_calls(),
+        [read.clone(), read],
+        "lost and back at once"
+    );
+    assert_eq!(w.changed_rows(cx).len(), 3);
+    assert!(!w.changed_draws(cx, READ_FAILED));
+}
+
+#[gpui_kit::test]
+fn a_folder_read_that_fails_after_the_reconnect_never_stays(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.connect(cx);
+    w.tools.hold_files();
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::Files).element_id());
+    let read = files_of(&w.mercury, "");
+
+    w.reconnect(cx);
+    assert_eq!(w.files_calls(), [read.clone(), read], "read on the return");
+    // The first read fails only now, after the return: its failure is not drawn.
+    w.tools
+        .release_files(w.mercury.id, "", Err(LinkError::NotConnected));
+    w.frame(cx);
+    assert!(!w.files_draws(cx, READ_FAILED), "the earlier read failed");
+    w.tools.release_files(w.mercury.id, "", Ok(root()));
+    w.frame(cx);
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+}
+
+#[gpui_kit::test]
+fn a_changes_read_that_fails_after_the_reconnect_never_stays(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.connect(cx);
+    w.tools.hold_changes();
+    w.open_tab(cx, w.mercury.id);
+    w.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    let read = ToolCall::Changes(w.mercury.id);
+
+    w.reconnect(cx);
+    assert_eq!(
+        w.changes_calls(),
+        [read.clone(), read],
+        "read on the return"
+    );
+    w.tools
+        .release_changes(w.mercury.id, Err(LinkError::NotConnected));
+    w.frame(cx);
+    assert!(!w.changed_draws(cx, READ_FAILED), "the earlier read failed");
+    w.tools.release_changes(w.mercury.id, Ok(three_changes()));
+    w.frame(cx);
+    assert_eq!(w.changed_rows(cx).len(), 3);
+}
+
+#[gpui_kit::test]
+fn a_turn_wholly_inside_an_outage_reads_the_folder_again(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.connect(cx);
+    w.show_files(cx, &w.mercury, root());
+    let read = files_of(&w.mercury, "");
+    assert_eq!(w.files_calls(), std::slice::from_ref(&read));
+
+    // Mercury works and ends a turn while the link is away: the snapshot taken on the
+    // return shows it as it was.
     w.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
     w.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
-    assert_eq!(w.changes_calls().len(), 3, "Settings is shown");
+    w.snapshot(cx, w.mercury.state);
+    assert_eq!(
+        w.files_calls(),
+        [read.clone(), read],
+        "read once on the return"
+    );
+}
+
+#[gpui_kit::test]
+fn an_older_folder_read_never_lands_on_one_that_could_not_start(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    w.show_files(cx, &w.mercury, root());
+    w.tools.hold_files();
+    w.click(cx, row(0));
+    w.click(cx, row(0));
+    assert_eq!(w.files_calls().len(), 2, "src read once, then closed");
+
+    // The link is gone: src opened again cannot be read.
+    let connection = w.services(cx).connection;
+    connection.update(cx, |connection, _| connection.drop_agent_tool_commands());
+    w.click(cx, row(0));
+    assert!(w.files_draws(cx, READ_FAILED));
+
+    let old = listing(&[("old.rs", EntryKind::File)], false);
+    w.tools.release_files(w.mercury.id, "src", Ok(old));
+    w.frame(cx);
+    assert_eq!(w.rows(cx), ["src", "Cargo.toml"], "the older read landed");
+    assert!(w.files_draws(cx, READ_FAILED));
 }
 
 #[gpui_kit::test]
@@ -1754,6 +1951,143 @@ fn the_intent_panel_shows_the_agent_s_intent_read_only(cx: &mut TestAppContext) 
         "the button is not below the body"
     );
     assert_eq!(w.text_of(cx, AGENT_INTENT_SENTENCE_ID), None);
+
+    // Nothing in it edits: no text input, none of the detail's controls, one button.
+    let (buttons, inputs, detail_controls) = w.with_window(cx, |window, _| {
+        let panel = window.within(AGENT_INTENT_PANEL);
+        let buttons: Vec<String> = panel
+            .find_all_by_role(Role::Button)
+            .iter()
+            .map(|button| button.label().unwrap_or_default().to_owned())
+            .collect();
+        let inputs = [Role::TextInput, Role::MultilineTextInput, Role::ComboBox]
+            .into_iter()
+            .map(|role| panel.find_all_by_role(role).len())
+            .sum::<usize>();
+        let detail_controls = [DETAIL_KIND_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID]
+            .into_iter()
+            .filter(|id| panel.try_find(*id).is_some())
+            .count();
+        (buttons, inputs, detail_controls)
+    });
+    assert_eq!(buttons, [OPEN_IN_INTENTS], "its one button");
+    assert_eq!(inputs, 0, "a text input or a menu");
+    assert_eq!(detail_controls, 0, "the detail's kind or title control");
+}
+
+#[gpui_kit::test]
+fn the_intent_panel_follows_the_agents(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let agents = w.services(cx).agents;
+    let told = w.intent_panel_told(cx, |cx| agents.update(cx, |_, cx| cx.notify()));
+    assert!(told > 0, "the Intent panel was not told");
+}
+
+#[gpui_kit::test]
+fn the_intent_panel_follows_the_dock_and_the_right_view(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let chrome = w.services(cx).chrome;
+    let told = w.intent_panel_told(cx, |cx| chrome.update(cx, |_, cx| cx.notify()));
+    assert!(told > 0, "the Intent panel was not told");
+}
+
+#[gpui_kit::test]
+fn the_intent_panel_shows_each_agent_s_own_intent(cx: &mut TestAppContext) {
+    let w = World::open(cx);
+    let cache = intent("fix-cache", IntentState::Sent, Phase::Review);
+    w.dispatch(
+        cx,
+        Action::IntentsLoaded(vec![w.login.clone(), cache.clone()]),
+    );
+    let venus = Agent {
+        intent_id: Some(cache.id),
+        ..w.venus.clone()
+    };
+    let venus_on_cache = w.state_event(&venus, venus.state);
+    w.dispatch(cx, venus_on_cache);
+    w.show_intent(cx);
+
+    let all = [
+        "Fix login",
+        "Seed of fix-login",
+        "Fix cache",
+        "Seed of fix-cache",
+    ];
+    let (login, cache) = (&all[..2], &all[2..]);
+    assert_eq!(w.intent_texts(cx, &all), login, "Mercury's");
+    w.open_tab(cx, w.venus.id);
+    assert_eq!(w.intent_texts(cx, &all), cache, "Venus's");
+    w.open_tab(cx, w.mercury.id);
+    assert_eq!(w.intent_texts(cx, &all), login, "Mercury's again");
+}
+
+/// The rail alone, its muted Files tool on screen, recording what each of its two callbacks
+/// is given.
+struct RailProbe {
+    selected: Rc<RefCell<Vec<RailEntry>>>,
+    closed: Rc<RefCell<Vec<RailEntry>>>,
+}
+
+impl Render for RailProbe {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (selected, closed) = (self.selected.clone(), self.closed.clone());
+        let files = RailEntry::Agent(AgentTool::Files);
+        rail(
+            Some(files),
+            (
+                move |entry, _: &mut Window, _: &mut App| selected.borrow_mut().push(entry),
+                move |entry, _: &mut Window, _: &mut App| closed.borrow_mut().push(entry),
+            ),
+            Empty.into_any_element(),
+            ChangesButton {
+                selected: false,
+                awaiting: 0,
+            },
+            |_, _| {},
+            AlertsButton {
+                selected: false,
+                open: 0,
+                tone: None,
+            },
+            |_, _| {},
+            vec![AgentToolButton {
+                entry: files,
+                light: ToolLight::Muted(NO_AGENT),
+                accent: None,
+            }],
+            Vec::new(),
+            |_, _, _| {},
+            None,
+            cx,
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_muted_tool_on_screen_only_closes_when_clicked(cx: &mut TestAppContext) {
+    let (selected, closed) = (Rc::default(), Rc::default());
+    let probe = RailProbe {
+        selected: Rc::clone(&selected),
+        closed: Rc::clone(&closed),
+    };
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: Point::default(),
+            size: size(px(200.), px(800.)),
+        })),
+        ..Default::default()
+    };
+    let opened = cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| probe))
+    });
+    let (window, _) = opened.unwrap_or_else(|e| panic!("the rail's window: {e}"));
+    let files = RailEntry::Agent(AgentTool::Files);
+    cx.update_window(window, |_, window, cx| window.click(files.element_id(), cx))
+        .unwrap_or_else(|e| panic!("the rail's window: {e}"));
+    cx.run_until_parked();
+    assert_eq!(*closed.borrow(), [files], "on_close was not given the tool");
+    assert_eq!(*selected.borrow(), [], "on_select was called");
 }
 
 #[gpui_kit::test]

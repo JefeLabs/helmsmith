@@ -347,6 +347,8 @@ pub type IsolationChosen = Rc<dyn Fn(&mut App)>;
 
 pub struct ConnectionState {
     connection: Connection,
+    /// How many times the link became connected ([`ConnectionState::connects`]).
+    connects: u64,
     last_seq: Option<u64>,
     link: Option<Arc<DaemonLink>>,
     link_error: Option<LinkFailure>,
@@ -388,6 +390,7 @@ impl ConnectionState {
     ) -> Self {
         let mut state = Self {
             connection: Connection::default(),
+            connects: 0,
             last_seq: None,
             link,
             link_error: None,
@@ -438,6 +441,12 @@ impl ConnectionState {
 
     pub fn connection(&self) -> Connection {
         self.connection
+    }
+
+    /// How many times the link became connected since the shell was made. Counted as each
+    /// change arrives, so a connection lost and back told together still moves it.
+    pub fn connects(&self) -> u64 {
+        self.connects
     }
 
     pub fn last_seq(&self) -> Option<u64> {
@@ -638,6 +647,13 @@ impl ConnectionState {
 
     pub(crate) fn set_agent_tool_commands(&mut self, commands: Rc<dyn AgentToolCommands>) {
         self.agent_tool_commands = Some(commands);
+    }
+
+    /// Takes the injected reads of an agent's folder away, as a link that is gone does: a
+    /// read is then refused at once. For tests.
+    #[cfg(feature = "test-support")]
+    pub fn drop_agent_tool_commands(&mut self) {
+        self.agent_tool_commands = None;
     }
 
     pub(crate) fn set_intent_commands(&mut self, commands: Rc<dyn IntentCommands>) {
@@ -863,6 +879,7 @@ impl ConnectionState {
         let changed = std::mem::replace(&mut self.connection, connection) != connection;
         if changed {
             if connection == Connection::Connected {
+                self.connects += 1;
                 cx.emit(ConnectionEvent::Connected);
             } else if was_connected {
                 cx.emit(ConnectionEvent::Dropped);

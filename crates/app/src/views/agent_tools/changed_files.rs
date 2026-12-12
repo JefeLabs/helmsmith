@@ -2,11 +2,13 @@
 //! read from the agent's daemon while the panel is shown.
 //!
 //! The panel reads the list when [`ReadWatch`] says so (shown on an agent, on another agent,
-//! or at the end of the agent's turn) and when `↻` is pressed: one read of the changes each
-//! time. Each read carries the agent and its round (a generation, moved on by each read and
-//! when the panel stops reading); an answer of another agent or an earlier round is dropped,
-//! so a late answer never replaces what is drawn. A click on a file selects it and reads
-//! nothing. The log holds counts and codes only: never a path, a branch or an id.
+//! at the end of the agent's turn, or each time the app connects to the daemon again) and
+//! when `↻` is pressed: one read of the changes each time. Each read carries the agent and
+//! its round (a generation, moved on by each read and when the panel stops reading); an
+//! answer of another agent or an earlier round is dropped, so a late answer (one that fails
+//! after the connection came back, say) never replaces what is drawn. A click on a file
+//! selects it and reads nothing. The log holds counts and codes only: never a path, a
+//! branch or an id.
 
 use std::collections::HashMap;
 
@@ -294,11 +296,7 @@ impl Follows for ChangedFilesPanel {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let seen = seen(AgentTool::ChangedFiles, &self.services, cx);
         match self.watch.next(seen) {
-            ReadCue::Retry if matches!(self.held, Some(Held::Failed)) => {
-                tracing::debug!("the connection came back: the agent's changes read again");
-                self.read(cx);
-            }
-            ReadCue::Nothing | ReadCue::Retry => {}
+            ReadCue::Nothing => {}
             ReadCue::Read { cleared } => {
                 if cleared {
                     self.agent = seen.agent;

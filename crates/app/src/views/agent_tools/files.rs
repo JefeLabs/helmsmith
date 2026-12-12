@@ -1,13 +1,15 @@
 //! The Files panel: the active agent's folder as a tree, read from the agent's daemon one
 //! folder at a time while the panel is shown.
 //!
-//! The panel reads the tree when [`ReadWatch`] says so (shown on an agent, on another agent,
-//! or at the end of the agent's turn) and when `↻` is pressed, and a folder when it is
-//! opened. Each read carries the agent and the round of reads it belongs to (a generation,
-//! moved on by each read of the whole tree and when the panel stops reading); an answer of
-//! another agent or an earlier round is dropped, so a late answer never replaces what is
-//! drawn. A click on a file or a link selects it and reads nothing. The log holds counts
-//! and codes only: never a path, a name or an id.
+//! The panel reads the tree (the agent's folder, then each open folder; a closed one is not
+//! read) when [`ReadWatch`] says so (shown on an agent, on another agent, at the end of the
+//! agent's turn, or each time the app connects to the daemon again) and when `↻` is
+//! pressed, and a folder when it is opened. Each read carries the agent and the round of
+//! reads it belongs to (a generation, moved on by each read of the whole tree and when the
+//! panel stops reading); an answer of another agent or an earlier round is dropped, and so
+//! is one of a folder read again meanwhile (only the newest read of each folder lands), so
+//! a late answer never replaces what is drawn. A click on a file or a link selects it and
+//! reads nothing. The log holds counts and codes only: never a path, a name or an id.
 
 use std::collections::{HashMap, HashSet};
 
@@ -133,6 +135,8 @@ impl FilesPanel {
         let commands = self.services.connection.read(cx).agent_tool_commands();
         let Some(answer) = commands.map(|commands| commands.files(agent, path.clone())) else {
             tracing::warn!("cannot read the agent's folder: not connected");
+            // An earlier read of this folder still out is no longer the newest.
+            self.latest.remove(&path);
             self.folders.insert(path, FolderRead::Failed);
             return;
         };
@@ -302,11 +306,7 @@ impl Follows for FilesPanel {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let seen = seen(AgentTool::Files, &self.services, cx);
         match self.watch.next(seen) {
-            ReadCue::Retry if self.folders.values().any(|f| *f == FolderRead::Failed) => {
-                tracing::debug!("the connection came back: the agent's folder read again");
-                self.read_tree(cx);
-            }
-            ReadCue::Nothing | ReadCue::Retry => {}
+            ReadCue::Nothing => {}
             ReadCue::Read { cleared } => {
                 if cleared {
                     self.agent = seen.agent;

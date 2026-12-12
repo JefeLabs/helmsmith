@@ -191,15 +191,15 @@ fn turn_ended_is_leaving_working_or_quiet() {
     }
 }
 
-/// A shown panel whose tool is bright, on `agent`, `turns` of whose turns have ended, while
-/// the daemon is connected.
+/// A shown panel whose tool is bright, on `agent`, `turns` of whose turns have ended, before
+/// the app first connected.
 fn seen(agent: AgentId, turns: u64) -> Seen {
     Seen {
         shown: true,
         applies: true,
         agent: Some(agent),
         turns_ended: turns,
-        connected: true,
+        connects: 0,
     }
 }
 
@@ -263,11 +263,12 @@ fn nothing_is_read_while_hidden_or_while_the_tool_does_not_apply() {
 }
 
 #[test]
-fn the_connection_coming_back_asks_for_a_retry() {
+fn each_return_of_the_connection_reads_again() {
     let mercury = AgentId::new();
     let read = |cleared| ReadCue::Read { cleared };
-    let away = |turns| Seen {
-        connected: false,
+    // Mercury, `turns` of its turns ended, the app connected `connects` times.
+    let at = |turns, connects| Seen {
+        connects,
         ..seen(mercury, turns)
     };
     let hidden = |now: Seen| Seen {
@@ -275,21 +276,19 @@ fn the_connection_coming_back_asks_for_a_retry() {
         ..now
     };
     let steps = [
-        ("shown while connecting", away(0), read(true)),
-        ("connected", seen(mercury, 0), ReadCue::Retry),
-        ("still connected", seen(mercury, 0), ReadCue::Nothing),
-        ("the connection is lost", away(0), ReadCue::Nothing),
-        ("still away", away(0), ReadCue::Nothing),
-        ("back", seen(mercury, 0), ReadCue::Retry),
-        ("lost again", away(0), ReadCue::Nothing),
-        ("back as a turn ends", seen(mercury, 1), read(false)),
-        ("hidden", hidden(seen(mercury, 1)), ReadCue::Drop),
-        ("lost while hidden", hidden(away(1)), ReadCue::Nothing),
+        ("shown while connecting", at(0, 0), read(true)),
+        ("connected", at(0, 1), read(false)),
+        ("still connected", at(0, 1), ReadCue::Nothing),
         (
-            "back while hidden",
-            hidden(seen(mercury, 1)),
-            ReadCue::Nothing,
+            "lost and back before the panel is told",
+            at(0, 2),
+            read(false),
         ),
+        ("back twice more", at(0, 4), read(false)),
+        ("back as a turn ends", at(1, 5), read(false)),
+        ("hidden", hidden(at(1, 5)), ReadCue::Drop),
+        ("back while hidden", hidden(at(1, 6)), ReadCue::Nothing),
+        ("shown again", at(1, 6), read(false)),
     ];
     let mut watch = ReadWatch::default();
     for (why, now, cue) in steps {

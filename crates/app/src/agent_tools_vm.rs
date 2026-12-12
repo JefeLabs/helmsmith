@@ -127,8 +127,9 @@ pub struct Seen {
     /// How many of the active agent's turns the app has seen end. A count, not the agent's
     /// state: two changes told at once (a turn's end and the next turn's start) still move it.
     pub turns_ended: u64,
-    /// The app is connected to the daemon.
-    pub connected: bool,
+    /// How many times the app has connected to the daemon. A count, not the connection: a
+    /// connection lost and back told at once still moves it.
+    pub connects: u64,
 }
 
 impl Seen {
@@ -147,15 +148,13 @@ pub enum ReadCue {
     },
     /// Stop the reads in flight.
     Drop,
-    /// The connection to the daemon came back while the panel can read: read again what
-    /// failed, if anything did.
-    Retry,
 }
 
 /// Says when a panel reads the agent's folder: when it can read again (shown, its tool
-/// applies, an active agent), when the active agent changes while it can, and when that
-/// agent's turn ends while it can. Nothing is read while it cannot; the list it holds stays.
-/// The connection coming back while it can read asks it to read again what failed.
+/// applies, an active agent), when the active agent changes while it can, and, while it
+/// can, when that agent's turn ends or the app connects to the daemon again (a turn may
+/// have ended while the link was away, and a read that failed may now succeed). Nothing is
+/// read while it cannot; the list it holds stays.
 #[derive(Debug, Default)]
 pub struct ReadWatch {
     /// What the panel saw last.
@@ -176,10 +175,11 @@ impl ReadWatch {
                 cleared: self.held != now.agent,
             },
             (Some(before), true) if before.agent != now.agent => ReadCue::Read { cleared: true },
-            (Some(before), true) if before.turns_ended != now.turns_ended => {
+            (Some(before), true)
+                if before.turns_ended != now.turns_ended || before.connects != now.connects =>
+            {
                 ReadCue::Read { cleared: false }
             }
-            (Some(before), true) if !before.connected && now.connected => ReadCue::Retry,
             (Some(_), true) => ReadCue::Nothing,
         };
         if matches!(cue, ReadCue::Read { .. }) {
