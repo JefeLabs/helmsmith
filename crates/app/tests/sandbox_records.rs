@@ -7,18 +7,23 @@
 
 mod common;
 
+use std::fs;
 use std::rc::Rc;
 
 use common::bar::{agent_event, label_of, open_tab, texts_within};
 use common::hosts::git_repo;
 use common::intents::FakeIntents;
 use common::sandboxes::{box_row, docker_row, in_sandbox, row, FakeSandboxes, SandboxCall};
-use common::tab_groups::open_tabs_shell_with;
+use common::tab_groups::{open_tabs_shell_with, TabsShell};
 use common::ui::{fake_connection, open_shell_options};
 use gpui_kit::base::{test_support, Placement, Root};
+use gpui_kit::component::dock::{PanelInfo, PanelState};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
-use serde_json::json;
+use gpui_kit::{
+    px, AppContext as _, Axis, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
+};
+use serde_json::{json, Value};
+use smithagents_app::app_state::AppStateStore;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::ShellState;
@@ -117,6 +122,30 @@ fn record_line_in(
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
     found
+}
+
+/// A saved row of groups side by side, each with one chat tab, of `agents` in order, as the
+/// tabs' area saves it.
+fn saved_row(agents: &[&Agent]) -> Value {
+    let groups = agents
+        .iter()
+        .map(|agent| {
+            let mut chat = PanelState::new("Chat");
+            chat.info = PanelInfo::panel(json!({ "agent": agent.id.0.to_string() }));
+            PanelState {
+                panel_name: "TabPanel".into(),
+                children: vec![chat],
+                info: PanelInfo::tabs(0),
+            }
+        })
+        .collect();
+    let sizes = agents.iter().map(|_| px(450.)).collect();
+    let row = PanelState {
+        panel_name: "StackPanel".into(),
+        children: groups,
+        info: PanelInfo::stack(sizes, Axis::Horizontal),
+    };
+    serde_json::to_value(row).unwrap_or_else(|e| panic!("a layout is JSON: {e}"))
 }
 
 /// The top of the first text drawn inside `id` in a fresh frame; it is drawn.
@@ -369,6 +398,67 @@ fn every_group_s_shown_sandboxed_agent_is_read(cx: &mut TestAppContext) {
     assert_eq!(
         record_line_in(cx, shell.window, mercury.id).as_deref(),
         Some("Strands Box: 4 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_restored_arrangement_s_shown_sandboxed_agents_are_read(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
+    let saved = json!({ "tab_layout": saved_row(&[&mercury, &venus]) });
+    let bytes = serde_json::to_vec_pretty(&saved).unwrap_or_else(|e| panic!("not JSON: {e}"));
+    fs::write(home.path().join("app-state.json"), bytes)
+        .unwrap_or_else(|e| panic!("cannot write the app state: {e}"));
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
+    let options = ShellOptions {
+        app_state: Some(AppStateStore::new(home.path())),
+        sandbox_commands: Some(fake.clone()),
+        connection_info: Some(fake_connection()),
+        ..Default::default()
+    };
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let restored = TabsShell {
+        window,
+        shell,
+        state,
+    };
+    // As the link does: the first snapshot, then its word that it is connected, which puts the
+    // saved arrangement back.
+    restored.dispatch(
+        cx,
+        Action::Snapshot {
+            agents: vec![mercury.clone(), venus.clone()],
+            repos: vec![],
+            latest_seq: 1,
+        },
+    );
+    restored.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(restored.text(cx), "H([Mercury*] | [Venus*])");
+    assert_eq!(
+        fake.calls.borrow().clone(),
+        vec![
+            SandboxCall::Records {
+                agent: mercury.id,
+                limit: 1
+            },
+            SandboxCall::Records {
+                agent: venus.id,
+                limit: 1
+            },
+        ],
+        "the active agent's group first, then the other"
+    );
+    assert_eq!(
+        record_line_in(cx, window, mercury.id).as_deref(),
+        Some("Strands Box: 1 allowed, 0 denied.")
+    );
+    assert_eq!(
+        record_line_in(cx, window, venus.id).as_deref(),
+        Some("Strands Box: 2 allowed, 0 denied.")
     );
 }
 
