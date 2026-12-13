@@ -5,6 +5,7 @@ import { registerFinish } from './commands/finish.js';
 import { registerHook } from './commands/hook.js';
 import { registerInit } from './commands/init.js';
 import { registerMcp } from './commands/mcp.js';
+import { registerPlugin } from './commands/plugin.js';
 import { registerPr } from './commands/pr.js';
 import { registerPromote } from './commands/promote.js';
 import { registerReap } from './commands/reap.js';
@@ -33,6 +34,7 @@ registerRetire(program);
 registerAudit(program);
 registerHook(program);
 registerMcp(program);
+registerPlugin(program);
 
 program.parseAsync(process.argv).catch((err: unknown) => {
   console.error(err instanceof Error ? err.message : String(err));

@@ -1,0 +1,254 @@
+import { createHash } from 'node:crypto';
+import { type Effort, type Lease, type RegistryFile, WorkkitError } from '../core/index.js';
+
+/**
+ * `work plugin sync <resource> [--cursor <cursor>]`: what the registry holds, as one page of a
+ * command plugin's listing (SmithAgents' `SyncPage`), for any caller that lists what workbrokr
+ * holds page by page. Reading only: the caller passes the registry it read.
+ *
+ * - A page lists the records in id order (UTF-16 code units, as `<` compares strings). It ends
+ *   at 500 records or about 4 MiB, whichever comes first; the last page is `done` and
+ *   `snapshot_complete`, with no cursor, so the next listing starts over.
+ * - A cursor is `<resource>:<the last id on its page>`, and the next page lists the ids after
+ *   it, so a record that comes or goes between pages never makes another one repeat or go
+ *   missing. A cursor that is not of this form, another resource's included, is no cursor: the
+ *   first page. Only a cursor no listing could print (empty, beginning with `-`, holding a NUL or
+ *   a line break, over 4 KiB) is refused.
+ * - Every value is cut or left out so the page never breaks the contract's limits: a title of at
+ *   most 512 characters, at most 50 tags of at most 128 characters, a link only when it is a
+ *   plain http(s) address, a time only when it is RFC 3339. A record whose id could not be a
+ *   cursor, or whose fields are over 64 KiB, is not listed; a repeated id is listed once.
+ * - `version` is a digest of everything listed for the record, so it changes whenever the
+ *   record does, also when a change in the registry did not touch its activity time.
+ */
+
+export const SYNC_RESOURCES = ['effort', 'lease'] as const;
+export type SyncResource = (typeof SYNC_RESOURCES)[number];
+
+export interface SyncItem {
+  id: string;
+  title: string;
+  url: string | null;
+  updated_at: string | null;
+  version: string;
+  fields: Record<string, unknown>;
+}
+
+export interface SyncPage {
+  upserts: SyncItem[];
+  deletes: string[];
+  next_cursor: string | null;
+  done: boolean;
+  snapshot_complete: boolean;
+}
+
+export interface PageLimits {
+  maxItems: number;
+  maxBytes: number;
+}
+
+/** 500 records is the contract's own limit; 4 MiB keeps a page under the 5 MiB a caller reads. */
+export const PAGE_LIMITS: PageLimits = { maxItems: 500, maxBytes: 4 * 1024 * 1024 };
+
+const MAX_TITLE_CHARS = 512;
+const MAX_TAGS = 50;
+const MAX_TAG_CHARS = 128;
+const MAX_TEXT_BYTES = 4096; // an id, a cursor, a url, a ref
+const MAX_FIELDS_BYTES = 64 * 1024;
+
+type Draft = Omit<SyncItem, 'version'>;
+
+const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
+const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+const cut = (s: string, max: number) => {
+  const chars = [...s];
+  return chars.length > max ? chars.slice(0, max).join('') : s;
+};
+const tags = (values: string[]) => values.slice(0, MAX_TAGS).map((t) => cut(t, MAX_TAG_CHARS));
+const entriesOf = (o: unknown): [string, unknown][] =>
+  o !== null && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o) : [];
+/** The entries that have a value, in order: a field with none is left out. */
+const present = (entries: [string, unknown][]): Record<string, unknown> =>
+  Object.fromEntries(entries.filter(([, v]) => v !== undefined));
+
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const time = (v: unknown): string | undefined =>
+  typeof v === 'string' && RFC3339.test(v) && Number.isFinite(Date.parse(v)) ? v : undefined;
+
+/** A host, or a bracketed IPv6 address, with an optional port of 0 to 65535. */
+function plainHostPort(hostport: string): boolean {
+  const portOk = (p: string | undefined) =>
+    p === undefined || p === '' || (/^\d+$/.test(p) && Number(p) <= 65_535);
+  if (hostport.startsWith('[')) {
+    const close = hostport.indexOf(']');
+    if (close < 0) return false;
+    const ip = hostport.slice(1, close);
+    const rest = hostport.slice(close + 1);
+    return (
+      /^[0-9a-fA-F:.]+$/.test(ip) &&
+      (rest === '' || (rest.startsWith(':') && portOk(rest.slice(1))))
+    );
+  }
+  const colon = hostport.indexOf(':');
+  const host = colon < 0 ? hostport : hostport.slice(0, colon);
+  return host !== '' && portOk(colon < 0 ? undefined : hostport.slice(colon + 1));
+}
+
+/** `raw` when it is an absolute http(s) URL with a host, written plainly, at most 4 KiB. */
+function webUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || bytes(raw) > MAX_TEXT_BYTES || /[\s\p{Cc}]/u.test(raw)) {
+    return undefined;
+  }
+  const m = /^https?:\/\/([^/?#]*)/i.exec(raw);
+  if (!m) return undefined;
+  const authority = m[1];
+  return plainHostPort(authority.slice(authority.lastIndexOf('@') + 1)) ? raw : undefined;
+}
+
+/** NUL and the line breaks a caller refuses in a cursor: LF, CR, NEL, LS and PS. */
+const BREAKS = new Set(
+  [0x00, 0x0a, 0x0d, 0x85, 0x2028, 0x2029].map((c) => String.fromCodePoint(c)),
+);
+
+/** Why `cursor` could never have been printed by a listing, or undefined when it could. */
+function unusable(cursor: string): string | undefined {
+  if (cursor === '') return 'empty';
+  if (cursor.startsWith('-')) return 'it begins with "-"';
+  if ([...cursor].some((c) => BREAKS.has(c))) return 'it holds a NUL or a line break';
+  if (bytes(cursor) > MAX_TEXT_BYTES) return 'it is over 4 KiB';
+  return undefined;
+}
+
+const cursorFor = (resource: SyncResource, id: string) => `${resource}:${id}`;
+
+/** The id a cursor of this resource names, or undefined for a cursor it does not know. */
+function afterId(resource: SyncResource, cursor: string | undefined): string | undefined {
+  const prefix = `${resource}:`;
+  if (cursor === undefined || !cursor.startsWith(prefix) || cursor === prefix) return undefined;
+  return cursor.slice(prefix.length);
+}
+
+function effortDraft(e: Effort, projects: RegistryFile['projects']): Draft {
+  const area = text(e.area) ?? '';
+  const task = text(e.task) || undefined; // an empty task is no task
+  const pullRequest = webUrl(e.pr?.url);
+  const root = Object.hasOwn(projects, e.project) ? text(projects[e.project]?.root) : undefined;
+  return {
+    id: e.id,
+    title: task ? `${area} (${task})` : area,
+    url: pullRequest ?? null,
+    updated_at: time(e.lastActivity) ?? null,
+    fields: present([
+      ['project', text(e.project)],
+      ['area', text(e.area)],
+      ['task', task],
+      ['branch_type', text(e.type)],
+      ['mode', text(e.mode)],
+      ['state', text(e.state)],
+      ['branch', text(e.branch)],
+      ['worktree', text(e.worktree)],
+      ['project_root', root],
+      ['pull_request', pullRequest],
+      ['started_at', time(e.started)],
+    ]),
+  };
+}
+
+function leaseDraft(l: Lease): Draft {
+  const kind = text(l.kind);
+  const value =
+    typeof l.value === 'number' && Number.isFinite(l.value) ? String(l.value) : text(l.value);
+  const effort = text(l.effort);
+  return {
+    id: l.id,
+    title: [kind, value].filter((part) => part !== undefined).join(' '),
+    url: null,
+    updated_at: time(l.touched) ?? null,
+    fields: present([
+      ['effort', effort && bytes(effort) <= MAX_TEXT_BYTES ? effort : undefined],
+      ['kind', kind],
+      ['value', value],
+      ['ports', tags(entriesOf(l.ports).map(([name, port]) => `${name}=${String(port)}`))],
+      // the services this lease started: the only ones it holds a pid for
+      ['services', tags(entriesOf(l.pids).map(([name]) => name))],
+      ['expires_at', time(l.expires)],
+      ['touched_at', time(l.touched)],
+    ]),
+  };
+}
+
+/** The record as listed, or undefined when it cannot be: its id is no cursor, or it is too big. */
+function itemOf(resource: SyncResource, d: Draft): SyncItem | undefined {
+  if (typeof d.id !== 'string' || d.id === '' || unusable(cursorFor(resource, d.id))) return;
+  if (bytes(JSON.stringify(d.fields)) > MAX_FIELDS_BYTES) return;
+  const title = cut(d.title, MAX_TITLE_CHARS);
+  const version = createHash('sha256')
+    .update(JSON.stringify([title, d.url, d.updated_at, d.fields]))
+    .digest('hex');
+  return { id: d.id, title, url: d.url, updated_at: d.updated_at, version, fields: d.fields };
+}
+
+const isResource = (r: string): r is SyncResource =>
+  (SYNC_RESOURCES as readonly string[]).includes(r);
+
+/** One page of `resource`'s listing after `cursor` (none: the first page). */
+export function syncPage(
+  r: RegistryFile,
+  resource: string,
+  cursor?: string,
+  limits: PageLimits = PAGE_LIMITS,
+): SyncPage {
+  if (!isResource(resource)) {
+    throw new WorkkitError(
+      'RESOURCE_UNKNOWN',
+      `work plugin sync lists ${SYNC_RESOURCES.join(' and ')}; "${resource}" is neither`,
+      { resource, resources: [...SYNC_RESOURCES] },
+    );
+  }
+  const why = cursor === undefined ? undefined : unusable(cursor);
+  if (why) {
+    throw new WorkkitError(
+      'CURSOR_INVALID',
+      `this cursor could not have been printed by work plugin sync (${why}): give back the next_cursor of a page, or leave --cursor out for the first page`,
+      { reason: why },
+    );
+  }
+
+  const drafts =
+    resource === 'effort'
+      ? r.efforts.map((e) => effortDraft(e, r.projects))
+      : r.leases.map(leaseDraft);
+  const seen = new Set<string>();
+  const items: SyncItem[] = [];
+  for (const d of drafts) {
+    if (seen.has(d.id)) continue;
+    const item = itemOf(resource, d);
+    if (!item) continue;
+    seen.add(item.id);
+    items.push(item);
+  }
+  items.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  const after = afterId(resource, cursor);
+  const rest = after === undefined ? items : items.filter((i) => i.id > after);
+  const upserts: SyncItem[] = [];
+  let size = 0;
+  for (const item of rest) {
+    const itemBytes = bytes(JSON.stringify(item)) + 1;
+    const full =
+      upserts.length >= Math.max(1, limits.maxItems) ||
+      (upserts.length > 0 && size + itemBytes > limits.maxBytes);
+    if (full) break;
+    upserts.push(item);
+    size += itemBytes;
+  }
+  const done = upserts.length === rest.length;
+  const last = upserts.at(-1);
+  return {
+    upserts,
+    deletes: [],
+    next_cursor: done || !last ? null : cursorFor(resource, last.id),
+    done,
+    snapshot_complete: done,
+  };
+}

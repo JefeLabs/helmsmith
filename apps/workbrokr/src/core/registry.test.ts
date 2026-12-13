@@ -194,6 +194,55 @@ describe('Registry', () => {
   });
 });
 
+describe('readRegistry: a read that changes nothing', () => {
+  it('reads a home that does not exist as empty and does not make it', async () => {
+    const { existsSync, mkdtempSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { readRegistry } = await import('./registry.js');
+    const parent = mkdtempSync(join(tmpdir(), 'wk-ro-'));
+    const home = join(parent, 'missing');
+    expect(readRegistry(home)).toMatchObject({
+      version: 1,
+      projects: {},
+      leases: [],
+      efforts: [],
+    });
+    expect(existsSync(home)).toBe(false);
+    rmSync(parent, { recursive: true, force: true });
+  });
+
+  it('takes no lock: it reads at once while another process holds it, and leaves it alone', async () => {
+    const { existsSync, mkdirSync, mkdtempSync, readdirSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { lockDir } = await import('./paths.js');
+    const { readRegistry } = await import('./registry.js');
+    const home = mkdtempSync(join(tmpdir(), 'wk-ro-'));
+    Registry.open(home).upsertProject('p', { root: '/path/to/p', ranges: {} });
+    const before = readFileSync(registryFile(home), 'utf8');
+    mkdirSync(lockDir(home));
+    const started = Date.now();
+    expect(readRegistry(home).projects.p?.root).toBe('/path/to/p');
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(existsSync(lockDir(home))).toBe(true);
+    expect(readFileSync(registryFile(home), 'utf8')).toBe(before);
+    expect(readdirSync(home).sort()).toEqual(['registry.json', 'registry.lock']);
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it('refuses a corrupt registry as the Registry does', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { readRegistry } = await import('./registry.js');
+    const home = mkdtempSync(join(tmpdir(), 'wk-ro-'));
+    writeFileSync(registryFile(home), '{ not json');
+    expect(() => readRegistry(home)).toThrow(/is corrupt/);
+    rmSync(home, { recursive: true, force: true });
+  });
+});
+
 describe('W13: registry lock liveness', () => {
   it('reclaims a stale lock within the wait instead of failing every command for longer than it waits', async () => {
     const { mkdirSync, mkdtempSync, utimesSync } = await import('node:fs');

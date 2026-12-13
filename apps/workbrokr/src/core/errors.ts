@@ -28,6 +28,8 @@ export type ErrorCode =
   | 'PUSH_REJECTED'
   | 'PRITTY_FAILED'
   | 'PR_CLOSED'
+  | 'RESOURCE_UNKNOWN'
+  | 'CURSOR_INVALID'
   | 'INTERNAL';
 
 const REFUSALS = new Set<ErrorCode>([
@@ -53,6 +55,8 @@ const REFUSALS = new Set<ErrorCode>([
   'DIRTY_WORKTREE',
   'UNPUSHED',
   'PR_CLOSED',
+  'RESOURCE_UNKNOWN',
+  'CURSOR_INVALID',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */
