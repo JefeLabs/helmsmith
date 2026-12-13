@@ -311,7 +311,8 @@ impl ToolView {
     /// prompt-based operation that takes a selection, as the model holds
     /// them: a drop of the link keeps them. While the operations are not
     /// known (a read refused), the operations' part stays as it was last
-    /// known, so a refused read never clears a person's selection.
+    /// known, so a refused read of the operations never clears a person's
+    /// selection.
     fn offer_marks(&mut self, cx: &mut Context<Self>) {
         let (action, operation) = {
             let table = self.table.read(cx).delegate();

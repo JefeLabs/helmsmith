@@ -105,11 +105,12 @@ pub(crate) fn still_offered<'a>(
 
 /// A press's end: the button pressed (`focus`) takes the keyboard, so it
 /// comes back there when the sheet closes, and the call sheet opens on
-/// `request`; without one, nothing opens and `stale` goes to the log.
+/// `request`; without one, nothing opens and `stale`, a fixed sentence, goes
+/// to the log.
 pub(crate) fn open_call(
     services: &ShellServices,
     request: Option<CallRequest>,
-    stale: &str,
+    stale: &'static str,
     focus: &FocusHandle,
     window: &mut Window,
     cx: &mut App,

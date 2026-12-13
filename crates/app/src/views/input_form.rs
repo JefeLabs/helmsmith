@@ -285,7 +285,8 @@ impl InputForm {
         cx.notify();
     }
 
-    /// Turns every control off, or on again: an off control takes no edit.
+    /// Turns every box, tick and pick off, or on again: an off control takes
+    /// no edit. A failed reading's `Try again` stays on, as it changes no value.
     pub fn set_off(&mut self, off: bool, cx: &mut Context<Self>) {
         self.off = off;
         cx.notify();
