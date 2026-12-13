@@ -578,8 +578,14 @@ fn views_read_colours_through_their_region() {
 /// The product code of the view file `file` under `src/views/chat`, its
 /// comment lines left out.
 fn chat_view_code(file: &str) -> String {
+    view_code(&format!("chat/{file}"))
+}
+
+/// The product code of the view file `file` under `src/views`, its comment
+/// lines left out.
+fn view_code(file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/views/chat")
+        .join("src/views")
         .join(file);
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
@@ -656,6 +662,32 @@ fn a_notice_s_sentence_is_given_the_chat_s_text() {
     assert!(
         view.contains("chat_text: paint.chat_text,"),
         "the chat's rows are given it"
+    );
+}
+
+/// A compact marker's initial sits on the pane's surface, inside the agent's
+/// colored outline, so it takes the pane's text. A headless test cannot read
+/// a label's colour, so the source is read: the one label that draws the
+/// initial is given the left pane's text on every branch.
+#[test]
+fn a_compact_marker_s_initial_is_drawn_in_the_pane_s_text() {
+    let agents = view_code("agents/mod.rs");
+    let initials: Vec<&str> = agents
+        .match_indices("Label::new(row.initial")
+        .map(|(at, _)| chain_at(&agents, at))
+        .collect();
+    let [initial] = initials.as_slice() else {
+        panic!("one label draws a marker's initial: {initials:?}");
+    };
+    assert!(
+        chain_calls(initial, ".text_color(paint.foreground)"),
+        "the initial takes the pane's text: {initial}"
+    );
+    assert!(
+        agents.contains(
+            "let (surface, foreground) = region_paint(native.as_deref(), Region::LeftPane, cx);"
+        ),
+        "the pane's text is the left pane region's"
     );
 }
 

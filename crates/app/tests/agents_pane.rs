@@ -28,8 +28,8 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
-    point, px, AppContext as _, Background, Bounds, ElementId, Entity, MouseButton, Pixels, Quad,
-    Role, ScrollDelta, TestAppContext, WindowHandle,
+    point, px, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, MouseButton, Pixels,
+    Quad, Role, ScrollDelta, TestAppContext, WindowHandle,
 };
 use smithagents_app::app_state::{AppState, AppStateStore};
 use smithagents_app::layout_store::COMPACT_LEFT_PANE_WIDTH;
@@ -641,6 +641,62 @@ fn compact(cx: &mut TestAppContext, window: WindowHandle<Root>, state: &Entity<S
         .unwrap();
 }
 
+/// The border painted around the element at `bounds` in the last frame: its
+/// color and its top, right, bottom and left widths in pixels, read from the
+/// topmost bordered quad with those bounds (a round-cornered border is painted
+/// as such quads, each masked to one edge); `None` when none has a border.
+fn border_of(window: &gpui_kit::Window, bounds: Bounds<Pixels>) -> Option<(Hsla, [f32; 4])> {
+    let scale = window.scale_factor();
+    let near =
+        |painted: f32, laid_out: Pixels| (painted - f32::from(laid_out) * scale).abs() <= 0.5;
+    window
+        .painted_quads()
+        .into_iter()
+        .filter(|quad| {
+            let painted = quad.bounds;
+            near(painted.origin.x.0, bounds.left())
+                && near(painted.origin.y.0, bounds.top())
+                && near(painted.size.width.0, bounds.size.width)
+                && near(painted.size.height.0, bounds.size.height)
+                && quad.border_widths.left.0 > 0.
+        })
+        .max_by_key(|quad| quad.order)
+        .map(|quad| {
+            let widths = quad.border_widths;
+            (
+                quad.border_color,
+                [widths.top, widths.right, widths.bottom, widths.left].map(|width| width.0 / scale),
+            )
+        })
+}
+
+/// Asserts that `name`'s compact marker square at `swatch` is drawn as an
+/// outline: a 2 px border in its color `accent`, and inside it the pane's
+/// `surface`, not `accent`.
+fn assert_outlined(
+    window: &gpui_kit::Window,
+    swatch: Bounds<Pixels>,
+    accent: Hsla,
+    surface: Background,
+    name: &str,
+) {
+    assert_eq!(
+        border_of(window, swatch),
+        Some((accent, [2.; 4])),
+        "{name}'s marker is outlined in its color"
+    );
+    let inside = painted_at(window, swatch.center());
+    assert_ne!(
+        inside,
+        Background::from(accent),
+        "{name}'s marker is not filled with its color"
+    );
+    assert_eq!(
+        inside, surface,
+        "{name}'s marker shows the pane's surface inside its outline"
+    );
+}
+
 #[gpui_kit::test]
 fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut TestAppContext) {
     let mercury = agent_with("Mercury", 0, 200.0, AgentState::Working);
@@ -651,6 +707,7 @@ fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut 
     let (window, state) = open_with_commands(cx, model, &fake, None);
     compact(cx, window, &state);
     let native = dark_native();
+    let surface = todays_surface(&native, Region::LeftPane);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         let strip = window.find(LEFT_PANE_ID).bounds();
@@ -671,12 +728,8 @@ fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut 
                 .collect();
             assert_eq!(shown, [initial], "only the initial is drawn");
             let swatch = window.within(id.clone()).find(SWATCH_ID).bounds();
-            assert_eq!(
-                painted_at(window, swatch.origin + point(px(6.), px(6.))),
-                Background::from(srgb_to_hsla(agent_accent(&native, agent.color.h))),
-                "{}'s marker shows its color",
-                agent.name
-            );
+            let accent = srgb_to_hsla(agent_accent(&native, agent.color.h));
+            assert_outlined(window, swatch, accent, surface, &agent.name);
         }
         let dot = window
             .within(agent_marker_id(mars.id))
