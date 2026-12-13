@@ -7,7 +7,9 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
+  type Stats,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -33,8 +35,8 @@ export interface RetireWorktreeOptions {
   manifest?: Manifest;
   /** HELMSMITH_HOME (default: the environment's), read only with a manifest. */
   home?: string;
-  /** What deletes the folder; a test throws from it to cut a removal off. */
-  removeFolder?: (path: string) => void;
+  /** What deletes one entry at the folder's top level; a test throws from it to cut a removal off. */
+  removeEntry?: (path: string) => void;
 }
 
 export interface RetireWorktreeResult {
@@ -156,20 +158,10 @@ function unheldCount(git: Git, branch: string, head: string): number {
   return n;
 }
 
-/** The folder's identity: the same directory, not merely the same path. */
-function folderId(path: string): string | null {
-  try {
-    const s = lstatSync(path, { bigint: true });
-    return `${s.dev}:${s.ino}`;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Written once every check has passed and before anything is deleted. It names the registration
- * (its name, and a token written into it), the HEAD and the folder the checks judged, so a rerun
- * finishes this removal and nothing that later took the same path.
+ * (its name, and a token written into it and into the folder's marker) and the HEAD the checks
+ * judged, so a rerun finishes this removal and nothing that later took the same path.
  */
 interface Mark {
   version: 1;
@@ -179,9 +171,45 @@ interface Mark {
   head: string;
   branch: string;
   deleteBranch: boolean;
-  folder: string | null;
   archived: string[];
 }
+
+/**
+ * Written at the folder's root after the mark and before any deletion, holding the mark's token,
+ * and deleted last: the folder's identity on any file system, where an inode number is not.
+ */
+const MARKER = '.workbrokr-retiring';
+
+function markerIn(folder: string): string | undefined {
+  try {
+    const file = join(folder, MARKER);
+    return lstatSync(file).isFile() ? readFileSync(file, 'utf8').trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What stands at a mark's path. Only nothing, or a folder whose marker holds its token, is ours. */
+function foundAt(path: string, token: string): 'gone' | 'marked' | 'empty' | 'other' {
+  let st: Stats;
+  try {
+    st = lstatSync(path);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 'gone';
+    throw err;
+  }
+  if (!st.isDirectory()) return 'other';
+  if (readdirSync(path).length === 0) return 'empty';
+  return markerIn(path) === token ? 'marked' : 'other';
+}
+
+const notMarked = (folder: string) =>
+  new WorkkitError(
+    'FOLDER_NOT_MARKED',
+    `${folder} is not provably the folder a cut-off \`work retire\` was deleting: it holds no ${MARKER} with that removal's token, so it is kept. Move it away or delete it yourself, then retire again to finish the removal`,
+    { folder },
+  );
 
 const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
@@ -221,19 +249,33 @@ interface Scene {
   entry?: Listed;
 }
 
-function isLive(s: Scene, m: Mark): boolean {
-  const folder = folderId(m.path);
-  if (folder !== null && folder !== m.folder) return false;
+/**
+ * `live`: the removal to finish. `blocked`: a folder stands at the path that is not provably the
+ * removal's own; it is refused and the mark kept. `stale`: the mark is dropped and the full checks
+ * run.
+ */
+function judge(s: Scene, m: Mark): 'live' | 'blocked' | 'stale' {
+  const found = foundAt(m.path, m.token);
   if (!s.entry) {
-    // git no longer knows the path (`git worktree prune` ran): only the same folder, without a
+    // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
     // `.git` of its own, is finished
-    return folder === null || !existsSync(join(m.path, '.git'));
+    if (found === 'gone') return 'live';
+    if (found !== 'marked') return 'blocked';
+    return existsSync(join(m.path, '.git')) ? 'stale' : 'live';
   }
-  if (registrationOf(s.common, s.entry.real) !== m.name) return false;
   const admin = join(s.common, 'worktrees', m.name);
-  if (readToken(admin) !== m.token || s.entry.head !== m.head) return false;
+  // a new worktree made at the path has a registration of another name, or without the token
+  if (registrationOf(s.common, s.entry.real) !== m.name || readToken(admin) !== m.token)
+    return 'stale';
+  // the removal empties the folder before it goes: an empty one is that, or new
+  if (found === 'empty') return 'blocked';
+  // the marker comes before any deletion: a full folder without it was never touched
+  if (found === 'other' || s.entry.head !== m.head) return 'stale';
+  if (found === 'gone') return 'live';
   // a cut-off removal only takes files away; anything changed, added or untracked is new work
-  return folder === null || statusLines(s.git, admin, m.path).every((l) => l.startsWith(' D '));
+  return statusLines(s.git, admin, m.path).every((l) => l.startsWith(' D ') || l === `?? ${MARKER}`)
+    ? 'live'
+    : 'stale';
 }
 
 const isOpen = (e: Effort) => e.state === 'starting' || e.state === 'active';
@@ -264,12 +306,20 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
 
   let live: Mark | undefined;
   let liveFile = '';
+  let blocked: Mark | undefined;
   for (const { file, mark } of marksFor(common, target)) {
-    if (!live && isLive(s, mark)) {
+    const verdict = live ? 'stale' : judge(s, mark);
+    if (verdict === 'live') {
       live = mark;
       liveFile = file;
-    } else rmSync(file, { force: true });
+    } else if (verdict === 'blocked') blocked ??= mark;
+    else {
+      if (markerIn(mark.path) === mark.token) rmSync(join(mark.path, MARKER), { force: true });
+      rmSync(file, { force: true });
+    }
   }
+  // kept for the rerun that finishes once the folder is moved
+  if (!live && blocked) throw notMarked(blocked.path);
 
   if (!live && !entry)
     throw new WorkkitError(
@@ -305,7 +355,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     const head = e.head as string;
     const branch = e.branch as string;
     const deleteBranch = !o.keepBranch && unheldCount(git, branch, head) === 0;
-    const folder = folderId(e.path);
+    const folder = existsSync(e.path);
     const labelled = records[0];
     const label = labelled
       ? labelled.task
@@ -314,19 +364,27 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
       : `_worktree/${name}`;
     // archive copies and deletes nothing of the worktree: done before the mark, so a mark is
     // followed directly by the removal
-    const archived =
-      o.manifest && folder !== null ? archivePaths(main.path, o.manifest, label, e.path) : [];
+    const archived = o.manifest && folder ? archivePaths(main.path, o.manifest, label, e.path) : [];
     const token = randomUUID();
     writeFileSync(join(common, 'worktrees', name, TOKEN_FILE), `${token}\n`);
-    mark = { version: 1, token, name, path: e.path, head, branch, deleteBranch, folder, archived };
+    mark = { version: 1, token, name, path: e.path, head, branch, deleteBranch, archived };
     markFile = writeMark(common, mark);
+    // after the mark: a cut-off between the two leaves an untouched folder, checked in full again
+    if (folder) writeFileSync(join(e.path, MARKER), `${token}\n`);
   }
 
   if (records.length > 0)
     Registry.open(home).removeEfforts((e) => !isOpen(e) && canonical(e.worktree) === target);
 
-  if (existsSync(mark.path))
-    (o.removeFolder ?? ((p: string) => rmSync(p, { recursive: true, force: true })))(mark.path);
+  const found = foundAt(mark.path, mark.token);
+  if (found === 'marked') {
+    // everything else first, the marker last: until the folder is empty it proves itself ours
+    const removeEntry =
+      o.removeEntry ?? ((p: string) => rmSync(p, { recursive: true, force: true }));
+    for (const n of readdirSync(mark.path)) if (n !== MARKER) removeEntry(join(mark.path, n));
+    rmSync(join(mark.path, MARKER));
+    rmdirSync(mark.path);
+  } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
   if (existsSync(admin) && readToken(admin) === mark.token) {
     // with the folder gone, git drops only the registration; an older git that will not is
@@ -394,7 +452,8 @@ function checks(s: Scene, e: Listed, keepBranch: boolean): string {
       { worktree: e.path, head: e.head },
     );
   if (existsSync(e.path)) {
-    const files = statusLines(s.git, admin, e.path).length;
+    // a marker whose mark is gone is this tool's own leftover, never work
+    const files = statusLines(s.git, admin, e.path).filter((l) => l !== `?? ${MARKER}`).length;
     if (files > 0)
       throw new WorkkitError(
         'DIRTY_WORKTREE',

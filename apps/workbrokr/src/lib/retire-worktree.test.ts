@@ -4,14 +4,16 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
+  renameSync,
+  rmdirSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type Effort, Registry, readRegistry, validateManifest } from '../core/index.js';
 import { commitFile, gitIn, makeRepo, minimal } from '../core/testing/index.js';
@@ -31,10 +33,13 @@ const listed = () =>
     .split('\n')
     .filter((l) => l.startsWith('worktree '))
     .map((l) => l.slice('worktree '.length));
-const marks = () => {
-  const dir = join(repo.main, '.git', 'workbrokr', 'retiring');
-  return existsSync(dir) ? readdirSync(dir) : [];
-};
+const marksDir = () => join(repo.main, '.git', 'workbrokr', 'retiring');
+const marks = () => (existsSync(marksDir()) ? readdirSync(marksDir()) : []);
+/** The token of the one mark there is. */
+const markToken = () =>
+  (JSON.parse(readFileSync(join(marksDir(), marks()[0]), 'utf8')) as { token: string }).token;
+/** What a retire writes at the root of the folder it is deleting. */
+const MARKER = '.workbrokr-retiring';
 const branchExists = (b: string) => gitIn(repo.main, 'branch', '--list', b).trim() !== '';
 const tip = (b: string) => gitIn(repo.main, 'rev-parse', b).trim();
 const push = () => gitIn(wt, 'push', '-q', 'origin', 'feat/x');
@@ -58,13 +63,16 @@ async function refused(p: Promise<unknown>, code: string, details?: Record<strin
   expect(marks()).toEqual([]);
 }
 
-/** Run a retire whose folder removal does `partly` and then dies, as a killed process would. */
+/**
+ * Run a retire whose folder removal, at the first entry it would delete, does `partly` and then
+ * dies, as a killed process would.
+ */
 async function cutOff(partly: (folder: string) => void, o: Partial<RetireWorktreeOptions> = {}) {
   await expect(
     retire({
       ...o,
-      removeFolder: (folder) => {
-        partly(folder);
+      removeEntry: (entry) => {
+        partly(dirname(entry));
         throw new Error('cut off');
       },
     }),
@@ -378,20 +386,124 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(existsSync(join(wt, 'notes.txt'))).toBe(true);
   });
 
-  it('…even in the very same folder, whose only change looks like a cut-off: the registration tells them apart', async () => {
+  it('…even a new worktree in the very same folder, whose only change looks like a cut-off: it holds no marker', async () => {
     push();
-    const folder = statSync(wt, { bigint: true });
     await cutOff((at) => {
-      for (const f of readdirSync(at)) rmSync(join(at, f), { recursive: true, force: true });
+      for (const f of readdirSync(at))
+        if (f !== MARKER) rmSync(join(at, f), { recursive: true, force: true });
     });
     gitIn(repo.main, 'worktree', 'prune');
+    rmSync(join(wt, MARKER)); // emptied by hand, to be used again
     gitIn(repo.main, 'worktree', 'add', '-q', wt, 'feat/x');
-    const again = statSync(wt, { bigint: true });
-    expect([again.dev, again.ino]).toEqual([folder.dev, folder.ino]);
-    // new work that is only a deletion: same name, same HEAD, same folder, status " D"
+    // new work that is only a deletion: same path, same name, same HEAD, status " D"
     rmSync(join(wt, 'README.md'));
     await refused(retire(), 'DIRTY_WORKTREE');
     expect(gitIn(wt, 'status', '--porcelain')).toBe(' D README.md\n');
+  });
+
+  it('writes a marker holding the mark’s token at the root before deleting anything, and deletes it last', async () => {
+    push();
+    const handed: string[] = [];
+    let held: string | undefined;
+    await expect(
+      retire({
+        removeEntry: (entry) => {
+          held ??= readFileSync(join(wt, MARKER), 'utf8').trim();
+          handed.push(basename(entry));
+          if (handed.length === 2) throw new Error('cut off');
+          rmSync(entry, { recursive: true, force: true });
+        },
+      }),
+    ).rejects.toThrow('cut off');
+    expect(held).toBe(markToken());
+    expect(handed).not.toContain(MARKER);
+    expect(readFileSync(join(wt, MARKER), 'utf8').trim()).toBe(markToken());
+    const r = await retire();
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('FOLDER_NOT_MARKED: never deletes a new plain folder made at the path after a prune, says where it is, and finishes once it is moved', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, '.git'));
+      rmSync(join(folder, 'README.md'));
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    rmSync(wt, { recursive: true, force: true });
+    mkdirSync(wt);
+    writeFileSync(join(wt, 'mine.txt'), 'not the worktree');
+    for (let run = 0; run < 2; run++) {
+      await expect(retire()).rejects.toMatchObject({
+        code: 'FOLDER_NOT_MARKED',
+        message: expect.stringContaining(wt),
+        details: { folder: wt },
+      });
+      expect(readFileSync(join(wt, 'mine.txt'), 'utf8')).toBe('not the worktree');
+      expect(marks()).toHaveLength(1);
+    }
+    renameSync(wt, `${wt}-moved`);
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(join(`${wt}-moved`, 'mine.txt'))).toBe(true);
+    expect(branchExists('feat/x')).toBe(false);
+    expect(marks()).toEqual([]);
+  });
+
+  it('FOLDER_NOT_MARKED: …nor the very folder, when its marker holds another token', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, '.git'));
+      rmSync(join(folder, 'README.md'));
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    writeFileSync(join(wt, MARKER), 'another-removal\n');
+    await expect(retire()).rejects.toMatchObject({
+      code: 'FOLDER_NOT_MARKED',
+      details: { folder: wt },
+    });
+    expect(readFileSync(join(wt, MARKER), 'utf8')).toBe('another-removal\n');
+    expect(marks()).toHaveLength(1);
+  });
+
+  it('FOLDER_NOT_MARKED: an empty folder, as a cut-off between the marker and the folder leaves it; the rerun finishes once it is gone', async () => {
+    push();
+    await cutOff((folder) => {
+      for (const f of readdirSync(folder))
+        rmSync(join(folder, f), { recursive: true, force: true });
+    });
+    expect(readdirSync(wt)).toEqual([]);
+    await expect(retire()).rejects.toMatchObject({
+      code: 'FOLDER_NOT_MARKED',
+      details: { folder: wt },
+    });
+    expect(marks()).toHaveLength(1);
+    rmdirSync(wt);
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(listed()).not.toContain(wt);
+  });
+
+  it('checks in full a folder whose marker was never written: nothing was deleted yet', async () => {
+    push();
+    await cutOff(() => {});
+    rmSync(join(wt, MARKER));
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(r.message).not.toMatch(/cut off/);
+    expect(existsSync(wt)).toBe(false);
+    expect(marks()).toEqual([]);
+  });
+
+  it('a marker left without its mark never blocks a retire', async () => {
+    push();
+    await cutOff(() => {});
+    rmSync(marksDir(), { recursive: true });
+    expect(existsSync(join(wt, MARKER))).toBe(true);
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(wt)).toBe(false);
   });
 
   it('checks in full when files were added after a cut-off that deleted nothing', async () => {
