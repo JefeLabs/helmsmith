@@ -531,6 +531,63 @@ fn failed_read() -> Vec<Action> {
 }
 
 #[test]
+fn an_older_answer_after_a_newer_one_changes_no_list() {
+    let mut model = OperationsModel::default();
+    model.read_started(1);
+    model.mark_stale();
+    model.read_started(2);
+    model.load(OperationsRead {
+        number: 2,
+        operations: Some(vec![operation("op3", OperationScope::Row)]),
+        ..loaded()
+    });
+    assert!(model.operations_current());
+    let failed = model.load(OperationsRead {
+        number: 1,
+        operations: None,
+        follow_ups: None,
+        caps: None,
+        calls: None,
+        failure: Some("The daemon did not answer".into()),
+    });
+    assert!(!failed, "an older answer changed the model");
+    let older = model.load(OperationsRead {
+        number: 1,
+        calls: Some(vec![call(1, CallState::Started, CallStarter::Person)]),
+        ..loaded()
+    });
+    assert!(!older, "an older answer changed the model");
+    let ids: Vec<&str> = model.operations().iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, vec!["op3"]);
+    assert!(model.operations_current());
+    assert!(model.follow_ups_known());
+    assert_eq!(model.caps(), Some(caps(Some(2000), Some(5))));
+    assert_eq!(model.failure(), None);
+    assert!(model.calls().is_empty());
+}
+
+#[test]
+fn a_held_read_s_answer_after_a_newer_begin_keeps_what_events_changed() {
+    let mut model = OperationsModel::default();
+    model.read_started(1);
+    model.read_started(2);
+    model.apply_event(&EventKind::OperationCallUpdated(call(
+        1,
+        CallState::Started,
+        automatic(1),
+    )));
+    for number in [1, 2] {
+        model.load(OperationsRead {
+            number,
+            calls: Some(vec![call(1, CallState::Starting, automatic(1))]),
+            ..loaded()
+        });
+    }
+    assert_eq!(model.calls().len(), 1);
+    assert_eq!(model.calls()[0].state, CallState::Started);
+}
+
+#[test]
 fn a_read_s_start_after_a_failed_one_is_a_change() {
     let mut model = ShellModel::new();
     for action in failed_read() {

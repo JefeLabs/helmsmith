@@ -197,7 +197,9 @@ impl OperationsModel {
 
     /// Takes a read's lists; a list that is `None` becomes unknown, the calls (`None`) stay. Never news.
     /// The operations become current only when they were read and the read
-    /// began after the last mark. Returns whether anything held changed.
+    /// began after the last mark. The answer of a read numbered below the
+    /// last one loaded changes nothing: its lists are older. Returns whether
+    /// anything held changed.
     pub fn load(&mut self, read: OperationsRead) -> bool {
         let OperationsRead {
             number,
@@ -207,6 +209,14 @@ impl OperationsModel {
             calls,
             failure,
         } = read;
+        if number < self.last_loaded {
+            tracing::debug!(
+                number,
+                last_loaded = self.last_loaded,
+                "an older read's answer is not loaded"
+            );
+            return false;
+        }
         let was_reading = self.reading();
         let mut changed = self.load_operations(number, operations, failure);
         changed |= self.load_follow_ups(follow_ups);
@@ -214,8 +224,12 @@ impl OperationsModel {
         if let Some(calls) = calls {
             changed |= self.load_calls(calls);
         }
-        self.touched.clear();
-        self.last_loaded = self.last_loaded.max(number);
+        // The calls events changed since a newer read began are kept over
+        // that read's answer too.
+        if number >= self.last_begun {
+            self.touched.clear();
+        }
+        self.last_loaded = number;
         changed |= was_reading != self.reading();
         tracing::debug!(
             number,
