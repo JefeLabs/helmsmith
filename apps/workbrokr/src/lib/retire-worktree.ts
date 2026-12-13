@@ -463,6 +463,29 @@ function judge(s: Scene, m: Mark): 'live' | 'blocked' | 'stale' {
 
 const isOpen = (e: Effort) => e.state === 'starting' || e.state === 'active';
 
+/** Never deleted, whatever a worktree had checked out. */
+const BASE_BRANCHES = ['main', 'master', 'develop', 'trunk'];
+
+/**
+ * Why `branch` is not the worktree's own to delete: a base branch, or checked out in another
+ * worktree. Undefined when it is only the worktree's own.
+ */
+function baseBranch(
+  s: Scene,
+  branch: string,
+  manifest: Manifest | undefined,
+  self: string,
+): string | undefined {
+  if (BASE_BRANCHES.includes(branch)) return 'which is a base branch';
+  const head = s.git.tryRun(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']);
+  if (head.code === 0 && head.out.trim() === `origin/${branch}`)
+    return "which is origin's default branch";
+  if (manifest?.baseBranch === branch) return "which is the manifest's base branch";
+  if (manifest?.protectedBranches.includes(branch)) return 'which the manifest protects';
+  const other = s.entries.find((x) => x.real !== self && x.branch === branch);
+  return other ? `which is checked out in ${other.path}` : undefined;
+}
+
 /**
  * Retire one linked worktree of the repository `cwd` stands in, with or without a manifest:
  * refuse what would lose work, archive the manifest's paths, mark, remove the folder and its
@@ -534,10 +557,12 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   if (!mark) {
     // with no live mark there is a listed entry: WORKTREE_INVALID above otherwise
     const e = entry as Listed;
-    const name = checks(s, e, Boolean(o.keepBranch));
+    // a branch never deleted keeps its commits, as --keep-branch does
+    const stays = e.branch ? baseBranch(s, e.branch, o.manifest, target) : undefined;
+    const name = checks(s, e, Boolean(o.keepBranch) || stays !== undefined);
     const head = e.head as string;
     const branch = e.branch as string;
-    const deleteBranch = !o.keepBranch && unheldCount(git, branch, head) === 0;
+    const deleteBranch = !o.keepBranch && !stays && unheldCount(git, branch, head) === 0;
     const folder = existsSync(e.path);
     const labelled = records[0];
     const label = labelled
@@ -578,7 +603,10 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
 
   let kept = '';
   let branchDeleted = false;
-  if (mark.deleteBranch && !o.keepBranch) {
+  // judged again here, for a rerun of an older mark and a checkout made since
+  const stays = baseBranch(s, mark.branch, o.manifest, target);
+  if (stays) kept = `, ${stays}`;
+  else if (mark.deleteBranch && !o.keepBranch) {
     const tip = git.tryRun(['rev-parse', '--verify', '-q', `refs/heads/${mark.branch}`]);
     if (tip.code !== 0) branchDeleted = true;
     else if (tip.out.trim() !== mark.head || unheldCount(git, mark.branch, mark.head) > 0)
@@ -603,8 +631,11 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   };
 }
 
-/** Every refusal that keeps work; returns the registration's name. */
-function checks(s: Scene, e: Listed, keepBranch: boolean): string {
+/**
+ * Every refusal that keeps work; returns the registration's name. `branchStays`: --keep-branch, or
+ * a branch never deleted, whose commits are kept with it.
+ */
+function checks(s: Scene, e: Listed, branchStays: boolean): string {
   const nested = s.entries.find((x) => x.real !== e.real && within(e.real, x.real));
   if (nested)
     throw new WorkkitError(
@@ -645,7 +676,7 @@ function checks(s: Scene, e: Listed, keepBranch: boolean): string {
         { worktree: e.path, files },
       );
   }
-  if (!keepBranch) {
+  if (!branchStays) {
     const commits = unheldCount(s.git, e.branch, e.head);
     if (commits > 0)
       throw new WorkkitError(

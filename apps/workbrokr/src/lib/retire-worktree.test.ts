@@ -533,6 +533,91 @@ describe('retireWorktree: a removal that was cut off', () => {
   });
 });
 
+describe('retireWorktree: a base branch is never deleted', () => {
+  /** A worktree on a new `branch` from develop, pushed: held elsewhere, so deletable but for its name. */
+  const onPushed = (branch: string) => {
+    const at = addWorktree(join(dirname(repo.main), `wt-${branch}`), branch);
+    gitIn(at, 'push', '-q', 'origin', branch);
+    return at;
+  };
+  async function kept(
+    path: string,
+    branch: string,
+    why: string,
+    o: Partial<RetireWorktreeOptions> = {},
+  ) {
+    const r = await retire({ path, ...o });
+    expect(r).toMatchObject({ removed: path, branch, branchDeleted: false });
+    expect(r.message).toBe(`Removed the worktree ${path} and kept its branch ${branch}, ${why}.`);
+    expect(existsSync(path)).toBe(false);
+    expect(branchExists(branch)).toBe(true);
+  }
+
+  it('(the fixture has no origin/HEAD, so each test below is one rule)', () => {
+    expect(() => gitIn(repo.main, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD')).toThrow();
+  });
+
+  it.each(['main', 'master', 'trunk'])('keeps %s, a base branch by its name', async (b) => {
+    await kept(onPushed(b), b, 'which is a base branch');
+  });
+
+  it('keeps develop, once the main checkout is on another branch', async () => {
+    gitIn(repo.main, 'checkout', '-q', '-b', 'elsewhere');
+    const at = join(dirname(repo.main), 'wt-develop');
+    gitIn(repo.main, 'worktree', 'add', '-q', at, 'develop');
+    await kept(realpathSync(at), 'develop', 'which is a base branch');
+  });
+
+  it('keeps a base branch holding commits nothing else holds: never deleted, it is not UNPUSHED', async () => {
+    const at = addWorktree(join(dirname(repo.main), 'wt-trunk'), 'trunk');
+    commitFile(at, 't.txt', 't', 'unpushed on trunk');
+    const head = tip('trunk');
+    await kept(at, 'trunk', 'which is a base branch');
+    expect(tip('trunk')).toBe(head);
+  });
+
+  it("keeps origin's default branch", async () => {
+    const at = onPushed('release');
+    gitIn(repo.main, 'remote', 'set-head', 'origin', 'release');
+    await kept(at, 'release', "which is origin's default branch");
+  });
+
+  it("keeps the manifest's base branch and the branches it protects, with a manifest only", async () => {
+    expect((await retire({ path: onPushed('staging') })).branchDeleted).toBe(true);
+    await kept(onPushed('staging'), 'staging', "which is the manifest's base branch", {
+      manifest: validateManifest({ ...minimal, baseBranch: 'staging' }),
+    });
+    await kept(onPushed('qa'), 'qa', 'which the manifest protects', {
+      manifest: validateManifest({ ...minimal, protectedBranches: ['develop', 'qa'] }),
+    });
+  });
+
+  it('keeps a branch checked out in another worktree too, and refuses nothing for its commits', async () => {
+    commitFile(wt, 'a.txt', 'a', 'unpushed work');
+    const other = join(dirname(repo.main), 'wt-other');
+    gitIn(repo.main, 'worktree', 'add', '-q', '--force', other, 'feat/x');
+    await kept(wt, 'feat/x', `which is checked out in ${realpathSync(other)}`);
+    expect(existsSync(join(other, 'a.txt'))).toBe(true);
+  });
+
+  it('…also on a rerun, when the branch was checked out elsewhere after the cut-off', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, '.git'));
+      rmSync(join(folder, 'README.md'));
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    const other = join(dirname(repo.main), 'wt-other');
+    gitIn(repo.main, 'worktree', 'add', '-q', other, 'feat/x');
+    const r = await retire();
+    expect(r.branchDeleted).toBe(false);
+    expect(r.message).toBe(
+      `Removed the worktree ${wt} and kept its branch feat/x, which is checked out in ${realpathSync(other)}; this finished a removal that was cut off.`,
+    );
+    expect(existsSync(other)).toBe(true);
+  });
+});
+
 describe('retireWorktree: submodules', () => {
   const fileUrls = ['-c', 'protocol.file.allow=always'];
   /** wt's submodule, initialized: its repository lives under wt's registration, `modules/lib`. */

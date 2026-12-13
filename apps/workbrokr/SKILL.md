@@ -46,7 +46,7 @@ description: Start, run, finish and audit area-based work with `work` (@helmsmit
 | `work finish --area a [--task slug] [--into-area] [--park] [--force] [--json]` | Stop, release, push (or merge task into area) |
 | `work reap [--dry-run] [--json]` | Expire idle leases |
 | `work retire --area a [--json]` | Archive and remove an area's worktree, and drop the database of the slot it last used if that slot is free (destructive) |
-| `work retire --worktree p [--keep-branch] [--json]` | Remove one linked worktree by its path, and its branch when other refs hold every commit (destructive; `--keep-branch` keeps the branch) |
+| `work retire --worktree p [--keep-branch] [--json]` | Remove one linked worktree by its path, and its branch when other refs hold every commit (destructive; `--keep-branch` keeps the branch; a base branch, origin's default, the manifest's base or protected branches, or a branch checked out elsewhere is always kept) |
 | `work audit [--json]` | What would otherwise be forgotten |
 | `work plugin sync <effort\|lease> [--cursor c]` | One page of JSON of every effort or lease in the registry, in id order, for a tool that lists them (a command plugin); give `next_cursor` back for the next page. Reads only: no project, no lock, no writes |
 | `work mcp` | MCP stdio server |
