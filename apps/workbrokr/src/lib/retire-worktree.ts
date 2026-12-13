@@ -534,9 +534,10 @@ function removeAllBut(folder: string, keep: string[], removeEntry: (path: string
  * commit on its HEAD or a local branch that none of its remote-tracking branches or tags hold
  * (dependency managers check out fetched tags); its untracked files are not work, as the folder is
  * ignored. Remote-tracking means what a fetch writes: `refs/remotes`, and every ref a configured
- * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. Any
- * other is refused outright, and so is one that cannot be read. `own`: the `.git` of the worktree
- * and of each initialized submodule.
+ * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. A
+ * bare one with a configured remote URL is a cache, whose branches count as held. Any other is
+ * refused outright, and so is one that cannot be read. `own`: the `.git` of the worktree and of
+ * each initialized submodule.
  */
 function nestedChecks(
   s: Scene,
@@ -637,6 +638,14 @@ function nestedChecks(
       .map((v) => v.slice(v.indexOf(':') + 1))
       .filter((dst) => dst.includes('*'))
       .map((dst) => `--glob=${dst}`);
+    // a bare one with a remote is a cache (`git clone --bare` sets a URL and no fetch refspec, as
+    // Bundler's and similar git caches have): its branches are the remote's copies; one with no
+    // remote is judged strictly
+    if (bare) {
+      const urls = g(['config', '--get-regexp', '^remote\\..*\\.url$']);
+      if (urls.code > 1) cannotTell(dir, firstLine(urls)); // 1: none configured
+      if (urls.code === 0 && urls.out.trim()) fetched.push('--branches');
+    }
     const r = g(['rev-list', '--count', ...tips, '--not', '--remotes', '--tags', ...fetched]);
     const n = Number(r.out.trim());
     if (r.code !== 0 || r.out.trim() === '' || !Number.isInteger(n)) cannotTell(dir, firstLine(r));

@@ -604,22 +604,38 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     });
 
     it.each([
-      ['a bare clone, whose branches no fetch writes', false],
-      ['a push mirror (remote.<name>.mirror with no fetch refspec)', true],
+      ['git clone --bare', ['--bare'], '1'],
+      [
+        'git clone --bare --no-tags, as Bundler is believed to fill its git caches',
+        ['--bare', '--no-tags'],
+        '2',
+      ],
     ])(
-      'NESTED_REPOSITORY: one in an ignored folder holding a commit no remote-tracking branch, fetched ref or tag holds: %s',
-      async (_shape, pushMirror) => {
+      'a cache: one in an ignored folder with a remote counts its branches as held: %s',
+      async (_shape, how, unheld) => {
         ignoring('.build/\n');
         const bare = join(wt, '.build', 'repositories', 'copy');
-        gitIn(wt, 'clone', '-q', '--bare', upstream, bare);
-        if (pushMirror) gitIn(bare, 'remote', 'add', '--mirror=push', 'backup', upstream);
-        expect(gitIn(wt, 'status', '--porcelain')).toBe('');
-        await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
-          path: bare,
-          commits: 1,
-        });
+        gitIn(wt, 'clone', '-q', ...how, upstream, bare);
+        // a remote with no fetch refspec: its main holds a commit no ref a fetch writes or tag holds
+        const remote = gitIn(bare, 'config', '--get-regexp', '^remote\\.').trim().split('\n');
+        expect(remote.some((l) => l.startsWith('remote.origin.url '))).toBe(true);
+        expect(remote.filter((l) => l.startsWith('remote.origin.fetch '))).toEqual([]);
+        expect(
+          gitIn(bare, 'rev-list', '--count', 'main', '--not', '--remotes', '--tags').trim(),
+        ).toBe(unheld);
+        await retire();
+        expect(existsSync(wt)).toBe(false);
       },
     );
+
+    it('NESTED_REPOSITORY: one in an ignored folder with no remote, judged strictly, holding a commit no tag holds', async () => {
+      ignoring('.build/\n');
+      const bare = join(wt, '.build', 'repositories', 'local');
+      gitIn(wt, 'clone', '-q', '--bare', upstream, bare);
+      gitIn(bare, 'remote', 'remove', 'origin');
+      expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare, commits: 1 });
+    });
 
     it('NESTED_REPOSITORY: one in an ignored folder that git cannot read', async () => {
       ignoring('.build/\n');
@@ -633,12 +649,28 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       });
     });
 
-    it('NESTED_REPOSITORY: one outside any ignored folder, refused outright', async () => {
+    it('NESTED_REPOSITORY: one outside any ignored folder, refused outright, a cache with a remote too', async () => {
       push();
       const bare = join(wt, 'fixtures', 'repo.git');
-      gitIn(wt, 'init', '-q', '--bare', bare);
+      gitIn(wt, 'clone', '-q', '--bare', upstream, bare);
       await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare });
     });
+  });
+
+  it('a checkout whose fetch refspec writes outside refs/remotes counts those refs as remote-tracking', async () => {
+    ignoring('/deps/\n');
+    const at = join(wt, 'deps', 'custom');
+    mkdirSync(at, { recursive: true });
+    gitIn(at, 'init', '-q');
+    gitIn(at, 'remote', 'add', 'origin', upstream);
+    gitIn(at, 'config', 'remote.origin.fetch', '+refs/heads/*:refs/cache/origin/*');
+    gitIn(at, 'fetch', '-q', 'origin');
+    gitIn(at, 'checkout', '-q', '--detach', 'refs/cache/origin/main');
+    expect(gitIn(at, 'rev-list', '--count', 'HEAD', '--not', '--remotes', '--tags').trim()).toBe(
+      '1',
+    );
+    await retire();
+    expect(existsSync(wt)).toBe(false);
   });
 });
 
