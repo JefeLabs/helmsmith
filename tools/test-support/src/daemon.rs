@@ -2,6 +2,7 @@
 //! itself (which signals only a process that is that home's daemon), and a
 //! daemon started on this computer for a test.
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -340,16 +341,7 @@ fn zombie(pid: u32) -> bool {
 /// fake-claude and no agy or Codex ([`no_agy_or_codex`]), asked again while
 /// it is still starting, for up to 60 s. The home stops it on drop.
 pub async fn local_daemon(home: &TestHome) -> DaemonInfo {
-    let mut options = SpawnOptions {
-        args: vec![
-            "--claude-bin".into(),
-            fake_claude().into(),
-            "--idle-timeout-secs".into(),
-            "120".into(),
-        ],
-        env: Vec::new(),
-    };
-    options.args.extend(no_agy_or_codex(home.path()));
+    let options = local_daemon_options(home.path());
     let deadline = Instant::now() + READY_PATIENCE;
     loop {
         match ensure_daemon_with(home.path(), daemon_bin(), VERSION, &options).await {
@@ -364,4 +356,82 @@ pub async fn local_daemon(home: &TestHome) -> DaemonInfo {
     read_lockfile(home.path())
         .unwrap()
         .expect("the daemon wrote its lockfile")
+}
+
+/// How [`local_daemon`] starts the daemon of `home`: fake-claude, no agy or
+/// Codex, two minutes idle before it stops, and no key from the shell
+/// ([`without_shell_keys`]).
+fn local_daemon_options(home: &Path) -> SpawnOptions {
+    let mut options = SpawnOptions {
+        args: vec![
+            "--claude-bin".into(),
+            fake_claude().into(),
+            "--idle-timeout-secs".into(),
+            "120".into(),
+        ],
+        env: Vec::new(),
+    };
+    options.args.extend(no_agy_or_codex(home));
+    without_shell_keys(&options)
+}
+
+/// `options` with `GEMINI_API_KEY` and `GOOGLE_API_KEY` given empty values
+/// first, so a key in the shell that runs the tests never reaches the daemon:
+/// on a key, agy's key use publishes one more `limits_updated` at the start,
+/// and the start's events a test counts would depend on the shell. A pair of
+/// `options` that names one comes later and wins. `SpawnOptions` can only add
+/// a variable, so an empty value stands for none: agy's key use reads an
+/// empty `GEMINI_API_KEY` as no key.
+pub fn without_shell_keys(options: &SpawnOptions) -> SpawnOptions {
+    let mut env: Vec<(OsString, OsString)> = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+        .into_iter()
+        .map(|name| (name.into(), OsString::new()))
+        .collect();
+    env.extend(options.env.iter().cloned());
+    SpawnOptions {
+        args: options.args.clone(),
+        env,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    use smithagents_client::SpawnOptions;
+
+    use super::{local_daemon_options, without_shell_keys};
+
+    #[test]
+    fn a_local_daemon_gets_no_key_from_the_shell() {
+        let options = local_daemon_options(Path::new("/made-up-home"));
+        let empty = |name: &str| (OsString::from(name), OsString::new());
+        assert_eq!(
+            options.env,
+            [empty("GEMINI_API_KEY"), empty("GOOGLE_API_KEY")],
+            "both keys empty, so none of the shell's reaches the daemon"
+        );
+        assert!(
+            options.args.iter().any(|arg| arg == "--agy-bin"),
+            "{:?}",
+            options.args
+        );
+    }
+
+    #[test]
+    fn a_tests_own_key_comes_after_the_empties_and_wins() {
+        let given = SpawnOptions {
+            args: vec!["--made-up".into()],
+            env: vec![("GEMINI_API_KEY".into(), "made-up-key".into())],
+        };
+        let options = without_shell_keys(&given);
+        let names: Vec<&OsString> = options.env.iter().map(|(name, _)| name).collect();
+        assert_eq!(
+            names,
+            ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"]
+        );
+        assert_eq!(options.env[2], given.env[0], "the test's own pair is last");
+        assert_eq!(options.args, given.args);
+    }
 }

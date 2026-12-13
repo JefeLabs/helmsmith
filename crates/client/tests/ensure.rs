@@ -5,6 +5,7 @@ mod common;
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +62,18 @@ async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
     tokio::time::timeout(PATIENCE, fut)
         .await
         .unwrap_or_else(|_| panic!("{what} did not finish within {PATIENCE:?}"))
+}
+
+/// The product's `ensure_daemon`, for a call that may start the real daemon:
+/// `ensure_daemon_with` given no options but [`without_shell_keys`]'s, so no
+/// key in the shell that runs the tests reaches that daemon.
+async fn ensure_without_keys(
+    home: &Path,
+    bin: &Path,
+    version: &str,
+) -> Result<Client, EnsureError> {
+    let options = without_shell_keys(&SpawnOptions::default());
+    ensure_daemon_with(home, bin, version, &options).await
 }
 
 /// `ensure_daemon` for this crate's version, panicking with the daemon log:
@@ -212,7 +225,7 @@ async fn ensure_reports_version_mismatch() {
 
         let err = within(
             "ensure_daemon",
-            ensure_daemon(home.path(), daemon_bin(), "0.0.0-other"),
+            ensure_without_keys(home.path(), daemon_bin(), "0.0.0-other"),
         )
         .await
         .expect_err("a different version must not be accepted");
@@ -238,7 +251,7 @@ async fn ensure_concurrent_calls_share_one_daemon() {
         let calls: Vec<_> = (0..8)
             .map(|_| {
                 let path = home.path().to_owned();
-                tokio::spawn(async move { ensure_daemon(&path, bin, VERSION).await })
+                tokio::spawn(async move { ensure_without_keys(&path, bin, VERSION).await })
             })
             .collect();
         let results = within(
@@ -407,7 +420,7 @@ async fn a_lockfile_that_cannot_be_read_is_named() {
 
         let err = within(
             "ensure_daemon",
-            ensure_daemon(home.path(), daemon_bin(), VERSION),
+            ensure_without_keys(home.path(), daemon_bin(), VERSION),
         )
         .await
         .expect_err("the lockfile cannot be read");
@@ -440,7 +453,7 @@ async fn a_log_that_cannot_be_opened_is_named() {
 
         let err = within(
             "ensure_daemon",
-            ensure_daemon(home.path(), daemon_bin(), VERSION),
+            ensure_without_keys(home.path(), daemon_bin(), VERSION),
         )
         .await
         .expect_err("the log cannot be opened");
@@ -882,7 +895,7 @@ async fn a_daemon_of_the_same_version_speaking_another_protocol_is_a_mismatch() 
 
             let err = within(
                 "ensure_daemon",
-                ensure_daemon(home.path(), daemon_bin(), VERSION),
+                ensure_without_keys(home.path(), daemon_bin(), VERSION),
             )
             .await
             .expect_err("a daemon speaking another protocol must not be accepted");
@@ -940,7 +953,7 @@ async fn version_mismatch_is_reported_for_a_health_answer_without_newer_fields()
         );
         let err = within(
             "ensure_daemon",
-            ensure_daemon(home.path(), daemon_bin(), VERSION),
+            ensure_without_keys(home.path(), daemon_bin(), VERSION),
         )
         .await
         .expect_err("another version is running");
@@ -989,7 +1002,7 @@ async fn a_version_that_is_not_one_is_an_unknown_version() {
             );
             let err = within(
                 "ensure_daemon",
-                ensure_daemon(home.path(), daemon_bin(), VERSION),
+                ensure_without_keys(home.path(), daemon_bin(), VERSION),
             )
             .await
             .expect_err("a version that is not one is not this app's");
@@ -1561,7 +1574,7 @@ async fn concurrent_ensure_daemon_with_stale_lockfile_produces_zero_start_timeou
         let tasks: Vec<_> = (0..4)
             .map(|_| {
                 let path = home.path().to_path_buf();
-                tokio::spawn(async move { ensure_daemon(&path, daemon_bin(), VERSION).await })
+                tokio::spawn(async move { ensure_without_keys(&path, daemon_bin(), VERSION).await })
             })
             .collect();
         let mut pids = HashSet::new();
@@ -1781,7 +1794,7 @@ async fn ensure_daemon_rejects_mismatched_schema_hash() {
         );
         let err = within(
             "ensure_daemon",
-            ensure_daemon(home.path(), daemon_bin(), VERSION),
+            ensure_without_keys(home.path(), daemon_bin(), VERSION),
         )
         .await
         .expect_err("mismatched schema_hash must be rejected");
