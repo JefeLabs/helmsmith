@@ -40,8 +40,8 @@ use smithagents_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
 use smithagents_app::theme_adapter::srgb_to_hsla;
 use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::agent_bar::{
-    agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORD_LINE_ID,
-    AGENT_BAR_RECORD_SAID_ID,
+    agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORDS_ID,
+    AGENT_BAR_RECORD_LINE_ID, AGENT_BAR_RECORD_SAID_ID,
 };
 use smithagents_app::views::chat_panel::chat_panel_id;
 use smithagents_app::views::record_sheet::{
@@ -939,6 +939,54 @@ fn the_same_record_after_a_turn_draws_no_line(cx: &mut TestAppContext) {
     agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
     assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
     assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+}
+
+#[gpui_kit::test]
+fn a_record_the_bar_holds_but_draws_no_line_for_still_opens_the_sheet(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).is_some());
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORDS_ID),
+        None,
+        "the line opens the sheet"
+    );
+    // The turn kept no record of its own: no line, but the turn before's is still there.
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORDS_ID).as_deref(),
+        Some(SHEET_TITLE),
+        "a button in the line's place"
+    );
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_record(Ok(record_of(box_row(1, 1, 0), box_entries())));
+    click(cx, window, AGENT_BAR_RECORDS_ID);
+    assert!(drawn(cx, window, RECORD_SHEET_ID), "the sheet opens");
+    assert_eq!(
+        fake.calls.borrow().last(),
+        Some(&SandboxCall::Record {
+            agent: mercury.id,
+            record: 1
+        }),
+        "the sheet reads the bar's own agent's records"
+    );
+}
+
+#[gpui_kit::test]
+fn an_agent_with_no_record_has_no_button_for_the_sheet(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(fake.calls.borrow().len(), 1, "the bar read its records");
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORDS_ID), None);
 }
 
 /// Opens `agent`'s tab (its bar reading `first`), then its sheet, whose list reads `rows` and

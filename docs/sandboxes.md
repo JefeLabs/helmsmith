@@ -164,6 +164,8 @@ A plain route's value stays in box's run folder in the daemon's home until that 
 
 Each turn of a sandboxed agent has a record. The bar above its chat shows the line of its last turn's record: `Strands Box: ALLOWED allowed, DENIED denied.` or `Docker Sandboxes: HOSTS hosts, BLOCKED blocked.` Pressing it opens `Sandbox records`, a sheet of the agent's records, newest first, where `Denied only` keeps the denied entries alone. With none it says `No turn of this agent has a record yet.`
 
+When the agent has a record but the bar shows no line for its last turn, as when that turn kept none or the bar's read of the records failed, the bar shows `Sandbox records` in the line's place, which opens the same sheet.
+
 Each tool says what it records and what it does not:
 
 - `Strands Box recorded the commands the agent ran, the files those commands touched, the hosts it reached and its MCP tool calls. It does not record the agent's own file reads and edits. Its record is a plain file on this computer, not tamper-proof.`

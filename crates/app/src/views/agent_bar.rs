@@ -49,7 +49,7 @@ use crate::deliver_vm::{
 };
 use crate::model::Connection;
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
-use crate::record_vm::{place_line, record_line, record_notes};
+use crate::record_vm::{place_line, record_line, record_notes, SHEET_TITLE};
 use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
 use crate::theme_adapter::{region_token_paint, Region};
 use crate::view_models::{
@@ -75,6 +75,9 @@ pub const OPEN_PULL_REQUEST_ID: &str = "open-pull-request";
 pub const AGENT_BAR_PLACE_ID: &str = "agent-bar-place";
 /// Element id of the line the agent's last turn's record gives it.
 pub const AGENT_BAR_RECORD_LINE_ID: &str = "agent-bar-record-line";
+/// Element id of the button that opens the agent's records when the bar holds one but draws no
+/// line for its last turn.
+pub const AGENT_BAR_RECORDS_ID: &str = "agent-bar-records";
 /// Element id of what the tool said followed the last turn.
 pub const AGENT_BAR_RECORD_SAID_ID: &str = "agent-bar-record-said";
 /// Element id of what the last turn's agent was not given.
@@ -630,8 +633,10 @@ impl AgentBar {
     /// What the bar says of a sandboxed agent, under the top row: where a Docker Sandboxes
     /// worktree agent's work is, then its last turn's record: the line, which opens the sheet
     /// of the agent's records, what followed the turn, what the agent was not given and each
-    /// route its tool could not place. `None` for an agent with no sandbox, and while there is
-    /// nothing to say.
+    /// route its tool could not place. When the bar holds a record it draws no line for (the
+    /// last turn kept none, or a read since failed or is not made yet), the sheet's title in
+    /// the line's place opens the sheet. `None` for an agent with no sandbox, and while there
+    /// is nothing to say.
     fn record_lines(&self, agent: &Agent, cx: &Context<Self>) -> Option<impl IntoElement> {
         agent.sandbox?;
         let agents = self.services.agents.read(cx);
@@ -642,13 +647,21 @@ impl AgentBar {
         let mut lines: Vec<AnyElement> = Vec::new();
         lines.extend(place_line(agent, repo).map(|text| line(AGENT_BAR_PLACE_ID.into(), text)));
         let turns = agents.turns_ended(agent.id);
-        let drawn = self
-            .records
-            .get(&agent.id)
-            .and_then(|kept| kept.drawn(turns));
-        if let Some(record) = drawn {
-            lines.push(Self::record_line_button(
+        let kept = self.records.get(&agent.id);
+        let drawn = kept.and_then(|kept| kept.drawn(turns));
+        if drawn.is_none() && kept.is_some_and(|kept| kept.row.is_some()) {
+            lines.push(Self::sheet_button(
                 agent.id,
+                AGENT_BAR_RECORDS_ID,
+                SHEET_TITLE.to_owned(),
+                muted,
+                cx,
+            ));
+        }
+        if let Some(record) = drawn {
+            lines.push(Self::sheet_button(
+                agent.id,
+                AGENT_BAR_RECORD_LINE_ID,
                 record_line(record),
                 muted,
                 cx,
@@ -678,13 +691,14 @@ impl AgentBar {
         Some(v_flex().w_full().gap_0p5().children(lines))
     }
 
-    /// The record line, `text`, in `color` and starting where the lines under it do: a button
-    /// that opens the sheet of the records of `bars_own_agent`, the agent this bar is drawn for,
-    /// in whichever group its panel is. The active tab's agent can be another, as when the
-    /// button is pressed from the keyboard. A line wider than the panel is cut short; its name
-    /// stays whole.
-    fn record_line_button(
+    /// The line `id` that reads `text` (the record line, or the sheet's title in its place), in
+    /// `color` and starting where the lines under it do: a button that opens the sheet of the
+    /// records of `bars_own_agent`, the agent this bar is drawn for, in whichever group its
+    /// panel is. The active tab's agent can be another, as when the button is pressed from the
+    /// keyboard. A line wider than the panel is cut short; its name stays whole.
+    fn sheet_button(
         bars_own_agent: AgentId,
+        id: &'static str,
         text: String,
         color: Hsla,
         cx: &Context<Self>,
@@ -693,7 +707,7 @@ impl AgentBar {
             .w_full()
             .min_w_0()
             .child(
-                Button::new(AGENT_BAR_RECORD_LINE_ID)
+                Button::new(id)
                     .child(
                         Label::new(text.clone())
                             .min_w_0()
