@@ -735,7 +735,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     },
   );
 
-  it('counts a tag as holding its HEAD, as dependency managers check out fetched tags', async () => {
+  it('counts a tag as holding its HEAD: a checkout detached at a tag goes with the worktree', async () => {
     ignoring('.build/\n');
     const at = mirrored();
     gitIn(at, 'checkout', '-q', '--detach', '2.0.0-rc');
@@ -1722,9 +1722,8 @@ describe('retireWorktree: a cut-off never leaves ignored files without their ign
   });
 
   /**
-   * A worktree holding what builds leave, all ignored: node_modules and target (by the root's
-   * rules), app/dist (by app's), and a cache ignored only by its own `.gitignore` of `*`, as a
-   * test runner may write it.
+   * A worktree holding build output, all ignored: node_modules and target (by the root's rules),
+   * app/dist (by app's), and a cache ignored only by its own `.gitignore` of `*`.
    */
   function built(name: string): string {
     const at = addWorktree(join(dirname(repo.main), `wt-${name}`), `feat/${name}`);
@@ -2410,7 +2409,7 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     expect(marks()).toEqual([own]);
   });
 
-  /** A bare repository's shape (HEAD, objects, refs) committed as test data, as git libraries do. */
+  /** A bare repository's shape (HEAD, objects, refs) committed as test data: tracked content. */
   const fixtureRepo = () => {
     const at = join(wt, 'test', 'fixtures', 'repo.git');
     for (const [file, text] of [
