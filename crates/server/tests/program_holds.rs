@@ -23,7 +23,10 @@ use smithagents_core::agent::{
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, IntentId};
-use smithagents_core::intent::{AnswerInput, CreateIntentRequest, Phase, SeedInput};
+use smithagents_core::intent::{
+    AgentDefaults, AnswerInput, CreateIntentRequest, Phase, ProgramDefaults, ProgramSettings,
+    SeedInput,
+};
 use smithagents_core::limits::{PlanStatus, RateLimitReading};
 use smithagents_core::program::{
     HoldReason, ProgramHold, ProgramState, ProgramStatus, ProgramsStatus,
@@ -1673,6 +1676,39 @@ async fn two_agy_error_results_on_the_default_model_hold_agy() {
         let hold = r.hold(AGY).await;
         let hold = hold.unwrap_or_else(|| panic!("agy is held on {own:?}"));
         assert_eq!(hold.reason, HoldReason::Failing, "{own:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_default_an_own_model_is_compared_with_is_agent_defaults_model_first() {
+    // Agent defaults name agy's model, one that is not its manifest's
+    // default: that model is agy's default model now.
+    let (defaults_model, manifests) = ("gemini-4-neon-low", "gemini-4-carbon-medium");
+    for (own, held) in [
+        // The agent's own model is Agent defaults': on the default, counted.
+        (defaults_model, true),
+        // The manifest's default differs from Agent defaults': the agent's
+        // own choice, not counted.
+        (manifests, false),
+    ] {
+        let r = runs_with_agy(error_results(2)).await;
+        assert_eq!(r.fx.service.default_model(AGY).as_deref(), Some(manifests));
+        r.intents
+            .set_agent_defaults(AgentDefaults {
+                programs: ProgramSettings {
+                    agy: ProgramDefaults {
+                        model: Some(defaults_model.into()),
+                        ..ProgramDefaults::default()
+                    },
+                    ..ProgramSettings::default()
+                },
+                ..AgentDefaults::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("sets the defaults: {e}"));
+        two_turns_on(&r, AGY, Some(own)).await;
+        let hold = r.hold(AGY).await.map(|hold| hold.reason);
+        assert_eq!(hold, held.then_some(HoldReason::Failing), "{own}");
     }
 }
 
