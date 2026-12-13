@@ -1909,6 +1909,11 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(existsSync(wt)).toBe(true);
     expect(existsSync(join(wt, '.workbrokr-retiring'))).toBe(false);
     expect(branchExists('feat/x')).toBe(true);
+    // the way forward: the prune removes the registration; the folder and the branch stay
+    gitIn(repo.main, 'worktree', 'prune');
+    expect(existsSync(registration())).toBe(false);
+    expect(existsSync(wt)).toBe(true);
+    expect(branchExists('feat/x')).toBe(true);
   });
 
   it('…and with no retire before the prune, the mark stays: the rerun after `git worktree prune` finishes, the branch as decided', async () => {
@@ -1931,29 +1936,44 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(marks()).toEqual([]);
   });
 
-  it('WORKTREE_INVALID: a registration that lost its gitdir while its folder was being deleted is kept, with its branch', async () => {
-    push();
-    await expect(
-      retire({ removeEntry: meanwhile(() => rmSync(join(registration(), 'gitdir'))) }),
-    ).rejects.toMatchObject({
-      code: 'WORKTREE_INVALID',
-      details: { worktree: wt },
-      message: expect.stringMatching(
-        /lost its `gitdir` file .+ run `git worktree prune` to remove it, then retire again to finish \(a retire before the prune drops the mark/,
-      ),
-    });
-    expect(existsSync(wt)).toBe(false);
-    expect(existsSync(registration())).toBe(true);
-    expect(branchExists('feat/x')).toBe(true);
-    expect(marks()).toHaveLength(1);
-    // a retire after it drops the mark, and says what happened (point 43)
-    await expect(retire()).rejects.toMatchObject({
-      code: 'WORKTREE_INVALID',
-      details: { path: wt, registration: realpathSync(registration()) },
-    });
-    expect(marks()).toEqual([]);
-    expect(branchExists('feat/x')).toBe(true);
-  });
+  it.for([
+    ['`git worktree prune` first', true],
+    ['no prune first', false],
+  ] as const)(
+    'WORKTREE_INVALID: a registration that lost its gitdir while its folder was being deleted is kept, with its branch; the retire after, with %s, does what the refusal says',
+    async ([, prune]) => {
+      push();
+      await expect(
+        retire({ removeEntry: meanwhile(() => rmSync(join(registration(), 'gitdir'))) }),
+      ).rejects.toMatchObject({
+        code: 'WORKTREE_INVALID',
+        details: { worktree: wt },
+        message: expect.stringMatching(
+          /lost its `gitdir` file .+ run `git worktree prune` to remove it, then retire again to finish \(a retire before the prune drops the mark, and leaves the branch to you\)/,
+        ),
+      });
+      expect(existsSync(wt)).toBe(false);
+      expect(existsSync(registration())).toBe(true);
+      expect(branchExists('feat/x')).toBe(true);
+      expect(marks()).toHaveLength(1);
+      if (prune) {
+        // the way forward: the retire after finishes, as after any prune, the branch as decided
+        gitIn(repo.main, 'worktree', 'prune');
+        expect(existsSync(registration())).toBe(false);
+        expect((await retire()).message).toMatch(/finished a removal that was cut off/);
+        expect(marks()).toEqual([]);
+        expect(branchExists('feat/x')).toBe(false);
+        return;
+      }
+      // a retire before the prune drops the mark, and says what happened (point 43)
+      await expect(retire()).rejects.toMatchObject({
+        code: 'WORKTREE_INVALID',
+        details: { path: wt, registration: realpathSync(registration()) },
+      });
+      expect(marks()).toEqual([]);
+      expect(branchExists('feat/x')).toBe(true);
+    },
+  );
 
   it('WORKTREE_LOCKED: a registration locked while its folder was being deleted is kept, with the mark, and a rerun finishes once unlocked', async () => {
     push();
