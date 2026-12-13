@@ -290,18 +290,8 @@ impl AgentBar {
         outcome: CommandOutcome<Vec<SandboxRecordRow>>,
         cx: &mut Context<Self>,
     ) {
-        let (held, turns) = {
-            let agents = self.services.agents.read(cx);
-            (agents.has_agent(id), agents.turns_ended(id))
-        };
         match outcome {
-            CommandOutcome::Answered(_) if !held => {
-                tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
-            }
-            CommandOutcome::Answered(_) if turns != at => {
-                tracing::debug!(agent = %id, "a turn ended while its sandbox record was read");
-            }
-            CommandOutcome::Answered(rows) => self.keep_record(id, at, rows.into_iter().next()),
+            CommandOutcome::Answered(rows) => self.record_answered(id, at, rows, cx),
             CommandOutcome::Error(e) => {
                 tracing::debug!(error = %e.logged(), "sandbox record not read");
                 self.record_failed(id, at);
@@ -313,6 +303,25 @@ impl AgentBar {
         }
         self.sync_records(cx);
         cx.notify();
+    }
+
+    /// Keeps the newest of `rows`, read of `id` when `at` of its turns had ended, unless the
+    /// agent closed or a turn ended since.
+    fn record_answered(
+        &mut self,
+        id: AgentId,
+        at: u64,
+        rows: Vec<SandboxRecordRow>,
+        cx: &Context<Self>,
+    ) {
+        let agents = self.services.agents.read(cx);
+        if !agents.has_agent(id) {
+            tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
+        } else if agents.turns_ended(id) != at {
+            tracing::debug!(agent = %id, "a turn ended while its sandbox record was read");
+        } else {
+            self.keep_record(id, at, rows.into_iter().next());
+        }
     }
 
     /// Keeps `row`, the newest record of `id` read when `at` of its turns had ended. When a
