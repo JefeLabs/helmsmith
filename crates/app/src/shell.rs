@@ -89,8 +89,8 @@ use crate::layout_store::{
 };
 use crate::link::{
     AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
-    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands,
-    SignInCommands, ToolCommands, VocabularyCommands,
+    IntentCommands, LinkConfig, MonitorCommands, OperationCommands, ProgramCommands,
+    SandboxCommands, SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
@@ -424,6 +424,11 @@ pub struct ShellOptions {
     /// and alerts read, a monitor made, edited, deleted, turned on or off, a
     /// mute); `None` sends them through the link.
     pub monitor_commands: Option<Rc<dyn MonitorCommands>>,
+    /// Replaces the daemon link for the commands about prompt-based
+    /// operations (the lists read, an operation saved or deleted, a call's
+    /// preview and start, the caps set, a monitor's operation set or taken
+    /// off); `None` sends them through the link.
+    pub operation_commands: Option<Rc<dyn OperationCommands>>,
     /// Replaces the daemon link for what the fields sheet asks of a plugin's
     /// vocabulary (its overrides read, saved, and the daemon's words); `None`
     /// sends them through the link.
@@ -578,6 +583,7 @@ impl Shell {
             sign_in_commands,
             program_commands,
             monitor_commands,
+            operation_commands,
             vocabulary_commands,
             chat_commands,
             agent_tool_commands,
@@ -661,6 +667,7 @@ impl Shell {
         let sign_in_compat = sign_in_commands.clone();
         let program_compat = program_commands.clone();
         let monitor_compat = monitor_commands.clone();
+        let operation_compat = operation_commands.clone();
         let vocabulary_compat = vocabulary_commands.clone();
         let host_compat = host_commands.clone();
         let sandbox_compat = sandbox_commands.clone();
@@ -694,6 +701,9 @@ impl Shell {
             }
             if let Some(commands) = monitor_commands {
                 conn.set_monitor_commands(commands);
+            }
+            if let Some(commands) = operation_commands {
+                conn.set_operation_commands(commands);
             }
             if let Some(commands) = vocabulary_commands {
                 conn.set_vocabulary_commands(commands);
@@ -741,6 +751,9 @@ impl Shell {
             }
             if let Some(commands) = monitor_compat {
                 compat.set_monitor_commands(commands);
+            }
+            if let Some(commands) = operation_compat {
+                compat.set_operation_commands(commands);
             }
             if let Some(commands) = vocabulary_compat {
                 compat.set_vocabulary_commands(commands);

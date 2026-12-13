@@ -1,15 +1,28 @@
 //! Prompt-based operations, their calls, monitors' follow-ups and the caps'
 //! defaults for the tests, built by hand as the daemon serves them. Every
 //! value is made up.
+//!
+//! [`FakeOperations`] stands in for the link's operation commands: it records
+//! each call and answers it when the test says so.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use futures::channel::oneshot;
+use futures::future::LocalBoxFuture;
+use futures::FutureExt as _;
+use smithagents_app::link::{LinkError, OperationCommands};
 use smithagents_app::operations::OperationsRead;
-use smithagents_core::ids::OperationCallId;
+use smithagents_client::ClientError;
+use smithagents_core::ids::{OperationCallId, RepoId};
 use smithagents_core::plugin::RecordRef;
 use smithagents_core::prompt_operation::{
-    CallStarter, CallState, CapSetting, MonitorFollowUp, OnAlert, OperationAppliesTo,
-    OperationCall, OperationCaps, OperationOutcome, OperationScope, OperationTarget,
-    PromptOperation, PromptOperationOrigin,
+    CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
+    NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallsQuery,
+    OperationCaps, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
+    PromptOperationOrigin,
 };
 use uuid::Uuid;
 
@@ -149,5 +162,316 @@ pub fn loaded() -> OperationsRead {
         caps: Some(caps(Some(2000), Some(5))),
         calls: Some(Vec::new()),
         failure: None,
+    }
+}
+
+/// One operation command, as the app sent it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OpCommand {
+    Operations,
+    Create(NewPromptOperation),
+    Update {
+        id: String,
+        new: NewPromptOperation,
+    },
+    Delete(String),
+    Preview {
+        id: String,
+        target: CallTarget,
+        repository: Option<RepoId>,
+    },
+    Start {
+        id: String,
+        target: CallTarget,
+        repository: Option<RepoId>,
+    },
+    Calls(OperationCallsQuery),
+    Caps,
+    SetCaps(OperationCaps),
+    FollowUps,
+    OnAlert(String),
+    SetOnAlert {
+        monitor: String,
+        on_alert: OnAlert,
+    },
+    RemoveOnAlert(String),
+}
+
+/// The answers queued for each kind of command, the commands sent and the
+/// commands held back.
+#[derive(Default)]
+struct Inner {
+    sent: RefCell<Vec<OpCommand>>,
+    operations: RefCell<VecDeque<Result<Vec<PromptOperation>, LinkError>>>,
+    operation: RefCell<VecDeque<Result<PromptOperation, LinkError>>>,
+    delete: RefCell<VecDeque<Result<(), LinkError>>>,
+    preview: RefCell<VecDeque<Result<CallPreview, LinkError>>>,
+    start: RefCell<VecDeque<Result<OperationCall, LinkError>>>,
+    calls: RefCell<VecDeque<Result<Vec<OperationCall>, LinkError>>>,
+    caps: RefCell<VecDeque<Result<OperationCaps, LinkError>>>,
+    follow_ups: RefCell<VecDeque<Result<Vec<MonitorFollowUp>, LinkError>>>,
+    on_alert: RefCell<VecDeque<Result<Option<MonitorFollowUp>, LinkError>>>,
+    set_on_alert: RefCell<VecDeque<Result<MonitorFollowUp, LinkError>>>,
+    remove_on_alert: RefCell<VecDeque<Result<(), LinkError>>>,
+    held: Cell<bool>,
+    /// Each held command, as what answers it from its queue.
+    pending: RefCell<Vec<Box<dyn FnOnce()>>>,
+}
+
+/// Which queue answers a command.
+type Queue<T> = fn(&Inner) -> &RefCell<VecDeque<Result<T, LinkError>>>;
+
+/// The next answer of `queue`, or the refusal of a command nobody answered.
+fn next_answer<T>(inner: &Inner, queue: Queue<T>) -> Result<T, LinkError> {
+    queue(inner).borrow_mut().pop_front().unwrap_or_else(|| {
+        Err(FakeOperations::api_error(
+            500,
+            "internal",
+            "no answer queued",
+        ))
+    })
+}
+
+/// Records each call and answers it from a queue of answers per command, in
+/// order. While the fake holds answers, a call waits; [`release`](Self::release)
+/// lets every waiting call take its queued answer. A clone shares the queues
+/// and the record.
+#[derive(Clone, Default)]
+pub struct FakeOperations {
+    inner: Rc<Inner>,
+}
+
+impl FakeOperations {
+    /// The daemon's refusal with this status, code and message (as
+    /// `FakeMonitors::api_error`).
+    pub fn api_error(status: u16, code: &str, message: &str) -> LinkError {
+        LinkError::Client(ClientError::Api {
+            status,
+            code: code.to_owned(),
+            message: message.to_owned(),
+        })
+    }
+
+    /// The answer of the next read of the operations.
+    pub fn answer_operations(&self, result: Result<Vec<PromptOperation>, LinkError>) {
+        self.inner.operations.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next create or update.
+    pub fn answer_operation(&self, result: Result<PromptOperation, LinkError>) {
+        self.inner.operation.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next delete.
+    pub fn answer_delete(&self, result: Result<(), LinkError>) {
+        self.inner.delete.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next preview.
+    pub fn answer_preview(&self, result: Result<CallPreview, LinkError>) {
+        self.inner.preview.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next start.
+    pub fn answer_start(&self, result: Result<OperationCall, LinkError>) {
+        self.inner.start.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next read of the calls.
+    pub fn answer_calls(&self, result: Result<Vec<OperationCall>, LinkError>) {
+        self.inner.calls.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next read or change of the caps.
+    pub fn answer_caps(&self, result: Result<OperationCaps, LinkError>) {
+        self.inner.caps.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next read of the follow-ups.
+    pub fn answer_follow_ups(&self, result: Result<Vec<MonitorFollowUp>, LinkError>) {
+        self.inner.follow_ups.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next read of one monitor's operation.
+    pub fn answer_on_alert(&self, result: Result<Option<MonitorFollowUp>, LinkError>) {
+        self.inner.on_alert.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next setting of a monitor's operation.
+    pub fn answer_set_on_alert(&self, result: Result<MonitorFollowUp, LinkError>) {
+        self.inner.set_on_alert.borrow_mut().push_back(result);
+    }
+
+    /// The answer of the next taking off of a monitor's operation.
+    pub fn answer_remove_on_alert(&self, result: Result<(), LinkError>) {
+        self.inner.remove_on_alert.borrow_mut().push_back(result);
+    }
+
+    /// Answers the four reads of a connect: `loaded()`'s lists and no call.
+    pub fn answer_connect(&self) {
+        let read = loaded();
+        self.answer_operations(Ok(read.operations.unwrap_or_default()));
+        self.answer_follow_ups(Ok(read.follow_ups.unwrap_or_default()));
+        self.answer_caps(
+            read.caps
+                .ok_or_else(|| Self::api_error(500, "internal", "loaded() has no caps")),
+        );
+        self.answer_calls(Ok(Vec::new()));
+    }
+
+    /// From now on a call is held until [`release`](Self::release): it never
+    /// completes by itself, so a test of a time-out advances the executor's
+    /// clock.
+    pub fn hold_answers(&self) {
+        self.inner.held.set(true);
+    }
+
+    /// Ends the hold: each call held so far takes its answer from its queue,
+    /// in the order the calls were made.
+    pub fn release(&self) {
+        self.inner.held.set(false);
+        let waiting = std::mem::take(&mut *self.inner.pending.borrow_mut());
+        for answer in waiting {
+            answer();
+        }
+    }
+
+    /// The commands sent so far, in order.
+    pub fn sent(&self) -> Vec<OpCommand> {
+        self.inner.sent.borrow().clone()
+    }
+
+    /// Records `command`, then answers it from `queue` at once, or when the
+    /// fake is released if it holds answers.
+    fn reply<T: 'static>(
+        &self,
+        command: OpCommand,
+        queue: Queue<T>,
+    ) -> LocalBoxFuture<'static, Result<T, LinkError>> {
+        self.inner.sent.borrow_mut().push(command);
+        if !self.inner.held.get() {
+            let answer = next_answer(&self.inner, queue);
+            return async move { answer }.boxed_local();
+        }
+        let (tx, rx) = oneshot::channel();
+        let inner = self.inner.clone();
+        self.inner.pending.borrow_mut().push(Box::new(move || {
+            let _ = tx.send(next_answer(&inner, queue));
+        }));
+        async move { rx.await.unwrap_or(Err(LinkError::Stopped)) }.boxed_local()
+    }
+}
+
+impl OperationCommands for FakeOperations {
+    fn prompt_operations(
+        &self,
+    ) -> LocalBoxFuture<'static, Result<Vec<PromptOperation>, LinkError>> {
+        self.reply(OpCommand::Operations, |i| &i.operations)
+    }
+
+    fn create_prompt_operation(
+        &self,
+        new: NewPromptOperation,
+    ) -> LocalBoxFuture<'static, Result<PromptOperation, LinkError>> {
+        self.reply(OpCommand::Create(new), |i| &i.operation)
+    }
+
+    fn update_prompt_operation(
+        &self,
+        id: String,
+        new: NewPromptOperation,
+    ) -> LocalBoxFuture<'static, Result<PromptOperation, LinkError>> {
+        self.reply(OpCommand::Update { id, new }, |i| &i.operation)
+    }
+
+    fn delete_prompt_operation(
+        &self,
+        id: String,
+    ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        self.reply(OpCommand::Delete(id), |i| &i.delete)
+    }
+
+    fn preview_call(
+        &self,
+        id: String,
+        target: CallTarget,
+        repository: Option<RepoId>,
+    ) -> LocalBoxFuture<'static, Result<CallPreview, LinkError>> {
+        self.reply(
+            OpCommand::Preview {
+                id,
+                target,
+                repository,
+            },
+            |i| &i.preview,
+        )
+    }
+
+    fn start_call(
+        &self,
+        id: String,
+        target: CallTarget,
+        repository: Option<RepoId>,
+    ) -> LocalBoxFuture<'static, Result<OperationCall, LinkError>> {
+        self.reply(
+            OpCommand::Start {
+                id,
+                target,
+                repository,
+            },
+            |i| &i.start,
+        )
+    }
+
+    fn operation_calls(
+        &self,
+        query: OperationCallsQuery,
+    ) -> LocalBoxFuture<'static, Result<Vec<OperationCall>, LinkError>> {
+        self.reply(OpCommand::Calls(query), |i| &i.calls)
+    }
+
+    fn operation_caps(&self) -> LocalBoxFuture<'static, Result<OperationCaps, LinkError>> {
+        self.reply(OpCommand::Caps, |i| &i.caps)
+    }
+
+    fn set_operation_caps(
+        &self,
+        caps: OperationCaps,
+    ) -> LocalBoxFuture<'static, Result<OperationCaps, LinkError>> {
+        self.reply(OpCommand::SetCaps(caps), |i| &i.caps)
+    }
+
+    fn monitor_follow_ups(
+        &self,
+    ) -> LocalBoxFuture<'static, Result<Vec<MonitorFollowUp>, LinkError>> {
+        self.reply(OpCommand::FollowUps, |i| &i.follow_ups)
+    }
+
+    fn monitor_on_alert(
+        &self,
+        monitor_id: String,
+    ) -> LocalBoxFuture<'static, Result<Option<MonitorFollowUp>, LinkError>> {
+        self.reply(OpCommand::OnAlert(monitor_id), |i| &i.on_alert)
+    }
+
+    fn set_monitor_on_alert(
+        &self,
+        monitor_id: String,
+        on_alert: OnAlert,
+    ) -> LocalBoxFuture<'static, Result<MonitorFollowUp, LinkError>> {
+        self.reply(
+            OpCommand::SetOnAlert {
+                monitor: monitor_id,
+                on_alert,
+            },
+            |i| &i.set_on_alert,
+        )
+    }
+
+    fn remove_monitor_on_alert(
+        &self,
+        monitor_id: String,
+    ) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        self.reply(OpCommand::RemoveOnAlert(monitor_id), |i| &i.remove_on_alert)
     }
 }
