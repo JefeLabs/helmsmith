@@ -311,7 +311,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
         .route("/v1/alerts/{id}/mute", post(mute_alert))
         .route("/v1/alerts/{id}/unmute", post(unmute_alert))
         .route("/v1/records", get(records_by_shape_route))
-        // An operation's body is at most 64 KiB: inside the router's 1 MiB
+        // An operation's body is at most 128 KiB: inside the router's 1 MiB
         // limit, so it replaces it for these two routes. A call's body keeps
         // the router's.
         .route(

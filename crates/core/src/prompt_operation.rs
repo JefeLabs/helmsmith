@@ -189,7 +189,7 @@ pub enum CallTarget {
     Alert { alert_id: AlertId },
 }
 
-/// `POST /v1/prompt-operations/{id}/call`'s body.
+/// `POST /v1/prompt-operations/{id}/calls`'s body.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

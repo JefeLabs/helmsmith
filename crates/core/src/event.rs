@@ -94,9 +94,9 @@ pub enum EventKind {
     /// sentence, a time or the settings. It carries nothing; a client reads
     /// `GET /v1/sign-ins`.
     SignInsUpdated {},
-    /// This daemon's prompt-based operations changed: one was made, changed or
-    /// deleted, a plugin's were loaded or dropped, or the caps' defaults were
-    /// set. It carries nothing; a client reads `GET /v1/prompt-operations`.
+    /// A person's prompt-based operation was made, changed or deleted. A
+    /// plugin's loaded or dropped, and the caps' defaults set, publish nothing.
+    /// It carries nothing; a client reads `GET /v1/prompt-operations`.
     PromptOperationsUpdated {},
     /// A call of an operation was made, or changed: its state, its agent or
     /// intent, its records or why it was not run.

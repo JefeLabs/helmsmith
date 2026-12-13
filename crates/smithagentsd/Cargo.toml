@@ -14,7 +14,6 @@ path = "src/main.rs"
 
 [dependencies]
 axum.workspace = true
-chrono.workspace = true
 fs2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,6 +29,7 @@ tracing-subscriber.workspace = true
 rustix = { workspace = true, features = ["process", "fs"] }
 
 [dev-dependencies]
+chrono.workspace = true
 futures.workspace = true
 log = "0.4"
 rustls = { workspace = true, features = ["tls12"] }

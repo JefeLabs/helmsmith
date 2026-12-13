@@ -6858,7 +6858,7 @@
               "type": "object"
             },
             {
-              "description": "This daemon's prompt-based operations changed: one was made, changed or\ndeleted, a plugin's were loaded or dropped, or the caps' defaults were\nset. It carries nothing; a client reads `GET /v1/prompt-operations`.",
+              "description": "A person's prompt-based operation was made, changed or deleted. A\nplugin's loaded or dropped, and the caps' defaults set, publish nothing.\nIt carries nothing; a client reads `GET /v1/prompt-operations`.",
               "properties": {
                 "data": {
                   "type": "object"
@@ -12900,7 +12900,7 @@
           "type": "object"
         },
         {
-          "description": "This daemon's prompt-based operations changed: one was made, changed or\ndeleted, a plugin's were loaded or dropped, or the caps' defaults were\nset. It carries nothing; a client reads `GET /v1/prompt-operations`.",
+          "description": "A person's prompt-based operation was made, changed or deleted. A\nplugin's loaded or dropped, and the caps' defaults set, publish nothing.\nIt carries nothing; a client reads `GET /v1/prompt-operations`.",
           "properties": {
             "data": {
               "type": "object"
@@ -18545,7 +18545,7 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
-      "description": "`POST /v1/prompt-operations/{id}/call`'s body.",
+      "description": "`POST /v1/prompt-operations/{id}/calls`'s body.",
       "properties": {
         "preview": {
           "default": false,
