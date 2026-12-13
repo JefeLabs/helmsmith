@@ -80,6 +80,38 @@ fn agent_event(cx: &mut TestAppContext, state: &Entity<ShellState>, kind: EventK
     cx.run_until_parked();
 }
 
+/// Sends the daemon's events, each with its number, in one update: the agents hear of them
+/// together, as of one batch.
+fn agent_events(
+    cx: &mut TestAppContext,
+    state: &Entity<ShellState>,
+    events: Vec<(EventKind, u64)>,
+) {
+    let at = "2026-11-24T10:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("a time: {e}"));
+    state.update(cx, |state, cx| {
+        for (kind, seq) in events {
+            state.dispatch(Action::Event(Event { seq, at, kind }), cx);
+        }
+    });
+    cx.run_until_parked();
+}
+
+/// Hands the shell `action` and lets what it started run.
+fn dispatch(cx: &mut TestAppContext, state: &Entity<ShellState>, action: Action) {
+    state.update(cx, |state, cx| state.dispatch(action, cx));
+    cx.run_until_parked();
+}
+
+/// The daemon's word that `agent` is now in `now`.
+fn update_of(agent: &Agent, now: AgentState) -> EventKind {
+    EventKind::AgentUpdated(Agent {
+        state: now,
+        ..agent.clone()
+    })
+}
+
 /// The text painted in the last frame inside the element `id`.
 fn texts_within(window: &gpui_kit::Window, id: &ElementId) -> Vec<(String, Bounds<Pixels>)> {
     test_support::texts(window)
@@ -332,5 +364,127 @@ fn a_read_that_fails_shows_no_line(cx: &mut TestAppContext) {
     let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
     open_tab(cx, &state, mercury.id);
     assert_eq!(fake.calls.borrow().len(), 1, "the record was asked for");
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+}
+
+#[gpui_kit::test]
+fn a_read_in_flight_when_the_turn_ends_is_made_again(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    let held = fake.hold_rows();
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
+    fake.queue_rows(Ok(vec![box_row(2, 5, 1)]));
+    // The read begun before the turn ended answers after it, with the turn's own record: the
+    // daemon keeps it before it says the turn ended. Kept as read before the end, it would
+    // hide itself as the turn before's.
+    assert!(
+        held.send(Ok(vec![box_row(2, 5, 1)])).is_ok(),
+        "the read waits"
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().len(),
+        2,
+        "the turn's end is read once the read before it ends"
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 5 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_whose_start_and_end_come_together_is_read(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(2, 5, 1)]));
+    agent_events(
+        cx,
+        &state,
+        vec![
+            (update_of(&mercury, AgentState::Working), 2),
+            (update_of(&mercury, AgentState::Done), 3),
+        ],
+    );
+    assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 5 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_while_the_link_is_away_is_read_when_it_returns(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    dispatch(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    fake.queue_rows(Ok(vec![box_row(2, 5, 1)]));
+    // The turn began and ended while the link was away: the snapshot says only that it is done.
+    dispatch(
+        cx,
+        &state,
+        Action::Snapshot {
+            agents: vec![Agent {
+                state: AgentState::Done,
+                ..mercury.clone()
+            }],
+            repos: vec![],
+            latest_seq: 5,
+        },
+    );
+    assert_eq!(fake.calls.borrow().len(), 2, "the snapshot's agent is read");
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 5 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_read_after_a_turn_draws_no_line(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).is_some());
+    fake.queue_rows(Err(FakeIntents::api_error(
+        500,
+        "internal",
+        "no records here",
+    )));
+    agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
+    assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID),
+        None,
+        "the turn before's record is not drawn as the last"
+    );
+}
+
+#[gpui_kit::test]
+fn the_same_record_after_a_turn_draws_no_line(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).is_some());
+    // The turn kept no record of its own: the newest is still the turn before's.
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
+    assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
     assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
 }

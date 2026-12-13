@@ -19,9 +19,11 @@
 //! worktree agent's work is, the record's line, what followed the turn, and what the agent
 //! was not given. The newest record is read when the agent's tab is shown and was not read
 //! since its last turn ended, so a turn that ended behind another tab is read when its tab
-//! returns.
+//! returns. A record is drawn as the last turn's only while no turn ended since it was read,
+//! the link has not gone away and no snapshot came since; after a turn ends, only a record
+//! newer than the one before is drawn, so an earlier turn's record never reads as the last.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
@@ -31,7 +33,7 @@ use gpui_kit::{
     div, AnyElement, App, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::{Agent, AgentState, DeliverAnswer, Isolation};
+use smithagents_core::agent::{Agent, DeliverAnswer, Isolation};
 use smithagents_core::hosts::PullRequestDraft;
 use smithagents_core::ids::AgentId;
 use smithagents_core::sandbox::SandboxRecordRow;
@@ -42,7 +44,7 @@ use crate::deliver_vm::{
 };
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
 use crate::record_vm::{place_line, record_line, record_notes};
-use crate::shell_state::{ConnectionEvent, ShellServices};
+use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
 use crate::theme_adapter::{region_token_paint, Region};
 use crate::view_models::{
     agent_marks, AgentMark, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
@@ -108,6 +110,40 @@ pub(crate) fn bar_agent(
     (offered || !agent_marks(agent).is_empty()).then(|| (agent.clone(), offered))
 }
 
+/// What the bar holds of a sandboxed agent's records.
+struct KeptRecord {
+    /// The newest row the last read that was answered found.
+    row: Option<SandboxRecordRow>,
+    /// How many of the agent's turns had ended when that read began.
+    at: u64,
+    /// No row up to this id is the last turn's: the newest row read before the agent's last
+    /// turn ended. A first read has none.
+    floor: Option<i64>,
+    /// The link went away, a snapshot came, or a read failed since `row` was read.
+    stale: bool,
+    /// The last read failed: it is made again only once the agents change.
+    failed: bool,
+}
+
+impl KeptRecord {
+    /// The row drawn as the last turn's record of an agent that has ended `turns` turns: none
+    /// while it is stale or a turn ended since it was read, and none that is not newer than
+    /// the row before the last turn ended.
+    fn drawn(&self, turns: u64) -> Option<&SandboxRecordRow> {
+        if self.stale || self.at != turns {
+            return None;
+        }
+        self.row
+            .as_ref()
+            .filter(|row| self.floor.is_none_or(|floor| row.id > floor))
+    }
+
+    /// Whether an agent that has ended `turns` turns is to be read again.
+    fn wanted(&self, turns: u64) -> bool {
+        !self.failed && (self.stale || self.at != turns)
+    }
+}
+
 pub struct AgentBar {
     services: ShellServices,
     /// The Deliver in flight, keyed by its agent; the button is disabled while it runs.
@@ -116,14 +152,11 @@ pub struct AgentBar {
     drafting: CommandSlot<AgentId>,
     /// The last answer of this session for each agent.
     answers: HashMap<AgentId, DeliverAnswer>,
-    /// The read of a sandboxed agent's newest record, keyed by its agent.
-    record_read: CommandSlot<AgentId>,
-    /// Each sandboxed agent's newest record, as last read.
-    records: HashMap<AgentId, SandboxRecordRow>,
-    /// The sandboxed agents read since their last turn ended.
-    fresh: HashSet<AgentId>,
-    /// Whether each sandboxed agent was in a turn when the agents last changed.
-    working: HashMap<AgentId, bool>,
+    /// The read of a sandboxed agent's newest record, keyed by its agent and how many of its
+    /// turns had ended when the read began.
+    record_read: CommandSlot<(AgentId, u64)>,
+    /// What each sandboxed agent's reads found.
+    records: HashMap<AgentId, KeptRecord>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -134,9 +167,24 @@ impl AgentBar {
                 // What a closed agent delivered is not kept: its id may come back.
                 this.answers
                     .retain(|id, _| agents.read(cx).agent(*id).is_some());
+                // A read that failed is made again once the agents change.
+                for kept in this.records.values_mut() {
+                    kept.failed = false;
+                }
                 this.sync_records(cx);
                 cx.notify();
             }),
+            // A snapshot may hold turns that ended while the link was away.
+            cx.subscribe(
+                &services.agents,
+                |this, _, event: &WorkspaceAgentsEvent, cx| {
+                    if matches!(event, WorkspaceAgentsEvent::SnapshotApplied) {
+                        this.records_stale();
+                        this.sync_records(cx);
+                        cx.notify();
+                    }
+                },
+            ),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             // The offer of a pull request starts and ends with a hosts read or the intents
             // load, with no change of the agents.
@@ -146,11 +194,13 @@ impl AgentBar {
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
                     // A delivery's or a draft's answer may never come: stop waiting and say so.
-                    // A record's read is given up and made again once the agents change.
+                    // A record's read is given up, and what was read is stale: turns may end
+                    // while the link is away. The agents are read again once they change.
                     if matches!(event, ConnectionEvent::Dropped) {
                         this.slot.give_up();
                         this.drafting.give_up();
                         this.record_read.give_up();
+                        this.records_stale();
                         cx.notify();
                     }
                 },
@@ -163,31 +213,25 @@ impl AgentBar {
             answers: HashMap::new(),
             record_read: CommandSlot::new(),
             records: HashMap::new(),
-            fresh: HashSet::new(),
-            working: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
 
-    /// Follows the sandboxed agents' turns, then reads the newest record of the active tab's
-    /// agent when it has a sandbox and was not read since its last turn ended. An agent whose
-    /// turn ended is read again: the daemon keeps the turn's record before it says the turn
-    /// ended. A read of another agent still running is replaced; that agent is read when its
-    /// tab is shown again.
+    /// Marks every record read stale: none is drawn until its agent is read again.
+    fn records_stale(&mut self) {
+        for kept in self.records.values_mut() {
+            kept.stale = true;
+        }
+    }
+
+    /// Reads the newest record of the active tab's agent when it has a sandbox and was not
+    /// read since its last turn ended, or what was read is stale. An agent whose turn ended is
+    /// read again: the daemon keeps the turn's record before it says the turn ended. A read of
+    /// another agent still running is replaced; that agent is read when its tab is shown
+    /// again.
     fn sync_records(&mut self, cx: &mut Context<Self>) {
         let agents = self.services.agents.read(cx);
-        for agent in agents.agents() {
-            if agent.sandbox.is_none() {
-                continue;
-            }
-            let working = matches!(agent.state, AgentState::Working | AgentState::Quiet);
-            if self.working.insert(agent.id, working) == Some(true) && !working {
-                self.fresh.remove(&agent.id);
-            }
-        }
         self.records.retain(|id, _| agents.has_agent(*id));
-        self.fresh.retain(|id| agents.has_agent(*id));
-        self.working.retain(|id, _| agents.has_agent(*id));
         let Some(id) = agents
             .active_agent()
             .and_then(|id| agents.agent(id))
@@ -196,7 +240,10 @@ impl AgentBar {
         else {
             return;
         };
-        if self.fresh.contains(&id) || self.record_read.key() == Some(&id) {
+        let turns = agents.turns_ended(id);
+        let wanted = self.records.get(&id).is_none_or(|kept| kept.wanted(turns));
+        let reading = self.record_read.key().is_some_and(|(read, _)| *read == id);
+        if !wanted || reading {
             return;
         }
         let (read, timeout) = {
@@ -213,42 +260,82 @@ impl AgentBar {
         };
         self.record_read.spawn(
             |this| &mut this.record_read,
-            id,
+            (id, turns),
             timeout,
             read,
             cx,
-            |this, id, outcome, cx| this.finish_record_read(id, outcome, cx),
+            |this, (id, at), outcome, cx| this.finish_record_read(id, at, outcome, cx),
         );
     }
 
-    /// Keeps the newest record of `id` (none when it has none) and notes it read; a read that
-    /// failed changes nothing, so the agent is read again at the next change of the agents.
+    /// Keeps the newest record of `id`, read when `at` of its turns had ended (none when it
+    /// has none). An answer that comes after a turn ended is not kept, and the agent is read
+    /// again. A failed read leaves no record drawn and is made again once the agents change.
     fn finish_record_read(
         &mut self,
         id: AgentId,
+        at: u64,
         outcome: CommandOutcome<Vec<SandboxRecordRow>>,
         cx: &mut Context<Self>,
     ) {
+        let (held, turns) = {
+            let agents = self.services.agents.read(cx);
+            (agents.has_agent(id), agents.turns_ended(id))
+        };
         match outcome {
-            CommandOutcome::Answered(rows) => {
-                if !self.services.agents.read(cx).has_agent(id) {
-                    tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
-                    return;
-                }
-                match rows.into_iter().next() {
-                    Some(row) => self.records.insert(id, row),
-                    None => self.records.remove(&id),
-                };
-                self.fresh.insert(id);
+            CommandOutcome::Answered(_) if !held => {
+                tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
             }
+            CommandOutcome::Answered(_) if turns != at => {
+                tracing::debug!(agent = %id, "a turn ended while its sandbox record was read");
+            }
+            CommandOutcome::Answered(rows) => self.keep_record(id, at, rows.into_iter().next()),
             CommandOutcome::Error(e) => {
                 tracing::debug!(error = %e.logged(), "sandbox record not read");
+                self.record_failed(id, at);
             }
             CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
                 tracing::debug!("the daemon did not answer a sandbox record's read in time");
+                self.record_failed(id, at);
             }
         }
+        self.sync_records(cx);
         cx.notify();
+    }
+
+    /// Keeps `row`, the newest record of `id` read when `at` of its turns had ended. When a
+    /// turn ended since the last row kept, that row and every one before it are an earlier
+    /// turn's.
+    fn keep_record(&mut self, id: AgentId, at: u64, row: Option<SandboxRecordRow>) {
+        let floor = match self.records.get(&id) {
+            Some(before) if before.at != at => {
+                before.floor.max(before.row.as_ref().map(|row| row.id))
+            }
+            Some(before) => before.floor,
+            None => None,
+        };
+        let kept = KeptRecord {
+            row,
+            at,
+            floor,
+            stale: false,
+            failed: false,
+        };
+        self.records.insert(id, kept);
+    }
+
+    /// Notes that a read of `id`, begun when `at` of its turns had ended, failed: what was
+    /// read before is no longer drawn.
+    fn record_failed(&mut self, id: AgentId, at: u64) {
+        let kept = self.records.entry(id).or_insert(KeptRecord {
+            row: None,
+            at,
+            floor: None,
+            stale: true,
+            failed: true,
+        });
+        kept.stale = true;
+        kept.failed = true;
     }
 
     /// Why a press of `Open pull request…` for `id` sends nothing, as a fixed word. The offer
@@ -503,16 +590,16 @@ impl AgentBar {
     /// agent with no sandbox, and while there is nothing to say.
     fn record_lines(&self, agent: &Agent, cx: &Context<Self>) -> Option<impl IntoElement> {
         agent.sandbox?;
-        let repo = self
-            .services
-            .agents
-            .read(cx)
-            .repos()
-            .iter()
-            .find(|repo| repo.id == agent.repo_id);
+        let agents = self.services.agents.read(cx);
+        let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
         let mut lines: Vec<(ElementId, String)> = Vec::new();
         lines.extend(place_line(agent, repo).map(|text| (AGENT_BAR_PLACE_ID.into(), text)));
-        if let Some(record) = self.records.get(&agent.id) {
+        let turns = agents.turns_ended(agent.id);
+        let drawn = self
+            .records
+            .get(&agent.id)
+            .and_then(|kept| kept.drawn(turns));
+        if let Some(record) = drawn {
             lines.push((AGENT_BAR_RECORD_LINE_ID.into(), record_line(record)));
             let notes = record_notes(record);
             lines.extend(

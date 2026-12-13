@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use futures::channel::oneshot;
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
 use smithagents_core::agent::{Agent, AgentState};
@@ -31,14 +32,30 @@ pub enum SandboxCall {
 #[derive(Default)]
 pub struct FakeSandboxes {
     pub calls: RefCell<Vec<SandboxCall>>,
-    rows: RefCell<VecDeque<Result<Vec<SandboxRecordRow>, LinkError>>>,
+    rows: RefCell<VecDeque<RecordsAnswer>>,
     records: RefCell<VecDeque<Result<SandboxRecord, LinkError>>>,
 }
+
+/// The answer a held read of an agent's records gets once the test sends it.
+pub type HeldRows = oneshot::Sender<Result<Vec<SandboxRecordRow>, LinkError>>;
 
 impl FakeSandboxes {
     /// Queues the answer of the next read of an agent's records.
     pub fn queue_rows(&self, answer: Result<Vec<SandboxRecordRow>, LinkError>) {
-        self.rows.borrow_mut().push_back(answer);
+        self.rows
+            .borrow_mut()
+            .push_back(async move { answer }.boxed_local());
+    }
+
+    /// Queues, for the next read of an agent's records, an answer the test sends later
+    /// through the sender returned: the read waits until then, and fails as a stopped link
+    /// if the sender is dropped unsent.
+    pub fn hold_rows(&self) -> HeldRows {
+        let (sender, held) = oneshot::channel();
+        self.rows
+            .borrow_mut()
+            .push_back(async move { held.await.unwrap_or(Err(LinkError::Stopped)) }.boxed_local());
+        sender
     }
 }
 
@@ -48,7 +65,7 @@ impl SandboxCommands for FakeSandboxes {
             .borrow_mut()
             .push(SandboxCall::Records { agent, limit });
         match self.rows.borrow_mut().pop_front() {
-            Some(answer) => async move { answer }.boxed_local(),
+            Some(answer) => answer,
             None => futures::future::pending().boxed_local(),
         }
     }
