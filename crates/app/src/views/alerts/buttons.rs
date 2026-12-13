@@ -427,16 +427,10 @@ fn on_alert_button(id: &str, cx: &mut Context<AlertsView>) -> AnyElement {
 
 impl AlertsView {
     /// Opens the sheet of what monitor `id` runs when it alerts; nothing when
-    /// it is no longer offered or the model no longer holds the monitor.
+    /// it is no longer offered (the sheet opens nothing for a monitor the
+    /// model no longer holds).
     fn open_on_alert(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let held = self
-            .services
-            .plugins
-            .read(cx)
-            .monitors()
-            .monitor(id)
-            .is_some();
-        if !held || !operations_offered(&self.services, cx) {
+        if !operations_offered(&self.services, cx) {
             tracing::debug!(
                 monitor = %id,
                 "a monitor's When it alerts was pressed after it was no longer offered"

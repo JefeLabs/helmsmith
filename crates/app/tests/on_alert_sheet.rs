@@ -983,6 +983,25 @@ fn a_press_after_the_monitor_went_opens_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_press_after_the_link_dropped_opens_nothing(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    let state = opened.state.clone();
+    with_window(cx, window, |window, cx| {
+        let at = window.find(monitor_on_alert_id("m1")).bounds().center();
+        state.update(cx, |state, cx| {
+            state.dispatch(Action::ConnectionChanged(Connection::Reconnecting), cx)
+        });
+        click_at(window, at, cx);
+    });
+    frame(cx, window);
+    assert!(
+        !drawn(cx, window, ON_ALERT_SHEET_ID),
+        "a press drawn before the drop opened the sheet"
+    );
+}
+
+#[gpui_kit::test]
 fn a_change_of_the_agent_defaults_reads_the_follow_ups_again(cx: &mut TestAppContext) {
     let opened = open(cx);
     let window = opened.window;
