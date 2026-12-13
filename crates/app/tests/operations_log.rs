@@ -2,7 +2,9 @@
 //! status and code, and nothing an operation or the daemon said (an
 //! operation's label or prompt, a refusal's sentence, a run's reason). Flows
 //! so far: the watch's read, a read the daemon refuses with a sentence that
-//! names a value, and the tell of a burst of automatic runs.
+//! names a value, the tell of a burst of automatic runs, a create from the
+//! editor refused with a sentence that quotes the prompt, and a delete from
+//! Settings refused.
 //! Headless (`#[gpui_kit::test]`): no daemon, no real window.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log
@@ -19,27 +21,44 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::monitors::event;
-use common::operations::{automatic, call, call_id, caps, operation, FakeOperations};
+use common::operations::{
+    automatic, call, call_id, caps, github_issue_resource, operation, FakeOperations,
+};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, WindowHandle};
+use gpui_kit::{px, size, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use smithagents_app::model::{Action, Connection};
-use smithagents_app::shell::ShellOptions;
+use smithagents_app::operation_form_vm::draft_from_table;
+use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::views::alerts_watch::TELL_WINDOW;
+use smithagents_app::views::input_form::form_control_id;
+use smithagents_app::views::operation_sheet::{self, OP_CANCEL_ID, OP_SAID_ID, OP_SAVE_ID};
+use smithagents_app::views::rail::RailEntry;
+use smithagents_app::views::settings::{
+    operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
+};
 use smithagents_core::event::EventKind;
 use smithagents_core::prompt_operation::{CallState, OperationScope};
 
 /// Values no log line may hold.
-const NEVER: [&str; 4] = [
+const NEVER: [&str; 6] = [
     "Secret Label",
     "Secret prompt",
     "Secret reason",
     "cannot be read",
+    "names {count}",
+    "take it off",
 ];
 
 /// The daemon's fixed sentence when a stored operation cannot be read.
 const STORE_SENTENCE: &str = "a stored prompt-based operation cannot be read";
+
+/// The daemon's sentence for a count in a prompt on one record.
+const COUNT_REFUSAL: &str = "the prompt names {count}, but an operation on one record has no count";
+
+/// The daemon's sentence for an operation a monitor runs.
+const IN_USE: &str = "a monitor runs this operation when it alerts: take it off that monitor first";
 
 /// A log writer that keeps everything written to it.
 #[derive(Clone, Default)]
@@ -74,6 +93,47 @@ fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
     cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
         .unwrap_or_else(|e| panic!("the window is gone: {e}"));
     cx.run_until_parked();
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    let mut out = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        out = Some(f(window, cx));
+    })
+    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    out.unwrap_or_else(|| panic!("the window's closure did not run"))
+}
+
+fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
+    let id = id.into();
+    with_window(cx, window, |window, cx| window.click(id, cx));
+    frame(cx, window);
+}
+
+/// Replaces what the box `id` holds with `typed`.
+fn type_into(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+    typed: &str,
+) {
+    let id = id.into();
+    with_window(cx, window, |window, cx| {
+        window.click(id, cx);
+        window.press("secondary-a", cx);
+        window.input(typed, cx);
+    });
+    frame(cx, window);
+}
+
+fn drawn(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    with_window(cx, window, |window, _| window.try_find(id).is_some())
 }
 
 /// The one line of `log` that holds `text`.
@@ -190,6 +250,102 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
             "a run told is not logged by its id and state"
         );
     }
+    for value in NEVER {
+        assert!(!log.contains(value), "the log holds a value it must not");
+    }
+
+    // The window grows to hold the whole sheet, and then Settings to its last
+    // section.
+    cx.simulate_window_resize(window.into(), size(px(1200.), px(4800.)));
+    frame(cx, window);
+    an_editor_s_refusal(cx, window, &shell, &fake, &captured);
+    a_delete_s_refusal(cx, window, &shell, &fake, &captured);
+}
+
+/// A create from the editor, refused with the daemon's own sentence, which
+/// quotes the prompt: logged by its status and code.
+fn an_editor_s_refusal(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+    fake: &FakeOperations,
+    captured: &Captured,
+) {
+    fake.answer_operation(Err(FakeOperations::api_error(
+        400,
+        "invalid_operation",
+        COUNT_REFUSAL,
+    )));
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let draft = draft_from_table("github", &github_issue_resource());
+    with_window(cx, window, |window, cx| {
+        operation_sheet::open(services, draft, window, cx)
+    });
+    frame(cx, window);
+    type_into(cx, window, form_control_id("label"), "Secret Label");
+    type_into(
+        cx,
+        window,
+        form_control_id("prompt"),
+        "Secret prompt {count}",
+    );
+    click(cx, window, OP_SAVE_ID);
+    assert!(
+        drawn(cx, window, OP_SAID_ID),
+        "the refusal did not reach the sheet"
+    );
+    let log = captured.text();
+    let opens = line_with(&log, "an operation's sheet opens");
+    assert!(
+        opens.contains("edit=false"),
+        "the sheet's kind is not logged"
+    );
+    let refused = line_with(&log, "an operation was refused");
+    assert!(
+        refused.contains("400") && refused.contains("invalid_operation"),
+        "the refusal's status and code are not logged"
+    );
+    for value in NEVER {
+        assert!(!log.contains(value), "the log holds a value it must not");
+    }
+    click(cx, window, OP_CANCEL_ID);
+}
+
+/// A delete from Settings, refused with the daemon's own sentence: logged by
+/// the operation's id, the status and the code.
+fn a_delete_s_refusal(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+    fake: &FakeOperations,
+    captured: &Captured,
+) {
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let mut held = operation("secret-op", OperationScope::Row);
+    held.label = "Secret Label Review".into();
+    held.prompt = "Secret prompt {row.title}".into();
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::OperationUpserted(held), cx)
+    });
+    state.update(cx, |state, cx| state.reveal(RailEntry::Settings, cx));
+    frame(cx, window);
+    fake.answer_delete(Err(FakeOperations::api_error(
+        409,
+        "operation_in_use",
+        IN_USE,
+    )));
+    click(cx, window, operation_delete_id("secret-op"));
+    click(cx, window, OPERATION_DELETE_CONFIRM_ID);
+    assert!(
+        drawn(cx, window, operation_failure_id("secret-op")),
+        "the refusal did not reach the row"
+    );
+    let log = captured.text();
+    let refused = line_with(&log, "an operation's delete was refused");
+    assert!(
+        refused.contains("secret-op") && refused.contains("operation_in_use"),
+        "the delete's id and code are not logged"
+    );
     for value in NEVER {
         assert!(!log.contains(value), "the log holds a value it must not");
     }

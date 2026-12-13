@@ -232,8 +232,9 @@ fn open_shell(
             ..Default::default()
         },
         // Tall enough for every section, with the room the Isolation and
-        // Sandbox groups of Agent defaults take.
-        (1200., 4800.),
+        // Sandbox groups of Agent defaults and the Prompt-based operations
+        // section take.
+        (1200., 5400.),
     );
     let state = shell.read_with(cx, |shell: &Shell, _| shell.state().clone());
     frame(cx, window);

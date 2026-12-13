@@ -92,8 +92,9 @@ fn open_with(
 }
 
 /// Tall enough for every section, so each row of Secrets is painted, with
-/// the room the Isolation and Sandbox groups of Agent defaults take.
-const TALL: f32 = 4900.;
+/// the room the Isolation and Sandbox groups of Agent defaults and the
+/// Prompt-based operations section take.
+const TALL: f32 = 5500.;
 
 /// [`open_with`], remembering its state in `home`, and its dock layout in
 /// `layout` when there is one, in a window `height` high; its tools'
@@ -539,6 +540,7 @@ fn the_section_sits_between_agent_defaults_and_source_repositories_and_shows_eac
             SettingsSection::Secrets,
             SettingsSection::Repositories,
             SettingsSection::Limits,
+            SettingsSection::PromptOperations,
         ]
     );
     let opened = open(cx, Some(design_overview()));

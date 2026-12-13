@@ -90,8 +90,9 @@ fn open(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Shell>) {
         },
         // Tall enough for Source repositories' path field below the theme
         // gallery, the Agent defaults (with the room their Isolation and
-        // Sandbox groups take), Sign-ins and Secrets.
-        (1200., 3900.),
+        // Sandbox groups take), Sign-ins and Secrets, with the room the
+        // Prompt-based operations section takes.
+        (1200., 4500.),
     );
     frame(cx, window);
     (window, shell)
@@ -258,8 +259,9 @@ fn open_with_an_agent(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Sh
         },
         // Tall enough for Source repositories' path field below the theme
         // gallery, the Agent defaults (with the room their Isolation and
-        // Sandbox groups take), Sign-ins and Secrets.
-        (1200., 3900.),
+        // Sandbox groups take), Sign-ins and Secrets, with the room the
+        // Prompt-based operations section takes.
+        (1200., 4500.),
     );
     frame(cx, window);
     (window, shell, mercury.id)

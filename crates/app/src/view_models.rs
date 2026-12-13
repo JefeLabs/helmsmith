@@ -988,17 +988,21 @@ pub enum SettingsSection {
     /// Workspace scope: the limits that hold the queue, and what the daemon
     /// measures. They are part of the same record as Agent defaults.
     Limits,
+    /// Runtime scope: the daemon's prompt-based operations, a person's own
+    /// with Edit… and Delete….
+    PromptOperations,
 }
 
 impl SettingsSection {
     /// Every section, in the pane's order (the order is the scroll index).
-    pub const ALL: [SettingsSection; 6] = [
+    pub const ALL: [SettingsSection; 7] = [
         SettingsSection::Appearance,
         SettingsSection::AgentDefaults,
         SettingsSection::SignIns,
         SettingsSection::Secrets,
         SettingsSection::Repositories,
         SettingsSection::Limits,
+        SettingsSection::PromptOperations,
     ];
 
     /// The section's heading, also its accessible group name.
@@ -1010,6 +1014,7 @@ impl SettingsSection {
             SettingsSection::Secrets => "Secrets",
             SettingsSection::Repositories => "Source repositories",
             SettingsSection::Limits => "Limits",
+            SettingsSection::PromptOperations => "Prompt-based operations",
         }
     }
 
@@ -1022,6 +1027,7 @@ impl SettingsSection {
             SettingsSection::Secrets => "secrets",
             SettingsSection::Repositories => "repositories",
             SettingsSection::Limits => "limits",
+            SettingsSection::PromptOperations => "prompt_operations",
         }
     }
 
@@ -1041,6 +1047,7 @@ impl SettingsSection {
             SettingsSection::Secrets => 3,
             SettingsSection::Repositories => 4,
             SettingsSection::Limits => 5,
+            SettingsSection::PromptOperations => 6,
         }
     }
 }

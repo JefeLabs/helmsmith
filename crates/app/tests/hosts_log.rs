@@ -266,8 +266,9 @@ fn the_hosts_paths_log_no_identity_no_address_and_no_sentence(cx: &mut TestAppCo
             ..Default::default()
         },
         // Tall enough for every section, with the room the Isolation and
-        // Sandbox groups of Agent defaults take.
-        (1200., 4200.),
+        // Sandbox groups of Agent defaults and the Prompt-based operations
+        // section take.
+        (1200., 4800.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

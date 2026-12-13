@@ -180,9 +180,10 @@ struct Setup {
     system: Rc<FakeAppearance>,
     commands: Rc<FakeRepos>,
     command_timeout: Option<Duration>,
-    /// The window's size; by default tall enough for every section, Limits,
-    /// the last and tallest, included, with the room the Isolation and
-    /// Sandbox groups of Agent defaults take.
+    /// The window's size; by default tall enough for every section,
+    /// Prompt-based operations, the last, included, with the room the
+    /// Isolation and Sandbox groups of Agent defaults and the Prompt-based
+    /// operations section take.
     size: (f32, f32),
     /// The open Workspace, named `build box`, has its runtime on another
     /// machine.
@@ -197,7 +198,7 @@ impl Setup {
             system: FakeAppearance::new(Appearance::Dark),
             commands: Rc::new(FakeRepos::default()),
             command_timeout: None,
-            size: (1200., 4200.),
+            size: (1200., 4800.),
             remote: false,
         }
     }
@@ -381,6 +382,19 @@ fn the_pane_paints_card_and_shows_both_sections_expanded_with_labeled_controls(
             .find(section_id(SettingsSection::Repositories))
             .bounds();
         assert!(appearance.origin.y < repositories.origin.y);
+        // Prompt-based operations, the last.
+        assert_eq!(
+            SettingsSection::ALL.last(),
+            Some(&SettingsSection::PromptOperations)
+        );
+        let limits = window.find(section_id(SettingsSection::Limits)).bounds();
+        let operations = window
+            .try_find(section_id(SettingsSection::PromptOperations))
+            .map(|section| section.bounds());
+        assert!(
+            operations.is_some_and(|operations| limits.origin.y < operations.origin.y),
+            "Prompt-based operations is drawn below Limits"
+        );
     });
     assert!(checked(cx, window, THEME_OPTIONS_ID, "System"));
     assert!(checked(cx, window, FONT_OPTIONS_ID, "System"));
@@ -791,9 +805,9 @@ fn reopening_with_the_same_home_restores_every_choice(cx: &mut TestAppContext) {
     // Tall enough that, at the larger monospace text, where the theme cards
     // take two rows, the pane still has empty card below its sections where
     // `painted` looks, with the room the Isolation and Sandbox groups of
-    // Agent defaults take.
+    // Agent defaults and the Prompt-based operations section take.
     let setup = Setup {
-        size: (1200., 4400.),
+        size: (1200., 5000.),
         ..Setup::new().home(home.path())
     };
     let (window, _, state) = setup.open(cx);
@@ -1615,8 +1629,9 @@ fn an_offline_shell_says_it_is_not_connected(cx: &mut TestAppContext) {
         },
         // Tall enough for Source repositories' path field below the theme
         // gallery, the Agent defaults (with the room their Isolation and
-        // Sandbox groups take), Sign-ins and Secrets.
-        (1200., 3900.),
+        // Sandbox groups take), Sign-ins and Secrets, with the room the
+        // Prompt-based operations section takes.
+        (1200., 4500.),
     );
     frame(cx, window);
     type_path(cx, window, "/src/app");

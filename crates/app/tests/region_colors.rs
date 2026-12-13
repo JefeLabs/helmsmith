@@ -239,6 +239,10 @@ const OUTSIDE_REGIONS: &[(&str, &str)] = &[
     ("views/run_sheet.rs", "the approval sheet"),
     ("views/monitor_sheet.rs", "the monitor's sheet"),
     (
+        "views/operation_sheet.rs",
+        "the editor of a prompt-based operation, a dialog",
+    ),
+    (
         "views/record_sheet.rs",
         "the sheet of an agent's sandbox records, a dialog",
     ),

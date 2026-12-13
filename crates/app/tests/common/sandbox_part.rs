@@ -82,8 +82,8 @@ pub fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
             ..Default::default()
         },
         // Tall enough for every section, with the room the Isolation and
-        // Sandbox groups take.
-        (1200., 4200.),
+        // Sandbox groups and the Prompt-based operations section take.
+        (1200., 4800.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

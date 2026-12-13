@@ -807,7 +807,8 @@ impl Shell {
         }
         let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
         let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
-        let settings = cx.new(|cx| SettingsPane::new(services.clone(), window, cx));
+        let settings =
+            cx.new(|cx| SettingsPane::new(services.clone(), operations_watch.clone(), window, cx));
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
         let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));

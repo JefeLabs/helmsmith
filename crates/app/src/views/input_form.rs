@@ -297,6 +297,28 @@ impl InputForm {
             .all(|slot| !matches!(slot.field.kind, FieldKind::Unknown(_)))
     }
 
+    /// Puts `text` at the caret of field `key`'s box (a line or an area) and
+    /// moves the caret after it; nothing for a field with no box.
+    pub fn insert_text(
+        &mut self,
+        key: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(slot) = self.slots.iter().find(|slot| slot.field.key == key) else {
+            return;
+        };
+        let text = text.to_owned();
+        match &slot.control {
+            Control::Line(input) => input.update(cx, |input, cx| input.insert(text, window, cx)),
+            Control::Area(area) => area.update(cx, |area, cx| area.insert(text, window, cx)),
+            _ => return,
+        }
+        // As an edit typed: the problem under the field goes.
+        self.edited(key, cx);
+    }
+
     /// Gives the focus to the first box, or to the form when it has none.
     pub fn focus_first(&self, window: &mut Window, cx: &mut App) {
         let first = self.slots.iter().find_map(|slot| match &slot.control {

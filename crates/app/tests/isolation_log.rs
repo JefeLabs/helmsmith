@@ -132,8 +132,9 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
             ..Default::default()
         },
         // Tall enough for every section, with the room the Isolation and
-        // Sandbox groups of Agent defaults take.
-        (1200., 4200.),
+        // Sandbox groups of Agent defaults and the Prompt-based operations
+        // section take.
+        (1200., 4800.),
     );
     frame(cx, window);
 

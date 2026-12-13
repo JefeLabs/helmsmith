@@ -1,0 +1,705 @@
+//! Headless checks of the editor of a prompt-based operation, opened from a
+//! table or on a stored one: it opens on the table's resource with the Label
+//! box focused; Save checks the two boxes first and sends one create at a
+//! time; a refusal is shown as the daemon gave it and keeps what was typed and
+//! chosen; a create that got no answer, or whose connection dropped, says to
+//! look in Settings, never creates again, and has the operations read once
+//! more; an update that got no answer may be sent again; an edit keeps
+//! offering the program it stored; `Insert a field` puts a placeholder at the
+//! prompt's caret, the count for a scope over many records; the outcome says
+//! that a monitor never makes an intent, and nothing offers to; the model and
+//! thinking menus wait for a program; Enter saves nothing, and a save that is
+//! out cannot be closed.
+//!
+//! Every shell here is offline and connected, its operation commands a
+//! [`FakeOperations`] that answered the connect's reads; a wait is the test
+//! executor's clock.
+//!
+//! Kit names are imported one by one: with `test-support` on, a glob import
+//! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
+
+mod common;
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use common::operations::{github_issue_resource, operation, FakeOperations, OpCommand};
+use common::programs::{entry_of, programs_with_models};
+use common::tools::github_status;
+use common::ui::open_shell_options;
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
+use smithagents_app::chat_vm::{program_effort_menu, program_model_menu};
+use smithagents_app::model::{Action, Connection};
+use smithagents_app::operation_form_vm::{
+    draft_from_operation, draft_from_table, OperationDraft, CHOOSE_PROGRAM_TEXT, INTENT_MODEL_TEXT,
+    INTENT_OFF_TEXT, NEW_TITLE, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL, SAVE_SILENT_TEXT,
+};
+use smithagents_app::operations::OperationsModel;
+use smithagents_app::shell::{Shell, ShellOptions};
+use smithagents_app::shell_state::ShellServices;
+use smithagents_app::views::input_form::{form_control_id, form_problem_id};
+use smithagents_app::views::operation_sheet::{
+    self, op_choice_id, OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
+    OP_CANCEL_ID, OP_INSERT_ID, OP_INTENT_NOTE_ID, OP_INTENT_OFF_ID, OP_MODEL_ID, OP_OUTCOME_ID,
+    OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID, OP_REPOSITORY_ID,
+    OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
+};
+use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::prompt_operation::{
+    CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
+    OperationTarget,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The daemon's sentence for a count in a prompt on one record.
+const COUNT_REFUSAL: &str = "the prompt names {count}, but an operation on one record has no count";
+
+fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    cx.run_until_parked();
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    let mut out = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        out = Some(f(window, cx));
+    })
+    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    out.unwrap_or_else(|| panic!("the window's closure did not run"))
+}
+
+fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
+    let id = id.into();
+    with_window(cx, window, |window, cx| window.click(id, cx));
+    frame(cx, window);
+}
+
+fn press(cx: &mut TestAppContext, window: WindowHandle<Root>, key: &str) {
+    with_window(cx, window, |window, cx| window.press(key, cx));
+    frame(cx, window);
+}
+
+/// Replaces what the box `id` holds with `typed`: a click gives it the focus,
+/// select-all and the typing replace the text a box started with.
+fn type_into(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+    typed: &str,
+) {
+    let id = id.into();
+    with_window(cx, window, |window, cx| {
+        window.click(id, cx);
+        window.press("secondary-a", cx);
+        window.input(typed, cx);
+    });
+    frame(cx, window);
+}
+
+/// What the element `id` reads to assistive technology: a `Label`'s text
+/// (its value), else its name; `None` when it is not drawn.
+fn text(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<String> {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window
+            .try_find(id)
+            .and_then(|element| element.value().or(element.label()).map(str::to_owned))
+    })
+}
+
+/// What the box `id` holds.
+fn value(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> String {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window
+            .try_find(id)
+            .and_then(|element| element.value().map(str::to_owned))
+            .unwrap_or_default()
+    })
+}
+
+/// What the Prompt box holds: the value of the area inside the group named
+/// by its label.
+fn prompt(cx: &mut TestAppContext, window: WindowHandle<Root>) -> String {
+    with_window(cx, window, |window, _| {
+        window
+            .within(form_control_id("prompt"))
+            .elements()
+            .into_iter()
+            .find_map(|element| element.value().map(str::to_owned))
+            .unwrap_or_default()
+    })
+}
+
+fn drawn(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    with_window(cx, window, |window, _| window.try_find(id).is_some())
+}
+
+/// Whether the button `id` is drawn and not disabled.
+fn enabled(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window
+            .try_find(id)
+            .is_some_and(|element| element.disabled() != Some(true))
+    })
+}
+
+/// Chooses entry `index` of the sheet's menu `menu`.
+fn choose(cx: &mut TestAppContext, window: WindowHandle<Root>, menu: &'static str, index: usize) {
+    click(cx, window, menu);
+    with_window(cx, window, |window, cx| {
+        window
+            .within("popup-menu")
+            .click(op_choice_id(menu, index), cx)
+    });
+    frame(cx, window);
+}
+
+/// The texts of the entries of the sheet's menu `menu`, in order, read with
+/// the menu open; Escape closes it again.
+fn entries(cx: &mut TestAppContext, window: WindowHandle<Root>, menu: &'static str) -> Vec<String> {
+    click(cx, window, menu);
+    let texts = with_window(cx, window, |window, _| {
+        let open = window.within("popup-menu");
+        (0..)
+            .map_while(|index| {
+                open.try_find(op_choice_id(menu, index))
+                    .map(|entry| entry.label().unwrap_or_default().to_owned())
+            })
+            .collect()
+    });
+    press(cx, window, "escape");
+    texts
+}
+
+struct Opened {
+    window: WindowHandle<Root>,
+    shell: Entity<Shell>,
+    services: ShellServices,
+    fake: FakeOperations,
+}
+
+/// A connected offline shell whose operation commands are a fake that
+/// answered the connect's reads (two operations, the caps 2000 and 5), with
+/// GitHub's plugin and the programs status (Claude Code listing its models
+/// and every thinking level) held, in a window tall enough for the whole
+/// sheet.
+fn open(cx: &mut TestAppContext) -> Opened {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let fake = FakeOperations::default();
+    fake.answer_connect();
+    let mut options = ShellOptions {
+        operation_commands: Some(Rc::new(fake.clone())),
+        command_timeout: Some(TIMEOUT),
+        ..Default::default()
+    };
+    options
+        .model
+        .apply(Action::ConnectionChanged(Connection::Connected));
+    options.model.apply(Action::PluginsLoaded {
+        plugins: vec![github_status()],
+        tools: Vec::new(),
+    });
+    options
+        .model
+        .apply(Action::ProgramsLoaded(programs_with_models()));
+    let (window, shell) = open_shell_options(cx, options, (1200., 1600.));
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    frame(cx, window);
+    Opened {
+        window,
+        shell,
+        services,
+        fake,
+    }
+}
+
+/// The draft of a new operation from GitHub's issues table.
+fn issue_draft() -> OperationDraft {
+    draft_from_table("github", &github_issue_resource())
+}
+
+fn open_sheet(cx: &mut TestAppContext, opened: &Opened, draft: OperationDraft) {
+    let services = opened.services.clone();
+    with_window(cx, opened.window, |window, cx| {
+        operation_sheet::open(services, draft, window, cx)
+    });
+    frame(cx, opened.window);
+}
+
+/// Types a label and a prompt into the sheet's two boxes.
+fn fill(cx: &mut TestAppContext, window: WindowHandle<Root>, label: &str, prompt: &str) {
+    type_into(cx, window, form_control_id("label"), label);
+    type_into(cx, window, form_control_id("prompt"), prompt);
+}
+
+fn creates(fake: &FakeOperations) -> Vec<NewPromptOperation> {
+    fake.sent()
+        .into_iter()
+        .filter_map(|command| match command {
+            OpCommand::Create(new) => Some(new),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The ids of the updates sent.
+fn updates(fake: &FakeOperations) -> Vec<String> {
+    fake.sent()
+        .into_iter()
+        .filter_map(|command| match command {
+            OpCommand::Update { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn model(cx: &mut TestAppContext, opened: &Opened) -> OperationsModel {
+    opened.shell.read_with(cx, |shell, cx| {
+        shell.services().plugins.read(cx).operations().clone()
+    })
+}
+
+fn status_text(cx: &mut TestAppContext, opened: &Opened) -> Option<String> {
+    opened
+        .services
+        .chrome
+        .read_with(cx, |chrome, _| chrome.status().map(|s| s.text.clone()))
+}
+
+/// GitHub's issue as an operation's target.
+fn issues() -> OperationTarget {
+    OperationTarget::Resource {
+        plugin_id: "github".into(),
+        resource: "issue".into(),
+    }
+}
+
+#[gpui_kit::test]
+fn a_table_s_sheet_opens_with_its_resource_and_fields(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    assert_eq!(
+        text(cx, window, OP_APPLIES_TO_ID).as_deref(),
+        Some("Issues in GitHub")
+    );
+    assert_eq!(
+        text(cx, window, OPERATION_SHEET_TITLE_ID).as_deref(),
+        Some(NEW_TITLE)
+    );
+    // The Label box has the focus.
+    assert!(with_window(cx, window, |window, _| {
+        window.find(form_control_id("label")).focused() == Some(true)
+    }));
+    // Applies to offers the resource, then its shape.
+    assert_eq!(
+        entries(cx, window, OP_APPLIES_TO_ID),
+        ["Issues in GitHub", "Every ticket"]
+    );
+    // The insert menu lists the record's placeholders.
+    let offered = entries(cx, window, OP_INSERT_ID);
+    assert_eq!(
+        offered.get(..2),
+        Some(&["Id {row.id}".to_owned(), "Title {row.title}".to_owned()][..]),
+        "{offered:?}"
+    );
+    // The other choices start as a new operation's.
+    for (id, shown) in [
+        (OP_SCOPE_ID, "One record"),
+        (OP_OUTCOME_ID, "Open a chat"),
+        (OP_REPOSITORY_ID, REPOSITORY_DEFAULT_LABEL),
+        (OP_PROGRAM_ID, "Default"),
+        (OP_RECORD_CAP_ID, "Default (2000)"),
+        (OP_RECORD_CAP_HELP_ID, RECORD_CAP_HELP),
+    ] {
+        assert_eq!(text(cx, window, id).as_deref(), Some(shown), "{id}");
+    }
+}
+
+#[gpui_kit::test]
+fn save_checks_first_and_sends_one_create(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    // Both boxes empty: each problem under its box, nothing sent.
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(
+        text(cx, window, form_problem_id("label")).as_deref(),
+        Some("Label is required.")
+    );
+    assert_eq!(
+        text(cx, window, form_problem_id("prompt")).as_deref(),
+        Some("Prompt is required.")
+    );
+    assert!(creates(&opened.fake).is_empty());
+
+    let mut saved = operation("op9", OperationScope::Row);
+    saved.label = "Triage this issue".into();
+    opened.fake.answer_operation(Ok(saved));
+    opened.fake.hold_answers();
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    // Save twice quickly: one create.
+    with_window(cx, window, |window, cx| {
+        window.click(OP_SAVE_ID, cx);
+        window.click(OP_SAVE_ID, cx);
+    });
+    frame(cx, window);
+    assert_eq!(
+        creates(&opened.fake),
+        [NewPromptOperation {
+            label: "Triage this issue".into(),
+            applies_to: OperationAppliesTo {
+                target: issues(),
+                scope: OperationScope::Row,
+            },
+            prompt: "Look at {row.title}".into(),
+            outcome: OperationOutcome::Chat,
+            repository: None,
+            program: None,
+            model: None,
+            effort: None,
+            record_cap: CapSetting::Default,
+        }]
+    );
+    assert!(
+        !enabled(cx, window, OP_SAVE_ID),
+        "Save is off while it is out"
+    );
+    // The answer closes the sheet, goes to the model and is said.
+    opened.fake.release();
+    frame(cx, window);
+    assert!(!drawn(cx, window, OPERATION_SHEET_ID));
+    assert!(model(cx, &opened).operation("op9").is_some());
+    assert_eq!(
+        status_text(cx, &opened).as_deref(),
+        Some("Saved the prompt-based operation Triage this issue.")
+    );
+    assert_eq!(creates(&opened.fake).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_refusal_stays_in_the_sheet_as_the_daemon_said_it(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    opened.fake.answer_operation(Err(FakeOperations::api_error(
+        400,
+        "invalid_operation",
+        COUNT_REFUSAL,
+    )));
+    choose(cx, window, OP_OUTCOME_ID, 1);
+    fill(cx, window, "Triage this issue", "Look at {count}");
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(text(cx, window, OP_SAID_ID).as_deref(), Some(COUNT_REFUSAL));
+    // Every box and menu as it was, and Save on.
+    assert_eq!(
+        value(cx, window, form_control_id("label")),
+        "Triage this issue"
+    );
+    assert_eq!(prompt(cx, window), "Look at {count}");
+    assert_eq!(
+        text(cx, window, OP_OUTCOME_ID).as_deref(),
+        Some("Make an intent")
+    );
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+    assert!(enabled(cx, window, OP_SAVE_ID));
+    assert_eq!(creates(&opened.fake).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_create_that_got_no_answer_never_creates_twice(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    assert!(model(cx, &opened).operations_current());
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    opened.fake.hold_answers();
+    click(cx, window, OP_SAVE_ID);
+    cx.executor().advance_clock(TIMEOUT);
+    frame(cx, window);
+    assert_eq!(
+        text(cx, window, OP_SAID_ID).as_deref(),
+        Some(SAVE_SILENT_TEXT)
+    );
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+    // It may have been made: Save stays off, and a press sends nothing.
+    assert!(!enabled(cx, window, OP_SAVE_ID));
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(creates(&opened.fake).len(), 1, "never a second create");
+    // The operations are to be read again.
+    assert!(!model(cx, &opened).operations_current());
+}
+
+#[gpui_kit::test]
+fn a_drop_during_a_create_never_creates_twice(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    opened.fake.hold_answers();
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(creates(&opened.fake).len(), 1);
+    // The connection drops: the create may or may not have been made.
+    let state = opened.shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::ConnectionChanged(Connection::Reconnecting), cx)
+    });
+    frame(cx, window);
+    assert_eq!(
+        text(cx, window, OP_SAID_ID).as_deref(),
+        Some(SAVE_SILENT_TEXT)
+    );
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+    assert!(!enabled(cx, window, OP_SAVE_ID));
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(creates(&opened.fake).len(), 1, "never a second create");
+    assert!(!model(cx, &opened).operations_current());
+}
+
+#[gpui_kit::test]
+fn an_update_that_got_no_answer_may_be_sent_again(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let stored = operation("op1", OperationScope::Row);
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    let window = opened.window;
+    opened.fake.hold_answers();
+    click(cx, window, OP_SAVE_ID);
+    cx.executor().advance_clock(TIMEOUT);
+    frame(cx, window);
+    assert_eq!(
+        text(cx, window, OP_SAID_ID).as_deref(),
+        Some(SAVE_SILENT_TEXT)
+    );
+    // An update is the same however often it is sent: Save stays on.
+    assert!(
+        enabled(cx, window, OP_SAVE_ID),
+        "Save is off after an update"
+    );
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(updates(&opened.fake), ["op1", "op1"]);
+    assert!(creates(&opened.fake).is_empty());
+}
+
+#[gpui_kit::test]
+fn an_edit_keeps_offering_the_program_it_stored(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let mut stored = operation("op1", OperationScope::Row);
+    stored.program = Some(AgentProgram::Codex);
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    let window = opened.window;
+    assert_eq!(text(cx, window, OP_PROGRAM_ID).as_deref(), Some("Codex"));
+    // Another program chosen: Codex stays offered, to go back to.
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    assert_eq!(
+        text(cx, window, OP_PROGRAM_ID).as_deref(),
+        Some("Claude Code")
+    );
+    assert_eq!(
+        entries(cx, window, OP_PROGRAM_ID),
+        ["Default", "Claude Code", "agy", "Codex"]
+    );
+}
+
+#[gpui_kit::test]
+fn insert_a_field_puts_the_placeholder_at_the_caret(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    // The caret between "Look at " and " now".
+    type_into(cx, window, form_control_id("prompt"), "Look at  now");
+    for _ in 0..4 {
+        press(cx, window, "left");
+    }
+    assert!(drawn(cx, window, OP_INSERT_ID), "Insert a field is drawn");
+    choose(cx, window, OP_INSERT_ID, 1);
+    assert_eq!(prompt(cx, window), "Look at {row.title} now");
+    // A scope over many records offers the count alone.
+    choose(cx, window, OP_SCOPE_ID, 2);
+    assert_eq!(
+        text(cx, window, OP_SCOPE_ID).as_deref(),
+        Some("The records of the view")
+    );
+    assert_eq!(
+        entries(cx, window, OP_INSERT_ID),
+        ["Number of records {count}"]
+    );
+    // A change of scope or target clears nothing typed.
+    choose(cx, window, OP_APPLIES_TO_ID, 1);
+    assert_eq!(
+        text(cx, window, OP_APPLIES_TO_ID).as_deref(),
+        Some("Every ticket")
+    );
+    assert_eq!(
+        text(cx, window, OP_SCOPE_ID).as_deref(),
+        Some("The records of the view")
+    );
+    assert_eq!(prompt(cx, window), "Look at {row.title} now");
+}
+
+#[gpui_kit::test]
+fn the_outcome_says_a_monitor_never_makes_an_intent(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    assert_eq!(
+        text(cx, window, OP_INTENT_OFF_ID).as_deref(),
+        Some(INTENT_OFF_TEXT)
+    );
+    assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
+    // Two outcomes, and nothing in the sheet offers automatic runs or
+    // intents: no checkbox, and no other element that names them.
+    assert_eq!(
+        entries(cx, window, OP_OUTCOME_ID),
+        ["Open a chat", "Make an intent"]
+    );
+    let offers = with_window(cx, window, |window, _| {
+        window
+            .within(OPERATION_SHEET_ID)
+            .elements()
+            .into_iter()
+            .filter(|element| {
+                let named = |text: Option<&str>| {
+                    text.is_some_and(|text| text.to_lowercase().contains("automatic"))
+                };
+                element.role() == Some(Role::CheckBox)
+                    || named(element.label())
+                    || named(element.value())
+            })
+            .count()
+    });
+    assert_eq!(offers, 0, "an element offers automatic intents");
+    choose(cx, window, OP_OUTCOME_ID, 1);
+    assert_eq!(
+        text(cx, window, OP_INTENT_OFF_ID).as_deref(),
+        Some(INTENT_OFF_TEXT)
+    );
+    assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
+    // An intent with a thinking level: the intent keeps the program only.
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    let status = entry_of(&programs_with_models(), AgentProgram::ClaudeCode);
+    let high = program_effort_menu(AgentProgram::ClaudeCode, None, Some(&status), None)
+        .unwrap_or_else(|| panic!("Claude Code lists thinking levels"))
+        .items
+        .iter()
+        .position(|(effort, _)| *effort == Some(Effort::High))
+        .unwrap_or_else(|| panic!("Claude Code lists High"));
+    choose(cx, window, OP_THINKING_ID, high);
+    assert_eq!(
+        text(cx, window, OP_INTENT_NOTE_ID).as_deref(),
+        Some(INTENT_MODEL_TEXT)
+    );
+    assert_eq!(
+        text(cx, window, OP_INTENT_OFF_ID).as_deref(),
+        Some(INTENT_OFF_TEXT)
+    );
+    // Back to a chat: the note goes.
+    choose(cx, window, OP_OUTCOME_ID, 0);
+    assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
+}
+
+#[gpui_kit::test]
+fn model_and_thinking_wait_for_a_program(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    assert!(!drawn(cx, window, OP_MODEL_ID));
+    assert!(!drawn(cx, window, OP_THINKING_ID));
+    assert_eq!(
+        text(cx, window, OP_PROGRAM_HELP_ID).as_deref(),
+        Some(CHOOSE_PROGRAM_TEXT)
+    );
+    // Codex is not offered.
+    assert_eq!(
+        entries(cx, window, OP_PROGRAM_ID),
+        ["Default", "Claude Code", "agy"]
+    );
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    assert!(!drawn(cx, window, OP_PROGRAM_HELP_ID));
+    // The composer's menus of Claude Code, under the same status.
+    let status = entry_of(&programs_with_models(), AgentProgram::ClaudeCode);
+    let models = program_model_menu(AgentProgram::ClaudeCode, None, Some(&status), None)
+        .unwrap_or_else(|| panic!("Claude Code lists models"));
+    let efforts = program_effort_menu(AgentProgram::ClaudeCode, None, Some(&status), None)
+        .unwrap_or_else(|| panic!("Claude Code lists thinking levels"));
+    let model_texts: Vec<String> = models.items.iter().map(|(_, text)| text.clone()).collect();
+    let effort_texts: Vec<String> = efforts.items.iter().map(|(_, text)| text.clone()).collect();
+    assert_eq!(entries(cx, window, OP_MODEL_ID), model_texts);
+    assert_eq!(
+        text(cx, window, OP_MODEL_ID).as_deref(),
+        Some(models.shown.as_str())
+    );
+    assert_eq!(entries(cx, window, OP_THINKING_ID), effort_texts);
+    assert_eq!(
+        text(cx, window, OP_THINKING_ID).as_deref(),
+        Some(efforts.shown.as_str())
+    );
+    // A model chosen; a change of program clears it, and agy lists no
+    // thinking level.
+    choose(cx, window, OP_MODEL_ID, 1);
+    assert_eq!(
+        text(cx, window, OP_MODEL_ID).as_deref(),
+        Some(models.items[1].1.as_str())
+    );
+    choose(cx, window, OP_PROGRAM_ID, 2);
+    assert_eq!(text(cx, window, OP_MODEL_ID).as_deref(), Some("Default"));
+    assert!(!drawn(cx, window, OP_THINKING_ID));
+}
+
+#[gpui_kit::test]
+fn enter_saves_nothing_and_a_save_out_cannot_be_closed(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    // Enter in the Label box saves nothing and closes nothing.
+    click(cx, window, form_control_id("label"));
+    press(cx, window, "enter");
+    assert!(creates(&opened.fake).is_empty());
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+    // Enter in the Prompt adds a line.
+    click(cx, window, form_control_id("prompt"));
+    press(cx, window, "enter");
+    assert!(prompt(cx, window).contains('\n'), "Enter adds no line");
+    assert!(creates(&opened.fake).is_empty());
+    // A save out: Escape does nothing, and Cancel is off.
+    opened.fake.hold_answers();
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(creates(&opened.fake).len(), 1);
+    press(cx, window, "escape");
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+    assert!(!enabled(cx, window, OP_CANCEL_ID));
+    // Once it is answered, Cancel closes the sheet.
+    opened.fake.answer_operation(Err(FakeOperations::api_error(
+        400,
+        "invalid_operation",
+        COUNT_REFUSAL,
+    )));
+    opened.fake.release();
+    frame(cx, window);
+    assert!(enabled(cx, window, OP_CANCEL_ID));
+    click(cx, window, OP_CANCEL_ID);
+    assert!(!drawn(cx, window, OPERATION_SHEET_ID));
+}

@@ -1898,7 +1898,8 @@ mod settings_pane {
                 SettingsSection::SignIns,
                 SettingsSection::Secrets,
                 SettingsSection::Repositories,
-                SettingsSection::Limits
+                SettingsSection::Limits,
+                SettingsSection::PromptOperations
             ]
         );
         assert_eq!(SettingsSection::SignIns.index(), 2);
@@ -1913,6 +1914,15 @@ mod settings_pane {
         for (ix, section) in SettingsSection::ALL.into_iter().enumerate() {
             assert_eq!(section.index(), ix);
         }
+    }
+
+    #[test]
+    fn the_prompt_based_operations_section_is_the_last() {
+        let section = SettingsSection::PromptOperations;
+        assert_eq!(section.as_str(), "prompt_operations");
+        assert_eq!(section.title(), "Prompt-based operations");
+        assert_eq!(section.index(), 6);
+        assert_eq!(SettingsSection::ALL.last(), Some(&section));
     }
 }
 
