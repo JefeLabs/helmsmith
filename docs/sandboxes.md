@@ -119,7 +119,7 @@ Its **Tools** are `git`, `cargo` and `npm`, of which at least one stays checked.
 
 A boxed worktree agent's branch sits in a folder of its own (`agent/<hex8>/<name>`, `intent/<hex8>/<slug>`), so it can move its own branch and no other. In Strands Box, git prints an error about `packed-refs.lock` after each commit or branch change; the change is made. A boxed agent cannot delete a branch. Strands Box has been tried only with repositories whose branches are stored as files, git's default.
 
-`cargo` works in a box made after Rust was installed; a toolchain installed later reaches only the agents made after it. After a Claude Code update removes the version an agent was made with, its turns fail with box's error: make a new agent.
+`cargo` works in a box made after Rust was installed; a toolchain installed later is expected to reach only the agents made after it. Not yet tried: after a Claude Code update removes the version an agent was made with, its turns are expected to fail with box's error: make a new agent.
 
 Closing a Strands Box agent removes its profile, and SmithAgents keeps the records: `Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.`
 
@@ -187,5 +187,6 @@ These have not yet been tried:
 - A real key through each tool: `ANTHROPIC_API_KEY` in both, and `CLAUDE_CODE_OAUTH_TOKEN` in Strands Box.
 - A real host through an inject route in Docker Sandboxes.
 - `Docker Sandboxes could not be checked. Press Check.` on a machine that is signed out while sbx's own daemon runs, or that has no network preset.
+- A toolchain installed after a Strands Box agent was made, and a Claude Code update that removes the version a Strands Box agent was made with.
 
 Each sentence of this guide that says so goes when its run is made.
