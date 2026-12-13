@@ -33,6 +33,7 @@ use crate::link::{
     ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, ShellModel};
+use crate::operations::OperationsModel;
 use crate::persistence::PersistenceWorker;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
@@ -274,6 +275,11 @@ impl ShellState {
 
     pub fn model(&self) -> &ShellModel {
         &self.model
+    }
+
+    /// The prompt-based operations as the facade's model holds them.
+    pub fn operations(&self) -> &OperationsModel {
+        self.model.operations()
     }
 
     pub fn workspace_name(&self) -> &str {

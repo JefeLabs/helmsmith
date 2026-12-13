@@ -22,11 +22,13 @@ use smithagents_core::limits::LimitsStatus;
 use smithagents_core::monitor::{Alert, Monitor};
 use smithagents_core::plugin::{PluginStatus, ToolInfo};
 use smithagents_core::program::ProgramsStatus;
+use smithagents_core::prompt_operation::{MonitorFollowUp, OperationCaps, PromptOperation};
 use smithagents_core::secrets::SecretsOverview;
 use smithagents_core::sign_ins::SignInsOverview;
 
 use crate::action_runs::ActionRunsModel;
 use crate::monitors::MonitorsModel;
+use crate::operations::{moves_operations, OperationsModel, OperationsRead};
 use crate::plugins_model::PluginsModel;
 
 /// State of the link to the daemon.
@@ -196,6 +198,28 @@ pub enum Action {
     MonitorRemoved(String),
     /// An alert as a command's answer has it (a mute).
     AlertUpserted(Alert),
+    /// The watch began its read of the prompt-based operations numbered so;
+    /// see [`OperationsModel::read_started`].
+    OperationsReadStarted(u64),
+    /// The operations' lists may be wrong (the connection dropped): asks for
+    /// a read and makes the operations not current until one begun after it
+    /// answers.
+    OperationsStale,
+    /// The follow-ups may be wrong (`mark_follow_ups_stale`): the watch's agent-defaults observer and a monitor's
+    /// operation sheet that got no answer dispatch it.
+    FollowUpsStale,
+    /// The lists one read of the operations brought; see [`OperationsModel::load`].
+    OperationsRead(OperationsRead),
+    /// A person's operation as a save's answer has it.
+    OperationUpserted(PromptOperation),
+    /// The id of an operation a delete's answer says is gone.
+    OperationRemoved(String),
+    /// A monitor's follow-up as a command's answer has it.
+    FollowUpSet(MonitorFollowUp),
+    /// The id of a monitor whose operation a command's answer says was taken off.
+    FollowUpRemoved(String),
+    /// The caps' defaults as a change's answer has them.
+    OperationCapsSet(OperationCaps),
 }
 
 /// Work for the view layer after an action.
@@ -232,6 +256,7 @@ pub struct ShellModel {
     programs: Option<ProgramsStatus>,
     action_runs: ActionRunsModel,
     monitors: MonitorsModel,
+    operations: OperationsModel,
     /// Counts the changes to what the shell draws from the model.
     revision: u64,
 }
@@ -383,6 +408,13 @@ impl ShellModel {
     /// time ([`Action::MonitorsUnknown`]).
     pub fn monitors(&self) -> &MonitorsModel {
         &self.monitors
+    }
+
+    /// The prompt-based operations, the monitors' follow-ups, the caps'
+    /// defaults and the calls of the daemon the shell is connected to, with
+    /// the news of the automatic calls that ended live.
+    pub fn operations(&self) -> &OperationsModel {
+        &self.operations
     }
 
     /// Counts the changes to what the shell draws from the model: the agents,
@@ -543,6 +575,22 @@ impl ShellModel {
             Action::MonitorUpserted(monitor) => self.monitors.upsert_monitor(monitor),
             Action::MonitorRemoved(id) => self.monitors.remove_monitor(&id),
             Action::AlertUpserted(alert) => self.monitors.upsert_alert(alert),
+            Action::OperationsReadStarted(number) => {
+                self.operations.read_started(number);
+                false
+            }
+            // A call sheet draws whether the operations are current.
+            Action::OperationsStale => self.operations.mark_stale(),
+            Action::FollowUpsStale => {
+                self.operations.mark_follow_ups_stale();
+                false
+            }
+            Action::OperationsRead(read) => self.operations.load(read),
+            Action::OperationUpserted(operation) => self.operations.upsert_operation(operation),
+            Action::OperationRemoved(id) => self.operations.remove_operation(&id),
+            Action::FollowUpSet(follow_up) => self.operations.set_follow_up(follow_up),
+            Action::FollowUpRemoved(monitor_id) => self.operations.remove_follow_up(&monitor_id),
+            Action::OperationCapsSet(caps) => self.operations.set_caps(caps),
         };
         if changed {
             self.revision += 1;
@@ -597,7 +645,12 @@ impl ShellModel {
                 self.upsert_intent(intent)
             }
             EventKind::LimitsUpdated(status) => self.replace_limits(status),
-            EventKind::PluginUpdated(status) => self.plugins.apply_update(status),
+            EventKind::PluginUpdated(status) => {
+                let moved = moves_operations(self.plugins.plugin(&status.id), &status);
+                let applied = self.plugins.apply_update(status);
+                let marked = moved && self.operations.mark_stale();
+                applied || marked
+            }
             EventKind::ResourceSynced {
                 plugin_id,
                 resource,
@@ -613,11 +666,18 @@ impl ShellModel {
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
-            // The app does not show operations yet.
-            EventKind::PromptOperationsUpdated {} | EventKind::OperationCallUpdated(_) => false,
-            kind @ (EventKind::AlertRaised(_)
-            | EventKind::AlertRecovered(_)
-            | EventKind::MonitorUpdated(_)) => self.monitors.apply_event(&kind),
+            kind @ (EventKind::PromptOperationsUpdated {} | EventKind::OperationCallUpdated(_)) => {
+                self.operations.apply_event(&kind)
+            }
+            kind @ (EventKind::AlertRaised(_) | EventKind::AlertRecovered(_)) => {
+                self.monitors.apply_event(&kind)
+            }
+            // A monitor's change also moves its follow-up: both are told.
+            kind @ EventKind::MonitorUpdated(_) => {
+                let monitors = self.monitors.apply_event(&kind);
+                let operations = self.operations.apply_event(&kind);
+                monitors || operations
+            }
         }
     }
 
