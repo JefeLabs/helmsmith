@@ -8,6 +8,20 @@ describe('WorkkitError', () => {
     expect(exitCodeFor('GIT_FAILED')).toBe(1);
     expect(exitCodeFor('INTERNAL')).toBe(1);
   });
+  it.each([
+    'WORKTREE_LOCKED',
+    'DETACHED_HEAD',
+    'OPERATION_IN_PROGRESS',
+    'FOLDER_NOT_MARKED',
+    'FOLDER_CHANGED',
+    'SUBMODULE_UNPUSHED',
+    'NESTED_REPOSITORY',
+  ] as const)('exits 2 for retire --worktree’s refusal %s', (code) => {
+    expect(exitCodeFor(code)).toBe(2);
+  });
+  it('exits 1 for a malformed call, USAGE', () => {
+    expect(exitCodeFor('USAGE')).toBe(1);
+  });
   it('serialises with code, message and details; unknown errors become INTERNAL', () => {
     const e = new WorkkitError('EFFORT_OPEN', 'an effort is open', { owner: 's1' });
     expect(toErrorBody(e)).toEqual({
