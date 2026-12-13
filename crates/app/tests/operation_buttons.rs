@@ -60,8 +60,8 @@ use smithagents_app::views::record_pane::{
 };
 use smithagents_app::views::tool_table::mark_id;
 use smithagents_app::views::tool_view::{
-    tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID, TOOL_ACTIONS_ID,
-    TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
+    selection_action_id, tool_action_id, ToolView, NEW_OPERATION_ID, SAVE_AS_MONITOR_ID,
+    TOOL_ACTIONS_ID, TOOL_SELECTION_CLEAR_ID, TOOL_SELECTION_COUNT_ID, TOOL_SELECTION_ID,
 };
 use smithagents_core::monitor::{Alert, Monitor, MonitorKind};
 use smithagents_core::plugin::{PluginStatus, ResourceItem};
@@ -868,12 +868,28 @@ fn the_record_panel_offers_row_operations(cx: &mut TestAppContext) {
 fn alerts_shown(cx: &mut TestAppContext, operations: Vec<PromptOperation>) -> Opened {
     let mut stale = issue_monitor("m1", "Stale issues", MonitorKind::Each);
     stale.muted = true;
+    alerts_shown_of(cx, Ok(operations), stale)
+}
+
+/// [`open`] with `operations` and one alert of `monitor` (id `m1`), the
+/// Alerts entry open.
+fn alerts_shown_of(
+    cx: &mut TestAppContext,
+    operations: Result<Vec<PromptOperation>, LinkError>,
+    monitor: Monitor,
+) -> Opened {
     let opened = open(
         cx,
-        Ok(operations),
-        Some((vec![stale], vec![issue_alert(1, "m1", "42")])),
+        operations,
+        Some((vec![monitor], vec![issue_alert(1, "m1", "42")])),
         github_status(),
     );
+    open_alerts(cx, &opened);
+    opened
+}
+
+/// Opens the Alerts entry, the bottom pane closed so the rows have room.
+fn open_alerts(cx: &mut TestAppContext, opened: &Opened) {
     let chrome = opened.services.chrome.clone();
     chrome.update(cx, |chrome, cx| {
         chrome.set_bottom_layout(
@@ -886,7 +902,6 @@ fn alerts_shown(cx: &mut TestAppContext, operations: Vec<PromptOperation>) -> Op
     });
     frame(cx, opened.window);
     click(cx, opened.window, RAIL_ALERTS_ID);
-    opened
 }
 
 #[gpui_kit::test]
@@ -919,13 +934,16 @@ fn an_alert_s_row_offers_its_operations_even_while_its_monitor_is_muted(cx: &mut
 #[gpui_kit::test]
 fn no_button_while_the_operations_are_not_known(cx: &mut TestAppContext) {
     let refused = Err(FakeOperations::api_error(500, "internal", STORE_SENTENCE));
-    let (opened, view) = shown_on(cx, refused, github_with_actions(), three_issues());
+    let stale = issue_monitor("m1", "Stale issues", MonitorKind::Each);
+    let watched = Some((vec![stale], vec![issue_alert(1, "m1", "42")]));
+    let (opened, view) = shown_with(cx, refused, watched, github_with_actions(), three_issues());
     let window = opened.window;
     let (toolbar, selection, record) = (
         operation_button_id(Place::Toolbar, "own-dataset"),
         operation_button_id(Place::Selection, "own-selection"),
         operation_button_id(Place::Record, "own-row"),
     );
+    let alert = operation_button_id(Place::Alert(alert_id(1)), "own-row");
     click(cx, window, mark_id(0));
     click(cx, window, mark_id(1));
     click(cx, window, "table-cell-0:1");
@@ -939,8 +957,17 @@ fn no_button_while_the_operations_are_not_known(cx: &mut TestAppContext) {
         drawn(cx, window, NEW_OPERATION_ID),
         "the editor is still offered"
     );
+    // An alert's row: its mute and no operation.
+    click(cx, window, RAIL_ALERTS_ID);
+    assert!(
+        drawn(cx, window, alert_mute_id(alert_id(1))),
+        "no alert row"
+    );
+    assert!(!drawn(cx, window, alert.clone()));
     // Control: the list read, each place offers its own.
     dispatch(cx, &opened, read_of(three_scopes()));
+    assert!(drawn(cx, window, alert));
+    click(cx, window, tool_button_id(TOOL));
     assert!(drawn(cx, window, toolbar));
     assert!(drawn(cx, window, selection));
     assert!(drawn(cx, window, record));
@@ -990,6 +1017,103 @@ fn no_button_while_the_link_is_down(cx: &mut TestAppContext) {
         "the drop cleared the marks"
     );
     assert!(drawn(cx, window, TOOL_SELECTION_ID));
+    // Connected again and the operations read: every button is back.
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Connected),
+    );
+    dispatch(cx, &opened, read_of(three_scopes()));
+    for id in [&toolbar, &selection, &record] {
+        assert!(
+            drawn(cx, window, id.clone()),
+            "a button is not back after the reconnect"
+        );
+    }
+    assert!(drawn(cx, window, NEW_OPERATION_ID));
+}
+
+#[gpui_kit::test]
+fn a_record_press_after_the_link_dropped_opens_nothing(cx: &mut TestAppContext) {
+    let (opened, _) = shown(cx, three_scopes(), github_status());
+    click(cx, opened.window, "table-cell-0:1");
+    let dropped = Action::ConnectionChanged(Connection::Reconnecting);
+    stale_press(
+        cx,
+        &opened,
+        operation_button_id(Place::Record, "own-row"),
+        dispatching(&opened, dropped),
+    );
+}
+
+#[gpui_kit::test]
+fn the_selection_bar_holds_the_count_the_actions_the_operations_then_clear(
+    cx: &mut TestAppContext,
+) {
+    let (opened, _) = shown(cx, three_scopes(), github_with_actions());
+    let window = opened.window;
+    click(cx, window, mark_id(0));
+    let bar = bounds_of(cx, window, TOOL_SELECTION_ID);
+    let order: [ElementId; 4] = [
+        TOOL_SELECTION_COUNT_ID.into(),
+        selection_action_id("add_labels"),
+        operation_button_id(Place::Selection, "own-selection"),
+        TOOL_SELECTION_CLEAR_ID.into(),
+    ];
+    let places: Vec<Bounds<Pixels>> = order
+        .into_iter()
+        .map(|id| {
+            let place = bounds_of(cx, window, id);
+            assert!(inside(place, bar), "a part outside the bar");
+            place
+        })
+        .collect();
+    assert!(
+        places.windows(2).all(|pair| reads_before(pair[0], pair[1])),
+        "out of order: {places:?}"
+    );
+}
+
+/// Whether `first` reads before `then`: on a line above it, or on the same
+/// line and to its left.
+fn reads_before(first: Bounds<Pixels>, then: Bounds<Pixels>) -> bool {
+    then.top() >= first.bottom() || (then.top() < first.bottom() && then.left() >= first.right())
+}
+
+#[gpui_kit::test]
+fn an_alert_s_row_holds_its_mute_then_its_operations(cx: &mut TestAppContext) {
+    let monitor = issue_monitor("m1", "Stale issues", MonitorKind::Each);
+    let opened = alerts_shown_of(cx, Ok(three_scopes()), monitor);
+    let window = opened.window;
+    let id = alert_id(1);
+    let mute = bounds_of(cx, window, alert_mute_id(id));
+    let operation = bounds_of(cx, window, operation_button_id(Place::Alert(id), "own-row"));
+    assert!(
+        reads_before(mute, operation),
+        "the operation before the mute"
+    );
+}
+
+#[gpui_kit::test]
+fn a_count_monitor_s_alert_offers_dataset_operations(cx: &mut TestAppContext) {
+    let monitor = issue_monitor("m1", "Open issues", MonitorKind::Count);
+    let opened = alerts_shown_of(cx, Ok(three_scopes()), monitor);
+    let window = opened.window;
+    let id = alert_id(1);
+    let button = operation_button_id(Place::Alert(id), "own-dataset");
+    assert!(drawn(cx, window, button.clone()));
+    assert!(!drawn(
+        cx,
+        window,
+        operation_button_id(Place::Alert(id), "own-row")
+    ));
+    opened.fake.answer_preview(Ok(preview(3, 0, false)));
+    click(cx, window, button);
+    assert_eq!(previews(&opened.fake), [CallTarget::Alert { alert_id: id }]);
+    assert_eq!(
+        text(cx, window, CALL_ON_ID).as_deref(),
+        Some("On this alert of Open issues")
+    );
 }
 
 #[gpui_kit::test]
