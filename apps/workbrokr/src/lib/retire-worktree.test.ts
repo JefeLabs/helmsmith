@@ -414,12 +414,8 @@ describe('retireWorktree: refusals change nothing', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
-  // no retire after: it was never run here, as APFS refuses the name. Read from the code, not run:
-  // with the bit cleared, the checks pass (the file is committed and pushed), but the removal reads
-  // the folder's names as UTF-8, so `rmSync` is given a path no file has and `force` passes it by;
-  // the folder then stays with that file in it, FOLDER_CHANGED (as before point 51, for any name
-  // that is not valid UTF-8)
-  it('DIRTY_WORKTREE: a hidden file on disk whose name is not valid UTF-8 cannot be told from another: the refusal says how to clear its bit (on a file system that takes such a name)', async (ctx) => {
+  // never run here, as APFS refuses the name; the walk has no seam that could give it one
+  it('DIRTY_WORKTREE: a hidden file on disk whose name is not valid UTF-8 cannot be told from another: the refusal says to rename it and commit the rename, and the retire after finishes (on a file system that takes such a name)', async (ctx) => {
     try {
       writeFileSync(Buffer.concat([Buffer.from(`${wt}/`), badName]), 'x');
     } catch {
@@ -436,9 +432,58 @@ describe('retireWorktree: refusals change nothing', () => {
       { worktree: wt, path: join(wt, Buffer.from(badName).toString()) },
     );
     const { message } = (await err) as Error;
-    expect(message).toMatch(/--no-skip-worktree/);
-    expect(message).toMatch(/sparse-checkout disable/);
-    expect(message).not.toMatch(/retire again/);
+    expect(message).toMatch(
+      /Rename it to a valid name and commit the rename, then retire again; or remove the worktree by hand/,
+    );
+    expect(message).not.toMatch(/skip-worktree -z|sparse-checkout disable|clear its bit/);
+    expect(marks()).toEqual([]);
+    // renamed, the old entry absent and still hidden, judged by its bit; the new one committed
+    renameSync(Buffer.concat([Buffer.from(`${wt}/`), badName]), join(wt, 'renamed.txt'));
+    gitIn(wt, 'add', 'renamed.txt');
+    gitIn(wt, 'commit', '-q', '-m', 'renamed to a valid name');
+    push();
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  // never run here, as APFS refuses the name; the walk has no seam that could give it one
+  it('NAME_NOT_UTF8: a worktree holding a name that is not valid UTF-8 is refused before anything is deleted, naming its folder; once it is renamed and the rename committed, the retire after finishes (on a file system that takes such a name)', async (ctx) => {
+    const bad = Buffer.concat([Buffer.from(`${wt}/sub/`), badName]);
+    mkdirSync(join(wt, 'sub'));
+    try {
+      writeFileSync(bad, 'x');
+    } catch {
+      return ctx.skip(); // the file system refuses the name, as APFS does
+    }
+    gitIn(wt, 'add', '-A');
+    gitIn(wt, 'commit', '-q', '-m', 'a name that is not valid UTF-8');
+    push();
+    const err = await retire().catch((e: unknown) => e);
+    expect(err).toMatchObject({
+      code: 'NAME_NOT_UTF8',
+      details: { worktree: wt, path: join(wt, 'sub'), name: badName.toString() },
+    });
+    expect((err as Error).message).toMatch(
+      /Rename it to a valid name \(and commit the rename, if git tracks it\), then retire again; or remove the worktree by hand/,
+    );
+    // refused before anything is marked or deleted
+    expect(marks()).toEqual([]);
+    expect(existsSync(join(wt, 'README.md'))).toBe(true);
+    expect(existsSync(bad)).toBe(true);
+    renameSync(bad, join(wt, 'sub', 'renamed.txt'));
+    gitIn(wt, 'add', '-A');
+    gitIn(wt, 'commit', '-q', '-m', 'renamed to a valid name');
+    push();
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('…but a name that really holds U+FFFD, which is valid UTF-8, is retired as any other', async () => {
+    commitFile(wt, 'real-�.txt', 'x', 'a name holding U+FFFD');
+    push();
+    expect(readdirSync(wt)).toContain('real-�.txt');
+    await retire();
+    expect(existsSync(wt)).toBe(false);
   });
 
   it('DIRTY_WORKTREE: counts the hidden edits only, beside an ordinary one', async () => {

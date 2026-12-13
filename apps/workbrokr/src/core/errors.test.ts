@@ -19,6 +19,7 @@ describe('WorkkitError', () => {
     'FOLDER_UNREADABLE',
     'FOLDER_UNWRITABLE',
     'MOUNT_POINT',
+    'NAME_NOT_UTF8',
   ] as const)('exits 2 for retire --worktree’s refusal %s', (code) => {
     expect(exitCodeFor(code)).toBe(2);
   });

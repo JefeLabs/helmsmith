@@ -55,6 +55,11 @@ export type ErrorCode =
   /** A folder in the worktree on another file system (a mount), which the removal would cross into. */
   | 'MOUNT_POINT'
   /**
+   * A folder in the worktree holding a name that is not valid UTF-8, which the removal, deleting by
+   * the names it reads, would pass by and stop part way: refused before anything is marked.
+   */
+  | 'NAME_NOT_UTF8'
+  /**
    * Retire's removal could not delete an entry (EBUSY, EPERM): it stopped part way with the folder
    * still marked, and a rerun finishes once that is fixed. No rule said no: exit 1.
    */
@@ -98,6 +103,7 @@ const REFUSALS = new Set<ErrorCode>([
   'FOLDER_UNREADABLE',
   'FOLDER_UNWRITABLE',
   'MOUNT_POINT',
+  'NAME_NOT_UTF8',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import {
   accessSync,
@@ -515,7 +516,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
     if (typeof hidden === 'object')
       throw new WorkkitError(
         'DIRTY_WORKTREE',
-        `${hidden.unnamed}, a file in ${shownIn} that git was told not to look at (skip-worktree or assume-unchanged), has a name that is not valid UTF-8 as git lists it, so workbrokr cannot tell which file on disk it is, nor whether it was edited. Clear its bit so \`git status\` judges it (\`git update-index --no-skip-worktree -z --stdin\`, or \`--no-assume-unchanged\`, given the name's bytes; for a sparse checkout, \`git sparse-checkout disable\`), or rename it to a valid name, which \`git status\` then lists, or remove the worktree yourself`,
+        `${hidden.unnamed}, a file in ${shownIn} that git was told not to look at (skip-worktree or assume-unchanged), has a name that is not valid UTF-8 as git lists it, so workbrokr cannot tell which file on disk it is, nor whether it was edited, nor delete it by name. Rename it to a valid name and commit the rename, then retire again; or remove the worktree by hand`,
         { worktree: e.path, ...where, path: hidden.unnamed },
       );
     if (typeof hidden === 'string')
@@ -619,9 +620,30 @@ function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigi
         { worktree: root, path: dir },
       );
   };
+  // a name that is not valid UTF-8 reads with U+FFFD in it, a path no file has: the removal, which
+  // deletes by the names it reads, would pass it by and stop part way, so it is refused before
+  // anything is marked. Only a folder with a name read so is listed again, as bytes, to tell such a
+  // name from one that really holds U+FFFD
+  const namesOf = (dir: string): Dirent[] => {
+    const entries = entriesOf(dir);
+    if (!entries.some((d) => d.name.includes('�'))) return entries;
+    let bad: Buffer | undefined;
+    try {
+      bad = readdirSync(dir, { encoding: 'buffer' }).find((name) => !isUtf8(name));
+    } catch (err) {
+      throw unreadable(dir, err);
+    }
+    if (bad !== undefined)
+      throw new WorkkitError(
+        'NAME_NOT_UTF8',
+        `${dir} holds a name that is not valid UTF-8 (${bad.toString()}, as read), which workbrokr cannot delete by name: retiring the worktree would delete the rest and stop part way at it. Rename it to a valid name (and commit the rename, if git tracks it), then retire again; or remove the worktree by hand`,
+        { worktree: root, path: dir, name: bad.toString() },
+      );
+    return entries;
+  };
   // below a `.git` folder or a bare repository, devices only: git judges what they hold
   const devicesBelow = (dir: string) => {
-    for (const d of entriesOf(dir))
+    for (const d of namesOf(dir))
       if (d.isDirectory()) {
         const p = join(dir, d.name);
         sameDevice(p);
@@ -630,7 +652,7 @@ function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigi
   };
   const walk = (dir: string) => {
     sameDevice(dir);
-    const entries = entriesOf(dir);
+    const entries = namesOf(dir);
     if (entries.length > 0) deletableIn(dir);
     const has = (name: string, folder: boolean) =>
       entries.some((d) => d.name === name && d.isDirectory() === folder);
