@@ -1244,8 +1244,10 @@ const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
 /**
  * The token a registration holds: undefined only when it or its token file is not there. One it
- * cannot search (its folder, or the folder of registrations) is FOLDER_UNREADABLE: git 2.54 and
- * 2.56.1 were seen to list such a registration nowhere, which would read as after a prune.
+ * cannot search for want of permission (EACCES, EPERM) is FOLDER_UNREADABLE, naming the folder at
+ * fault (the registration, or the folder of registrations): git 2.54 and 2.56.1 were seen to list
+ * such a registration nowhere, which would read as after a prune. Any other error is thrown as it
+ * is, which also refuses.
  */
 const readToken = (admin: string) => {
   try {
@@ -1253,7 +1255,18 @@ const readToken = (admin: string) => {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    throw unreadable(admin, err);
+    if (code !== 'EACCES' && code !== 'EPERM') throw err;
+    let at = admin;
+    try {
+      accessSync(dirname(admin), constants.X_OK);
+    } catch {
+      at = dirname(admin);
+    }
+    throw new WorkkitError(
+      'FOLDER_UNREADABLE',
+      `${at} cannot be searched, so workbrokr cannot tell whether the registration ${admin} still holds the mark of this removal; make it searchable, then retire again`,
+      { path: at },
+    );
   }
 };
 
@@ -1426,7 +1439,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   let refusal: WorkkitError | undefined;
   // a registration that holds a dropped mark's token without its `gitdir`, which git 2.54 and
   // 2.56.1 were seen to list nowhere
-  let lostGitdir: { registration: string; branch: string } | undefined;
+  let lostGitdir: Mark | undefined;
   for (const { file, mark } of marksFor(common, target)) {
     const verdict = live ? 'stale' : judge(s, mark);
     if (verdict === 'live') {
@@ -1439,7 +1452,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
         readToken(registration) === mark.token &&
         !existsSync(join(registration, 'gitdir'))
       )
-        lostGitdir ??= { registration, branch: mark.branch };
+        lostGitdir ??= mark;
       if (markerIn(mark.path) === mark.token) rmSync(join(mark.path, MARKER), { force: true });
       rmSync(file, { force: true });
     } else refusal ??= verdict; // its mark kept for the rerun that finishes once the folder is moved
@@ -1447,10 +1460,18 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   if (!live && refusal) throw refusal;
 
   if (!live && !entry && lostGitdir) {
-    const { registration, branch } = lostGitdir;
+    const { branch } = lostGitdir;
+    const registration = join(common, 'worktrees', lostGitdir.name);
+    // the marker went with the mark: what a cut-off part way left of the folder is no one's now
+    const left = existsSync(lostGitdir.path)
+      ? `, so what is left of the folder at ${lostGitdir.path} is no longer marked: move it or delete it yourself`
+      : '';
+    const theBranch = lostGitdir.deleteBranch
+      ? `the branch ${branch} is now yours to delete, as the mark would have (\`git branch -d ${branch}\`)`
+      : `the branch ${branch} is kept, as the mark decided`;
     throw new WorkkitError(
       'WORKTREE_INVALID',
-      `${o.path} is not listed by git: its registration ${registration} holds the mark of a cut-off \`work retire\` but has lost its \`gitdir\` file, so workbrokr cannot tell that it still names this path; run \`git worktree prune\` to remove the registration. The mark is dropped, so the branch ${branch} is now yours to delete (\`git branch -d ${branch}\`)`,
+      `${o.path} is not listed by git: its registration ${registration} holds the mark of a cut-off \`work retire\` but has lost its \`gitdir\` file, so workbrokr cannot tell that it still names this path; run \`git worktree prune\` to remove the registration. The mark is dropped${left}; ${theBranch}`,
       { path: target, registration, branch },
     );
   }
@@ -1604,11 +1625,20 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
           `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
           { worktree: mark.path, registration: admin },
         );
+      const names = folderOf(admin);
+      // the mark is kept: after a prune, the retire after finishes as after any prune
+      if (names === undefined)
+        throw new WorkkitError(
+          'WORKTREE_INVALID',
+          `the registration ${admin} lost its \`gitdir\` file while the folder at ${mark.path} was being deleted, so workbrokr cannot tell that it still names that path, and keeps it, with the mark of this removal and the branch ${mark.branch}: run \`git worktree prune\` to remove it, then retire again to finish (a retire before the prune drops the mark, and leaves the branch to you)`,
+          { worktree: mark.path, registration: admin, branch: mark.branch },
+        );
       // a retire after it drops the mark: the path is no longer listed as this registration's
-      if (folderOf(admin) !== canonical(mark.path))
-        throw kept(
-          `the registration no longer names ${mark.path}`,
-          `the folder at ${mark.path} is gone (see \`git worktree list\`)`,
+      if (names !== canonical(mark.path))
+        throw new WorkkitError(
+          'WORKTREE_INVALID',
+          `the worktree now lives at ${names}: its registration ${admin} names that folder, no longer ${mark.path}, whose folder is gone, so the registration and the branch ${mark.branch} are kept; a retire again at ${mark.path} drops the mark of this removal`,
+          { worktree: mark.path, registration: admin, moved: names },
         );
       if (stands()) throw madeAgain();
     };
@@ -1625,7 +1655,15 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
           { worktree: mark.path, registration: admin },
         );
       // else something removed it meanwhile: nothing is left to remove
-    } else if (stands()) throw madeAgain();
+    } else if (stands()) {
+      if (readToken(admin) === mark.token) throw madeAgain();
+      // the folder came after git looked at the path, and git removed this registration
+      throw new WorkkitError(
+        'WORKTREE_INVALID',
+        `git removed the registration ${admin}, but something stands at ${mark.path} again, made as git ran, which is not this removal's to delete: move it away, then retire again to finish`,
+        { worktree: mark.path, registration: admin },
+      );
+    }
     // git found the path in another registration that names it too, and removed that one
     else if (readToken(admin) === mark.token)
       throw kept(

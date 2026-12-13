@@ -1795,7 +1795,7 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ['the registration', () => registration()],
     ['the folder of registrations', () => dirname(registration())],
   ])(
-    'FOLDER_UNREADABLE: %s it cannot search is no proof of a prune: the rerun refuses, keeps the mark and the branch, and finishes once it can',
+    'FOLDER_UNREADABLE: %s it cannot search is no proof of a prune: the rerun refuses, naming it, keeps the mark and the branch, and finishes once it can',
     async (_what, folder) => {
       push();
       await expect(
@@ -1807,13 +1807,16 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
         }),
       ).rejects.toThrow('cut off');
       // git lists a registration it cannot read nowhere, as after a prune
-      const path = realpathSync(registration());
+      const path = realpathSync(folder());
       chmodSync(folder(), 0o000);
       try {
         expect(listed()).not.toContain(wt);
         await expect(retire()).rejects.toMatchObject({
           code: 'FOLDER_UNREADABLE',
           details: { path },
+          message: expect.stringMatching(
+            /cannot be searched, so workbrokr cannot tell whether .+ still holds the mark of this removal; make it searchable, then retire again/,
+          ),
         });
       } finally {
         chmodSync(folder(), 0o755);
@@ -1865,6 +1868,23 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(branchExists('feat/x')).toBe(true);
   });
 
+  it('WORKTREE_INVALID: a lost gitdir after a cut-off part way: the refusal says what is left of the folder is no longer marked and is yours, and that a branch the mark would keep is kept', async () => {
+    push();
+    await cutOff(() => {}, { keepBranch: true });
+    rmSync(join(registration(), 'gitdir'));
+    const err = await retire().catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'WORKTREE_INVALID', details: { path: wt } });
+    const { message } = err as Error;
+    expect(message).toMatch(
+      /what is left of the folder at .+ is no longer marked: move it or delete it yourself/,
+    );
+    expect(message).toMatch(/the branch feat\/x is kept/);
+    expect(message).not.toMatch(/git branch -d/);
+    expect(existsSync(wt)).toBe(true);
+    expect(existsSync(join(wt, '.workbrokr-retiring'))).toBe(false);
+    expect(branchExists('feat/x')).toBe(true);
+  });
+
   it('…and with no retire before the prune, the mark stays: the rerun after `git worktree prune` finishes, the branch as decided', async () => {
     push();
     await expect(
@@ -1892,7 +1912,9 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ).rejects.toMatchObject({
       code: 'WORKTREE_INVALID',
       details: { worktree: wt },
-      message: expect.not.stringMatching(/retire again/),
+      message: expect.stringMatching(
+        /lost its `gitdir` file .+ run `git worktree prune` to remove it, then retire again to finish \(a retire before the prune drops the mark/,
+      ),
     });
     expect(existsSync(wt)).toBe(false);
     expect(existsSync(registration())).toBe(true);
@@ -1935,8 +1957,10 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
       }),
     ).rejects.toMatchObject({
       code: 'WORKTREE_INVALID',
-      details: { worktree: wt },
-      message: expect.not.stringMatching(/retire again/),
+      details: { worktree: wt, moved: realpathSync(other) },
+      message: expect.stringMatching(
+        /the worktree now lives at .+wt-repaired.+ the branch feat\/x are kept; a retire again at .+ drops the mark of this removal/,
+      ),
     });
     expect(existsSync(registration())).toBe(true);
     expect(listed()).toContain(realpathSync(other));
@@ -2001,6 +2025,42 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
       return tryRun.call(this, args, env, input);
     });
   };
+
+  it('WORKTREE_INVALID: a folder made at the path just after git removed the registration is kept, and the refusal says the registration is gone; once it is moved away, the retire after finishes', async () => {
+    push();
+    const tryRun = Git.prototype.tryRun;
+    const spy = vi.spyOn(Git.prototype, 'tryRun').mockImplementation(function (
+      this: Git,
+      args,
+      env,
+      input,
+    ) {
+      const r = tryRun.call(this, args, env, input);
+      if (args.includes('worktree') && args.includes('remove')) {
+        mkdirSync(wt);
+        writeFileSync(join(wt, 'new.txt'), 'new work');
+      }
+      return r;
+    });
+    let err: unknown;
+    try {
+      err = await retire().catch((e: unknown) => e);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(err).toMatchObject({ code: 'WORKTREE_INVALID', details: { worktree: wt } });
+    expect((err as Error).message).toMatch(
+      /git removed the registration .+ move it away, then retire again to finish/,
+    );
+    expect((err as Error).message).not.toMatch(/is kept/);
+    expect(existsSync(registration())).toBe(false);
+    expect(readFileSync(join(wt, 'new.txt'), 'utf8')).toBe('new work');
+    expect(marks()).toHaveLength(1);
+    expect(branchExists('feat/x')).toBe(true);
+    renameSync(wt, join(dirname(wt), 'wt-new'));
+    expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(marks()).toEqual([]);
+  });
 
   it.for([
     ['repaired to a copy elsewhere', 'WORKTREE_INVALID'],
