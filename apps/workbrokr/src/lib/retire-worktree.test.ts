@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -12,7 +11,6 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -667,84 +665,51 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(marks()).toHaveLength(1);
   });
 
-  /** A file made outside before the cut-off, dated 2020: it keeps that mtime when moved or copied in. */
-  const oldFile = () => {
-    const file = join(dirname(repo.main), 'old-work.txt');
-    writeFileSync(file, 'work from elsewhere');
-    utimesSync(file, new Date('2020-01-01'), new Date('2020-01-01'));
-    return file;
-  };
-
+  // the hard-link shapes below are each made with link(2) alone; neither tool is run
   it.each([
-    ['moved in', (file: string, to: string) => renameSync(file, to)],
     [
-      'copied in keeping its times (cp -p)',
-      (file: string, to: string) => {
-        copyFileSync(file, to);
-        utimesSync(to, new Date('2020-01-01'), new Date('2020-01-01'));
+      'pnpm: a package file linked from the store, whose link in another worktree is deleted',
+      'node_modules/\n',
+      () => {
+        const store = join(dirname(repo.main), 'store', 'license');
+        mkdirSync(dirname(store));
+        writeFileSync(store, 'MIT');
+        mkdirSync(join(wt, 'node_modules', 'a'), { recursive: true });
+        linkSync(store, join(wt, 'node_modules', 'a', 'LICENSE'));
+        const elsewhere = join(dirname(repo.main), 'other-worktree-LICENSE');
+        linkSync(store, elsewhere);
+        return { survivor: join(wt, 'node_modules', 'a', 'LICENSE'), deleted: elsewhere };
+      },
+    ],
+    [
+      'cargo: an object file in deps, whose link in incremental the removal deleted',
+      'target/\n',
+      () => {
+        const incremental = join(wt, 'target', 'debug', 'incremental', 's', 'x.o');
+        mkdirSync(dirname(incremental), { recursive: true });
+        writeFileSync(incremental, 'object');
+        mkdirSync(join(wt, 'target', 'debug', 'deps'));
+        linkSync(incremental, join(wt, 'target', 'debug', 'deps', 'x.rcgu.o'));
+        return { survivor: join(wt, 'target', 'debug', 'deps', 'x.rcgu.o'), deleted: incremental };
       },
     ],
   ])(
-    'FOLDER_CHANGED: after a prune, a file %s after the mark, its mtime older than the mark',
-    async (_how, bring) => {
+    '…and compares no file’s change time, which deleting another hard link to it changes: %s',
+    async (_shape, patterns, links) => {
+      commitFile(wt, '.gitignore', patterns, 'ignore build output');
       push();
-      const file = oldFile();
-      await cutOff((folder) => {
-        rmSync(join(folder, '.git'));
-        rmSync(join(folder, 'README.md'));
-      });
-      gitIn(repo.main, 'worktree', 'prune');
+      const { survivor, deleted } = links();
+      await cutOff((folder) => rmSync(join(folder, 'README.md')));
       await pastMarker(wt);
-      bring(file, join(wt, 'kept.txt'));
-      expect(lstatSync(join(wt, 'kept.txt')).mtimeMs).toBeLessThan(
-        lstatSync(join(wt, MARKER)).mtimeMs,
-      );
-      await expect(retire()).rejects.toMatchObject({
-        code: 'FOLDER_CHANGED',
-        details: { folder: wt },
-      });
-      expect(existsSync(join(wt, 'kept.txt'))).toBe(true);
-      expect(marks()).toHaveLength(1);
+      rmSync(deleted);
+      const marker = lstatSync(join(wt, MARKER), { bigint: true });
+      const st = lstatSync(survivor, { bigint: true });
+      expect(st.ctimeNs).toBeGreaterThan(marker.ctimeNs);
+      expect(st.mtimeNs).toBeLessThan(marker.mtimeNs);
+      await retire();
+      expect(existsSync(wt)).toBe(false);
     },
   );
-
-  it('FOLDER_CHANGED: before a prune, a file moved into an ignored folder after the mark', async () => {
-    commitFile(wt, '.gitignore', 'build/\n', 'ignore build');
-    mkdirSync(join(wt, 'build'));
-    push();
-    const file = oldFile();
-    await cutOff((folder) => rmSync(join(folder, 'README.md')));
-    await pastMarker(wt);
-    renameSync(file, join(wt, 'build', 'kept.txt'));
-    expect(listed()).toContain(wt);
-    await expect(retire()).rejects.toMatchObject({
-      code: 'FOLDER_CHANGED',
-      details: { folder: wt },
-    });
-    expect(existsSync(join(wt, 'build', 'kept.txt'))).toBe(true);
-  });
-
-  it('…but not by the change time of a file with other hard links, which deleting one anywhere changes (pnpm’s store)', async () => {
-    commitFile(wt, '.gitignore', 'node_modules/\n', 'ignore node_modules');
-    push();
-    const store = join(dirname(repo.main), 'store');
-    mkdirSync(store);
-    writeFileSync(join(store, 'license'), 'MIT');
-    mkdirSync(join(wt, 'node_modules', 'a'), { recursive: true });
-    const linked = join(wt, 'node_modules', 'a', 'LICENSE');
-    linkSync(join(store, 'license'), linked);
-    const otherWorktrees = join(dirname(repo.main), 'other-LICENSE');
-    linkSync(join(store, 'license'), otherWorktrees);
-    await cutOff((folder) => rmSync(join(folder, 'README.md')));
-    await pastMarker(wt);
-    rmSync(otherWorktrees);
-    const st = lstatSync(linked, { bigint: true });
-    expect(st.nlink).toBe(2n);
-    expect(st.ctimeNs).toBeGreaterThan(lstatSync(join(wt, MARKER), { bigint: true }).ctimeNs);
-    await retire();
-    expect(existsSync(wt)).toBe(false);
-    expect(existsSync(join(store, 'license'))).toBe(true);
-  });
 
   it('…but compares no folder’s time, which its own deletions change', async () => {
     commitFile(wt, 'sub/x.txt', 'x', 'x');

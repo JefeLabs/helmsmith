@@ -590,29 +590,22 @@ const notMarked = (folder: string) =>
   );
 
 /**
- * Whether a file changed after the marker was written: its mtime, or its ctime, which a move or a
- * copy that keeps the mtime still sets. Not the ctime of a file with other hard links: deleting
- * any of them, the removal's own or one anywhere else (pnpm links every package file from its
- * store), changes it.
- */
-const newerThan = (f: BigIntStats, marker: BigIntStats) =>
-  f.mtimeNs > marker.mtimeNs || (f.nlink === 1n && f.ctimeNs > marker.ctimeNs);
-
-/**
- * The first regular file below a marked folder, its marker aside, changed after the marker was
- * written (right after the mark, and on the folder's own file system). Folders' times are not
- * compared: the removal's own deletions change them.
+ * The first regular file below a marked folder, its marker aside, modified after the marker was
+ * written (right after the mark, and on the folder's own file system). Only the mtime is compared:
+ * folders' times change with the removal's own deletions, and a file's ctime changes whenever
+ * another hard link to it is deleted (pnpm's store hard-links identical files), here or in another
+ * worktree. So a file moved or copied in with its old mtime is not seen.
  */
 function changedAfterMarker(folder: string): string | undefined {
   const marker = join(folder, MARKER);
-  const since = statIn(folder, marker);
+  const since = statIn(folder, marker).mtimeNs;
   const walk = (dir: string): string | undefined => {
     for (const d of entriesOf(dir)) {
       const p = join(dir, d.name);
       if (d.isDirectory()) {
         const found = walk(p);
         if (found) return found;
-      } else if (d.isFile() && p !== marker && newerThan(statIn(dir, p), since)) return p;
+      } else if (d.isFile() && p !== marker && statIn(dir, p).mtimeNs > since) return p;
     }
     return undefined;
   };
