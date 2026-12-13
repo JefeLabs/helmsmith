@@ -628,7 +628,7 @@ fn fields_list(sources: &[Source]) -> Value {
 }
 
 /// The addresses of the first `handed` records.
-fn handed_refs(g: &Gathered, handed: usize) -> Vec<RecordRef> {
+pub(super) fn handed_refs(g: &Gathered, handed: usize) -> Vec<RecordRef> {
     g.records
         .iter()
         .take(handed)

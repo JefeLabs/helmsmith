@@ -26,6 +26,7 @@ use smithagents_plugin_protocol::Role;
 use super::compose::{compose, Composed, RecordsPlace};
 use super::files::{remove_call_dir, write_records};
 use super::records::{gather, Gather, Gathered};
+use super::rules::automatic_place;
 use super::service::OperationService;
 use super::OperationError;
 use crate::intents::{CreateExtras, IntentError};
@@ -114,6 +115,18 @@ pub(crate) struct Admitted {
     pub gate: StartGate,
 }
 
+/// What a call runs with once its records and repository are known, before
+/// its message is composed.
+pub(super) struct Found {
+    pub op: PromptOperation,
+    pub repo: Repo,
+    pub program: AgentProgram,
+    /// Where a new agent of `repo` works.
+    pub place: (Isolation, Option<SandboxKind>),
+    pub gathered: Gathered,
+    pub cap: Option<u32>,
+}
+
 /// The operation's records, its repository, its program and place, and the
 /// message, with the call's row made but not written.
 ///
@@ -129,11 +142,7 @@ pub(crate) async fn prepare(
     repository: Option<RepoId>,
     starter: CallStarter,
 ) -> Result<Prepared, OperationError> {
-    let cap = match op.record_cap {
-        CapSetting::Default => svc.store.operation_caps().await?.record_cap,
-        CapSetting::NoLimit => None,
-        CapSetting::Limit(n) => Some(n),
-    };
+    let cap = record_cap(svc, &op).await?;
     let g = Gather {
         store: &svc.store,
         plugins: &svc.plugins,
@@ -142,28 +151,11 @@ pub(crate) async fn prepare(
     };
     let gathered = gather(&g, &op, target, cap).await?;
     let repo = repository_of(svc, &op, repository, &gathered).await?;
-    let program = match op.program {
-        Some(program) => program,
-        None => svc.store.agent_defaults().await?.program,
-    };
-    let (isolation, sandbox) = svc.agents.new_agent_place(&repo).await?;
-    // An intent's polish reads only inside the repository, and its agent's
-    // place is decided when it starts: its records are in the message.
-    let place = match op.outcome {
-        OperationOutcome::Chat => records_place(isolation, sandbox),
-        OperationOutcome::Intent => RecordsPlace::Message,
-    };
-    let id = OperationCallId::new();
-    let composed = compose(
-        &op,
-        &gathered,
-        place,
-        cap,
-        &svc.intents.paths().operation_call_dir(id),
-    )?;
+    let program = program_of(svc, &op).await?;
+    let place = svc.agents.new_agent_place(&repo).await?;
     let now = Utc::now();
     let call = OperationCall {
-        id,
+        id: OperationCallId::new(),
         operation_id: op.id.clone(),
         label: op.label.clone(),
         started_by: starter,
@@ -178,6 +170,45 @@ pub(crate) async fn prepare(
         created_at: now,
         updated_at: now,
     };
+    let found = Found {
+        op,
+        repo,
+        program,
+        place,
+        gathered,
+        cap,
+    };
+    composed(svc, call, found)
+}
+
+/// `call` with `found`'s message composed for where its records go, and its
+/// records and counts from it: a call by hand's, made here, or an automatic
+/// call's, claimed before.
+///
+/// # Errors
+///
+/// The message's refusals ([`compose`]).
+pub(super) fn composed(
+    svc: &OperationService,
+    call: OperationCall,
+    found: Found,
+) -> Result<Prepared, OperationError> {
+    let Found {
+        op,
+        repo,
+        program,
+        place: (isolation, sandbox),
+        gathered,
+        cap,
+    } = found;
+    // An intent's polish reads only inside the repository, and its agent's
+    // place is decided when it starts: its records are in the message.
+    let place = match op.outcome {
+        OperationOutcome::Chat => records_place(isolation, sandbox),
+        OperationOutcome::Intent => RecordsPlace::Message,
+    };
+    let dir = svc.intents.paths().operation_call_dir(call.id);
+    let composed = compose(&op, &gathered, place, cap, &dir)?;
     let mut prepared = Prepared {
         op,
         call,
@@ -192,6 +223,38 @@ pub(crate) async fn prepare(
     };
     counted(&mut prepared.call, &prepared.composed);
     Ok(prepared)
+}
+
+/// The most records a call of `op` is given: its own cap, or this daemon's
+/// default; `None` is no limit.
+///
+/// # Errors
+///
+/// The store's.
+pub(super) async fn record_cap(
+    svc: &OperationService,
+    op: &PromptOperation,
+) -> Result<Option<u32>, OperationError> {
+    Ok(match op.record_cap {
+        CapSetting::Default => svc.store.operation_caps().await?.record_cap,
+        CapSetting::NoLimit => None,
+        CapSetting::Limit(n) => Some(n),
+    })
+}
+
+/// The program a call of `op` runs: its own, else this daemon's default.
+///
+/// # Errors
+///
+/// The store's.
+pub(super) async fn program_of(
+    svc: &OperationService,
+    op: &PromptOperation,
+) -> Result<AgentProgram, OperationError> {
+    Ok(match op.program {
+        Some(program) => program,
+        None => svc.store.agent_defaults().await?.program,
+    })
 }
 
 /// The checks of a start's order: the program runnable (`host_program`)
@@ -227,6 +290,27 @@ pub(crate) async fn admit(
         not_held(programs, program, automatic)?;
     }
     Ok(Admitted { env, gate })
+}
+
+/// An automatic `intent` run's check of the program its polish runs (this
+/// daemon's default program): runnable, then no hold at all, probing
+/// included. With no program status connected nothing is asked.
+///
+/// # Errors
+///
+/// `ProgramUnavailable`, `ProgramHeld`.
+pub(crate) async fn admit_polish(
+    svc: &OperationService,
+    program: AgentProgram,
+) -> Result<(), OperationError> {
+    let Some(programs) = svc.agents.programs() else {
+        return Ok(());
+    };
+    // A polish pass is a structured run of the program on this computer.
+    if let Err(unusable) = programs.runnable(program).await {
+        return Err(ServiceError::ProgramUnavailable(unusable.for_new_agent()).into());
+    }
+    not_held(&programs, program, true)
 }
 
 /// Refuses a call while `program` is held: as a message is (a probing
@@ -281,18 +365,30 @@ pub(crate) async fn record(
 /// call is then `started`. On any failure after the agent is made, closes
 /// it, removes the folder and marks the call failed.
 ///
+/// An `automatic` call's agent made anywhere an automatic run may not start
+/// one ([`automatic_place`]) is closed before anything is sent to it, and
+/// the call failed; once its message is sent, the start is noted to this
+/// daemon's limits before the call is written `started`, so their spacing
+/// and readings catch up.
+///
 /// # Errors
 ///
-/// The agent service's refusals; a records file that cannot be written
-/// (`Store(Io)`); the store's.
+/// The agent service's refusals; `MisplacedAgent`; a records file that
+/// cannot be written (`Store(Io)`); the store's.
 pub(crate) async fn start_chat(
     svc: &OperationService,
     mut prepared: Prepared,
     admitted: Admitted,
+    automatic: bool,
 ) -> Result<OperationCall, OperationError> {
     let mut made = None;
-    let sent = match send(svc, &mut prepared, admitted, &mut made).await {
-        Ok(()) => mark_started(svc, &mut prepared.call).await,
+    let sent = match send(svc, &mut prepared, admitted, &mut made, automatic).await {
+        Ok(()) => {
+            if let Some(limits) = svc.agents.limits().filter(|_| automatic) {
+                limits.note_start().await;
+            }
+            mark_started(svc, &mut prepared.call).await
+        }
         Err(e) => Err(e),
     };
     match sent {
@@ -374,12 +470,14 @@ fn called(svc: &OperationService, prepared: Prepared) -> OperationCall {
 /// it before the message is sent (with its records, when composed again).
 /// The start gate is given back when this returns, on every path; for a
 /// container agent, whose environment is resolved already, before it is
-/// made, so its clone never holds the gate.
+/// made, so its clone never holds the gate. An `automatic` call's agent
+/// made where an automatic run may not start one goes no further.
 async fn send(
     svc: &OperationService,
     p: &mut Prepared,
     admitted: Admitted,
     made: &mut Option<AgentId>,
+    automatic: bool,
 ) -> Result<(), OperationError> {
     let Admitted { env, gate } = admitted;
     let gate = match p.isolation {
@@ -407,6 +505,10 @@ async fn send(
         )
         .await?;
     *made = Some(agent.id);
+    let provider = agent.sandbox.as_ref().map(|s| s.provider);
+    if automatic && !automatic_place(agent.isolation, provider) {
+        return Err(OperationError::MisplacedAgent);
+    }
     p.call.agent_id = Some(agent.id);
     p.call.updated_at = Utc::now();
     let place = agent_place(&agent);
@@ -498,6 +600,8 @@ async fn fail_as(
 /// since its text can name a file or carry another service's words.
 fn failed_reason(outcome: OperationOutcome, e: &OperationError) -> String {
     match outcome {
+        // Its agent was made, and closed: its sentence says so alone.
+        OperationOutcome::Chat if matches!(e, OperationError::MisplacedAgent) => e.message(),
         OperationOutcome::Chat => format!("{NOT_STARTED}{}", e.message()),
         OperationOutcome::Intent => {
             let sentence = match e {
@@ -557,7 +661,12 @@ fn agent_place(agent: &Agent) -> RecordsPlace {
 
 /// The repository the call runs in: the call's own, the operation's own,
 /// the records', then the one this daemon used last.
-async fn repository_of(
+///
+/// # Errors
+///
+/// `repo_not_found` for a call's own gone, `RepositoryGone`,
+/// `NoRepository`, and the store's.
+pub(super) async fn repository_of(
     svc: &OperationService,
     op: &PromptOperation,
     asked: Option<RepoId>,
@@ -649,6 +758,15 @@ mod tests {
         assert_eq!(
             failed_reason(OperationOutcome::Chat, &OperationError::NoRepository),
             format!("{NOT_STARTED}{}", OperationError::NoRepository.message())
+        );
+    }
+
+    #[test]
+    fn an_automatic_call_s_agent_made_out_of_place_is_said_alone() {
+        assert_eq!(
+            failed_reason(OperationOutcome::Chat, &OperationError::MisplacedAgent),
+            "the operation's agent was not made where an automatic run may start one, so it was \
+             closed"
         );
     }
 }

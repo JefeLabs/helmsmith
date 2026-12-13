@@ -9,20 +9,22 @@ mod common;
 mod operations_support;
 
 use chrono::{TimeDelta, Utc};
+use common::logs::logs;
 use operations_support::{
-    ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,
+    dataset_op, ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,
     ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_on,
-    ops_fixture_with_follow_ups_sandboxed, records_call, row_op, ticket_monitor,
-    wait_until_settled,
+    ops_fixture_with_follow_ups_sandboxed, records_call, row_op, ticket_monitor, wait_for_requests,
+    wait_until_calls, wait_until_settled,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::intent::{CreateIntentRequest, IntentFilter, SeedInput};
+use smithagents_core::agent::{AgentProgram, Isolation};
+use smithagents_core::intent::{CreateIntentRequest, IntentFilter, Phase, SeedInput};
 use smithagents_core::limits::{DiskReading, MemoryReading, PlanStatus, PlanWindow, GIB};
 use smithagents_core::monitor::MonitorKind;
 use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
-    CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
+    CallStarter, CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
 };
+use smithagents_core::sandbox::SandboxKind;
 use smithagents_server::operations::CallAnswer;
 use smithagents_server::programs::Use;
 use smithagents_server::store::Store;
@@ -771,6 +773,629 @@ async fn an_unreadable_intent_of_an_automatic_run_counts_as_polishing() {
         Some("not run: 3 intents made by automatic runs are already being polished on this daemon, the most it polishes at once")
     );
     drop(held);
+}
+
+#[tokio::test]
+async fn an_alert_runs_its_operation_once_whatever_follows() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(5).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id.clone(),
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    // T1, T3, T5 open: three alerts.
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_calls(&fx, &monitor, 3, CallState::Started).await;
+    // Each turn's task has reached the harness.
+    wait_for_requests(&fx.harness, 3).await;
+    for c in &calls {
+        let agent = fx
+            .state
+            .store
+            .get_agent(c.agent_id.unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (agent.isolation, agent.sandbox.map(|s| s.provider)),
+            (Isolation::Worktree, Some(SandboxKind::StrandsBox))
+        );
+    }
+    let first_alert = fx.alert_of(&monitor, "T3").await;
+    // Nothing changed.
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    fx.monitors().mute_alert(first_alert, None).await.unwrap();
+    fx.monitors().unmute_alert(first_alert).await.unwrap();
+    fx.restart_monitors().await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    assert_eq!(fx.calls_of(&monitor).await.len(), 3);
+    assert_eq!(fx.harness.requests().len(), 3);
+    let call = fx
+        .calls_of(&monitor)
+        .await
+        .into_iter()
+        .find(|c| matches!(c.started_by, CallStarter::Alert { alert_id, .. } if alert_id == first_alert))
+        .unwrap();
+    assert_eq!(call.records[0].id, "T3");
+}
+
+#[tokio::test]
+async fn an_alert_whose_call_was_purged_does_not_run_again() {
+    // T1 and T3 open; a memory floor holds every start, so each alert's call is not run.
+    let fx = ops_fixture_with_follow_ups_sandboxed(3).await;
+    fx.set_defaults(|d| d.limits.memory_min_free_gb = Some(4))
+        .await;
+    fx.probe.set_memory(Some(gib(1, 32)));
+    fx.limits.sample_now().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    wait_until_settled(&fx, &monitor, 2).await;
+    // The calls are purged while their alerts stay open, and nothing holds a run any more.
+    let before = Utc::now() + TimeDelta::days(31);
+    assert_eq!(
+        fx.state.store.purge_operation_calls(before).await.unwrap(),
+        2
+    );
+    fx.probe.set_memory(Some(gib(16, 32)));
+    fx.limits.sample_now().await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    // An alert runs its operation when it opens, and these opened before.
+    assert!(fx.calls_of(&monitor).await.is_empty());
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_storm_of_intents_polishes_at_most_three_at_once() {
+    // The subscriber is set before anything logs.
+    let logs = logs();
+    // 60 open tickets of 120; the `intent` outcome. The polish program's starts are held through
+    // the evaluation, so no intent made leaves its first pass before every alert is decided.
+    let fx = ops_fixture_with_follow_ups(120).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "Prompt-5e5e {row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    drop(held);
+    let calls = wait_until_settled(&fx, &monitor, 60).await;
+    let started: Vec<_> = calls
+        .iter()
+        .filter(|c| c.state == CallState::Started)
+        .collect();
+    let refused: Vec<_> = calls
+        .iter()
+        .filter(|c| c.state == CallState::NotRun)
+        .collect();
+    assert_eq!((started.len(), refused.len()), (3, 57));
+    assert!(refused.iter().all(|c| c.reason.as_deref() == Some("not run: 3 intents made by automatic runs are already being polished on this daemon, the most it polishes at once")));
+    let seed = fx
+        .state
+        .intents
+        .get(started[0].intent_id.unwrap())
+        .await
+        .unwrap()
+        .seed
+        .text;
+    // What must stay out of the log was there.
+    assert!(seed.starts_with("Prompt-5e5e Ticket "));
+    let text = logs.text();
+    assert!(
+        text.contains("a monitor's operation started")
+            && text.contains("a monitor's operation was not run")
+    );
+    assert!(
+        !text.contains("Prompt-5e5e") && !text.contains("Ticket 1"),
+        "the log holds no prompt or title"
+    );
+}
+
+#[tokio::test]
+async fn three_intents_being_polished_hold_a_fourth() {
+    // T1, T3 and T5 open. The polish program's starts are held, so each intent made stays in
+    // its first pass and each call is `started`, none `starting`, when T2 opens.
+    let fx = ops_fixture_with_follow_ups(6).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    for call in wait_until_calls(&fx, &monitor, 3, CallState::Started).await {
+        let intent = fx.state.intents.get(call.intent_id.unwrap()).await.unwrap();
+        assert!(matches!(intent.phase, Phase::Polishing { .. }));
+    }
+    fx.open_tickets(&["T2"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 4).await;
+    assert_eq!(calls[0].records[0].id, "T2");
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some("not run: 3 intents made by automatic runs are already being polished on this daemon, the most it polishes at once")
+    );
+    drop(held);
+}
+
+#[tokio::test]
+async fn at_most_three_automatic_chat_runs_at_once_with_no_queue_limit() {
+    // Five open.
+    let fx = ops_fixture_with_follow_ups_sandboxed(10).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    // The runs wait, `starting`.
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = fx.calls_of(&monitor).await;
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.state == CallState::Starting)
+            .count(),
+        3
+    );
+    let refused: Vec<_> = calls
+        .iter()
+        .filter(|c| c.state == CallState::NotRun)
+        .collect();
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(|c| c.reason.as_deref() == Some("not run: 3 automatic runs are already starting or working on this daemon, the most it runs at once")));
+    drop(held);
+    assert_eq!(
+        wait_until_calls(&fx, &monitor, 3, CallState::Started)
+            .await
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn three_started_automatic_chat_runs_hold_a_fourth() {
+    // T1, T3 and T5 open. Each run's turn stays in flight through the test, so each call is
+    // `started`, none `starting`, when T2 opens.
+    let fx = ops_fixture_with_follow_ups_sandboxed(6).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    wait_until_calls(&fx, &monitor, 3, CallState::Started).await;
+    fx.open_tickets(&["T2"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 4).await;
+    assert_eq!(calls[0].records[0].id, "T2");
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some("not run: 3 automatic runs are already starting or working on this daemon, the most it runs at once")
+    );
+}
+
+#[tokio::test]
+async fn the_limit_on_agents_working_at_once_holds_automatic_runs() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(10).await;
+    fx.set_defaults(|d| d.queue_limit = Some(2)).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    drop(held);
+    let calls = wait_until_settled(&fx, &monitor, 5).await;
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.state == CallState::Started)
+            .count(),
+        2
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.reason.as_deref()
+                == Some(
+                    "not run: this daemon already has 2 agents working, its limit on agents working at once"
+                ))
+            .count(),
+        3
+    );
+    // Nothing queued, nothing retried.
+    assert_eq!(fx.queue_len().await, 0);
+}
+
+#[tokio::test]
+async fn the_ceiling_counts_every_automatic_run_of_the_day() {
+    let fx = ops_fixture_with_follow_ups(10).await;
+    // A failed run counts; a run not run does not.
+    fx.insert_automatic_calls(49, OperationOutcome::Intent, CallState::Failed, 1)
+        .await;
+    fx.insert_automatic_calls(20, OperationOutcome::Intent, CallState::NotRun, 1)
+        .await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 5).await;
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.state == CallState::Started)
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.reason.as_deref()
+                == Some(
+                    "not run: this daemon already started 50 automatic runs in the last 24 hours, the most it starts"
+                ))
+            .count(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn the_run_cap_counts_the_last_24_hours_of_this_monitor() {
+    // T1, T3 open.
+    let fx = ops_fixture_with_follow_ups(3).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::Limit(1),
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.state == CallState::NotRun)
+            .map(|c| c.reason.clone().unwrap())
+            .collect::<Vec<_>>(),
+        ["not run: this monitor's operation reached its run cap of 1 in the last 24 hours"]
+    );
+    // Up to the real time: the data is still fresh.
+    fx.clock.advance(TimeDelta::hours(25));
+    fx.open_tickets(&["T2"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    assert_eq!(
+        wait_until_settled(&fx, &monitor, 3)
+            .await
+            .iter()
+            .filter(|c| c.state == CallState::Started)
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn a_record_that_ran_within_the_day_is_not_run_again() {
+    // T1 open.
+    let fx = ops_fixture_with_follow_ups(2).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::Limit(2),
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    wait_until_settled(&fx, &monitor, 1).await;
+    // The alert recovers.
+    fx.close_tickets(&["T1"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    // A new alert for the same record.
+    fx.open_tickets(&["T1"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    // Newest first.
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some("not run: this record already had an automatic run of this operation in the last 24 hours")
+    );
+    // The skip used none of the cap of 2.
+    fx.open_tickets(&["T2"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    assert_eq!(
+        wait_until_settled(&fx, &monitor, 3).await[0].state,
+        CallState::Started
+    );
+}
+
+#[tokio::test]
+async fn a_started_automatic_chat_run_spaces_the_next() {
+    // T1 open.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
+    // A memory floor spaces starts.
+    fx.set_defaults(|d| d.limits.memory_min_free_gb = Some(4))
+        .await;
+    fx.probe.set_memory(Some(gib(16, 32)));
+    fx.limits.sample_now().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    assert_eq!(
+        wait_until_calls(&fx, &monitor, 1, CallState::Started)
+            .await
+            .len(),
+        1
+    );
+    // Within the minute: the limits' clock is fixed.
+    fx.open_tickets(&["T2"]).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    assert_eq!(
+        wait_until_settled(&fx, &monitor, 2).await[0]
+            .reason
+            .as_deref(),
+        Some(
+            "not run: this daemon's limits hold new agents now: an agent started less than a minute ago"
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_burst_of_alerts_with_spacing_on_starts_one_chat_run() {
+    // T1, T3, T5 open.
+    let fx = ops_fixture_with_follow_ups_sandboxed(6).await;
+    // A memory floor spaces starts.
+    fx.set_defaults(|d| d.limits.memory_min_free_gb = Some(4))
+        .await;
+    fx.probe.set_memory(Some(gib(16, 32)));
+    fx.limits.sample_now().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    // The claimed run stays `starting`.
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = fx.calls_of(&monitor).await;
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.state == CallState::Starting)
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c.reason.as_deref()
+                == Some(
+                    "not run: this daemon's limits hold new agents now: another automatic run is still starting its agent"
+                ))
+            .count(),
+        2
+    );
+    drop(held);
+    assert_eq!(
+        wait_until_calls(&fx, &monitor, 1, CallState::Started)
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_sandboxed_folder_agent_is_not_an_automatic_run_s_place() {
+    // The repository is decided in the run: with T1 naming none, the newest agent's, a repository
+    // without source control, whose new agents are folder agents in Strands Box. A record never
+    // names such a repository, so the newest agent's is the only way to reach one.
+    let fx = ops_fixture_with_follow_ups_sandboxed(1).await;
+    fx.without_repository(&["T1"]).await;
+    let plain = fx.add_plain_repo("notes").await;
+    fx.agent_in(plain.id).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].reason.as_deref(), Some("not run: an automatic run starts an agent only in a container, or in a sandbox as a worktree agent; this daemon's new agents of this repository work in a folder of this computer"));
+    // Only the one the test made.
+    assert_eq!(fx.state.store.list_agents(true).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_count_monitor_hands_its_matching_records_as_a_dataset() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(5).await;
+    // Alerts at 3.
+    let monitor = fx.count_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(dataset_op("Sweep", "Sort {count} tickets."))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::Default,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let call = &wait_until_calls(&fx, &monitor, 1, CallState::Started).await[0];
+    assert_eq!(call.record_count, 3);
+    let sent = &wait_for_requests(&fx.harness, 1).await[0].prompt;
+    assert!(sent.starts_with("Sort 3 tickets."));
+    // A sandboxed agent is given them in the message.
+    assert!(sent.contains("BEGIN RECORDS FROM Tickets"));
 }
 
 fn disk(free_gib: u64) -> DiskReading {

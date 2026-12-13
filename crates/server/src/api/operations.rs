@@ -52,7 +52,9 @@ impl From<OperationError> for ApiError {
             | OperationError::TooMany
             | OperationError::NoRepository
             | OperationError::RepositoryGone => S::CONFLICT,
-            OperationError::Agent(_)
+            // An automatic run's own, which no route answers.
+            OperationError::MisplacedAgent
+            | OperationError::Agent(_)
             | OperationError::Intent(_)
             | OperationError::Monitor(_)
             | OperationError::Store(_) => S::INTERNAL_SERVER_ERROR,

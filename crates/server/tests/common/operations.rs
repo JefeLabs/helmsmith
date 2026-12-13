@@ -28,7 +28,7 @@ use smithagents_core::agent::{Agent, AgentProgram, Isolation, Repo, SourceContro
 use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
 use smithagents_core::ids::{AlertId, IntentId, OperationCallId, RepoId};
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::intent::{AgentDefaults, IntentFilter, IntentState, IsolationSettings};
 use smithagents_core::monitor::{AlertLevel, MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::plugin::RecordRef;
 use smithagents_core::prompt_operation::{
@@ -72,7 +72,7 @@ use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
 use smithagents_server::sandbox::SandboxAdapters;
 use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{Store, StoredMonitor};
+use smithagents_server::store::{AlertsQuery, Store, StoredMonitor};
 use smithagents_server::tasks::TaskScope;
 use smithagents_test_support::FakeDocker;
 use tempfile::TempDir;
@@ -256,7 +256,12 @@ pub struct OpsFx {
     /// fixture only.
     pub limits: LimitsMonitor,
     /// The monitors' own clock, of a follow-ups fixture.
-    monitor_clock: Option<Arc<FixedClock>>,
+    pub clock: MonitorsClock,
+    /// The monitor service in use: the one `state` holds, until
+    /// [`OpsFx::restart_monitors`] makes another.
+    monitors: Mutex<MonitorService>,
+    /// What a follow-ups fixture's monitors are followed by.
+    followed: Option<FollowedBy>,
     /// How many numbered tickets a follow-ups fixture's plugin gives.
     tickets: usize,
     /// Whether a monitor is stored without its first evaluation, so its
@@ -800,29 +805,51 @@ fn limits_monitor(
     )
 }
 
-/// The monitor service over `plugins`; with `runs`, on a clock of its own 25
-/// hours behind the real time (returned too), asking `runs` when an alert
-/// opens.
+/// What a follow-ups fixture's monitor service is made with: what runs a
+/// monitor's operation, and the monitors' own clock.
+#[derive(Clone)]
+struct FollowedBy {
+    runs: AutomaticRuns,
+    clock: Arc<FixedClock>,
+}
+
+/// The monitor service over `plugins`; with `followed`, on its clock, asking
+/// its runs when an alert opens.
 fn monitor_service(
     store: &Store,
     bus: &EventBus,
     plugins: &PluginManager,
-    runs: Option<AutomaticRuns>,
-) -> (MonitorService, Option<Arc<FixedClock>>) {
-    let Some(runs) = runs else {
-        let monitors = MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()));
-        return (monitors, None);
+    followed: Option<FollowedBy>,
+) -> MonitorService {
+    let Some(FollowedBy { runs, clock }) = followed else {
+        return MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()));
     };
-    let clock = Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc()));
-    let read = clock.clone();
-    let monitors = MonitorService::with_clock(
+    MonitorService::with_clock(
         store.clone(),
         bus.clone(),
         Arc::new(plugins.clone()),
-        Arc::new(move || read.now()),
+        Arc::new(move || clock.now()),
     )
-    .with_follow_ups(Arc::new(runs));
-    (monitors, Some(clock))
+    .with_follow_ups(Arc::new(runs))
+}
+
+/// The monitors' clock of a fixture: a follow-ups fixture's own, else none
+/// (they read the real time).
+pub struct MonitorsClock(Option<Arc<FixedClock>>);
+
+impl MonitorsClock {
+    /// The monitors' time now.
+    pub fn now(&self) -> chrono::DateTime<Utc> {
+        self.0.as_ref().map_or_else(Utc::now, |clock| clock.now())
+    }
+
+    /// Moves a follow-ups fixture's monitors' clock on by `by`.
+    pub fn advance(&self, by: TimeDelta) {
+        self.0
+            .as_ref()
+            .unwrap_or_else(|| panic!("this fixture's monitors read the real time"))
+            .advance(by);
+    }
 }
 
 /// The manager over the two ticket plugins, neither on yet, `tickets` the
@@ -916,8 +943,9 @@ fn base() -> Base {
 }
 
 /// The monitor service and the operation service over it; for a follow-ups
-/// fixture the monitors' own clock too, and their follow-ups run by an
-/// operation service of no monitors, as the daemon's are.
+/// fixture what the monitors are followed by too: their follow-ups, run by
+/// an operation service of no monitors on `tasks`, as the daemon's are, and
+/// their own clock, 25 hours behind the real time.
 fn operation_services(
     store: &Store,
     bus: &EventBus,
@@ -925,7 +953,8 @@ fn operation_services(
     intents: &IntentService,
     plugins: &PluginManager,
     follow_ups: Option<FollowUps>,
-) -> (MonitorService, Option<Arc<FixedClock>>, OperationService) {
+    tasks: &TaskScope,
+) -> (MonitorService, Option<FollowedBy>, OperationService) {
     let made = |monitors| {
         OperationService::new(
             store.clone(),
@@ -936,11 +965,27 @@ fn operation_services(
             monitors,
         )
     };
-    let runs = follow_ups
-        .map(|f| AutomaticRuns::new(made(None).with_automatic_intents(f.automatic_intents)));
-    let (monitors, clock) = monitor_service(store, bus, plugins, runs);
+    let followed = follow_ups.map(|f| FollowedBy {
+        runs: AutomaticRuns::new(
+            made(None).with_automatic_intents(f.automatic_intents),
+            tasks.clone(),
+        ),
+        clock: Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc())),
+    });
+    let monitors = monitor_service(store, bus, plugins, followed.clone());
     let ops = made(Some(monitors.clone()));
-    (monitors, clock, ops)
+    (monitors, followed, ops)
+}
+
+/// A secrets service that finds no command and holds no secret.
+fn no_secrets(paths: &Paths, bus: &EventBus) -> SecretsService {
+    SecretsService::new(
+        paths,
+        &[],
+        CommandFinder::new(Vec::new()),
+        bus.clone(),
+        None,
+    )
 }
 
 async fn build(setup: Setup, store: Store) -> OpsFx {
@@ -979,13 +1024,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         |f| numbered_tickets(f.tickets, &identity),
     );
     let plugins = ticket_plugins(&store, &bus, items).await;
-    let secrets = SecretsService::new(
-        &paths,
-        &[],
-        CommandFinder::new(Vec::new()),
-        bus.clone(),
-        None,
-    );
+    let secrets = no_secrets(&paths, &bus);
     let feedback = FeedbackService::new(
         store.clone(),
         intents.clone(),
@@ -995,8 +1034,9 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         paths,
         tasks.clone(),
     );
-    let (monitors, monitor_clock, ops) =
-        operation_services(&store, &bus, &service, &intents, &plugins, follow_ups);
+    let (monitors, followed, ops) = operation_services(
+        &store, &bus, &service, &intents, &plugins, follow_ups, &tasks,
+    );
     ops.start_housekeeping(&tasks).await;
     let state = AppState {
         service,
@@ -1010,7 +1050,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         limits: connected,
         programs,
         sign_ins: None,
-        monitors: Some(monitors),
+        monitors: Some(monitors.clone()),
         tasks,
         token: Arc::from(TOKEN),
         instance_id: Arc::from("test-instance"),
@@ -1031,7 +1071,9 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         automatic_intents: follow_ups.is_none_or(|f| f.automatic_intents),
         probe,
         limits,
-        monitor_clock,
+        clock: MonitorsClock(followed.as_ref().map(|f| f.clock.clone())),
+        monitors: Mutex::new(monitors),
+        followed,
         tickets: follow_ups.map_or(0, |f| f.tickets),
         stored_monitors: follow_ups.is_some(),
     };
@@ -1051,12 +1093,58 @@ impl OpsFx {
             .with_automatic_intents(self.automatic_intents)
     }
 
-    /// The monitor service the fixture built.
-    pub fn monitors(&self) -> &MonitorService {
+    /// The monitor service in use: the one the fixture built, or the one
+    /// [`OpsFx::restart_monitors`] made last.
+    pub fn monitors(&self) -> MonitorService {
+        self.monitors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// A new monitor service over the same store, clock and follow-ups, as
+    /// the next start of a daemon makes one; [`OpsFx::monitors`] gives it
+    /// from now on (the routes keep the first).
+    pub async fn restart_monitors(&self) {
+        let followed = self
+            .followed
+            .clone()
+            .unwrap_or_else(|| panic!("only a follow-ups fixture restarts its monitors"));
+        let state = &self.state;
+        let restarted = monitor_service(&state.store, &state.bus, &state.plugins, Some(followed));
+        *self.monitors.lock().unwrap_or_else(PoisonError::into_inner) = restarted;
+    }
+
+    /// The id of monitor `monitor`'s alert about ticket `record`, the newest.
+    pub async fn alert_of(&self, monitor: &str, record: &str) -> AlertId {
+        let q = AlertsQuery {
+            state: None,
+            monitor: Some(monitor),
+            monitors: None,
+            before: None,
+            limit: 500,
+        };
         self.state
-            .monitors
-            .as_ref()
-            .unwrap_or_else(|| panic!("the fixture has no monitor service"))
+            .store
+            .list_alerts(&q)
+            .await
+            .unwrap_or_else(|e| panic!("the alerts did not read: {e}"))
+            .into_iter()
+            .find(|a| a.record.as_ref().is_some_and(|r| r.id == record))
+            .unwrap_or_else(|| panic!("no alert about {record}"))
+            .id
+    }
+
+    /// How many intents are queued.
+    pub async fn queue_len(&self) -> usize {
+        self.state
+            .intents
+            .list(IntentFilter::default())
+            .await
+            .unwrap_or_else(|e| panic!("the intents did not read: {e}"))
+            .iter()
+            .filter(|i| i.state == IntentState::Queued)
+            .count()
     }
 
     /// A person's `each` monitor over the open tickets, made through the
@@ -1117,9 +1205,7 @@ impl OpsFx {
     /// The monitors' time now: their own clock's in a follow-ups fixture,
     /// else the real time.
     pub fn monitors_now(&self) -> chrono::DateTime<Utc> {
-        self.monitor_clock
-            .as_ref()
-            .map_or_else(Utc::now, |clock| clock.now())
+        self.clock.now()
     }
 
     /// Every call of monitor `monitor`, newest first, up to 200.
@@ -1138,17 +1224,34 @@ impl OpsFx {
 
     /// Writes tickets `ids` again, open, as a sync of a page would.
     pub async fn open_tickets(&self, ids: &[&str]) {
-        let opened: Vec<Item> = numbered_tickets(self.tickets, &self.repo_identity())
+        self.resync(ids, "state", json!("open")).await;
+    }
+
+    /// Writes tickets `ids` again, closed, as a sync of a page would.
+    pub async fn close_tickets(&self, ids: &[&str]) {
+        self.resync(ids, "state", json!("closed")).await;
+    }
+
+    /// Writes tickets `ids` again, naming no repository, as a sync of a
+    /// page would.
+    pub async fn without_repository(&self, ids: &[&str]) {
+        self.resync(ids, "repository", json!("")).await;
+    }
+
+    /// Writes the numbered tickets `ids` again, as the plugin gives them
+    /// but with field `key` set to `value`.
+    async fn resync(&self, ids: &[&str], key: &str, value: Value) {
+        let items: Vec<Item> = numbered_tickets(self.tickets, &self.repo_identity())
             .into_iter()
             .filter(|item| ids.contains(&item.id.as_str()))
             .map(|item| {
                 let mut fields = item.fields.clone();
-                fields["state"] = json!("open");
+                fields[key] = value.clone();
                 item.with_fields(fields)
             })
             .collect();
-        assert_eq!(opened.len(), ids.len(), "no such tickets: {ids:?}");
-        self.seed(TICKETS, "ticket", opened).await;
+        assert_eq!(items.len(), ids.len(), "no such tickets: {ids:?}");
+        self.seed(TICKETS, "ticket", items).await;
     }
 
     /// The agent defaults read, changed by `change`, and stored.
@@ -1330,6 +1433,25 @@ impl OpsFx {
     pub async fn add_repo(&self, name: &str) -> Repo {
         let origin = format!("https://example.com/octo/{name}.git");
         make_repo(&self.state.store, &self.tmp, name, &origin, true).await
+    }
+
+    /// A repository with no source control, `<tmp>/<name>`, added to the
+    /// daemon.
+    pub async fn add_plain_repo(&self, name: &str) -> Repo {
+        let dir = self.tmp.path().join(name);
+        std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("no repository folder: {e}"));
+        let repo = Repo {
+            id: RepoId::new(),
+            path: dir,
+            source_control: None,
+            created_at: Utc::now(),
+        };
+        self.state
+            .store
+            .insert_repo(&repo)
+            .await
+            .unwrap_or_else(|e| panic!("the repository was not added: {e}"));
+        repo
     }
 
     /// A new agent of `repo`: this daemon's newest.
@@ -1689,6 +1811,31 @@ pub async fn wait_until_settled(fx: &OpsFx, monitor: &str, n: usize) -> Vec<Oper
             "{} calls of the monitor, {starting} of them starting, within {WAIT:?}; wanted {n} \
              settled",
             calls.len()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// At least `n` calls of monitor `monitor` in `state`, newest first: those
+/// calls only. Looks every 10 ms for up to 10 seconds, then fails saying
+/// what it saw.
+pub async fn wait_until_calls(
+    fx: &OpsFx,
+    monitor: &str,
+    n: usize,
+    state: CallState,
+) -> Vec<OperationCall> {
+    let began = Instant::now();
+    loop {
+        let calls = fx.calls_of(monitor).await;
+        let seen: Vec<CallState> = calls.iter().map(|c| c.state).collect();
+        let found: Vec<OperationCall> = calls.into_iter().filter(|c| c.state == state).collect();
+        if found.len() >= n {
+            return found;
+        }
+        assert!(
+            began.elapsed() < WAIT,
+            "the calls of the monitor are {seen:?} within {WAIT:?}; wanted {n} {state:?}"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

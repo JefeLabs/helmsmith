@@ -296,7 +296,7 @@ impl OperationService {
                 let admitted =
                     runner::admit(self, prepared.program, prepared.host_program(), false).await?;
                 runner::record(self, &prepared).await?;
-                runner::start_chat(self, prepared, admitted).await?
+                runner::start_chat(self, prepared, admitted, false).await?
             }
             // Nothing of the program is asked: the intent's polish and its
             // start ask, as for every intent.

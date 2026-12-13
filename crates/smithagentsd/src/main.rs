@@ -538,7 +538,7 @@ async fn run(
         &bus,
         &plugins,
         &tasks,
-        AutomaticRuns::new(operations),
+        AutomaticRuns::new(operations, tasks.clone()),
     );
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.

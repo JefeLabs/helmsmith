@@ -42,6 +42,8 @@ const IN_USE: &str = "a monitor runs this operation when it alerts: take it off 
 const NO_REPOSITORY: &str = "there is no repository to run this in: the operation names none, the records name no repository added to this daemon, and none was used before";
 const REPOSITORY_GONE: &str =
     "the repository this operation names is no longer added to this daemon";
+const MISPLACED_AGENT: &str =
+    "the operation's agent was not made where an automatic run may start one, so it was closed";
 
 /// Why a call on the operations was refused or failed.
 #[derive(Debug)]
@@ -67,6 +69,9 @@ pub enum OperationError {
     NoRepository,
     /// The repository the operation names is no longer added.
     RepositoryGone,
+    /// An automatic call's agent was made where an automatic run may not
+    /// start one, and was closed. No route answers it.
+    MisplacedAgent,
     /// The agent service's own refusal, with its own status, code and sentence.
     Agent(ServiceError),
     /// The intent service's own.
@@ -91,6 +96,7 @@ impl OperationError {
             OperationError::TooMany => "operation_limit",
             OperationError::NoRepository => "no_repository",
             OperationError::RepositoryGone => "operation_repository_gone",
+            OperationError::MisplacedAgent => "automatic_agent_misplaced",
             OperationError::Agent(e) => e.status_and_code().1,
             OperationError::Intent(e) => e.status_and_code().1,
             OperationError::Monitor(e) => e.code(),
@@ -124,6 +130,7 @@ impl OperationError {
             }
             OperationError::NoRepository => NO_REPOSITORY.to_owned(),
             OperationError::RepositoryGone => REPOSITORY_GONE.to_owned(),
+            OperationError::MisplacedAgent => MISPLACED_AGENT.to_owned(),
             OperationError::Agent(e) => e.to_string(),
             OperationError::Intent(e) => e.to_string(),
             OperationError::Monitor(e) => e.message(),

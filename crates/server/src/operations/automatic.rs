@@ -2,29 +2,36 @@
 //! the monitors' evaluation lock, every check that needs no slow work is made
 //! here, in a fixed order; the first that refuses writes the alert's
 //! automatic call `not_run` with its reason, publishes it and logs it by a
-//! fixed code. No log line holds a record's text, a prompt or a label.
+//! fixed code. When none refuses, the call is claimed `starting` and its run
+//! goes on in the daemon's task scope: the records, the repository, the
+//! place and the agent or the intent, each refusal there written `not_run`
+//! too, a failure once something is made `failed`. No log line holds a
+//! record's text, a prompt or a label.
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::OperationCallId;
+use smithagents_core::ids::{OperationCallId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Phase};
 use smithagents_core::limits::Hold;
 use smithagents_core::monitor::{Alert, Monitor};
 use smithagents_core::plugin::RecordRef;
 use smithagents_core::prompt_operation::{
-    CallStarter, CallState, OnAlert, OperationCall, OperationOutcome, PromptOperation,
-    AUTOMATIC_AT_ONCE,
+    CallStarter, CallState, CapSetting, OnAlert, OperationCall, OperationOutcome, PromptOperation,
+    AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY, MAX_CALL_RECORDS_SHOWN,
 };
 
-use super::rules::{applies_to_monitor, NO_LONGER_APPLIES, OPERATION_GONE};
-use super::runner::probing_sentence;
+use super::compose::handed_refs;
+use super::records::{gather_for_alert, Gather};
+use super::rules::{applies_to_monitor, automatic_place, NO_LONGER_APPLIES, OPERATION_GONE};
+use super::runner::{self, probing_sentence, Found, Prepared};
 use super::service::{ChatPlace, OperationService};
 use super::OperationError;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
 use crate::store::{AutomaticInFlight, StoreError};
+use crate::tasks::TaskScope;
 
 const NO_INTENTS: &str = "an automatic run of this operation makes no intent on this daemon; \
                           run it by hand from the alert's row";
@@ -44,11 +51,14 @@ const AT_ONCE: &str =
 #[derive(Clone)]
 pub struct AutomaticRuns {
     svc: OperationService,
+    /// Where each claimed run goes on, off the evaluation lock.
+    tasks: TaskScope,
 }
 
 impl AutomaticRuns {
-    pub fn new(svc: OperationService) -> AutomaticRuns {
-        AutomaticRuns { svc }
+    /// The daemon's task scope is where each claimed run goes on.
+    pub fn new(svc: OperationService, tasks: TaskScope) -> AutomaticRuns {
+        AutomaticRuns { svc, tasks }
     }
 }
 
@@ -133,16 +143,19 @@ impl AlertFollowUps for AutomaticRuns {
                 }
                 other => other?,
             };
-            match self
+            let refused = match self
                 .refusal_before_claim(monitor, &op, record.as_ref(), now)
                 .await?
             {
+                Some(refused) => Some(refused),
+                None => self.cap_refusal(monitor, &on_alert, now).await?,
+            };
+            match refused {
                 Some(refused) => {
                     self.not_run(monitor, alert, Called::of(&op), record, refused, now)
                         .await
                 }
-                // Every check passed: nothing is written for it yet.
-                None => Ok(()),
+                None => self.claim(monitor, alert, op, record, now).await,
             }
         }
         .await;
@@ -351,6 +364,46 @@ impl AutomaticRuns {
         }))
     }
 
+    /// The monitor's run cap, then this daemon's ceiling, each over the 24
+    /// hours before `now`: every automatic run counts, one still `starting`
+    /// or `failed` too, never one `not_run`.
+    async fn cap_refusal(
+        &self,
+        monitor: &Monitor,
+        on_alert: &OnAlert,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Refused>, OperationError> {
+        let day_ago = now - TimeDelta::hours(24);
+        let cap = match on_alert.run_cap {
+            CapSetting::Default => self.svc.store.operation_caps().await?.run_cap,
+            CapSetting::NoLimit => None,
+            CapSetting::Limit(n) => Some(n),
+        };
+        if let Some(cap) = cap {
+            let runs = self
+                .svc
+                .store
+                .automatic_runs_since(Some(&monitor.id), day_ago)
+                .await?;
+            if runs >= cap {
+                let sentence = format!(
+                    "this monitor's operation reached its run cap of {cap} in the last 24 hours"
+                );
+                return Ok(Some(Refused::new("run_cap", sentence)));
+            }
+        }
+        let runs = self.svc.store.automatic_runs_since(None, day_ago).await?;
+        Ok((runs >= AUTOMATIC_RUNS_A_DAY).then(|| {
+            Refused::new(
+                "automatic_ceiling",
+                format!(
+                    "this daemon already started {AUTOMATIC_RUNS_A_DAY} automatic runs in the \
+                     last 24 hours, the most it starts"
+                ),
+            )
+        }))
+    }
+
     /// Writes the alert's automatic call `not_run` with `refused`'s reason,
     /// `record` its one record when there is one, then publishes and logs
     /// it. An automatic call of the alert stored already is left as it is.
@@ -363,27 +416,9 @@ impl AutomaticRuns {
         refused: Refused,
         now: DateTime<Utc>,
     ) -> Result<(), OperationError> {
-        let records: Vec<RecordRef> = record.into_iter().collect();
-        let call = OperationCall {
-            id: OperationCallId::new(),
-            operation_id: called.operation_id,
-            label: called.label,
-            started_by: CallStarter::Alert {
-                alert_id: alert.id,
-                monitor_id: monitor.id.clone(),
-                automatic: true,
-            },
-            state: CallState::NotRun,
-            outcome: called.outcome,
-            agent_id: None,
-            intent_id: None,
-            record_count: u64::try_from(records.len()).unwrap_or(u64::MAX),
-            records,
-            left_out: 0,
-            reason: Some(format!("not run: {}", refused.sentence)),
-            created_at: now,
-            updated_at: now,
-        };
+        let mut call = automatic_call(monitor, alert, called, record, now);
+        call.state = CallState::NotRun;
+        call.reason = Some(format!("not run: {}", refused.sentence));
         if !self
             .svc
             .store
@@ -394,15 +429,252 @@ impl AutomaticRuns {
         }
         let id = call.id;
         self.svc.bus.publish(EventKind::OperationCallUpdated(call));
+        logged_not_run(monitor, alert, id, refused.code);
+        Ok(())
+    }
+
+    /// Claims the alert's run: its call written `starting`, with the record
+    /// that alerted (none for a `count` monitor), holds its slot and counts
+    /// in the caps until it settles; then the run goes on in the daemon's
+    /// task scope, off the evaluation lock. An alert that has its call
+    /// already claims nothing.
+    async fn claim(
+        &self,
+        monitor: &Monitor,
+        alert: &Alert,
+        op: PromptOperation,
+        record: Option<RecordRef>,
+        now: DateTime<Utc>,
+    ) -> Result<(), OperationError> {
+        let call = automatic_call(monitor, alert, Called::of(&op), record, now);
+        if !self
+            .svc
+            .store
+            .insert_call(&call, &call.records, true)
+            .await?
+        {
+            return Ok(());
+        }
+        self.svc
+            .bus
+            .publish(EventKind::OperationCallUpdated(call.clone()));
         tracing::info!(
             monitor = %monitor.id,
             alert = %alert.id,
-            call = %id,
-            reason = refused.code,
-            "a monitor's operation was not run"
+            call = %call.id,
+            "a monitor's operation started"
         );
+        let claimed = Claimed {
+            monitor: monitor.clone(),
+            alert: alert.clone(),
+            op,
+            now,
+        };
+        self.tasks.spawn(self.clone().run(claimed, call));
         Ok(())
     }
+
+    /// The run of a claimed `call`. Every way it ends writes the call:
+    /// `started`, or `failed` by the runner once an agent or an intent is
+    /// made, else `not_run` with the refusal's sentence. Nothing is queued
+    /// or tried again.
+    async fn run(self, claimed: Claimed, mut call: OperationCall) {
+        let ran = match claimed.op.outcome {
+            OperationOutcome::Chat => self.run_chat(&claimed, &mut call).await,
+            OperationOutcome::Intent => self.run_intent(&claimed, &mut call).await,
+        };
+        let Err(refused) = ran else {
+            return;
+        };
+        if let Err(e) = self.settle_not_run(&claimed, call, refused).await {
+            tracing::warn!(
+                monitor = %claimed.monitor.id,
+                alert = %claimed.alert.id,
+                reason = e.reason(),
+                "a monitor's operation could not be recorded"
+            );
+        }
+    }
+
+    /// A claimed `chat` run: its records and repository, a new agent's place
+    /// in it, the repository's disk, the message, the program's checks,
+    /// then the agent. A refusal before the agent is made comes back; the
+    /// runner writes any failure after.
+    async fn run_chat(&self, claimed: &Claimed, call: &mut OperationCall) -> Result<(), Refused> {
+        let found = self.found(claimed, call).await.map_err(Refused::of)?;
+        let (isolation, sandbox) = found.place;
+        if !automatic_place(isolation, sandbox) {
+            return Err(Refused::new("automatic_place", PLACE));
+        }
+        self.repo_disk(found.repo.id).await?;
+        let prepared = self.composed(call, found).await?;
+        let admitted = runner::admit(&self.svc, prepared.program, prepared.host_program(), true)
+            .await
+            .map_err(Refused::of)?;
+        match runner::start_chat(&self.svc, prepared, admitted, true).await {
+            // Written `started`, or `failed` by the runner; logged either way.
+            Ok(_) | Err(_) => Ok(()),
+        }
+    }
+
+    /// A claimed `intent` run: its records and repository, the
+    /// repository's disk (its polish passes read that folder), the polish
+    /// program's checks, the message, then the intent. A refusal before the
+    /// intent is made comes back; the runner writes any failure after.
+    async fn run_intent(&self, claimed: &Claimed, call: &mut OperationCall) -> Result<(), Refused> {
+        let found = self.found(claimed, call).await.map_err(Refused::of)?;
+        self.repo_disk(found.repo.id).await?;
+        // Its polish passes run on this daemon's default program.
+        let defaults = self.svc.store.agent_defaults().await.map_err(Refused::of)?;
+        runner::admit_polish(&self.svc, defaults.program)
+            .await
+            .map_err(Refused::of)?;
+        let prepared = self.composed(call, found).await?;
+        match runner::start_intent(&self.svc, prepared).await {
+            // Written `started`, or `failed` by the runner; logged either way.
+            Ok(_) | Err(_) => Ok(()),
+        }
+    }
+
+    /// What the claimed run works with: the records its alert hands, read
+    /// at the evaluation's time (a call claimed with none, a `count`
+    /// monitor's, is given them and their counts), the repository (the
+    /// operation's own, the records', then the one used last), its program
+    /// and a new agent's place in that repository.
+    async fn found(
+        &self,
+        claimed: &Claimed,
+        call: &mut OperationCall,
+    ) -> Result<Found, OperationError> {
+        let op = claimed.op.clone();
+        let cap = runner::record_cap(&self.svc, &op).await?;
+        let g = Gather {
+            store: &self.svc.store,
+            plugins: &self.svc.plugins,
+            monitors: None,
+            now: claimed.now,
+        };
+        let gathered = gather_for_alert(&g, &op, &claimed.monitor, &claimed.alert, cap).await?;
+        if call.records.is_empty() {
+            let records = handed_refs(&gathered, gathered.records.len());
+            self.svc.store.set_call_records(call.id, &records).await?;
+            call.record_count = u64::try_from(records.len()).unwrap_or(u64::MAX);
+            call.records = records.into_iter().take(MAX_CALL_RECORDS_SHOWN).collect();
+            call.left_out = gathered
+                .past_cap
+                .saturating_add(gathered.past_size)
+                .saturating_add(gathered.missing);
+            call.updated_at = Utc::now();
+            self.svc.store.update_call(call).await?;
+        }
+        let repo = runner::repository_of(&self.svc, &op, None, &gathered).await?;
+        let program = runner::program_of(&self.svc, &op).await?;
+        let place = self.svc.agents.new_agent_place(&repo).await?;
+        Ok(Found {
+            op,
+            repo,
+            program,
+            place,
+            gathered,
+            cap,
+        })
+    }
+
+    /// The disk of the run's repository, in this daemon's limits as last
+    /// sampled.
+    async fn repo_disk(&self, repo: RepoId) -> Result<(), Refused> {
+        let Some(limits) = self.svc.agents.limits() else {
+            return Ok(());
+        };
+        let gate = limits.gate().await.map_err(Refused::of)?;
+        if gate.repos.contains(&repo) {
+            return Err(Refused::by_limits(REPO_DISK));
+        }
+        Ok(())
+    }
+
+    /// `found`'s message composed for `call`, whose records and counts are
+    /// then written from it.
+    async fn composed(&self, call: &mut OperationCall, found: Found) -> Result<Prepared, Refused> {
+        let prepared = runner::composed(&self.svc, call.clone(), found).map_err(Refused::of)?;
+        self.svc
+            .store
+            .update_call_with_records(&prepared.call, &prepared.composed.handed)
+            .await
+            .map_err(Refused::of)?;
+        call.clone_from(&prepared.call);
+        Ok(prepared)
+    }
+
+    /// Writes the claimed `call` `not_run` with `refused`'s reason, then
+    /// publishes and logs it.
+    async fn settle_not_run(
+        &self,
+        claimed: &Claimed,
+        mut call: OperationCall,
+        refused: Refused,
+    ) -> Result<(), OperationError> {
+        call.state = CallState::NotRun;
+        call.reason = Some(format!("not run: {}", refused.sentence));
+        call.updated_at = Utc::now();
+        self.svc.store.update_call(&call).await?;
+        let id = call.id;
+        self.svc.bus.publish(EventKind::OperationCallUpdated(call));
+        logged_not_run(&claimed.monitor, &claimed.alert, id, refused.code);
+        Ok(())
+    }
+}
+
+/// What a claimed run goes on from, off the evaluation lock.
+struct Claimed {
+    monitor: Monitor,
+    alert: Alert,
+    op: PromptOperation,
+    /// The evaluation's time: the records are read at it.
+    now: DateTime<Utc>,
+}
+
+/// The alert's automatic call of `called`, `starting`, made at `now`, its
+/// one record `record` when there is one.
+fn automatic_call(
+    monitor: &Monitor,
+    alert: &Alert,
+    called: Called,
+    record: Option<RecordRef>,
+    now: DateTime<Utc>,
+) -> OperationCall {
+    let records: Vec<RecordRef> = record.into_iter().collect();
+    OperationCall {
+        id: OperationCallId::new(),
+        operation_id: called.operation_id,
+        label: called.label,
+        started_by: CallStarter::Alert {
+            alert_id: alert.id,
+            monitor_id: monitor.id.clone(),
+            automatic: true,
+        },
+        state: CallState::Starting,
+        outcome: called.outcome,
+        agent_id: None,
+        intent_id: None,
+        record_count: u64::try_from(records.len()).unwrap_or(u64::MAX),
+        records,
+        left_out: 0,
+        reason: None,
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Logs that the alert's call `call` was not run, by `code`.
+fn logged_not_run(monitor: &Monitor, alert: &Alert, call: OperationCallId, code: &'static str) {
+    tracing::info!(
+        monitor = %monitor.id,
+        alert = %alert.id,
+        call = %call,
+        reason = code,
+        "a monitor's operation was not run"
+    );
 }
 
 /// A count of the store's as one to compare with.
