@@ -478,16 +478,21 @@ impl RecordSheet {
             // A focused control in the sheet stops being drawn: a row's press or a read hides
             // the record, a filter change or the wheel scrolls an entry's `Copy` away. The
             // keyboard then goes back to the closest of its holders still drawn, the entries'
-            // box or the sheet, so Escape and Tab still work; the shell's own fallback, heard
-            // first, would take it out of the dialog.
+            // box or the sheet, so Escape and Tab still work. The holder is found now, while
+            // the loss is known, and given the keyboard once the frame is done: so the move
+            // draws its own frame (the box's ring shows at once), and it wins over any other
+            // listener, as the shell's fallback, whichever hears the loss first.
             cx.on_focus_lost(window, |this, window, cx| {
                 let Some(target) = window.focus_lost_restore_target(cx) else {
                     return;
                 };
-                if target == this.entries_focus || target == this.sheet_focus {
+                if target != this.entries_focus && target != this.sheet_focus {
+                    return;
+                }
+                cx.defer_in(window, move |_, window, cx| {
                     tracing::debug!("the record sheet's focused control is gone; keeping the keyboard in the sheet");
                     target.focus(window, cx);
-                }
+                });
             }),
             cx.subscribe(
                 &services.connection,
@@ -824,6 +829,10 @@ impl Render for RecordSheet {
             .id(RECORD_SHEET_ID)
             .test_support()
             .track_focus(&self.sheet_focus)
+            // The keyboard can land here when a focused control goes: named, so assistive
+            // tools say the sheet rather than the whole window.
+            .role(Role::Group)
+            .aria_label(SHEET_TITLE)
             .w_full()
             .min_w_0()
             .min_h_0()

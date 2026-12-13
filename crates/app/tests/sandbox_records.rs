@@ -2348,6 +2348,85 @@ fn the_wheel_scrolling_a_focused_copy_away_leaves_the_keys_in_the_entries(cx: &m
     assert!(escape_closes(cx, window), "Escape still closes the sheet");
 }
 
+/// Scrolls the entries' `Copy` that has the keyboard away with the wheel, as a person does.
+fn wheel_the_focused_copy_away(cx: &mut TestAppContext, window: WindowHandle<Root>) {
+    with_window(cx, window, |window, cx| {
+        window.within(RECORD_SHEET_ID).scroll(
+            RECORD_SHEET_ENTRIES_ID,
+            ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_entries_given_the_keyboard_back_are_ringed_by_the_next_frame_the_app_draws(
+    cx: &mut TestAppContext,
+) {
+    let (window, _fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, true);
+    let entries = bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID);
+    let edge = point(entries.left() + px(0.5), entries.center().y);
+    wheel_the_focused_copy_away(cx, window);
+    // No frame is drawn here: the last one is the one the app drew by itself.
+    let mut color = None;
+    cx.update_window(window.into(), |_, window, _| {
+        color = Some(quad_at(window, edge).border_color);
+    })
+    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    assert_eq!(color, Some(token("ring")), "the box is ringed at once");
+}
+
+#[gpui_kit::test]
+fn a_focus_lost_listener_heard_after_the_sheets_does_not_take_the_keys_out_of_it(
+    cx: &mut TestAppContext,
+) {
+    let (window, _fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, true);
+    // Made after the sheet, so heard after its own: it moves the keyboard to a node not drawn,
+    // as a fallback outside the dialog would.
+    let elsewhere = cx.new(|cx| cx.focus_handle());
+    cx.update_window(window.into(), |_, window, cx| {
+        elsewhere.update(cx, |_, cx| {
+            cx.on_focus_lost(window, |elsewhere, window, cx| {
+                elsewhere.focus(window, cx);
+            })
+            .detach();
+        });
+    })
+    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    wheel_the_focused_copy_away(cx, window);
+    assert!(
+        has_keyboard(cx, window, RECORD_SHEET_ENTRIES_ID.into()),
+        "the entries have the keyboard back"
+    );
+    press_key(cx, window, "end");
+    assert!(
+        drawn(cx, window, record_blocked_copy_id(39)),
+        "the keys still scroll the entries"
+    );
+    assert!(escape_closes(cx, window), "Escape still closes the sheet");
+}
+
+#[gpui_kit::test]
+fn the_sheet_the_keyboard_can_land_on_is_a_named_group(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 0, 1),
+        vec![docker_row(5, 0, 1)],
+        Ok(record_of(docker_row(5, 0, 1), vec![blocked_entry()])),
+    );
+    let (role, label) = with_window(cx, window, |window, _| {
+        window
+            .try_find(RECORD_SHEET_ID)
+            .map(|sheet| (sheet.role(), sheet.label().map(str::to_owned)))
+            .unwrap_or_else(|| panic!("the sheet is drawn"))
+    });
+    assert_eq!(role, Some(Role::Group), "the sheet is a group");
+    assert_eq!(label.as_deref(), Some(SHEET_TITLE), "the sheet is named");
+}
+
 /// Where the first entry's `Copy` stands, if it is drawn.
 fn first_copy_top(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Option<Pixels> {
     with_window(cx, window, |window, _| {
