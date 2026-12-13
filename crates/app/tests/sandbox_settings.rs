@@ -12,6 +12,7 @@
 mod common;
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::programs::{FakePrograms, ProgramCall};
@@ -31,13 +32,15 @@ use smithagents_app::sandbox_vm::{
 };
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::ShellState;
+use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     secret_note_id, secret_way_id, tool_check_id, tool_error_id, tool_install_id, tool_line_id,
-    tool_records_id, tool_warning_id, unplaced_line_id, way_option_id, BOX_POLICY_HELP_ID,
-    DOCKER_NOTE_ID, ROUTE_CANCEL_ID, ROUTE_EDITOR_ID, ROUTE_ERROR_ID, ROUTE_HEADER_STORED_ID,
-    ROUTE_HOSTS_ID, ROUTE_SAVE_ID, SANDBOX_CONTAINER_NOTE_ID, SANDBOX_ERROR_ID, SANDBOX_GROUP_ID,
-    SANDBOX_HELP_ID, SANDBOX_PART_ID,
+    tool_records_id, tool_warning_id, unplaced_line_id, way_option_id, BOX_POLICY_ERROR_ID,
+    BOX_POLICY_HELP_ID, BOX_TOOLS_ERROR_ID, DOCKER_NOTE_ID, ROUTE_CANCEL_ID, ROUTE_EDITOR_ID,
+    ROUTE_ERROR_ID, ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
+    SANDBOX_CONTAINER_NOTE_ID, SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID,
+    SANDBOX_PART_ID,
 };
 use smithagents_core::agent::{Agent, AgentProgram, Isolation};
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
@@ -64,11 +67,13 @@ struct Setup {
     agents: Vec<Agent>,
     secrets: Option<SecretsOverview>,
     sign_ins: Option<SignInsOverview>,
+    /// The shell is given no program commands, as with no link.
+    no_program_commands: bool,
 }
 
 /// The shell at `NOW`, connected, with `setup` loaded, Settings on screen,
-/// `FakeIntents` and `FakePrograms` for its commands (`agent_defaults.rs`'
-/// `open_isolation_with`, taller).
+/// `FakeIntents` and `FakePrograms` for its commands (as `agent_defaults.rs`'
+/// `open_isolation_with`).
 fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
     let intents = Rc::new(FakeIntents::default());
     let programs = Rc::new(FakePrograms::default());
@@ -91,13 +96,17 @@ fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
         ShellOptions {
             model,
             intent_commands: Some(intents.clone()),
-            program_commands: Some(programs.clone()),
+            program_commands: if setup.no_program_commands {
+                None
+            } else {
+                Some(programs.clone())
+            },
             app_state: Some(AppStateStore::new(home.path())),
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        // Tall enough for every section: the Isolation and Sandbox groups
-        // take `SANDBOX_PART_ROOM` more than the window had before.
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups take.
         (1200., 4200.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
@@ -402,6 +411,94 @@ fn a_wanted_tool_is_checked_on_request_and_a_failure_shows_under_its_line(cx: &m
         label_of(cx, window, tool_line_id(SandboxKind::StrandsBox)).as_deref(),
         Some("Strands Box 0.3.3 is ready.")
     );
+    assert!(
+        !is_shown(cx, window, tool_error_id(SandboxKind::StrandsBox)),
+        "a new status clears the failed Check's line"
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_check_s_line_goes_with_its_check(cx: &mut TestAppContext) {
+    let kind = SandboxKind::StrandsBox;
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(Some(kind))),
+            programs: Some(with_tools(vec![tool_status(
+                kind,
+                SandboxState::Unknown,
+                None,
+                None,
+                &[],
+            )])),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    opened.programs.queue(Err(FakeIntents::api_error(
+        503,
+        "programs_unavailable",
+        "the programs' status cannot be read on this runtime",
+    )));
+    click(cx, window, tool_check_id(kind));
+    assert!(is_shown(cx, window, tool_error_id(kind)));
+    click(cx, window, sandbox_option_id(None));
+    answered(cx, &opened, sandbox_default(None));
+    assert!(
+        !is_shown(cx, window, tool_check_id(kind)),
+        "no agent runs in it: it is not checked"
+    );
+    assert!(
+        !is_shown(cx, window, tool_error_id(kind)),
+        "the failure goes with its Check"
+    );
+}
+
+#[gpui_kit::test]
+fn a_check_the_daemon_does_not_answer_says_so_under_its_line(cx: &mut TestAppContext) {
+    let kind = SandboxKind::StrandsBox;
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(Some(kind))),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    opened.state.update(cx, |state, _| {
+        state.set_command_timeout(Duration::from_secs(5))
+    });
+    click(cx, window, tool_check_id(kind)); // nothing queued: no answer
+    cx.executor().advance_clock(Duration::from_secs(6));
+    frame(cx, window);
+    assert_eq!(
+        label_of(cx, window, tool_error_id(kind)).as_deref(),
+        Some(DAEMON_SILENT_TEXT)
+    );
+    assert!(
+        !disabled(cx, window, tool_check_id(kind)),
+        "Check can be pressed again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_check_with_no_program_commands_says_it_is_not_connected(cx: &mut TestAppContext) {
+    let kind = SandboxKind::StrandsBox;
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(Some(kind))),
+            no_program_commands: true,
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    click(cx, window, tool_check_id(kind));
+    assert_eq!(
+        label_of(cx, window, tool_error_id(kind)).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert!(opened.programs.calls.borrow().is_empty());
 }
 
 #[gpui_kit::test]
@@ -468,6 +565,79 @@ fn the_policy_and_the_tools_are_saved_and_the_last_tool_is_kept(cx: &mut TestApp
     let mut tools = locked;
     tools.isolation.sandbox.strands_box.tools = vec!["git".into(), "npm".into()];
     assert_eq!(sent(&opened), tools);
+}
+
+#[gpui_kit::test]
+fn a_refused_policy_or_tools_change_says_why_under_its_control(cx: &mut TestAppContext) {
+    const POLICY_REFUSED: &str = "The sandbox settings are not valid: a test's policy rule";
+    const TOOLS_REFUSED: &str = "The sandbox settings are not valid: a test's tools rule";
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(Some(SandboxKind::StrandsBox))),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    opened.intents.queue(Err(FakeIntents::api_error(
+        400,
+        "invalid_sandbox_settings",
+        POLICY_REFUSED,
+    )));
+    click(cx, window, box_policy_option_id(BoxPolicy::Locked));
+    assert_eq!(
+        label_of(cx, window, BOX_POLICY_ERROR_ID).as_deref(),
+        Some(POLICY_REFUSED)
+    );
+    opened.intents.queue(Err(FakeIntents::api_error(
+        400,
+        "invalid_sandbox_settings",
+        TOOLS_REFUSED,
+    )));
+    click(cx, window, box_tool_id("npm"));
+    assert_eq!(
+        label_of(cx, window, BOX_TOOLS_ERROR_ID).as_deref(),
+        Some(TOOLS_REFUSED)
+    );
+    assert!(
+        !is_shown(cx, window, BOX_POLICY_ERROR_ID),
+        "only the last refusal shows"
+    );
+}
+
+#[gpui_kit::test]
+fn the_part_s_controls_wait_while_a_change_runs(cx: &mut TestAppContext) {
+    let stored = sandbox_default(Some(SandboxKind::StrandsBox));
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(stored.clone()),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    let controls = [
+        sandbox_option_id(None),
+        sandbox_option_id(Some(SandboxKind::DockerSandboxes)),
+        box_policy_option_id(BoxPolicy::Open),
+        box_tool_id("npm"),
+    ];
+    click(cx, window, box_policy_option_id(BoxPolicy::Locked)); // no answer yet: in flight
+    for id in controls.clone() {
+        assert!(
+            disabled(cx, window, id),
+            "a control is available while a change runs"
+        );
+    }
+    let mut locked = stored;
+    locked.isolation.sandbox.strands_box.policy = BoxPolicy::Locked;
+    answered(cx, &opened, locked);
+    for id in controls {
+        assert!(
+            !disabled(cx, window, id),
+            "a control stays locked once the change ends"
+        );
+    }
 }
 
 #[gpui_kit::test]

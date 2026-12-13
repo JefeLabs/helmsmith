@@ -26,10 +26,10 @@ use gpui_kit::{
 use smithagents_core::agent::Isolation;
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
+use super::program_command::{failure_text, log_program_end};
 use super::radio_group::{
     mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
-use crate::intent_vm::intent_error_text;
 use crate::isolation_vm::{
     cpus_label, isolation_group, memory_label, own_image_input, with_isolation_change, ImageRowVm,
     IsolationChange, IsolationGroupVm, BUILD_CONFIRM_TEXT, BUILD_IMAGE_LABEL, CHECK_LABEL,
@@ -40,7 +40,7 @@ use crate::shell_state::{
     AppearanceState, ConnectionEvent, ConnectionState, IntentsState, ShellServices,
     WorkspaceAgentsState,
 };
-use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
 /// Element id of the radio group, labelled `ISOLATION_CAPTION`.
@@ -308,14 +308,9 @@ impl IsolationGroup {
     /// Keeps what a program command's end says: only a failure is kept.
     fn program_command_ended<T>(&mut self, control: ProgramControl, outcome: CommandOutcome<T>) {
         log_program_end(control, &outcome);
-        let text = match &outcome {
-            CommandOutcome::Answered(_) => return,
-            CommandOutcome::Error(e) => intent_error_text(e),
-            CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
-                DAEMON_SILENT_TEXT.to_owned()
-            }
-        };
-        self.error = Some((control, text));
+        if let Some(text) = failure_text(&outcome) {
+            self.error = Some((control, text));
+        }
     }
 
     /// The line under the engine line or the image row for `control`'s
@@ -341,23 +336,6 @@ impl IsolationGroup {
                 .child(text.clone()),
         )
     }
-}
-
-/// Logs how a program command ended, by its kind only.
-fn log_program_end<T>(control: ProgramControl, outcome: &CommandOutcome<T>) {
-    let silent = match outcome {
-        CommandOutcome::Answered(_) => {
-            tracing::debug!(?control, "program command answered");
-            return;
-        }
-        CommandOutcome::Error(e) => {
-            tracing::warn!(?control, error = %e.logged(), "a program command failed");
-            return;
-        }
-        CommandOutcome::TimedOut => "the daemon did not answer a program command",
-        CommandOutcome::Disconnected => "the connection dropped during a program command",
-    };
-    tracing::warn!(?control, "{silent}");
 }
 
 /// The stored record's image name, or the empty text.

@@ -5,6 +5,7 @@ mod agent_defaults;
 mod appearance;
 mod isolation;
 mod limits;
+mod program_command;
 mod radio_group;
 mod repositories;
 mod sandbox;

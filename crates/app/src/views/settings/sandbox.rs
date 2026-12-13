@@ -13,18 +13,19 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, Hsla,
+    div, px, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
+use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sandbox::{BoxPolicy, SandboxKind};
 
 use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
+use super::program_command::{failure_text, log_program_end};
 use super::radio_group::{
     caption, mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use super::sandbox_routes::SandboxRoutes;
-use crate::intent_vm::intent_error_text;
 use crate::isolation_vm::CHECK_LABEL;
 use crate::sandbox_vm::{
     install_url, policy_help, policy_label, records_text, sandbox_group, toggled_tools,
@@ -36,7 +37,7 @@ use crate::shell_state::{
     AppearanceState, ConnectionEvent, ConnectionState, IntentsState, ShellServices,
     WorkspaceAgentsState,
 };
-use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
 /// Element id of the part, which holds everything it draws.
@@ -148,6 +149,15 @@ const POLICIES: [BoxPolicy; 3] = [BoxPolicy::Open, BoxPolicy::Scoped, BoxPolicy:
 /// The size of a tool line's mark.
 const MARK_SIZE: f32 = 8.0;
 
+/// Why a tool's last Check failed, and the programs status it failed against.
+struct CheckFailure {
+    kind: SandboxKind,
+    text: String,
+    /// The status shown when the Check failed: a new one says more than the
+    /// failure, which then goes.
+    status: Option<ProgramsStatus>,
+}
+
 /// The Sandbox part.
 pub struct SandboxGroup {
     appearance: Entity<AppearanceState>,
@@ -162,8 +172,8 @@ pub struct SandboxGroup {
     /// The Check in flight, by the tool it was pressed for.
     check: CommandSlot<SandboxKind>,
     /// Why the last Check failed, under the line of the tool it was pressed
-    /// for.
-    check_error: Option<(SandboxKind, String)>,
+    /// for while that line offers Check.
+    check_error: Option<CheckFailure>,
     /// The secrets list, the part's last child.
     routes: Entity<SandboxRoutes>,
     _subscriptions: Vec<Subscription>,
@@ -183,7 +193,10 @@ impl SandboxGroup {
         let routes = cx.new(|cx| SandboxRoutes::new(services, coordinator.clone(), window, cx));
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |_, _, cx| cx.notify()),
+            cx.observe(&services.intents, |this, intents, cx| {
+                this.forget_an_outdated_failure(intents.read(cx).programs());
+                cx.notify();
+            }),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.observe(&routes, |_, _, cx| cx.notify()),
@@ -228,16 +241,26 @@ impl SandboxGroup {
         });
     }
 
+    /// Whether the part's controls wait: while a change of the record runs,
+    /// and before the defaults load.
+    fn locked(&self, cx: &App) -> bool {
+        self.coordinator.read(cx).busy().is_some()
+            || self.intents.read(cx).agent_defaults().is_none()
+    }
+
     fn choose_sandbox(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(choice) = choices().nth(ix) else {
             return;
         };
-        let stored = self
+        let Some(stored) = self
             .intents
             .read(cx)
             .agent_defaults()
-            .map(|d| d.isolation.sandbox.default);
-        if stored == Some(choice) {
+            .map(|d| d.isolation.sandbox.default)
+        else {
+            return;
+        };
+        if stored == choice {
             return;
         }
         tracing::debug!(choice = ?choice, "sandbox chosen");
@@ -250,8 +273,8 @@ impl SandboxGroup {
     }
 
     fn step_sandbox(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let busy = self.coordinator.read(cx).busy().is_some();
-        let Some(next) = next_handle_index(&self.sandbox_handles, busy, forward, window) else {
+        let locked = self.locked(cx);
+        let Some(next) = next_handle_index(&self.sandbox_handles, locked, forward, window) else {
             return;
         };
         tracing::debug!(next, "radio group arrow key");
@@ -263,12 +286,15 @@ impl SandboxGroup {
         let Some(policy) = POLICIES.get(ix).copied() else {
             return;
         };
-        let stored = self
+        let Some(stored) = self
             .intents
             .read(cx)
             .agent_defaults()
-            .map(|d| d.isolation.sandbox.strands_box.policy);
-        if stored == Some(policy) {
+            .map(|d| d.isolation.sandbox.strands_box.policy)
+        else {
+            return;
+        };
+        if stored == policy {
             return;
         }
         tracing::debug!(?policy, "box policy chosen");
@@ -281,8 +307,8 @@ impl SandboxGroup {
     }
 
     fn step_policy(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let busy = self.coordinator.read(cx).busy().is_some();
-        let Some(next) = next_handle_index(&self.policy_handles, busy, forward, window) else {
+        let locked = self.locked(cx);
+        let Some(next) = next_handle_index(&self.policy_handles, locked, forward, window) else {
             return;
         };
         tracing::debug!(next, "radio group arrow key");
@@ -326,7 +352,7 @@ impl SandboxGroup {
             (command, conn.command_timeout())
         };
         let Some(command) = command else {
-            self.check_error = Some((kind, NOT_CONNECTED_TEXT.to_owned()));
+            self.keep_failure(kind, NOT_CONNECTED_TEXT.to_owned(), cx);
             cx.notify();
             return;
         };
@@ -339,60 +365,57 @@ impl SandboxGroup {
             window,
             cx,
             |this, kind, outcome, _, cx| {
-                this.check_ended(kind, outcome);
+                this.check_ended(kind, outcome, cx);
                 cx.notify();
             },
         );
     }
 
     /// Keeps what a Check's end says: only a failure is kept.
-    fn check_ended<T>(&mut self, kind: SandboxKind, outcome: CommandOutcome<T>) {
-        log_check_end(kind, &outcome);
-        let text = match &outcome {
-            CommandOutcome::Answered(_) => return,
-            CommandOutcome::Error(e) => intent_error_text(e),
-            CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
-                DAEMON_SILENT_TEXT.to_owned()
-            }
-        };
-        self.check_error = Some((kind, text));
+    fn check_ended<T>(&mut self, kind: SandboxKind, outcome: CommandOutcome<T>, cx: &App) {
+        log_program_end(kind, &outcome);
+        if let Some(text) = failure_text(&outcome) {
+            self.keep_failure(kind, text, cx);
+        }
     }
 
-    /// The line under `kind`'s line that says why its Check failed, if it is
-    /// the one that failed.
-    fn check_error_line(&self, kind: SandboxKind, paint: &Paint) -> Option<impl IntoElement> {
-        let (_, text) = self
+    /// Keeps `text` as why `kind`'s Check failed, against the programs status
+    /// shown now.
+    fn keep_failure(&mut self, kind: SandboxKind, text: String, cx: &App) {
+        let status = self.intents.read(cx).programs().cloned();
+        self.check_error = Some(CheckFailure { kind, text, status });
+    }
+
+    /// Drops the last Check's failure once a programs status other than the
+    /// one it failed against arrives. A status that is gone (the connection
+    /// dropped, say) says nothing new: the failure stays.
+    fn forget_an_outdated_failure(&mut self, programs: Option<&ProgramsStatus>) {
+        let outdated = self.check_error.as_ref().is_some_and(|failure| {
+            programs.is_some_and(|status| failure.status.as_ref() != Some(status))
+        });
+        if outdated {
+            self.check_error = None;
+        }
+    }
+
+    /// The line under `line` that says why its tool's Check failed, if it is
+    /// the one that failed and the line still offers Check.
+    fn check_error_line(&self, line: &ToolLineVm, paint: &Paint) -> Option<impl IntoElement> {
+        let failure = self
             .check_error
             .as_ref()
-            .filter(|(failed, _)| *failed == kind)?;
+            .filter(|failure| line.check && failure.kind == line.kind)?;
         Some(
             div()
-                .id(tool_error_id(kind))
+                .id(tool_error_id(line.kind))
                 .role(Role::Status)
                 .test_support()
-                .aria_label(text.clone())
+                .aria_label(failure.text.clone())
                 .text_xs()
                 .text_color(paint.destructive)
-                .child(text.clone()),
+                .child(failure.text.clone()),
         )
     }
-}
-
-/// Logs how a Check ended, by its kind only.
-fn log_check_end<T>(kind: SandboxKind, outcome: &CommandOutcome<T>) {
-    let silent = match outcome {
-        CommandOutcome::Answered(_) => {
-            tracing::debug!(?kind, "program command answered");
-            return;
-        }
-        CommandOutcome::Error(e) => {
-            tracing::warn!(?kind, error = %e.logged(), "a program command failed");
-            return;
-        }
-        CommandOutcome::TimedOut => "the daemon did not answer a program command",
-        CommandOutcome::Disconnected => "the connection dropped during a program command",
-    };
-    tracing::warn!(?kind, "{silent}");
 }
 
 impl Render for SandboxGroup {
@@ -407,9 +430,11 @@ impl Render for SandboxGroup {
             intents.programs(),
             self.agents.read(cx).agents(),
         );
-        let coordinator = self.coordinator.read(cx);
-        let locked = coordinator.busy().is_some() || !available;
-        let sandbox_error = coordinator.error_line(DefaultsControl::Sandbox, &paint);
+        let locked = self.locked(cx);
+        let sandbox_error = self
+            .coordinator
+            .read(cx)
+            .error_line(DefaultsControl::Sandbox, &paint);
         let running = self.check.key().copied();
         let blocks: Vec<Div> = vm
             .tools
@@ -544,7 +569,7 @@ impl SandboxGroup {
                         )
                     }),
             )
-            .children(self.check_error_line(kind, paint))
+            .children(self.check_error_line(line, paint))
             .children(warnings)
             .when(line.install, |this| {
                 this.child(

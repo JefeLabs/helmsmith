@@ -137,8 +137,8 @@ fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        // Tall enough for every section: the Isolation and Sandbox groups
-        // take `SANDBOX_PART_ROOM` more than the window had before.
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups take.
         (1200., 4200.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
