@@ -520,9 +520,11 @@ async fn ensure_starts_over_when_the_lock_holder_has_no_lockfile() {
             ),
         );
 
+        // The script's second start runs this build's daemon: no key of the
+        // shell that runs the tests reaches it.
         let client = within(
             "ensure_daemon",
-            ensure_daemon(home.path(), &script, VERSION),
+            ensure_without_keys(home.path(), &script, VERSION),
         )
         .await
         .unwrap_or_else(|e| panic!("ensure_daemon failed: {e}; log:\n{}", home.log()));

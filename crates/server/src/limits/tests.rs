@@ -1360,6 +1360,7 @@ async fn the_plan_note_shows_again_when_agy_leaves_its_key() {
     assert_eq!(last_notes(&f), Some(vec![agy_note()]));
 }
 
+/// Pins present behaviour (decision 342): not known counts as no key.
 #[tokio::test]
 async fn with_key_use_not_known_the_plan_note_shows() {
     let f = fx().await;
