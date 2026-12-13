@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   type Effort,
@@ -6,9 +7,12 @@ import {
   type RegistryFile,
   WorkkitError,
 } from '../core/index.js';
-import { type SyncItem, type SyncPage, syncPage } from './plugin-sync.js';
+import { gitIn, makeRepo } from '../core/testing/index.js';
+import { PAGE_LIMITS, type SyncItem, type SyncPage, syncPage } from './plugin-sync.js';
 
 const owner = { session: 's1', pid: 1 };
+/** For the made-up paths below: every root is taken as its worktree's own checkout. */
+const anyRoot = () => true;
 
 function effort(over: Partial<Effort> = {}): Effort {
   return {
@@ -79,7 +83,7 @@ const refusal = (fn: () => unknown): WorkkitError => {
 
 describe('work plugin sync effort: one record per effort', () => {
   it("carries the contract's fields, with the project folder taken from the projects table", () => {
-    const item = only(syncPage(registry(), 'effort'));
+    const item = only(syncPage(registry(), 'effort', undefined, PAGE_LIMITS, anyRoot));
     expect(item).toEqual({
       id: 'eff_7f3a0001',
       title: 'checkout (t-12)',
@@ -130,6 +134,39 @@ describe('work plugin sync effort: one record per effort', () => {
       'effort',
     );
     expect(page.upserts.map((i) => i.fields.state)).toEqual([...states]);
+  });
+});
+
+describe("project_root: only the effort's own checkout", () => {
+  it('names the root for a worktree of that checkout, wherever it lies, and never for another checkout of the project', () => {
+    const repo = makeRepo();
+    try {
+      const outer = dirname(repo.main);
+      // the manifest's worktreeRoot may lie outside the repository: no prefix test will do
+      const inFirst = join(outer, 'first-worktrees', 'a');
+      gitIn(repo.main, 'worktree', 'add', '-q', '-b', 'feature/a', inFirst);
+      const second = join(outer, 'second');
+      gitIn(outer, 'clone', '-q', repo.origin, second);
+      const inSecond = join(second, '.claude', 'worktrees', 'b');
+      gitIn(second, 'worktree', 'add', '-q', '-b', 'feature/b', inSecond);
+      const r = registry({
+        // as the registry holds it: maybe through a symlink (a temp folder on macOS is one)
+        projects: { alpha: { root: repo.main, ranges: {} } },
+        efforts: [
+          effort({ id: 'eff_a', worktree: inFirst }),
+          effort({ id: 'eff_b', worktree: inSecond }),
+          effort({ id: 'eff_c', worktree: join(outer, 'gone') }),
+        ],
+      });
+      const roots = syncPage(r, 'effort').upserts.map((i) => [i.id, i.fields.project_root]);
+      expect(roots).toEqual([
+        ['eff_a', repo.main],
+        ['eff_b', undefined],
+        ['eff_c', undefined],
+      ]);
+    } finally {
+      repo.cleanup();
+    }
   });
 });
 
@@ -186,7 +223,8 @@ describe('work plugin sync lease: one record per lease', () => {
 });
 
 describe('version: changes when the listed record does, and only then', () => {
-  const versionOf = (r: RegistryFile, kind: 'effort' | 'lease') => only(syncPage(r, kind)).version;
+  const versionOf = (r: RegistryFile, kind: 'effort' | 'lease') =>
+    only(syncPage(r, kind, undefined, PAGE_LIMITS, anyRoot)).version;
 
   it('is the same for the same record, whatever the registry holds besides', () => {
     const v = versionOf(registry(), 'effort');
@@ -291,6 +329,29 @@ describe('a page and its cursor', () => {
     expect(page.done).toBe(false);
     const tiny = syncPage(five, 'effort', undefined, { maxItems: 500, maxBytes: 1 });
     expect(ids(tiny)).toEqual(['eff_a']);
+  });
+
+  it("continues after a cursor's own id when that record was removed between pages", () => {
+    const limits = { maxItems: 2, maxBytes: 4 * 1024 * 1024 };
+    const first = syncPage(five, 'effort', undefined, limits);
+    expect(first.next_cursor).toBe('effort:eff_b');
+    const without = registry({
+      efforts: ['eff_a', 'eff_c', 'eff_d', 'eff_e'].map((id) => effort({ id })),
+    });
+    expect(ids(syncPage(without, 'effort', first.next_cursor ?? undefined, limits))).toEqual([
+      'eff_c',
+      'eff_d',
+    ]);
+  });
+
+  it('is an empty, done, complete page for a cursor past the last id', () => {
+    expect(syncPage(five, 'effort', 'effort:eff_z')).toEqual({
+      upserts: [],
+      deletes: [],
+      next_cursor: null,
+      done: true,
+      snapshot_complete: true,
+    });
   });
 
   it("treats a cursor it does not know as none, another resource's included: the first page", () => {
@@ -434,6 +495,23 @@ describe('a value the contract would refuse never reaches the page', () => {
       'effort',
     );
     expect(page.upserts.map((i) => [i.id, i.fields.area])).toEqual([['eff_ok', 'first']]);
+  });
+
+  it('makes a lone UTF-16 surrogate U+FFFD, which a strict JSON reader takes, in text, tags and ids', () => {
+    const lone = String.fromCharCode(0xd800);
+    const replaced = String.fromCodePoint(0xfffd);
+    const escaped = `${String.fromCharCode(92)}ud8`; // how JSON.stringify writes a lone one
+    const r = registry({
+      efforts: [effort({ id: `eff_${lone}`, area: `cart${lone}`, task: undefined })],
+      leases: [lease({ effort: `eff_${lone}`, ports: { [`web${lone}`]: 3003 }, pids: {} })],
+    });
+    const e = only(syncPage(r, 'effort'));
+    const l = only(syncPage(r, 'lease'));
+    for (const page of [e, l]) expect(JSON.stringify(page).toLowerCase()).not.toContain(escaped);
+    expect(e.id).toBe(`eff_${replaced}`);
+    expect([e.title, e.fields.area]).toEqual([`cart${replaced}`, `cart${replaced}`]);
+    expect(l.fields.effort).toBe(e.id);
+    expect(l.fields.ports).toEqual([`web${replaced}=3003`]);
   });
 
   it('skips a record whose fields are over 64 KiB', () => {

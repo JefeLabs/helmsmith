@@ -12,8 +12,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { gitIn, makeRepo } from '../../src/core/testing/index.js';
 import { APP_ROOT, makeHome, runCli } from './helpers.js';
 
 type FieldType = 'text' | 'enum' | 'link' | 'datetime' | 'tags' | 'ref';
@@ -49,9 +50,27 @@ const FIXTURES = join(APP_ROOT, 'tests', 'e2e', 'fixtures', 'contract');
 const fixture = (kind: string) =>
   JSON.parse(readFileSync(join(FIXTURES, `${kind}-page.json`), 'utf8'));
 
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-const isWebUrl = (v: unknown) =>
-  typeof v === 'string' && /^https?:\/\/[^/?#\s]+/i.test(v) && !/[\s\p{Cc}]/u.test(v);
+/** RFC 3339, of a day and an hour that exist, as a strict reader (chrono) takes it. */
+const isTime = (v: unknown) => {
+  const m =
+    typeof v === 'string'
+      ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/.exec(v)
+      : null;
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  const dayOk =
+    day.getUTCFullYear() === y && day.getUTCMonth() === mo - 1 && day.getUTCDate() === d;
+  const offsetOk = m[8] === 'Z' || (Number(m[9]) <= 23 && Number(m[10]) <= 59);
+  return dayOk && h <= 23 && mi <= 59 && s <= 59 && offsetOk;
+};
+/** A plain http(s) address with a host, and a port of 0 to 65535 when it has one. */
+const isWebUrl = (v: unknown) => {
+  if (typeof v !== 'string' || /[\s\p{Cc}]/u.test(v)) return false;
+  const m =
+    /^https?:\/\/(?:[^/?#]*@)?(\[[0-9a-fA-F:.]+\]|[^/?#:@[\]]+)(?::(\d*))?(?:[/?#]|$)/i.exec(v);
+  return m !== null && (m[2] === undefined || m[2] === '' || Number(m[2]) <= 65_535);
+};
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
 
 /** Every rule of a page this suite can check without the daemon: members, types, limits, fields. */
@@ -83,7 +102,7 @@ function checkPage(page: any, kind: 'effort' | 'lease'): void {
     ids.add(item.id);
     expect(typeof item.title === 'string' && [...item.title].length <= 512).toBe(true);
     expect(item.url === null || (isWebUrl(item.url) && bytes(item.url) <= 4096)).toBe(true);
-    expect(item.updated_at === null || RFC3339.test(item.updated_at)).toBe(true);
+    expect(item.updated_at === null || isTime(item.updated_at)).toBe(true);
     expect(typeof item.version === 'string' && bytes(item.version) <= 4096).toBe(true);
     expect(item.fields !== null && typeof item.fields === 'object').toBe(true);
     expect(bytes(JSON.stringify(item.fields))).toBeLessThanOrEqual(64 * 1024);
@@ -103,7 +122,7 @@ function checkPage(page: any, kind: 'effort' | 'lease'): void {
           expect(isWebUrl(value), where).toBe(true);
           break;
         case 'datetime':
-          expect(RFC3339.test(value as string), where).toBe(true);
+          expect(isTime(value), where).toBe(true);
           break;
         case 'ref':
           expect(typeof value === 'string' && value.length > 0 && bytes(value) <= 4096, where).toBe(
@@ -130,10 +149,10 @@ const shapes = (item: any) => ({
 const owner = { session: 'made-up-session', pid: 4242 };
 
 /** A registry as workbrokr writes it, with made-up projects, paths and ids. */
-function registry(efforts: unknown[], leases: unknown[]) {
+function registry(efforts: unknown[], leases: unknown[], root = '/path/to/alpha') {
   return {
     version: 1,
-    projects: { alpha: { root: '/path/to/alpha', ranges: {} } },
+    projects: { alpha: { root, ranges: {} } },
     leases,
     efforts,
     notices: [],
@@ -208,14 +227,33 @@ const sync = (home: string, ...args: string[]) =>
   runCli(['plugin', 'sync', ...args], { home, cwd: '/' });
 
 describe('work plugin sync: pages in the contract shape', () => {
+  // A real checkout and worktrees, as `project_root` is listed only for the root's own worktrees.
+  const repo = makeRepo();
+  const worktree = (name: string, branch: string) => {
+    const at = join(repo.main, '.claude', 'worktrees', name);
+    gitIn(repo.main, 'worktree', 'add', '-q', '-b', branch, at);
+    return at;
+  };
+  const full = { ...fullEffort, worktree: worktree('checkout--t-12', 'feature/checkout') };
+  const area = { ...areaEffort, worktree: worktree('search', 'feature/search') };
   const { home, cleanup } = homeWith(
-    registry([areaEffort, fullEffort], [storybookLease, slotLease]),
+    registry([area, full], [storybookLease, slotLease], repo.main),
   );
-  afterAll(cleanup);
+  afterAll(() => {
+    cleanup();
+    repo.cleanup();
+  });
 
   it('the contract example pages pass the same check (the check reads the contract right)', () => {
     checkPage(fixture('effort'), 'effort');
     checkPage(fixture('lease'), 'lease');
+    // and it is as strict as the daemon on links and times
+    for (const url of ['https://:80/', 'https://example.com:99999/', 'https:///x']) {
+      expect(isWebUrl(url), url).toBe(false);
+    }
+    for (const t of ['2026-02-30T10:00:00Z', '2026-12-01T24:00:00Z', '2026-12-01T10:00:00+24:00']) {
+      expect(isTime(t), t).toBe(false);
+    }
   });
 
   for (const kind of ['effort', 'lease'] as const) {
@@ -255,8 +293,8 @@ describe('work plugin sync: pages in the contract shape', () => {
         mode: 'fullstack',
         state: 'active',
         branch: 'feature/checkout',
-        worktree: '/path/to/alpha/.claude/worktrees/checkout--t-12',
-        project_root: '/path/to/alpha',
+        worktree: full.worktree,
+        project_root: repo.main,
         pull_request: 'https://example.com/octo/alpha/pull/12',
         started_at: '2026-12-01T08:00:00.000Z',
       },
@@ -299,6 +337,20 @@ describe('work plugin sync: pages in the contract shape', () => {
     const r = await sync(home, 'effort', '--cursor', 'made-up-cursor');
     expect(r.code, r.stderr).toBe(0);
     expect(JSON.parse(r.stdout).upserts).toHaveLength(2);
+  });
+
+  it("names no project_root for an effort in another checkout of the project, whose root is not the registry's", async () => {
+    const second = join(dirname(repo.main), 'second');
+    gitIn(dirname(repo.main), 'clone', '-q', repo.origin, second);
+    const elsewhere = join(second, '.claude', 'worktrees', 'checkout');
+    gitIn(second, 'worktree', 'add', '-q', '-b', 'feature/checkout', elsewhere);
+    const two = homeWith(registry([{ ...fullEffort, worktree: elsewhere }], [], repo.main));
+    const r = await sync(two.home, 'effort');
+    two.cleanup();
+    expect(r.code, r.stderr).toBe(0);
+    const item = JSON.parse(r.stdout).upserts[0];
+    expect(item.fields.worktree).toBe(elsewhere);
+    expect(item.fields).not.toHaveProperty('project_root');
   });
 });
 

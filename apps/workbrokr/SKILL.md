@@ -51,7 +51,7 @@ description: Start, run, finish and audit area-based work with `work` (@helmsmit
 | `work plugin sync <effort\|lease> [--cursor c]` | One page of JSON of every effort or lease in the registry, in id order, for a tool that lists them (a command plugin); give `next_cursor` back for the next page. Reads only: no project, no lock, no writes |
 | `work mcp` | MCP stdio server |
 
-Every command takes `--project-root <dir>`; without it the repo is the main checkout of the current directory. Exit codes: 0 ok, 2 refused, 1 error.
+Every command but `plugin sync` (which needs no project), `mcp`, `init` (`--repo-root`) and the hook entry points takes `--project-root <dir>`; without it the repo is the main checkout of the current directory. Exit codes: 0 ok, 2 refused, 1 error.
 
 ## MCP tools
 

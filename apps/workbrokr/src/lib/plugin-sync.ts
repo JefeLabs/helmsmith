@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { type Effort, type Lease, type RegistryFile, WorkkitError } from '../core/index.js';
 
 /**
  * `work plugin sync <resource> [--cursor <cursor>]`: what the registry holds, as one page of a
  * command plugin's listing (SmithAgents' `SyncPage`), for any caller that lists what workbrokr
- * holds page by page. Reading only: the caller passes the registry it read.
+ * holds page by page. Reading only: the caller passes the registry it read, and the only other
+ * reads are each effort's worktree `.git` file and its registration's `commondir`, to list a
+ * project root only for that root's own worktrees (no git is run).
  *
  * - A page lists the records in id order (UTF-16 code units, as `<` compares strings). It ends
  *   at 500 records or about 4 MiB, whichever comes first; the last page is `done` and
@@ -59,12 +63,21 @@ const MAX_FIELDS_BYTES = 64 * 1024;
 type Draft = Omit<SyncItem, 'version'>;
 
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
-const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+/**
+ * A lone UTF-16 surrogate becomes U+FFFD: JSON.stringify writes one as `\udXXX`, which a strict
+ * reader (serde_json) refuses, and one would refuse the whole page. (Node 20 or later; the lib
+ * this package compiles against predates the method's typing.)
+ */
+const wellFormed = (s: string): string =>
+  (s as unknown as { toWellFormed(): string }).toWellFormed();
+const text = (v: unknown): string | undefined =>
+  typeof v === 'string' ? wellFormed(v) : undefined;
 const cut = (s: string, max: number) => {
   const chars = [...s];
   return chars.length > max ? chars.slice(0, max).join('') : s;
 };
-const tags = (values: string[]) => values.slice(0, MAX_TAGS).map((t) => cut(t, MAX_TAG_CHARS));
+const tags = (values: string[]) =>
+  values.slice(0, MAX_TAGS).map((t) => cut(wellFormed(t), MAX_TAG_CHARS));
 const entriesOf = (o: unknown): [string, unknown][] =>
   o !== null && typeof o === 'object' && !Array.isArray(o) ? Object.entries(o) : [];
 /** The entries that have a value, in order: a field with none is left out. */
@@ -109,7 +122,12 @@ function plainHostPort(hostport: string): boolean {
 
 /** `raw` when it is an absolute http(s) URL with a host, written plainly, at most 4 KiB. */
 function webUrl(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || bytes(raw) > MAX_TEXT_BYTES || /[\s\p{Cc}]/u.test(raw)) {
+  if (
+    typeof raw !== 'string' ||
+    bytes(raw) > MAX_TEXT_BYTES ||
+    /[\s\p{Cc}]/u.test(raw) ||
+    wellFormed(raw) !== raw
+  ) {
     return undefined;
   }
   const m = /^https?:\/\/([^/?#]*)/i.exec(raw);
@@ -141,13 +159,61 @@ function afterId(resource: SyncResource, cursor: string | undefined): string | u
   return cursor.slice(prefix.length);
 }
 
-function effortDraft(e: Effort, projects: RegistryFile['projects']): Draft {
+/** Whether `root` is the main checkout of the repository `worktree` belongs to. */
+export type OwnCheckout = (root: string, worktree: string) => boolean;
+
+/**
+ * The main checkout of the repository `worktree` belongs to, by plain reads (no git is run): a
+ * linked worktree's `.git` file names its registration, `<common>/worktrees/<name>`, whose
+ * `commondir` names the common git folder, `<main checkout>/.git`. A `.git` folder makes the
+ * worktree a main checkout itself. Undefined when any of it does not read.
+ */
+function mainCheckoutOf(worktree: string): string | undefined {
+  try {
+    const dotGit = join(worktree, '.git');
+    if (statSync(dotGit).isDirectory()) return realpathSync(worktree);
+    const m = /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+    if (!m) return undefined;
+    // either path may be relative (`worktree.useRelativePaths`)
+    const registration = resolve(worktree, m[1].trim());
+    const commondir = readFileSync(join(registration, 'commondir'), 'utf8').trim();
+    const common = realpathSync(resolve(registration, commondir));
+    return basename(common) === '.git' ? dirname(common) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The registry keys a project's root by the project's name, so a second checkout of the same
+ * project shares the first's entry: an effort's root is listed only when it is the main checkout
+ * of the effort's own worktree, compared as real paths. Otherwise a caller's actions would run in
+ * another checkout; with no root they are refused instead.
+ */
+export const isOwnCheckout: OwnCheckout = (root, worktree) => {
+  const main = mainCheckoutOf(worktree);
+  if (main === undefined) return false;
+  try {
+    return realpathSync(root) === main;
+  } catch {
+    return false;
+  }
+};
+
+function effortDraft(
+  e: Effort,
+  projects: RegistryFile['projects'],
+  ownCheckout: OwnCheckout,
+): Draft {
   const area = text(e.area) ?? '';
   const task = text(e.task) || undefined; // an empty task is no task
   const pullRequest = webUrl(e.pr?.url);
-  const root = Object.hasOwn(projects, e.project) ? text(projects[e.project]?.root) : undefined;
+  const worktree = text(e.worktree);
+  const held = Object.hasOwn(projects, e.project) ? text(projects[e.project]?.root) : undefined;
+  const root =
+    held !== undefined && worktree !== undefined && ownCheckout(held, worktree) ? held : undefined;
   return {
-    id: e.id,
+    id: text(e.id) as string,
     title: task ? `${area} (${task})` : area,
     url: pullRequest ?? null,
     updated_at: time(e.lastActivity) ?? null,
@@ -159,7 +225,7 @@ function effortDraft(e: Effort, projects: RegistryFile['projects']): Draft {
       ['mode', text(e.mode)],
       ['state', text(e.state)],
       ['branch', text(e.branch)],
-      ['worktree', text(e.worktree)],
+      ['worktree', worktree],
       ['project_root', root],
       ['pull_request', pullRequest],
       ['started_at', time(e.started)],
@@ -173,7 +239,7 @@ function leaseDraft(l: Lease): Draft {
     typeof l.value === 'number' && Number.isFinite(l.value) ? String(l.value) : text(l.value);
   const effort = text(l.effort);
   return {
-    id: l.id,
+    id: text(l.id) as string,
     title: [kind, value].filter((part) => part !== undefined).join(' '),
     url: null,
     updated_at: time(l.touched) ?? null,
@@ -210,6 +276,7 @@ export function syncPage(
   resource: string,
   cursor?: string,
   limits: PageLimits = PAGE_LIMITS,
+  ownCheckout: OwnCheckout = isOwnCheckout,
 ): SyncPage {
   if (!isResource(resource)) {
     throw new WorkkitError(
@@ -229,7 +296,7 @@ export function syncPage(
 
   const drafts =
     resource === 'effort'
-      ? r.efforts.map((e) => effortDraft(e, r.projects))
+      ? r.efforts.map((e) => effortDraft(e, r.projects, ownCheckout))
       : r.leases.map(leaseDraft);
   const seen = new Set<string>();
   const items: SyncItem[] = [];
