@@ -2132,6 +2132,34 @@ fn an_entry_out_of_view_is_reached_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_scroll_key_on_a_focused_copy_never_strands_the_keyboard(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    let last = record_blocked_copy_id(39);
+    assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));
+    with_window(cx, window, |window, cx| window.press("end", cx));
+    cx.run_until_parked();
+    assert!(
+        tab_to(cx, window, last.clone()),
+        "Tab reaches the last Copy"
+    );
+    // Home on the Copy scrolls it out of view.
+    with_window(cx, window, |window, cx| window.press("home", cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, window, record_blocked_copy_id(0)));
+    assert!(!drawn(cx, window, last.clone()));
+    with_window(cx, window, |window, cx| window.press("end", cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, window, last), "the keys still scroll the entries");
+    with_window(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_TITLE_ID),
+        None,
+        "Escape still closes the sheet"
+    );
+}
+
+#[gpui_kit::test]
 fn escape_closes_the_sheet_from_its_entries(cx: &mut TestAppContext) {
     let window = open_forty_blocked(cx);
     assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));

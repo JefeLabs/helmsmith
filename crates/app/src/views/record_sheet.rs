@@ -688,8 +688,11 @@ impl RecordSheet {
             *paint,
             edge,
             &self.entries_focus,
-            cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.scroll_entries(&event.keystroke) {
+                    // A key pressed on an entry's `Copy` may scroll it out of view, where it is
+                    // not drawn: the box takes the keyboard, so it is never stranded.
+                    this.entries_focus.focus(window, cx);
                     cx.stop_propagation();
                     cx.notify();
                 }
