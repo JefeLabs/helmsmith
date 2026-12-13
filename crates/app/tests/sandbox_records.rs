@@ -12,8 +12,9 @@ use std::rc::Rc;
 use common::hosts::git_repo;
 use common::intents::FakeIntents;
 use common::sandboxes::{box_row, docker_row, in_sandbox, row, FakeSandboxes, SandboxCall};
+use common::tab_groups::open_tabs_shell_with;
 use common::ui::{fake_connection, open_shell_options};
-use gpui_kit::base::{test_support, Root};
+use gpui_kit::base::{test_support, Placement, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
 use serde_json::json;
@@ -24,6 +25,7 @@ use smithagents_app::views::agent_bar::{
     agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORD_LINE_ID,
     AGENT_BAR_RECORD_SAID_ID,
 };
+use smithagents_app::views::chat_panel::chat_panel_id;
 use smithagents_core::agent::{Agent, AgentState, Repo};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -110,6 +112,26 @@ fn update_of(agent: &Agent, now: AgentState) -> EventKind {
         state: now,
         ..agent.clone()
     })
+}
+
+/// The record line drawn in `agent`'s chat panel in a fresh frame.
+fn record_line_in(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    agent: AgentId,
+) -> Option<String> {
+    let panel = chat_panel_id(agent);
+    let line = ElementId::from(AGENT_BAR_RECORD_LINE_ID);
+    let mut found = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        found = test_support::texts(window)
+            .into_iter()
+            .find(|text| text.path().contains(&panel) && text.path().contains(&line))
+            .map(|text| text.text().to_owned());
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    found
 }
 
 /// The text painted in the last frame inside the element `id`.
@@ -277,17 +299,29 @@ fn a_turn_that_ends_behind_another_tab_is_read_when_its_tab_returns(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn a_tab_shown_while_another_s_read_runs_is_read_at_once(cx: &mut TestAppContext) {
+fn a_tab_shown_while_another_s_read_runs_is_read_when_that_read_ends(cx: &mut TestAppContext) {
     let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
     let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
     let fake = Rc::new(FakeSandboxes::default());
+    let held = fake.hold_rows();
     let (window, state) = open_bar(
         cx,
         with_sandboxes(vec![mercury.clone(), venus.clone()], vec![], &fake),
     );
-    open_tab(cx, &state, mercury.id); // nothing queued: its read runs on
+    open_tab(cx, &state, mercury.id);
     fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
     open_tab(cx, &state, venus.id);
+    assert_eq!(
+        fake.calls.borrow().len(),
+        1,
+        "the read in flight is not replaced"
+    );
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+    assert!(
+        held.send(Ok(vec![box_row(1, 1, 0)])).is_ok(),
+        "the read waits"
+    );
+    cx.run_until_parked();
     assert_eq!(
         fake.calls.borrow().last(),
         Some(&SandboxCall::Records {
@@ -299,16 +333,78 @@ fn a_tab_shown_while_another_s_read_runs_is_read_at_once(cx: &mut TestAppContext
         label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
         Some("Strands Box: 2 allowed, 0 denied.")
     );
-    fake.queue_rows(Ok(vec![box_row(3, 5, 1)]));
     open_tab(cx, &state, mercury.id);
     assert_eq!(
         fake.calls.borrow().len(),
-        3,
-        "the read given up is made again"
+        2,
+        "what the read that ran on found is kept"
     );
     assert_eq!(
         label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
-        Some("Strands Box: 5 allowed, 1 denied.")
+        Some("Strands Box: 1 allowed, 0 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn every_group_s_shown_sandboxed_agent_is_read(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
+    let options = ShellOptions {
+        sandbox_commands: Some(fake.clone()),
+        ..Default::default()
+    };
+    let shell = open_tabs_shell_with(
+        cx,
+        options,
+        (1200., 800.),
+        &[&mercury, &venus],
+        &[&mercury, &venus],
+    );
+    shell.split(cx, &venus, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
+    assert_eq!(
+        record_line_in(cx, shell.window, mercury.id).as_deref(),
+        Some("Strands Box: 1 allowed, 0 denied.")
+    );
+    assert_eq!(
+        record_line_in(cx, shell.window, venus.id).as_deref(),
+        Some("Strands Box: 2 allowed, 0 denied.")
+    );
+    // The active agent's group is read first.
+    fake.queue_rows(Ok(vec![box_row(3, 3, 0)]));
+    fake.queue_rows(Ok(vec![box_row(4, 4, 1)]));
+    agent_events(
+        cx,
+        &shell.state,
+        vec![
+            (update_of(&mercury, AgentState::Done), 2),
+            (update_of(&venus, AgentState::Done), 3),
+        ],
+    );
+    let read_after: Vec<SandboxCall> = fake.calls.borrow().iter().skip(2).copied().collect();
+    assert_eq!(
+        read_after,
+        vec![
+            SandboxCall::Records {
+                agent: venus.id,
+                limit: 1
+            },
+            SandboxCall::Records {
+                agent: mercury.id,
+                limit: 1
+            },
+        ]
+    );
+    assert_eq!(
+        record_line_in(cx, shell.window, venus.id).as_deref(),
+        Some("Strands Box: 3 allowed, 0 denied.")
+    );
+    assert_eq!(
+        record_line_in(cx, shell.window, mercury.id).as_deref(),
+        Some("Strands Box: 4 allowed, 1 denied.")
     );
 }
 

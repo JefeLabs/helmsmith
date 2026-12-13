@@ -17,9 +17,9 @@
 //!
 //! For a sandboxed agent the bar also says its last turn's record: where a Docker Sandboxes
 //! worktree agent's work is, the record's line, what followed the turn, and what the agent
-//! was not given. The newest record is read when the agent's tab is shown and was not read
-//! since its last turn ended, so a turn that ended behind another tab is read when its tab
-//! returns. A record is drawn as the last turn's only while no turn ended since it was read,
+//! was not given. The newest record is read when the agent's tab is shown in any group and was
+//! not read since its last turn ended, so a turn that ended behind another tab is read when its
+//! tab returns. There is one read at a time, the active tab's agent's first. A record is drawn as the last turn's only while no turn ended since it was read,
 //! the link has not gone away and no snapshot came since; after a turn ends, only a record
 //! newer than the one before is drawn, so an earlier turn's record never reads as the last.
 
@@ -157,6 +157,8 @@ pub struct AgentBar {
     record_read: CommandSlot<(AgentId, u64)>,
     /// What each sandboxed agent's reads found.
     records: HashMap<AgentId, KeptRecord>,
+    /// The agent of each group's shown tab, as the tabs' area last arranged them.
+    shown: Vec<AgentId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -213,7 +215,17 @@ impl AgentBar {
             answers: HashMap::new(),
             record_read: CommandSlot::new(),
             records: HashMap::new(),
+            shown: Vec::new(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// Takes `shown`, the agent of each group's shown tab, and reads those not read since
+    /// their last turn ended.
+    pub(crate) fn set_shown(&mut self, shown: Vec<AgentId>, cx: &mut Context<Self>) {
+        if shown != self.shown {
+            self.shown = shown;
+            self.sync_records(cx);
         }
     }
 
@@ -224,28 +236,28 @@ impl AgentBar {
         }
     }
 
-    /// Reads the newest record of the active tab's agent when it has a sandbox and was not
-    /// read since its last turn ended, or what was read is stale. An agent whose turn ended is
-    /// read again: the daemon keeps the turn's record before it says the turn ended. A read of
-    /// another agent still running is replaced; that agent is read when its tab is shown
-    /// again.
+    /// Reads, one at a time, the newest record of each shown sandboxed agent not read since its
+    /// last turn ended, or whose record read is stale: the active tab's agent first, then each
+    /// group's shown one. An agent whose turn ended is read again: the daemon keeps the turn's
+    /// record before it says the turn ended. A read in flight is never replaced; the next is
+    /// chosen when it ends.
     fn sync_records(&mut self, cx: &mut Context<Self>) {
         let agents = self.services.agents.read(cx);
         self.records.retain(|id, _| agents.has_agent(*id));
-        let Some(id) = agents
-            .active_agent()
-            .and_then(|id| agents.agent(id))
-            .filter(|agent| agent.sandbox.is_some())
-            .map(|agent| agent.id)
-        else {
-            return;
-        };
-        let turns = agents.turns_ended(id);
-        let wanted = self.records.get(&id).is_none_or(|kept| kept.wanted(turns));
-        let reading = self.record_read.key().is_some_and(|(read, _)| *read == id);
-        if !wanted || reading {
+        if self.record_read.is_busy() {
             return;
         }
+        let next = agents
+            .active_agent()
+            .into_iter()
+            .chain(self.shown.iter().copied())
+            .filter_map(|id| agents.agent(id))
+            .filter(|agent| agent.sandbox.is_some())
+            .map(|agent| (agent.id, agents.turns_ended(agent.id)))
+            .find(|(id, turns)| self.records.get(id).is_none_or(|kept| kept.wanted(*turns)));
+        let Some((id, turns)) = next else {
+            return;
+        };
         let (read, timeout) = {
             let conn = self.services.connection.read(cx);
             (
