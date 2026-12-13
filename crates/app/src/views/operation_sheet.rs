@@ -17,6 +17,11 @@
 //! a thinking level no longer listed) is still offered and named, as a stored
 //! one is. Nothing in the sheet turns automatic intents on.
 //!
+//! The sheet opens only after a connect's snapshot has given the
+//! repositories: each place that opens it waits for a connect's reads
+//! (`Edit…` in Settings for the operations to be known). That is what makes
+//! `A repository no longer added` true of a repository the list lacks.
+//!
 //! - **Save checks first.** Every problem is drawn under its box and nothing
 //!   is sent. Otherwise one create (an update for an edit) goes to the
 //!   daemon, the menus and Save are off while it is out, and the answer
