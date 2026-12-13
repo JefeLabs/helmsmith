@@ -18,7 +18,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta, Utc};
 use futures::stream::BoxStream;
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Repo, Role};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Repo, Role,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, IntentId};
 use smithagents_core::intent::{AnswerInput, CreateIntentRequest, Phase, SeedInput};
@@ -28,6 +30,7 @@ use smithagents_core::program::{
 };
 use smithagents_plugin_host::{CommandFinder, StaticSecrets};
 use smithagents_server::events::{DeltaHub, EventBus};
+use smithagents_server::harness::agy::AgyFolders;
 use smithagents_server::harness::claude_parser::parse_events;
 use smithagents_server::harness::fake::FakeHarness;
 use smithagents_server::harness::{
@@ -141,9 +144,18 @@ async fn wait_for_update(events: &mut Receiver<Event>) {
 }
 
 async fn fixture(store: Store, clock: Arc<dyn WallClock>, claude: bool) -> Fx {
+    fixture_of(store, clock, claude, false).await
+}
+
+/// [`fixture`], and with `agy` a stand-in `agy` (`--version` prints
+/// `1.5.18`) and agy's folders in the stand-ins' folder, so agy can run.
+async fn fixture_of(store: Store, clock: Arc<dyn WallClock>, claude: bool, agy: bool) -> Fx {
     let bin = TempDir::new().unwrap_or_else(|e| panic!("makes a folder: {e}"));
     if claude {
         stand_in(bin.path(), "claude", "2.1.332 (Claude Code)");
+    }
+    if agy {
+        stand_in(bin.path(), "agy", "1.5.18");
     }
     stand_in(bin.path(), "codex", "codex-cli 0.151.0");
     let bus = EventBus::new(256);
@@ -161,7 +173,12 @@ async fn fixture(store: Store, clock: Arc<dyn WallClock>, claude: bool) -> Fx {
     )
     .await
     .unwrap_or_else(|e| panic!("starts the manager: {e}"));
-    let service = ProgramService::new(manager)
+    let mut service = ProgramService::new(manager);
+    if agy {
+        let home = bin.path().join("home");
+        service = service.with_agy(AgyFolders::of(&Paths { home }));
+    }
+    let service = service
         .with_holds(store.clone(), clock)
         .await
         .unwrap_or_else(|e| panic!("opens the holds: {e}"));
@@ -1163,12 +1180,26 @@ async fn runs_sourced(
     with_limits: bool,
     agent_env: Option<Arc<dyn AgentEnvSource>>,
 ) -> Runs {
+    runs_built(fake, with_limits, agent_env, false).await
+}
+
+/// [`runs`] over a program status in which agy can run too.
+async fn runs_with_agy(turns: Vec<Vec<HarnessEvent>>) -> Runs {
+    runs_built(FakeHarness::scripted(turns), false, None, true).await
+}
+
+async fn runs_built(
+    fake: FakeHarness,
+    with_limits: bool,
+    agent_env: Option<Arc<dyn AgentEnvSource>>,
+    agy: bool,
+) -> Runs {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("makes a folder: {e}"));
     let clock = fixed_clock(base());
     let store = Store::open_in_memory()
         .await
         .unwrap_or_else(|e| panic!("opens a store: {e}"));
-    let fx = fixture(store.clone(), clock.clone(), true).await;
+    let fx = fixture_of(store.clone(), clock.clone(), true, agy).await;
     let paths = Paths {
         home: tmp.path().join("home"),
     };
@@ -1290,6 +1321,24 @@ impl Runs {
             .create_agent(self.repo.id)
             .await
             .unwrap_or_else(|e| panic!("makes an agent: {e}"))
+    }
+
+    /// A new agent of `program`, given `model` as its own when there is one.
+    async fn agent_on(&self, program: AgentProgram, model: Option<&str>) -> Agent {
+        let agent = self
+            .agents
+            .create_agent_with_program(self.repo.id, None, Some(program), None)
+            .await
+            .unwrap_or_else(|e| panic!("makes an agent of {}: {e}", program.name()));
+        if let Some(model) = model {
+            let patch = AgentPatch {
+                model: Some(Some(model.to_owned())),
+                ..AgentPatch::default()
+            };
+            let patched = self.agents.update_agent(agent.id, patch).await;
+            patched.unwrap_or_else(|e| panic!("gives the agent its own model: {e}"));
+        }
+        agent
     }
 
     async fn wait_idle(&self, id: AgentId) {
@@ -1580,6 +1629,74 @@ async fn two_runs_in_a_row_that_fail_before_they_began_hold_the_program() {
     let hold = hold.unwrap_or_else(|| panic!("Claude Code is held"));
     assert_eq!(hold.reason, HoldReason::Failing);
     assert_eq!(hold.until, Some(base() + minutes(15)));
+}
+
+// A failure on an agent's own model. The agy runs here are scripted events:
+// no recording holds an error result of agy's that no reading recognises.
+
+const AGY: AgentProgram = AgentProgram::Agy;
+/// One of agy's models that is not its manifest's default.
+const AGY_OWN_MODEL: &str = "gemini-4-neon-low";
+
+/// Turns that each end with the program's own error result, then its exit
+/// with a status, as agy's refused key ends without the refusal.
+fn error_results(count: usize) -> Vec<Vec<HarnessEvent>> {
+    (0..count)
+        .map(|_| vec![errored(), failed("exited with status 3")])
+        .collect()
+}
+
+/// Two turns of one agent of `program`, on `model` when one is given.
+async fn two_turns_on(r: &Runs, program: AgentProgram, model: Option<&str>) {
+    let agent = r.agent_on(program, model).await;
+    r.turn(&agent).await;
+    r.turn(&agent).await;
+}
+
+#[tokio::test]
+async fn two_agy_error_results_on_an_agents_own_model_leave_agy_unheld() {
+    let r = runs_with_agy(error_results(2)).await;
+    two_turns_on(&r, AGY, Some(AGY_OWN_MODEL)).await;
+    assert_eq!(r.hold(AGY).await, None);
+}
+
+#[tokio::test]
+async fn two_agy_error_results_on_the_default_model_hold_agy() {
+    // No model of the agent's own, and its own model the default: both are
+    // the program's default model, and two such results hold agy.
+    for own_is_default in [false, true] {
+        let r = runs_with_agy(error_results(2)).await;
+        let default = r.fx.service.default_model(AGY);
+        let default = default.unwrap_or_else(|| panic!("agy's manifest names a default model"));
+        let own = own_is_default.then_some(default.as_str());
+        two_turns_on(&r, AGY, own).await;
+        let hold = r.hold(AGY).await;
+        let hold = hold.unwrap_or_else(|| panic!("agy is held on {own:?}"));
+        assert_eq!(hold.reason, HoldReason::Failing, "{own:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_crash_on_an_agents_own_model_still_counts() {
+    let crashes = vec![vec![failed("it broke")], vec![failed("it broke again")]];
+    let r = runs_with_agy(crashes).await;
+    two_turns_on(&r, AGY, Some(AGY_OWN_MODEL)).await;
+    let hold = r.hold(AGY).await;
+    let hold = hold.unwrap_or_else(|| panic!("agy is held"));
+    assert_eq!(hold.reason, HoldReason::Failing);
+}
+
+#[tokio::test]
+async fn claude_codes_error_results_on_an_agents_own_model_hold_nothing() {
+    let r = runs(error_results(2)).await;
+    two_turns_on(&r, CLAUDE, Some("claude-opus-5-5")).await;
+    assert_eq!(r.hold(CLAUDE).await, None);
+    // The same on Claude Code's default model hold it, as ever.
+    let r = runs(error_results(2)).await;
+    two_turns_on(&r, CLAUDE, None).await;
+    let hold = r.hold(CLAUDE).await;
+    let hold = hold.unwrap_or_else(|| panic!("Claude Code is held"));
+    assert_eq!(hold.reason, HoldReason::Failing);
 }
 
 #[tokio::test]
