@@ -634,9 +634,9 @@ impl AgentBar {
     /// worktree agent's work is, then its last turn's record: the line, which opens the sheet
     /// of the agent's records, what followed the turn, what the agent was not given and each
     /// route its tool could not place. When the bar holds a record it draws no line for (the
-    /// last turn kept none, or a read since failed or is not made yet), the sheet's title in
-    /// the line's place opens the sheet. `None` for an agent with no sandbox, and while there
-    /// is nothing to say.
+    /// last turn kept none, or a read since failed), the sheet's title in the line's place opens
+    /// the sheet; while a read is wanted, neither is drawn. `None` for an agent with no sandbox,
+    /// and while there is nothing to say.
     fn record_lines(&self, agent: &Agent, cx: &Context<Self>) -> Option<impl IntoElement> {
         agent.sandbox?;
         let agents = self.services.agents.read(cx);
@@ -649,7 +649,7 @@ impl AgentBar {
         let turns = agents.turns_ended(agent.id);
         let kept = self.records.get(&agent.id);
         let drawn = kept.and_then(|kept| kept.drawn(turns));
-        if drawn.is_none() && kept.is_some_and(|kept| kept.row.is_some()) {
+        if drawn.is_none() && kept.is_some_and(|kept| kept.row.is_some() && !kept.wanted(turns)) {
             lines.push(Self::sheet_button(
                 agent.id,
                 AGENT_BAR_RECORDS_ID,

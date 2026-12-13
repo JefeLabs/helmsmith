@@ -978,6 +978,58 @@ fn a_record_the_bar_holds_but_draws_no_line_for_still_opens_the_sheet(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn the_button_for_the_sheet_waits_for_the_read_a_turns_end_asks_for(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).is_some());
+    let held = fake.hold_rows();
+    agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
+    assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORDS_ID),
+        None,
+        "no button while the read is not answered"
+    );
+    // The turn kept no record of its own: the newest is still the turn before's.
+    held.send(Ok(vec![box_row(1, 1, 0)]))
+        .unwrap_or_else(|_| panic!("the bar gave up its read"));
+    cx.run_until_parked();
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORDS_ID).as_deref(),
+        Some(SHEET_TITLE),
+        "the button once the read is answered"
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_read_after_a_turn_still_offers_the_sheet(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).is_some());
+    fake.queue_rows(Err(FakeIntents::api_error(
+        500,
+        "internal",
+        "no records here",
+    )));
+    agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
+    assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORDS_ID).as_deref(),
+        Some(SHEET_TITLE),
+        "the button after a failed read"
+    );
+}
+
+#[gpui_kit::test]
 fn an_agent_with_no_record_has_no_button_for_the_sheet(cx: &mut TestAppContext) {
     let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
     let fake = Rc::new(FakeSandboxes::default());
