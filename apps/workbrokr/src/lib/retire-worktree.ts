@@ -751,12 +751,13 @@ function isCache(git: Git, dir: string, tips: string[], worktree: string): boole
     } else urls.push(value);
   }
   if (urls.length === 0) return false;
-  const top = canonical(worktree);
+  const top = spelled(worktree);
   return urls.every((url) => {
     const from = sourceOf(url, dir);
     if (typeof from === 'string') return from === 'network';
-    // a copy inside the worktree goes with it
-    const real = canonical(from.local);
+    // a copy inside the worktree goes with it: compared as the file system spells both, as a URL
+    // keeps a path as it was typed
+    const real = spelled(from.local);
     if (real === top || real.startsWith(top + sep)) return false;
     const at = gitDirAt(from.local);
     const gitDir = at.kind === 'repo' ? at.gitDir : at.kind === 'none' ? from.local : undefined;
