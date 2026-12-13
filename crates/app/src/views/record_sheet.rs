@@ -7,6 +7,9 @@
 //! the command that allows the host, when one can be given, with `Copy`, which copies the
 //! command alone. The newest record is chosen when the list comes.
 //!
+//! A record's entries, up to the daemon's 5,000, are built once, when its answer comes, and
+//! only those in view are drawn.
+//!
 //! One record is read at a time: a new choice replaces the read in flight. An answer is kept
 //! with the record it was asked for and drawn only while that record is still the chosen one,
 //! so a late answer never reads as another record's. A read waits at most the shell's command
@@ -27,9 +30,10 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Selectable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, FocusHandle,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    div, list, px, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ListAlignment, ListSizingBehavior,
+    ListState, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::ids::AgentId;
 use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
@@ -77,6 +81,9 @@ const RECORD_SHEET_ENTRIES_ID: &str = "record-sheet-entries";
 const MOST_ROWS: u32 = 100;
 /// How tall the list of rows grows before it scrolls.
 const ROWS_HEIGHT: f32 = 160.;
+/// How far past the entries in view the entries are laid out, so the list knows its height in
+/// its first frame: at least half the tallest it grows.
+const ENTRIES_OVERDRAW: f32 = 640.;
 
 /// Record `id`'s row, a button named by its line.
 pub fn record_row_id(id: i64) -> ElementId {
@@ -121,6 +128,23 @@ pub fn open(services: ShellServices, agent: AgentId, window: &mut Window, cx: &m
             .close_button(false)
             .content(move |body, _, _| body.child(content.clone()))
     });
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static ENTRY_BUILDS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many times this thread's record sheets built a record's entries. For tests.
+#[cfg(feature = "test-support")]
+pub fn entry_builds() -> usize {
+    ENTRY_BUILDS.with(Cell::get)
+}
+
+/// Counts a build of a record's entries, for [`entry_builds`].
+fn count_entry_build() {
+    #[cfg(feature = "test-support")]
+    ENTRY_BUILDS.with(|builds| builds.set(builds.get() + 1));
 }
 
 /// Why a read gave nothing.
@@ -178,6 +202,7 @@ fn row_of(record: &SandboxRecord) -> SandboxRecordRow {
 }
 
 /// The colors the sheet paints with.
+#[derive(Clone, Copy)]
 struct Paint {
     foreground: Hsla,
     muted: Hsla,
@@ -220,27 +245,27 @@ fn copy_button(n: usize, command: String) -> Button {
 
 /// The `n`th entry shown: its six values, a denied one in the destructive color, and under a
 /// blocked host its sentence, with `Copy` when it gives a command.
-fn entry_element(n: usize, entry: EntryVm, paint: &Paint) -> AnyElement {
+fn entry_element(n: usize, entry: &EntryVm, paint: &Paint) -> AnyElement {
     let color = if entry.denied {
         paint.destructive
     } else {
         paint.foreground
     };
-    let EntryVm {
-        time,
-        result,
-        action,
-        what,
-        rule,
-        reason,
-        blocked,
-        command,
-        ..
-    } = entry;
-    let values = [time, result, action, what, rule, reason];
+    let values = [
+        &entry.time,
+        &entry.result,
+        &entry.action,
+        &entry.what,
+        &entry.rule,
+        &entry.reason,
+    ]
+    .map(Clone::clone);
+    let blocked = entry.blocked.clone();
+    let command = entry.command.clone();
     v_flex()
         .w_full()
         .min_w_0()
+        .pb_1()
         .child(
             h_flex()
                 .id(record_entry_id(n))
@@ -271,6 +296,70 @@ fn entry_element(n: usize, entry: EntryVm, paint: &Paint) -> AnyElement {
         .into_any_element()
 }
 
+/// The places in `entries` of the entries shown: all, or with `denied_only` the denied ones.
+fn shown_entries(entries: &[EntryVm], denied_only: bool) -> Vec<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.denied || !denied_only)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+/// A record read whole, ready to draw. Its head and its entries are built once, when its
+/// answer comes, and only the entries in view are drawn.
+struct ShownRecord {
+    /// The head's lines, each with its id.
+    head: Vec<(ElementId, String)>,
+    /// Every entry, in the order kept.
+    entries: Rc<Vec<EntryVm>>,
+    /// The entries shown, by their place in `entries`.
+    shown: Rc<Vec<usize>>,
+    list: ListState,
+}
+
+impl ShownRecord {
+    fn new(record: &SandboxRecord, denied_only: bool) -> Self {
+        count_entry_build();
+        let entries = record_entries(record.provider, &record.entries, false);
+        let shown = shown_entries(&entries, denied_only);
+        let list = ListState::new(shown.len(), ListAlignment::Top, px(ENTRIES_OVERDRAW));
+        Self {
+            head: head_lines(record),
+            entries: Rc::new(entries),
+            shown: Rc::new(shown),
+            list,
+        }
+    }
+
+    fn set_denied_only(&mut self, denied_only: bool) {
+        self.shown = Rc::new(shown_entries(&self.entries, denied_only));
+        self.list.reset(self.shown.len());
+    }
+
+    /// The entries shown, those in view drawn, at most `max_height` tall.
+    fn entries_element(&self, max_height: Pixels, paint: Paint) -> AnyElement {
+        let entries = self.entries.clone();
+        let shown = self.shown.clone();
+        div()
+            .id(RECORD_SHEET_ENTRIES_ID)
+            .w_full()
+            .min_w_0()
+            .child(
+                list(self.list.clone(), move |n, _, _| {
+                    match shown.get(n).and_then(|&place| entries.get(place)) {
+                        Some(entry) => entry_element(n, entry, &paint),
+                        None => div().into_any_element(),
+                    }
+                })
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .w_full()
+                .max_h(max_height),
+            )
+            .into_any_element()
+    }
+}
+
 /// What the dialog draws.
 struct RecordSheet {
     services: ShellServices,
@@ -285,7 +374,7 @@ struct RecordSheet {
     record_read: CommandSlot<i64>,
     /// The last record read's answer, with the record it was asked for: drawn only while that
     /// record is the chosen one.
-    record: Option<(i64, Result<SandboxRecord, Failure>)>,
+    record: Option<(i64, Result<ShownRecord, Failure>)>,
     denied_only: bool,
     close_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -427,7 +516,9 @@ impl RecordSheet {
             read,
             cx,
             |this, id, outcome, cx| {
-                this.record = Some((id, answer_of(outcome)));
+                let shown =
+                    answer_of(outcome).map(|record| ShownRecord::new(&record, this.denied_only));
+                this.record = Some((id, shown));
                 cx.notify();
             },
         );
@@ -435,6 +526,9 @@ impl RecordSheet {
 
     fn set_denied_only(&mut self, denied_only: bool, cx: &mut Context<Self>) {
         self.denied_only = denied_only;
+        if let Some((_, Ok(shown))) = &mut self.record {
+            shown.set_denied_only(denied_only);
+        }
         cx.notify();
     }
 
@@ -483,13 +577,17 @@ impl RecordSheet {
             Ok(record) => record,
             Err(failure) => return failure_line(failure, paint),
         };
-        let entries = record_entries(record.provider, &record.entries, self.denied_only);
         Some(
             v_flex()
                 .w_full()
                 .min_w_0()
                 .gap_1()
-                .children(head_lines(record, paint))
+                .children(
+                    record
+                        .head
+                        .iter()
+                        .map(|(id, text)| line(id.clone(), text.clone(), paint.muted)),
+                )
                 .child(
                     Checkbox::new(DENIED_ONLY_ID)
                         .label(DENIED_ONLY_LABEL)
@@ -500,21 +598,7 @@ impl RecordSheet {
                         })),
                 )
                 .child(captions(paint))
-                .child(
-                    v_flex()
-                        .id(RECORD_SHEET_ENTRIES_ID)
-                        .w_full()
-                        .min_w_0()
-                        .max_h(max_height)
-                        .overflow_y_scroll()
-                        .gap_1()
-                        .children(
-                            entries
-                                .into_iter()
-                                .enumerate()
-                                .map(|(n, entry)| entry_element(n, entry, paint)),
-                        ),
-                )
+                .child(record.entries_element(max_height, *paint))
                 .into_any_element(),
         )
     }
@@ -536,9 +620,9 @@ impl RecordSheet {
     }
 }
 
-/// The head of `record`: what its tool records, what followed the turn, what was held back and
-/// not placed, whether its entries were cut, and the tool's note.
-fn head_lines(record: &SandboxRecord, paint: &Paint) -> Vec<AnyElement> {
+/// The head of `record`, each line with its id: what its tool records, what followed the turn,
+/// what was held back and not placed, whether its entries were cut, and the tool's note.
+fn head_lines(record: &SandboxRecord) -> Vec<(ElementId, String)> {
     let head = record_header(&row_of(record));
     let mut lines: Vec<(ElementId, String)> =
         vec![(RECORD_SHEET_RECORDS_ID.into(), head.records.to_owned())];
@@ -564,9 +648,6 @@ fn head_lines(record: &SandboxRecord, paint: &Paint) -> Vec<AnyElement> {
     }
     lines.extend(head.note.map(|text| (RECORD_SHEET_NOTE_ID.into(), text)));
     lines
-        .into_iter()
-        .map(|(id, text)| line(id, text, paint.muted))
-        .collect()
 }
 
 impl Render for RecordSheet {

@@ -43,10 +43,10 @@ use smithagents_app::views::agent_bar::{
 };
 use smithagents_app::views::chat_panel::chat_panel_id;
 use smithagents_app::views::record_sheet::{
-    record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id, record_unplaced_id,
-    DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID, RECORD_SHEET_ERROR_ID,
-    RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_NOTE_ID, RECORD_SHEET_OFFLINE_ID,
-    RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID, RECORD_SHEET_TITLE_ID,
+    entry_builds, record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id,
+    record_unplaced_id, DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID,
+    RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_NOTE_ID,
+    RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID, RECORD_SHEET_TITLE_ID,
     RECORD_SHEET_TRUNCATED_ID,
 };
 use smithagents_core::agent::{Agent, AgentState, Repo};
@@ -1031,6 +1031,50 @@ fn an_answer_for_a_row_no_longer_chosen_is_never_drawn(cx: &mut TestAppContext) 
         "row 8's own record is drawn"
     );
     assert_eq!(label_of(cx, window, record_entry_id(1)), None);
+}
+
+#[gpui_kit::test]
+fn a_record_of_five_thousand_entries_is_built_once_and_drawn_in_part(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let entries: Vec<Value> = (0..5_000)
+        .map(|n| {
+            let result = if n % 2 == 0 { "deny" } else { "permit" };
+            json!({"time": format!("2026-12-09T10:00:00.{n:04}Z"), "result": result,
+                   "action": "shell:exec", "resource": "git status"})
+        })
+        .collect();
+    let before = entry_builds();
+    let (window, _fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![box_row(9, 1, 1)],
+        Ok(record_of(box_row(9, 1, 1), entries)),
+    );
+    for _ in 0..3 {
+        with_window(cx, window, |_, _| ());
+    }
+    click(cx, window, DENIED_ONLY_ID);
+    assert_eq!(
+        label_of(cx, window, record_entry_id(1)).as_deref(),
+        Some("2026-12-09T10:00:00.0002Z"),
+        "Denied only shows the denied entries"
+    );
+    click(cx, window, DENIED_ONLY_ID);
+    assert_eq!(
+        label_of(cx, window, record_entry_id(1)).as_deref(),
+        Some("2026-12-09T10:00:00.0001Z")
+    );
+    assert_eq!(
+        entry_builds() - before,
+        1,
+        "the entries are built once, when the answer comes"
+    );
+    assert!(drawn(cx, window, record_entry_id(0)));
+    assert!(
+        !drawn(cx, window, record_entry_id(4_999)),
+        "only the entries in view are drawn"
+    );
 }
 
 /// A record of row 8's own, one entry at `OWN_TIME`.
