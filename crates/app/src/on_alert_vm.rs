@@ -30,6 +30,9 @@ pub const NO_INTENT_TEXT: &str =
     "An operation that makes an intent is not listed: a monitor never makes an intent by itself.";
 /// The `Operation` choice of an operation set that the app does not hold.
 pub const UNLISTED_TEXT: &str = "A prompt-based operation this app does not list";
+/// What the sheet says while the plugins could not be read at connect.
+pub const PLUGINS_UNREAD_TEXT: &str =
+    "The plugins could not be read, so the operations this monitor can run are not known.";
 /// What a save that got no answer says.
 pub const ON_ALERT_SILENT_TEXT: &str = "The daemon did not answer in time. Look at the monitor's row in Alerts to see whether it changed.";
 

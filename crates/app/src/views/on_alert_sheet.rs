@@ -26,8 +26,10 @@
 //!   listed. Nothing in the sheet turns automatic intents on.
 //! - **Nothing is offered while what applies is not known.** While the
 //!   plugins or the operations are not known, both menus and Save are off
-//!   and the sheet says the list loads, or why it could not be read; what is
-//!   chosen is kept, still named as it was.
+//!   and the sheet says the list loads, or why it could not be read (the
+//!   plugins' read at connect failed: no `Try again`, as the link reads them
+//!   again at the next connect or plugin event); what is chosen is kept,
+//!   still named as it was.
 //! - **Save** is offered once read, while the link is connected with
 //!   operation commands, what applies is known, the choices differ from what
 //!   was read, and no save is out. An operation chosen sets it with its run
@@ -73,7 +75,7 @@ use crate::model::{Action, Connection};
 use crate::on_alert_vm::{
     change, operation_items, removed_text, saved_text, sheet_title, unread_text, OnAlertChange,
     CONTAINER_TEXT, NO_INTENT_TEXT, NO_OPERATION_LABEL, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT,
-    OPERATION_LABEL, RUN_CAP_LABEL, SAVE_LABEL, UNLISTED_TEXT,
+    OPERATION_LABEL, PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, UNLISTED_TEXT,
 };
 use crate::operation_form_vm::{cap_items, cap_text, ceiling_text, CANCEL_LABEL, RUN_CAP_CHOICES};
 use crate::operations_vm::{follow_up_operations, operation_name, OPERATIONS_UNREAD_TEXT};
@@ -674,26 +676,34 @@ impl OnAlertSheet {
             Read::Answered(_) => {}
         }
         if !self.applies_known(cx) {
-            let operations = self.services.plugins.read(cx).operations();
-            let failure = operations
-                .failure()
-                .filter(|_| !operations.known() && !operations.reading());
-            return Some(match failure {
-                Some(reason) => (
-                    format!(
-                        "{OPERATIONS_UNREAD_TEXT}{}",
-                        shown_text(reason, MAX_SHOWN_MESSAGE_CHARS)
-                    ),
-                    paint.destructive,
-                    false,
-                ),
-                None => (LOADING_TEXT.to_owned(), paint.muted, false),
-            });
+            return Some(self.unknown_said(paint, cx));
         }
         match &self.note {
             Some(Note::Refused(text)) => Some((text.clone(), paint.destructive, false)),
             _ => None,
         }
+    }
+
+    /// What the sheet says while what applies is not known: why the
+    /// operations or the plugins could not be read, else that they load.
+    fn unknown_said(&self, paint: &Paint, cx: &App) -> (String, Hsla, bool) {
+        let state = self.services.plugins.read(cx);
+        let operations = state.operations();
+        let failure = operations
+            .failure()
+            .filter(|_| !operations.known() && !operations.reading());
+        if let Some(reason) = failure {
+            let reason = shown_text(reason, MAX_SHOWN_MESSAGE_CHARS);
+            return (
+                format!("{OPERATIONS_UNREAD_TEXT}{reason}"),
+                paint.destructive,
+                false,
+            );
+        }
+        if state.plugins().unreadable() {
+            return (PLUGINS_UNREAD_TEXT.to_owned(), paint.destructive, false);
+        }
+        (LOADING_TEXT.to_owned(), paint.muted, false)
     }
 
     /// What the sheet says, with `Try again` when the read failed.

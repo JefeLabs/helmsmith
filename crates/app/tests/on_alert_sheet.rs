@@ -43,7 +43,7 @@ use smithagents_app::layout_store::{
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::on_alert_vm::{
     removed_text, saved_text, unread_text, CONTAINER_TEXT, NO_INTENT_TEXT, ON_ALERT_SILENT_TEXT,
-    ON_ALERT_TEXT, UNLISTED_TEXT,
+    ON_ALERT_TEXT, PLUGINS_UNREAD_TEXT, UNLISTED_TEXT,
 };
 use smithagents_app::operation_form_vm::ceiling_text;
 use smithagents_app::operations::{OperationsModel, OperationsRead};
@@ -781,8 +781,10 @@ fn nothing_is_offered_while_what_applies_is_not_known(cx: &mut TestAppContext) {
     }
     assert_eq!(
         text(cx, window, ON_ALERT_SAID_ID).as_deref(),
-        Some(LOADING_TEXT)
+        Some(PLUGINS_UNREAD_TEXT),
+        "a failed read of the plugins is said to load"
     );
+    assert!(!drawn(cx, window, ON_ALERT_TRY_AGAIN_ID), "a new control");
     assert_eq!(
         text(cx, window, ON_ALERT_OPERATION_ID).as_deref(),
         Some("Triage triage"),
@@ -1285,7 +1287,7 @@ fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut Tes
     }
     assert_eq!(
         text(cx, window, ON_ALERT_SAID_ID).as_deref(),
-        Some(LOADING_TEXT)
+        Some(PLUGINS_UNREAD_TEXT)
     );
     click(cx, window, ON_ALERT_OPERATION_ID);
     assert!(

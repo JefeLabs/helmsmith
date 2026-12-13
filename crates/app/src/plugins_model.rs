@@ -19,12 +19,20 @@ pub struct PluginsModel {
     /// Each resource's data revision, by plugin and kind. Never lowered, and
     /// kept when the statuses are dropped, so a value is never seen twice.
     revisions: BTreeMap<(String, String), u64>,
+    /// A `PluginsUnknown` was applied, and no `PluginsLoaded` since.
+    unreadable: bool,
 }
 
 impl PluginsModel {
     /// A `PluginsLoaded` was applied, and no `PluginsUnknown` since.
     pub fn known(&self) -> bool {
         self.statuses.is_some()
+    }
+
+    /// The plugins could not be read: a `PluginsUnknown` was applied, and no
+    /// `PluginsLoaded` since. Not known and not unreadable is not read yet.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable
     }
 
     /// The tools in the daemon's rail order; empty while not known.
@@ -104,12 +112,15 @@ impl PluginsModel {
         }
         self.statuses = Some(plugins);
         self.tools = tools;
+        self.unreadable = false;
         changed
     }
 
-    /// Drops the statuses and the tools (a `PluginsUnknown`); returns
-    /// whether any were held.
+    /// Drops the statuses and the tools (a `PluginsUnknown`), which are now
+    /// unreadable; returns whether any were held. Being unreadable alone is
+    /// no change: the link sends `PluginsUnknown` before it says connected.
     pub(crate) fn forget(&mut self) -> bool {
+        self.unreadable = true;
         let held = self.statuses.take().is_some() || !self.tools.is_empty();
         self.tools.clear();
         held
