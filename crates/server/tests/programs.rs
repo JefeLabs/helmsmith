@@ -3465,6 +3465,8 @@ async fn a_persons_plan_run_skips_a_young_answer_and_takes_a_pinned_one() {
     let fx = Pin::NoWindow.fixture().await;
     fx.check().await;
     assert_eq!(fx.runs(), 1);
+    // However old.
+    fx.later(61);
     assert_eq!(
         fx.service
             .plan_run_now(AgentProgram::Agy)
@@ -3571,7 +3573,7 @@ async fn check_now_during_the_start_check_joins_it() {
 }
 
 #[tokio::test]
-async fn check_now_finds_an_agy_put_in_place_by_hand_once_ten_seconds_have_passed() {
+async fn check_now_finds_an_agy_put_in_place_by_hand_and_a_check_nobody_asked_for_does_not() {
     let fx = PlanFx::new(&[]).await;
     let away = fx.agy.dir("agy-away");
     std::fs::rename(&fx.agy.agy, &away).unwrap_or_else(|e| panic!("agy not moved away: {e}"));
@@ -3589,12 +3591,45 @@ async fn check_now_finds_an_agy_put_in_place_by_hand_once_ten_seconds_have_passe
     tokio::time::pause();
     tokio::time::advance(REFUSES_FOR + Duration::from_secs(1)).await;
     tokio::time::resume();
+    // First a check nobody asked for: it reads the held answer and runs
+    // nothing. (A person's check refreshes that answer, so it comes second.)
+    let checked = fx.check_agys_row().await;
+    assert_eq!(
+        (checked.state, checked.message.as_deref()),
+        (SignInState::Unknown, Some(NOT_FOUND))
+    );
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (0, 0),
+        "neither --version nor /usage"
+    );
     assert_eq!(
         checked_now(&svc).await,
         (SignInState::SignedIn, Some(NOT_ASSIGNED.into())),
         "agy's commands checked again, then its plan run"
     );
+    assert_eq!((fx.versions(), fx.runs()), (1, 1));
+}
+
+#[tokio::test]
+async fn check_now_reads_an_agy_removed_after_its_answer_was_held_as_not_found() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
     assert_eq!(fx.runs(), 1);
+    // The held answer, past any use `runnable` makes of it (the manager's clock).
+    tokio::time::pause();
+    tokio::time::advance(USABLE_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    // agy removed by hand.
+    std::fs::rename(&fx.agy.agy, fx.agy.dir("agy-away"))
+        .unwrap_or_else(|e| panic!("agy not moved away: {e}"));
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(NOT_FOUND.into())),
+        "agy's commands checked again, not the held answer"
+    );
+    assert_eq!(fx.runs(), 1, "no /usage");
 }
 
 // ---------------------------------------------------------------------------

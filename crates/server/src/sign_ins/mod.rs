@@ -2982,6 +2982,77 @@ mod tests {
         handle.shutdown().await;
     }
 
+    #[tokio::test]
+    async fn check_all_and_the_check_after_an_assignment_are_asked_as_a_persons() {
+        let (fake, svc, _bus) = service(vec![claude_row(), plugin_row_with_check("p")]);
+        svc.check_now(None).await.unwrap();
+        assert_eq!(
+            (fake.asked(CLAUDE_ROW), fake.asked("plugin:p")),
+            (1, 1),
+            "Check all"
+        );
+        // What follows an assignment; its route does not wait for it.
+        svc.check_as_a_person(AgentProgram::ClaudeCode).await;
+        until(|| async { fake.answers(CLAUDE_ROW) == 2 }).await;
+        assert_eq!((fake.calls(CLAUDE_ROW), fake.asked(CLAUDE_ROW)), (2, 2));
+    }
+
+    #[tokio::test]
+    async fn an_assignment_during_a_check_nobody_asked_for_runs_it_once_more_as_a_persons() {
+        let (fake, svc, _bus) = gated(vec![claude_row()]);
+        // A change's check, its source called, held at the gate.
+        svc.inner
+            .begin(Some(CLAUDE_ROW), Trigger::Change)
+            .await
+            .map(drop)
+            .unwrap();
+        fake.running.until(1).await;
+        svc.check_as_a_person(AgentProgram::ClaudeCode).await;
+        fake.open_gate();
+        until(|| async { fake.answers(CLAUDE_ROW) == 2 }).await;
+        assert_eq!(
+            (fake.calls(CLAUDE_ROW), fake.asked(CLAUDE_ROW)),
+            (2, 1),
+            "the check under way was nobody's when its source was called; the one more is a person's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_press_that_joins_a_queued_check_makes_it_a_persons_and_a_later_one_takes_its_answer()
+    {
+        let (fake, svc, _bus) = gated(seven_plugin_rows());
+        // A change's check of every row: four have their places and their
+        // sources called, three wait for a place.
+        svc.inner
+            .begin(None, Trigger::Change)
+            .await
+            .map(drop)
+            .unwrap();
+        four_run_and_three_wait(&fake, &svc).await;
+        let ids = || (0..7).map(|i| format!("plugin:p{i}"));
+        let late = ids().find(|id| fake.calls(id) == 1).unwrap();
+        let early = ids().find(|id| fake.calls(id) == 0).unwrap();
+        let presses = [late.clone(), early.clone()].map(|id| {
+            let svc = svc.clone();
+            tokio::spawn(async move { svc.check_now(Some(&id)).await })
+        });
+        until(|| async { svc.askers(&late) >= 2 && svc.askers(&early) >= 2 }).await;
+        fake.open_gate();
+        for press in presses {
+            press.await.unwrap().unwrap();
+        }
+        assert_eq!(
+            (fake.calls(&late), fake.asked(&late)),
+            (1, 0),
+            "joined after its source was called: the press takes that check's answer"
+        );
+        assert_eq!(
+            (fake.calls(&early), fake.asked(&early)),
+            (1, 1),
+            "joined before: a person's"
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn only_when_asked_runs_no_interval_check() {
         let (fake, svc, bus) = service(vec![claude_row(), plugin_row_with_check("p")]);

@@ -3050,7 +3050,6 @@ async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
 #[cfg(unix)]
 #[tokio::test]
 async fn check_now_ends_agys_refused_sign_in_once_usage_reads() {
-    use smithagents_core::program::HoldReason;
     let tmp = tempfile::tempdir().unwrap();
     let control = tmp.path().join("control");
     std::fs::create_dir(&control).unwrap();
@@ -3068,18 +3067,11 @@ async fn check_now_ends_agys_refused_sign_in_once_usage_reads() {
     let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
     let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
     send_turn(&client, &daemon, agent.id, "hi").await;
-    // The turn's refusal holds agy (its `/usage` refusal held nothing).
-    until_agys_hold(&client, &daemon, Some(HoldReason::Refused)).await;
-    // agy's row, checked: the turn's refusal, through the hold (its `/usage`
-    // refusal reads unknown). Its next check nobody asked for waits out the
-    // row's minute of rest, so the press below begins a person's check.
-    let row = agys_checked_row(&client, &daemon).await;
-    assert_eq!(
-        (row.state, row.message.as_deref()),
-        (SignInState::Refused, Some(AGY_REFUSED_ROW)),
-        "log:\n{}",
-        daemon.log_text()
-    );
+    // The turn's refusal holds agy (its `/usage` refusal held nothing), and
+    // agy's row, checked, says it through the hold (its `/usage` refusal
+    // reads unknown). Its next check nobody asked for waits out the row's
+    // minute of rest, so the press below begins a person's check.
+    until_agys_row_reads_a_refused_turn(&client, &daemon).await;
     // Signed in again: /usage reads.
     std::fs::write(control.join("usage_exit"), "0").unwrap();
     std::fs::remove_file(control.join("usage_stderr")).unwrap();
