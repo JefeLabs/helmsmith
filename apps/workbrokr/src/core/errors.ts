@@ -44,6 +44,8 @@ export type ErrorCode =
    * submodules: outside an ignored folder, or in one holding work of its own, or unreadable.
    */
   | 'NESTED_REPOSITORY'
+  /** A folder in the worktree that retire's walks cannot read, so what it holds cannot be judged. */
+  | 'FOLDER_UNREADABLE'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -80,6 +82,7 @@ const REFUSALS = new Set<ErrorCode>([
   'FOLDER_CHANGED',
   'SUBMODULE_UNPUSHED',
   'NESTED_REPOSITORY',
+  'FOLDER_UNREADABLE',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

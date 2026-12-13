@@ -1,6 +1,6 @@
 // `work retire --worktree` and the `--json` failure document, through the built bin, in temporary
 // repositories with a temporary HELMSMITH_HOME.
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commitFile, gitIn, makeRepo, minimal } from '../../src/core/testing/index.js';
@@ -63,6 +63,32 @@ describe('work retire --worktree, through the bin', () => {
     expect(lastErrLine(r.stderr)).toEqual(body);
     expect(existsSync(join(wt, 'new.txt'))).toBe(true);
   });
+
+  // as root every folder can be read
+  it.skipIf(process.getuid?.() === 0)(
+    'a folder it cannot read is a refusal, exit 2, with its --json body',
+    async () => {
+      const locked = join(wt, 'locked');
+      mkdirSync(locked);
+      writeFileSync(join(locked, 'x'), 'x');
+      chmodSync(locked, 0o000);
+      let r: Awaited<ReturnType<typeof runCli>>;
+      try {
+        r = await runCli(['retire', '--worktree', wt, '--json'], { home, cwd: repo.main });
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+      expect(r.code, r.stderr).toBe(2);
+      const body = doc(r.stdout);
+      expect(body).toEqual({
+        code: 'FOLDER_UNREADABLE',
+        message: expect.stringContaining(locked),
+        details: { path: locked },
+      });
+      expect(lastErrLine(r.stderr)).toEqual(body);
+      expect(existsSync(join(locked, 'x'))).toBe(true);
+    },
+  );
 
   it('without --json a refusal keeps stdout empty, as before', async () => {
     writeFileSync(join(wt, 'new.txt'), 'x');

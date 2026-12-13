@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   linkSync,
@@ -348,6 +349,55 @@ describe('retireWorktree: refusals change nothing', () => {
     Registry.open(home).addEffort(effortAt(wt, 'active'));
     await refused(retire({ manifest: withArchive() }), 'EFFORT_OPEN', { owner: 's1' });
   });
+});
+
+// as root every folder can be read
+describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot read', () => {
+  /** build/cache, ignored, holding one file; build is ignored so git status never opens it. */
+  const cache = () => {
+    commitFile(wt, '.gitignore', 'build/\n', 'ignore build');
+    push();
+    const dir = join(wt, 'build', 'cache');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'x'), 'x');
+    return dir;
+  };
+
+  it('FOLDER_UNREADABLE: refuses a folder it cannot list, before anything is deleted', async () => {
+    const dir = cache();
+    chmodSync(dir, 0o000);
+    try {
+      await refused(retire(), 'FOLDER_UNREADABLE', { path: dir });
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(existsSync(join(dir, 'x'))).toBe(true);
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it.each([
+    ['it cannot list', 0o000],
+    ['it can list but not enter', 0o444],
+  ])(
+    'FOLDER_UNREADABLE: a rerun refuses a folder %s, keeps its mark, and finishes once it can',
+    async (_how, mode) => {
+      const dir = cache();
+      await cutOff((folder) => rmSync(join(folder, 'README.md')));
+      chmodSync(dir, mode);
+      try {
+        await expect(retire()).rejects.toMatchObject({
+          code: 'FOLDER_UNREADABLE',
+          details: { path: dir },
+        });
+        expect(marks()).toHaveLength(1);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+      expect((await retire()).message).toMatch(/finished a removal that was cut off/);
+      expect(existsSync(wt)).toBe(false);
+    },
+  );
 });
 
 describe('retireWorktree: a dependency checkout in an ignored folder is judged like a submodule', () => {

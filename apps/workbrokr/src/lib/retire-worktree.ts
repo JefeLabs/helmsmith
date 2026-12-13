@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type BigIntStats,
+  type Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -161,6 +162,39 @@ function unheldCount(git: Git, branch: string, head: string): number {
 
 const within = (outer: string, inner: string) => inner.startsWith(outer + sep);
 
+/**
+ * A refusal for a folder the walks cannot read (no permission to list it, or to look at what it
+ * lists): what it holds cannot be judged, so nothing is deleted on its account. Any other error is
+ * returned as it is.
+ */
+function unreadable(path: string, err: unknown): unknown {
+  const code = (err as NodeJS.ErrnoException).code;
+  if (code !== 'EACCES' && code !== 'EPERM') return err;
+  return new WorkkitError(
+    'FOLDER_UNREADABLE',
+    `${path} cannot be read (${code}), so workbrokr cannot tell what retiring the worktree would delete there; make it readable, or move it out or delete it yourself, then retire again`,
+    { path },
+  );
+}
+
+/** A folder's entries, or FOLDER_UNREADABLE. */
+function entriesOf(dir: string): Dirent[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    throw unreadable(dir, err);
+  }
+}
+
+/** A file's stats, or FOLDER_UNREADABLE naming the folder it is in, which cannot be entered. */
+function statIn(dir: string, file: string): BigIntStats {
+  try {
+    return lstatSync(file, { bigint: true });
+  } catch (err) {
+    throw unreadable(dir, err);
+  }
+}
+
 /** What the `.git` in a folder names: nothing (not initialized), a git folder, or nothing readable. */
 type GitAt =
   | { kind: 'none' }
@@ -197,7 +231,7 @@ function moduleRepos(gitDir: string): string[] {
   const found: string[] = [];
   const walk = (dir: string) => {
     if (!existsSync(dir)) return;
-    for (const d of readdirSync(dir, { withFileTypes: true })) {
+    for (const d of entriesOf(dir)) {
       if (!d.isDirectory()) continue;
       const p = join(dir, d.name);
       if (existsSync(join(p, 'HEAD')) && existsSync(join(p, 'objects'))) {
@@ -303,7 +337,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
       if (at.kind === 'unreadable') cannotTell(shown, at.why);
       if (at.kind === 'none') {
         const files =
-          existsSync(folder) && lstatSync(folder).isDirectory() ? readdirSync(folder).length : 0;
+          existsSync(folder) && lstatSync(folder).isDirectory() ? entriesOf(folder).length : 0;
         if (files > 0)
           throw new WorkkitError(
             'DIRTY_WORKTREE',
@@ -355,7 +389,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
 function nestedRepositories(root: string, own: Set<string>): string[] {
   const found: string[] = [];
   const walk = (dir: string) => {
-    for (const d of readdirSync(dir, { withFileTypes: true })) {
+    for (const d of entriesOf(dir)) {
       const p = join(dir, d.name);
       if (d.name === '.git') {
         if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.push(dir);
@@ -544,7 +578,7 @@ function foundAt(path: string, token: string): 'gone' | 'marked' | 'empty' | 'ot
     throw err;
   }
   if (!st.isDirectory()) return 'other';
-  if (readdirSync(path).length === 0) return 'empty';
+  if (entriesOf(path).length === 0) return 'empty';
   return markerIn(path) === token ? 'marked' : 'other';
 }
 
@@ -571,15 +605,14 @@ const newerThan = (f: BigIntStats, marker: BigIntStats) =>
  */
 function changedAfterMarker(folder: string): string | undefined {
   const marker = join(folder, MARKER);
-  const since = lstatSync(marker, { bigint: true });
+  const since = statIn(folder, marker);
   const walk = (dir: string): string | undefined => {
-    for (const d of readdirSync(dir, { withFileTypes: true })) {
+    for (const d of entriesOf(dir)) {
       const p = join(dir, d.name);
       if (d.isDirectory()) {
         const found = walk(p);
         if (found) return found;
-      } else if (d.isFile() && p !== marker && newerThan(lstatSync(p, { bigint: true }), since))
-        return p;
+      } else if (d.isFile() && p !== marker && newerThan(statIn(dir, p), since)) return p;
     }
     return undefined;
   };
@@ -646,6 +679,16 @@ interface Scene {
  * for the rerun that finishes once the folder is moved.
  */
 function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
+  try {
+    return judgeMark(s, m);
+  } catch (err) {
+    // a folder it cannot read is refused like a changed one, its mark kept for the rerun that can
+    if (err instanceof WorkkitError && err.code === 'FOLDER_UNREADABLE') return err;
+    throw err;
+  }
+}
+
+function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   const found = foundAt(m.path, m.token);
   if (!s.entry) {
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
@@ -797,7 +840,8 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     // everything else first, the marker last: until the folder is empty it proves itself ours
     const removeEntry =
       o.removeEntry ?? ((p: string) => rmSync(p, { recursive: true, force: true }));
-    for (const n of readdirSync(mark.path)) if (n !== MARKER) removeEntry(join(mark.path, n));
+    for (const d of entriesOf(mark.path))
+      if (d.name !== MARKER) removeEntry(join(mark.path, d.name));
     rmSync(join(mark.path, MARKER));
     rmdirSync(mark.path);
   } else if (found === 'empty') {

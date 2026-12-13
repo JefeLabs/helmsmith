@@ -16,6 +16,7 @@ describe('WorkkitError', () => {
     'FOLDER_CHANGED',
     'SUBMODULE_UNPUSHED',
     'NESTED_REPOSITORY',
+    'FOLDER_UNREADABLE',
   ] as const)('exits 2 for retire --worktree’s refusal %s', (code) => {
     expect(exitCodeFor(code)).toBe(2);
   });
