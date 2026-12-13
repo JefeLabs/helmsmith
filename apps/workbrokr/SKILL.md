@@ -29,7 +29,7 @@ description: Start, run, finish and audit area-based work with `work` (@helmsmit
 2. `work start --area <area> [--task <slug>] --type <type> --mode <fullstack|backend|frontend> [--scopes <glob>...] [--story <path>] --json` → the effort record, the worktree path, the leases (ports under `leases[].ports`). `cd` into `effort.worktree`.
 3. Work there. `work env --area <area>` prints `PORT_*`, `SLOT`, `LOG_DIR`, `STORYBROKR_HOST`, `MODE` when a tool needs them (also written to `.env.slot`). Service logs are in `<worktree>/.logs/<service>.log`. When the slot's database is polluted (a failed run, old data), `work reset --area <area>` stops the app services, recreates the database, starts them again and seeds; `work start --reset-db` does the same before a fullstack start. A migration landing on the base branch triggers the reset on its own.
 4. `work finish --area <area> [--task <slug>] [--into-area]` (or `--park`) when done: the runner stops, leases and any worktree `storybrokr` instances are released, the branch is pushed (or merged into the parent area branch with `--into-area`); area worktrees stay, task worktrees are cleaned up. Open the PR from the branch.
-5. `work retire --area <area>` only when an area is being removed for good (archives evidence first; refuses unpushed work).
+5. `work retire --area <area>` only when an area is being removed for good (archives evidence first; refuses unpushed work). `work retire --worktree <path> [--keep-branch]` removes any one linked worktree of this repository, `work`'s or not, with or without a manifest; it refuses dirty or unpushed work, a detached HEAD and a stopped rebase or merge, and a rerun finishes a removal that was cut off. Use it, never a raw `git worktree remove`.
 6. `work reap` expires idle leases; `work audit --json` lists unsaved or unpushed work, stray worktrees, aging leases, drift and stale notices.
 
 ## Commands
@@ -46,6 +46,7 @@ description: Start, run, finish and audit area-based work with `work` (@helmsmit
 | `work finish --area a [--task slug] [--into-area] [--park] [--force] [--json]` | Stop, release, push (or merge task into area) |
 | `work reap [--dry-run] [--json]` | Expire idle leases |
 | `work retire --area a [--json]` | Archive and remove an area's worktree, and drop the database of the slot it last used if that slot is free (destructive) |
+| `work retire --worktree p [--keep-branch] [--json]` | Remove one linked worktree by its path, and its branch when other refs hold every commit (destructive; `--keep-branch` keeps the branch) |
 | `work audit [--json]` | What would otherwise be forgotten |
 | `work plugin sync <effort\|lease> [--cursor c]` | One page of JSON of every effort or lease in the registry, in id order, for a tool that lists them (a command plugin); give `next_cursor` back for the next page. Reads only: no project, no lock, no writes |
 | `work mcp` | MCP stdio server |
@@ -58,7 +59,9 @@ Every command takes `--project-root <dir>`; without it the repo is the main chec
 
 ## Error codes
 
-Refusals (exit 2): `MANIFEST_INVALID`, `AREA_UNKNOWN`, `TYPE_UNKNOWN`, `MODE_UNKNOWN`, `MAIN_CHECKOUT`, `PROTECTED_BRANCH`, `EFFORT_OPEN`, `EFFORT_NOT_FOUND`, `SCOPE_CONFLICT`, `COMMONS_LOCKED`, `NO_FREE_SLOT`, `LEASE_NOT_FOUND`, `PORT_RANGE_TAKEN`, `SYNC_CONFLICT`, `DIRTY_WORKTREE`, `UNPUSHED`, `RESOURCE_UNKNOWN` and `CURSOR_INVALID` (`work plugin sync` only). Faults (exit 1): `MANIFEST_NOT_FOUND`, `HEALTH_TIMEOUT` (the last probe output is attached), `SERVICE_FAILED`, `STORYBROKR_FAILED`, `GIT_FAILED`, `INTERNAL`.
+Refusals (exit 2): `MANIFEST_INVALID`, `AREA_UNKNOWN`, `TYPE_UNKNOWN`, `MODE_UNKNOWN`, `MAIN_CHECKOUT`, `PROTECTED_BRANCH`, `EFFORT_OPEN`, `EFFORT_NOT_FOUND`, `SCOPE_CONFLICT`, `COMMONS_LOCKED`, `NO_FREE_SLOT`, `LEASE_NOT_FOUND`, `PORT_RANGE_TAKEN`, `SYNC_CONFLICT`, `DIRTY_WORKTREE`, `UNPUSHED`, `RESOURCE_UNKNOWN` and `CURSOR_INVALID` (`work plugin sync` only), `WORKTREE_INVALID`, `WORKTREE_LOCKED`, `DETACHED_HEAD` and `OPERATION_IN_PROGRESS` (`work retire --worktree`). Faults (exit 1): `MANIFEST_NOT_FOUND`, `HEALTH_TIMEOUT` (the last probe output is attached), `SERVICE_FAILED`, `STORYBROKR_FAILED`, `GIT_FAILED`, `USAGE` (an unknown or missing option: fix the call), `INTERNAL`.
+
+With `--json`, a failure prints its `{ code, message, details }` on stdout as the one document there (and on stderr): read stdout whatever the exit code, and check the exit code before taking it for a result. `finish` and `retire` results carry a `message`, one plain line to show.
 
 ## Opening the pull request: `work pr`
 
