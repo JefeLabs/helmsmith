@@ -9,16 +9,25 @@ mod common;
 
 use std::rc::Rc;
 
-use common::sandboxes::{FakeSandboxes, SandboxCall};
+use common::hosts::git_repo;
+use common::intents::FakeIntents;
+use common::sandboxes::{box_row, docker_row, in_sandbox, row, FakeSandboxes, SandboxCall};
 use common::ui::{fake_connection, open_shell_options};
-use gpui_kit::base::Root;
+use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
+use gpui_kit::{AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
+use serde_json::json;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::ShellState;
-use smithagents_core::agent::{Agent, Repo};
-use smithagents_core::ids::AgentId;
+use smithagents_app::views::agent_bar::{
+    agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORD_LINE_ID,
+    AGENT_BAR_RECORD_SAID_ID,
+};
+use smithagents_core::agent::{Agent, AgentState, Repo};
+use smithagents_core::event::{Event, EventKind};
+use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::sandbox::{RecordState, SandboxKind};
 
 fn connected(agents: Vec<Agent>, repos: Vec<Repo>) -> ShellModel {
     let mut model = ShellModel::new();
@@ -55,6 +64,56 @@ fn open_bar(
     (window, state)
 }
 
+fn open_tab(cx: &mut TestAppContext, state: &Entity<ShellState>, id: AgentId) {
+    state.update(cx, |state, cx| state.dispatch(Action::OpenTab(id), cx));
+    cx.run_until_parked();
+}
+
+/// Sends the daemon's event `kind` as number `seq`.
+fn agent_event(cx: &mut TestAppContext, state: &Entity<ShellState>, kind: EventKind, seq: u64) {
+    let at = "2026-11-24T10:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("a time: {e}"));
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::Event(Event { seq, at, kind }), cx)
+    });
+    cx.run_until_parked();
+}
+
+/// The text painted in the last frame inside the element `id`.
+fn texts_within(window: &gpui_kit::Window, id: &ElementId) -> Vec<(String, Bounds<Pixels>)> {
+    test_support::texts(window)
+        .into_iter()
+        .filter(|text| text.path().contains(id))
+        .map(|text| (text.text().to_owned(), text.bounds()))
+        .collect()
+}
+
+/// The first text drawn inside `id` in a fresh frame, else (a button's text is not drawn
+/// under its id) the element's accessible name; `None` when `id` is not drawn.
+fn label_of(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<String> {
+    let id = id.into();
+    let mut text = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        text = texts_within(window, &id)
+            .into_iter()
+            .next()
+            .map(|(text, _)| text)
+            .or_else(|| {
+                window
+                    .try_find(id.clone())
+                    .and_then(|element| element.label().map(str::to_owned))
+            });
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    text
+}
+
 #[gpui_kit::test]
 fn the_injected_sandbox_commands_are_the_shell_s(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeSandboxes::default());
@@ -73,4 +132,205 @@ fn the_injected_sandbox_commands_are_the_shell_s(cx: &mut TestAppContext) {
             limit: 1
         }]
     );
+}
+
+#[gpui_kit::test]
+fn the_bar_reads_the_newest_record_when_it_first_shows_a_sandboxed_agent(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(7, 31, 2)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    assert!(
+        fake.calls.borrow().is_empty(),
+        "nothing is read before the agent is shown"
+    );
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(
+        *fake.calls.borrow(),
+        [SandboxCall::Records {
+            agent: mercury.id,
+            limit: 1
+        }]
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 31 allowed, 2 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_s_end_reads_the_record_again_and_a_running_turn_does_not(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::DockerSandboxes, AgentState::Working);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID),
+        None,
+        "no record yet"
+    );
+    agent_event(
+        cx,
+        &state,
+        EventKind::AgentUpdated(Agent {
+            state: AgentState::Quiet,
+            ..mercury.clone()
+        }),
+        2,
+    );
+    assert_eq!(
+        fake.calls.borrow().len(),
+        1,
+        "a turn still running is not read"
+    );
+    fake.queue_rows(Ok(vec![docker_row(8, 2, 1)]));
+    agent_event(
+        cx,
+        &state,
+        EventKind::AgentUpdated(Agent {
+            state: AgentState::Done,
+            ..mercury.clone()
+        }),
+        3,
+    );
+    assert_eq!(fake.calls.borrow().len(), 2);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Docker Sandboxes: 3 hosts, 1 blocked.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_turn_that_ends_behind_another_tab_is_read_when_its_tab_returns(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    let (window, state) = open_bar(
+        cx,
+        with_sandboxes(vec![mercury.clone(), venus.clone()], vec![], &fake),
+    );
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
+    open_tab(cx, &state, venus.id);
+    agent_event(
+        cx,
+        &state,
+        EventKind::AgentUpdated(Agent {
+            state: AgentState::Done,
+            ..mercury.clone()
+        }),
+        2,
+    );
+    assert_eq!(
+        fake.calls.borrow().len(),
+        2,
+        "an agent not shown is read when it is shown"
+    );
+    fake.queue_rows(Ok(vec![box_row(3, 5, 1)]));
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(
+        fake.calls.borrow().last(),
+        Some(&SandboxCall::Records {
+            agent: mercury.id,
+            limit: 1
+        })
+    );
+    assert_eq!(fake.calls.borrow().len(), 3);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 5 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_tab_shown_while_another_s_read_runs_is_read_at_once(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    let (window, state) = open_bar(
+        cx,
+        with_sandboxes(vec![mercury.clone(), venus.clone()], vec![], &fake),
+    );
+    open_tab(cx, &state, mercury.id); // nothing queued: its read runs on
+    fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
+    open_tab(cx, &state, venus.id);
+    assert_eq!(
+        fake.calls.borrow().last(),
+        Some(&SandboxCall::Records {
+            agent: venus.id,
+            limit: 1
+        })
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 2 allowed, 0 denied.")
+    );
+    fake.queue_rows(Ok(vec![box_row(3, 5, 1)]));
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(
+        fake.calls.borrow().len(),
+        3,
+        "the read given up is made again"
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 5 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn the_notes_and_the_place_line(cx: &mut TestAppContext) {
+    let alpha = git_repo(RepoId::new(), "/path/to/alpha");
+    // Listed first, so the place line names the agent's own repository, not the first one.
+    let beta = git_repo(RepoId::new(), "/path/to/beta");
+    let mercury = Agent {
+        repo_id: alpha.id,
+        ..in_sandbox("Mercury", SandboxKind::DockerSandboxes, AgentState::Idle)
+    };
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![row(
+        9,
+        SandboxKind::DockerSandboxes,
+        RecordState::Read,
+        json!({
+            "counts": {"hosts": {"allowed": 1, "blocked": 0}},
+            "held_back": ["LOG_LEVEL"],
+            "said": "Its branch agent/Mercury is on this computer.",
+            "unplaced": [{"variable": "NPM_TOKEN", "reason": "header"}],
+        }),
+    )]));
+    let (window, state) = open_bar(
+        cx,
+        with_sandboxes(vec![mercury.clone()], vec![beta, alpha], &fake),
+    );
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_PLACE_ID).as_deref(),
+        Some("agent/Mercury in /path/to/alpha (in its sandbox)")
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_SAID_ID).as_deref(),
+        Some("Its branch agent/Mercury is on this computer.")
+    );
+    assert_eq!(label_of(cx, window, AGENT_BAR_HELD_BACK_ID).as_deref(),
+               Some("Not given to this sandboxed agent: LOG_LEVEL. Give each a route in Settings to pass it."));
+    assert_eq!(label_of(cx, window, agent_bar_unplaced_id(0)).as_deref(),
+               Some("Docker Sandboxes cannot place the header of NPM_TOKEN: change each route's header to bearer, token or a named header."));
+}
+
+#[gpui_kit::test]
+fn a_read_that_fails_shows_no_line(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Err(FakeIntents::api_error(
+        500,
+        "internal",
+        "no records here",
+    )));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    assert_eq!(fake.calls.borrow().len(), 1, "the record was asked for");
+    assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
 }

@@ -35,6 +35,13 @@ pub struct FakeSandboxes {
     records: RefCell<VecDeque<Result<SandboxRecord, LinkError>>>,
 }
 
+impl FakeSandboxes {
+    /// Queues the answer of the next read of an agent's records.
+    pub fn queue_rows(&self, answer: Result<Vec<SandboxRecordRow>, LinkError>) {
+        self.rows.borrow_mut().push_back(answer);
+    }
+}
+
 impl SandboxCommands for FakeSandboxes {
     fn sandbox_records(&self, agent: AgentId, limit: u32) -> RecordsAnswer {
         self.calls
