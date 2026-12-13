@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type BigIntStats,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -555,20 +556,29 @@ const notMarked = (folder: string) =>
   );
 
 /**
- * The first regular file below a marked folder, its marker aside, modified after the marker was
+ * Whether a file changed after the marker was written: its mtime, or its ctime, which a move or a
+ * copy that keeps the mtime still sets. Not the ctime of a file with other hard links: deleting
+ * any of them, the removal's own or one anywhere else (pnpm links every package file from its
+ * store), changes it.
+ */
+const newerThan = (f: BigIntStats, marker: BigIntStats) =>
+  f.mtimeNs > marker.mtimeNs || (f.nlink === 1n && f.ctimeNs > marker.ctimeNs);
+
+/**
+ * The first regular file below a marked folder, its marker aside, changed after the marker was
  * written (right after the mark, and on the folder's own file system). Folders' times are not
  * compared: the removal's own deletions change them.
  */
 function changedAfterMarker(folder: string): string | undefined {
   const marker = join(folder, MARKER);
-  const since = lstatSync(marker, { bigint: true }).mtimeNs;
+  const since = lstatSync(marker, { bigint: true });
   const walk = (dir: string): string | undefined => {
     for (const d of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, d.name);
       if (d.isDirectory()) {
         const found = walk(p);
         if (found) return found;
-      } else if (d.isFile() && p !== marker && lstatSync(p, { bigint: true }).mtimeNs > since)
+      } else if (d.isFile() && p !== marker && newerThan(lstatSync(p, { bigint: true }), since))
         return p;
     }
     return undefined;
