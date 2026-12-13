@@ -1,8 +1,9 @@
 //! What the editor of a prompt-based operation asks, checks and sends.
 //! Derived without GPUI so it can be unit-tested.
 //!
-//! The app checks only that `Label` and `Prompt` are given; the daemon
-//! judges the rest of what is sent. A field's label, a role and an
+//! The app checks only that `Label` and `Prompt` are given (text left once
+//! trimmed, and both are sent trimmed); the daemon judges the rest of what is
+//! sent. A field's label, a role and an
 //! operation's label are shown as one clean line ([`shown_text`]).
 
 use serde_json::Value;
@@ -15,7 +16,7 @@ use smithagents_core::prompt_operation::{
     OperationTarget, PromptOperation, AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY,
 };
 
-use crate::form_vm::{FieldKind, FormField};
+use crate::form_vm::{FieldKind, FormField, Problem};
 use crate::plugins_model::PluginsModel;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::view_models::repo_title;
@@ -337,20 +338,36 @@ pub fn intent_note(draft: &OperationDraft) -> Option<&'static str> {
         .then_some(INTENT_MODEL_TEXT)
 }
 
+/// `<field> is required.` under each of `Label` and `Prompt` that is blank
+/// once trimmed, as the form says of an empty box; none when both hold text.
+pub fn blank_problems(values: &Value) -> Vec<Problem> {
+    form_fields()
+        .into_iter()
+        .filter(|field| sent_text(values, &field.key).is_empty())
+        .map(|field| Problem {
+            text: format!("{} is required.", field.label),
+            key: field.key,
+        })
+        .collect()
+}
+
+/// Field `key`'s text in `values`, trimmed; empty when it holds none.
+fn sent_text(values: &Value, key: &str) -> String {
+    values
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
 /// The operation sent: the draft, and the label and prompt
-/// `InputForm::values` gave.
+/// `InputForm::values` gave, each trimmed.
 pub fn new_operation(draft: &OperationDraft, values: &Value) -> NewPromptOperation {
-    let text = |key: &str| {
-        values
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
     NewPromptOperation {
-        label: text(KEY_LABEL),
+        label: sent_text(values, KEY_LABEL),
         applies_to: draft.applies_to.clone(),
-        prompt: text(KEY_PROMPT),
+        prompt: sent_text(values, KEY_PROMPT),
         outcome: draft.outcome,
         repository: draft.repository,
         program: draft.program,

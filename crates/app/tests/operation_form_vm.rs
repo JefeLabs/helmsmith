@@ -12,12 +12,12 @@ use common::operations::{
 };
 use common::tools::{field, github_status, role};
 use serde_json::json;
-use smithagents_app::form_vm::{FieldKind, FormField};
+use smithagents_app::form_vm::{FieldKind, FormField, Problem};
 use smithagents_app::operation_form_vm::{
-    cap_items, cap_text, ceiling_text, draft_from_operation, draft_from_table, form_fields,
-    intent_note, new_operation, placeholders, program_items, repository_items, saved_text,
-    set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL, KEY_PROMPT, RECORD_CAP_CHOICES,
-    RUN_CAP_CHOICES,
+    blank_problems, cap_items, cap_text, ceiling_text, draft_from_operation, draft_from_table,
+    form_fields, intent_note, new_operation, placeholders, program_items, repository_items,
+    saved_text, set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL, KEY_PROMPT,
+    RECORD_CAP_CHOICES, RUN_CAP_CHOICES,
 };
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_core::agent::{AgentProgram, Effort};
@@ -450,6 +450,42 @@ fn every_choice_of_an_edit_is_sent_as_it_stands() {
             effort: Some(Effort::Low),
             record_cap: CapSetting::Limit(1234),
         }
+    );
+}
+
+#[test]
+fn a_box_of_spaces_only_is_required() {
+    let problem = |key: &str, text: &str| Problem {
+        key: key.into(),
+        text: text.into(),
+    };
+    assert_eq!(
+        blank_problems(&json!({"label": "   ", "prompt": " \n\t "})),
+        [
+            problem(KEY_LABEL, "Label is required."),
+            problem(KEY_PROMPT, "Prompt is required.")
+        ]
+    );
+    assert_eq!(
+        blank_problems(&json!({"label": "Triage", "prompt": "\n  "})),
+        [problem(KEY_PROMPT, "Prompt is required.")]
+    );
+    assert_eq!(
+        blank_problems(&json!({"label": " Triage ", "prompt": "Look at {row.title}"})),
+        []
+    );
+}
+
+#[test]
+fn the_two_texts_are_sent_trimmed() {
+    let draft = draft_from_table("github", &github_issue_resource());
+    let sent = new_operation(
+        &draft,
+        &json!({"label": "  Triage this issue \n", "prompt": "\n Look at {row.title}\n\tnow  "}),
+    );
+    assert_eq!(
+        (sent.label.as_str(), sent.prompt.as_str()),
+        ("Triage this issue", "Look at {row.title}\n\tnow")
     );
 }
 

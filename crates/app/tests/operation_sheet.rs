@@ -395,6 +395,32 @@ fn save_checks_first_and_sends_one_create(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_box_of_spaces_only_is_required_and_nothing_is_sent(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    // A label of spaces: its problem under it, nothing sent, Save still on.
+    fill(cx, window, "   ", "Look at {row.title}");
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(
+        text(cx, window, form_problem_id("label")).as_deref(),
+        Some("Label is required.")
+    );
+    assert!(!drawn(cx, window, form_problem_id("prompt")));
+    assert!(creates(&opened.fake).is_empty());
+    assert!(enabled(cx, window, OP_SAVE_ID));
+    // A prompt of spaces and line breaks: the same under the prompt.
+    fill(cx, window, "Triage this issue", " \n  ");
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(
+        text(cx, window, form_problem_id("prompt")).as_deref(),
+        Some("Prompt is required.")
+    );
+    assert!(creates(&opened.fake).is_empty());
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+}
+
+#[gpui_kit::test]
 fn a_refusal_stays_in_the_sheet_as_the_daemon_said_it(cx: &mut TestAppContext) {
     let opened = open(cx);
     open_sheet(cx, &opened, issue_draft());
