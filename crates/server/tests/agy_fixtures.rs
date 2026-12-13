@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use smithagents_test_support::{agy_fixture, fake_agy, shell_script};
 
-/// The nine stream fixtures, with the one conversation id each holds.
-const STREAMS: [(&str, &str); 9] = [
+/// The ten stream fixtures, with the one conversation id each holds.
+const STREAMS: [(&str, &str); 10] = [
     (
         "agy_stream_hello.jsonl",
         "11111111-2222-4333-8444-555555555555",
@@ -50,6 +50,13 @@ const STREAMS: [(&str, &str); 9] = [
     (
         "agy_stream_init_only.jsonl",
         "11111111-2222-4333-8444-555555555555",
+    ),
+    // Made by hand from the key-refused fixture, since a signed-out agy was
+    // never recorded; `authentication required` is the spelling agy's
+    // documentation gives.
+    (
+        "agy_stream_signed_out.jsonl",
+        "77777777-8888-4999-8aaa-bbbbbbbbbbbb",
     ),
 ];
 
@@ -285,6 +292,10 @@ fn each_fixture_has_the_shape_the_parser_tests_read() {
         ])
     );
     assert_eq!(shapes("agy_stream_init_only.jsonl"), expected(&[init]));
+    assert_eq!(
+        shapes("agy_stream_signed_out.jsonl"),
+        shapes("agy_stream_key_refused.jsonl")
+    );
 }
 
 #[test]
@@ -466,6 +477,38 @@ fn fake_agy_can_answer_usage_from_another_file_and_exit_as_told() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(7));
+}
+
+#[test]
+fn fake_agy_writes_usages_standard_error_and_takes_its_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = ["-p", "/usage"];
+    let out = run(
+        dir.path(),
+        &args,
+        &[
+            ("FAKE_AGY_USAGE", "/dev/null"),
+            ("FAKE_AGY_USAGE_STDERR", "error: authentication required"),
+            ("FAKE_AGY_USAGE_EXIT", "1"),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"");
+    assert_eq!(out.stderr, b"error: authentication required\n");
+    // The control folder overrides both, read again at each run.
+    let control = dir.path().join("control");
+    std::fs::create_dir(&control).unwrap();
+    std::fs::write(control.join("usage_exit"), "0\n").unwrap();
+    std::fs::write(control.join("usage_stderr"), "made-up text").unwrap();
+    let controlled = [
+        ("FAKE_AGY_CONTROL_DIR", text(&control)),
+        ("FAKE_AGY_USAGE_EXIT", "1"),
+    ];
+    let out = run(dir.path(), &args, &controlled);
+    assert_eq!(
+        (out.status.code(), out.stderr.as_slice()),
+        (Some(0), &b"made-up text\n"[..])
+    );
 }
 
 #[test]

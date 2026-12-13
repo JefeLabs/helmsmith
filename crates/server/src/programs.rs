@@ -35,6 +35,7 @@ use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
 use crate::harness::agy::{on_key_by_names, AgyFolders, AgyKeyUse};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
+use crate::harness::Refusal;
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
@@ -218,6 +219,10 @@ pub enum PlanRunAnswer {
     /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
     /// its own folder.
     RefusesOwnFolder,
+    /// A non-zero exit whose standard error, else its output, holds agy's
+    /// own refusal of its sign-in (`refusal_of`). Not pinned: a refusal is
+    /// no model turn. Its text is never kept.
+    Refused(Refusal),
     /// Anything else: nothing could be read. `pinned` when the run exited 0
     /// with output and no line of `/usage`'s shape, or was killed at its
     /// limit (either may have been a model turn): kept for that file and

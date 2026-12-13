@@ -553,6 +553,22 @@ async fn a_refused_turn_fails_with_its_one_line() {
     assert!(refusal < completed && completed < failed, "{got:?}");
 }
 
+#[tokio::test]
+async fn a_signed_out_turn_reads_not_signed_in() {
+    let (name, value) = fixture("agy_stream_signed_out.jsonl");
+    let env = setup(&[(name, &value), ("FAKE_AGY_EXIT", "1")]);
+    let got = run(&env, req(&env, "hello")).await;
+    // As `a_refused_turn_fails_with_its_one_line` reads the key's refusal.
+    let at = |wanted: fn(&HarnessEvent) -> bool| {
+        got.iter()
+            .position(wanted)
+            .unwrap_or_else(|| panic!("an event is missing from {got:?}"))
+    };
+    let refusal = at(|e| matches!(e, HarnessEvent::Refusal(Refusal::NotSignedIn)));
+    let completed = at(|e| matches!(e, HarnessEvent::TurnCompleted { is_error: true, .. }));
+    assert!(refusal < completed, "{got:?}");
+}
+
 /// A run that prints its `init` line and then nothing, with a first-step limit
 /// of 300 ms: the events it gave, and the run's own log.
 async fn stuck_at_init(env: &mut Env) -> (Vec<HarnessEvent>, PathBuf) {
@@ -999,10 +1015,17 @@ async fn plan(env: &Env, limit: Duration) -> PlanRunAnswer {
 /// [`setup`] with `/usage` printing `text`, from a file of its own that lives
 /// as long as the returned one.
 fn with_usage(text: &str) -> (Env, tempfile::NamedTempFile) {
+    with_usage_and(&[], text)
+}
+
+/// [`with_usage`] with `extra` added to [`setup`]'s variables.
+fn with_usage_and(extra: &[(&str, &str)], text: &str) -> (Env, tempfile::NamedTempFile) {
     let file = tempfile::NamedTempFile::new().unwrap_or_else(|e| panic!("no usage file: {e}"));
     std::fs::write(file.path(), text).unwrap_or_else(|e| panic!("usage file: {e}"));
     let path = file.path().display().to_string();
-    (setup(&[("FAKE_AGY_USAGE", &path)]), file)
+    let mut vars = vec![("FAKE_AGY_USAGE", path.as_str())];
+    vars.extend_from_slice(extra);
+    (setup(&vars), file)
 }
 
 /// The text of `agy_usage.txt`: four windows, as `/usage` prints them.
@@ -1237,4 +1260,104 @@ async fn only_the_first_4_kib_is_read() {
         plan(&env, RUN_LIMIT).await,
         PlanRunAnswer::Unknown { pinned: true }
     );
+}
+
+#[tokio::test]
+async fn a_usage_that_fails_with_agys_refusal_reads_it() {
+    let cases = [
+        ("error: authentication required", "1", Refusal::NotSignedIn),
+        (
+            "error: Error 400, Message: API key not valid. Please pass a valid API key.",
+            "3",
+            Refusal::AuthenticationFailed,
+        ),
+    ];
+    for (stderr, exit, want) in cases {
+        let env = setup(&[
+            ("FAKE_AGY_USAGE", "/dev/null"),
+            ("FAKE_AGY_USAGE_STDERR", stderr),
+            ("FAKE_AGY_USAGE_EXIT", exit),
+        ]);
+        assert_eq!(
+            plan(&env, RUN_LIMIT).await,
+            PlanRunAnswer::Refused(want),
+            "{stderr}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_on_a_failed_usages_output_reads_too_but_not_at_exit_0() {
+    // A file of `authentication required\n`, as `with_usage` makes one.
+    let (env, _usage) =
+        with_usage_and(&[("FAKE_AGY_USAGE_EXIT", "1")], "authentication required\n");
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Refused(Refusal::NotSignedIn)
+    );
+    let (env, _usage) = with_usage("authentication required\n");
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: true },
+        "exit 0: maybe a model's answer"
+    );
+}
+
+#[tokio::test]
+async fn agys_not_logged_in_line_is_never_a_reading() {
+    // agy's log says this in every signed-in run: nothing reads it.
+    let line = "You are not logged into Antigravity";
+    let env = setup(&[("FAKE_AGY_USAGE_STDERR", line)]);
+    let got = plan(&env, RUN_LIMIT).await;
+    assert!(
+        matches!(&got, PlanRunAnswer::Read(readings) if readings.len() == 4),
+        "{got:?}"
+    );
+    let env = setup(&[
+        ("FAKE_AGY_USAGE", "/dev/null"),
+        ("FAKE_AGY_USAGE_STDERR", line),
+        ("FAKE_AGY_USAGE_EXIT", "1"),
+    ]);
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: false }
+    );
+}
+
+#[tokio::test]
+async fn a_failure_that_names_neither_refusal_is_unknown() {
+    let env = setup(&[
+        ("FAKE_AGY_USAGE", "/dev/null"),
+        ("FAKE_AGY_USAGE_STDERR", "error: made-up failure"),
+        ("FAKE_AGY_USAGE_EXIT", "1"),
+    ]);
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Unknown { pinned: false }
+    );
+}
+
+#[tokio::test]
+async fn a_refused_plan_run_logs_its_kind_and_none_of_its_text() {
+    let logs = common::logs::logs();
+    let env = setup(&[
+        ("FAKE_AGY_USAGE", "/dev/null"),
+        (
+            "FAKE_AGY_USAGE_STDERR",
+            "error: authentication required (made-up-trail-5ecret)",
+        ),
+        ("FAKE_AGY_USAGE_EXIT", "1"),
+    ]);
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Refused(Refusal::NotSignedIn)
+    );
+    let text = logs.text();
+    assert!(
+        !logs
+            .lines_with(&["agy refused its sign-in", "NotSignedIn"])
+            .is_empty(),
+        "the kind is logged"
+    );
+    assert!(!text.contains("made-up-trail-5ecret"), "no text of agy's");
 }

@@ -160,10 +160,8 @@ impl AgyLines {
                 events.push(completed(true, Some(INTERRUPTED.into())));
             }
             _ => {
-                if error.contains("API key not valid") {
-                    events.push(HarnessEvent::Refusal(Refusal::AuthenticationFailed));
-                } else if error.contains("authentication required") {
-                    events.push(HarnessEvent::Refusal(Refusal::NotSignedIn));
+                if let Some(refusal) = refusal_of(&error) {
+                    events.push(HarnessEvent::Refusal(refusal));
                 }
                 let first = error.lines().next().unwrap_or_default();
                 let text = (!first.is_empty()).then(|| cut(first));
@@ -217,6 +215,20 @@ impl RunParser for AgyLines {
 
 /// What an unreadable line is logged as.
 const NOT_AN_OBJECT: &str = "not a JSON object";
+
+/// agy's own refusal of its sign-in in an error's text: `API key not valid`
+/// (a key it refused) is `AuthenticationFailed`, `authentication required`
+/// (no sign-in) is `NotSignedIn`; anything else is none. The one reading of
+/// a turn's error result and of a plan run that failed.
+pub(crate) fn refusal_of(error: &str) -> Option<Refusal> {
+    if error.contains("API key not valid") {
+        Some(Refusal::AuthenticationFailed)
+    } else if error.contains("authentication required") {
+        Some(Refusal::NotSignedIn)
+    } else {
+        None
+    }
+}
 
 fn str_at(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
