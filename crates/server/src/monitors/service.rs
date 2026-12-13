@@ -24,7 +24,8 @@ use smithagents_plugin_protocol::{check_rules, Rules, Span};
 use tokio::sync::Mutex;
 
 use super::{
-    check_target, depends_on_time, evaluate, is_stale, resolve, Change, Declared, Sources, Watched,
+    check_target, depends_on_time, evaluate, is_stale, resolve, AlertFollowUps, Change, Declared,
+    Sources, Watched,
 };
 use crate::events::EventBus;
 use crate::plugins::WallClock;
@@ -130,6 +131,9 @@ pub struct MonitorService {
     /// The monitors whose last evaluation by a pass failed, by id, so a
     /// failure is logged once.
     failing: Arc<std::sync::Mutex<HashSet<String>>>,
+    /// What runs a monitor's operation when one of its alerts opens; none:
+    /// nothing runs.
+    follow_ups: Option<Arc<dyn AlertFollowUps>>,
 }
 
 impl MonitorService {
@@ -154,10 +158,21 @@ impl MonitorService {
             watching: Arc::new(AtomicUsize::new(0)),
             last_purge: Arc::new(Mutex::new(None)),
             failing: Arc::default(),
+            follow_ups: None,
         }
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    /// Gives the service what runs a monitor's operation. Called right after
+    /// `new` (or `with_clock`), before `start` and before any clone, so no
+    /// alert opens before its operation can run.
+    #[must_use]
+    pub fn with_follow_ups(mut self, follow_ups: Arc<dyn AlertFollowUps>) -> MonitorService {
+        self.follow_ups = Some(follow_ups);
+        self
+    }
+
+    /// The time on the service's clock, the one its alerts open on.
+    pub(crate) fn now(&self) -> DateTime<Utc> {
         (self.clock)()
     }
 
@@ -880,6 +895,8 @@ impl MonitorService {
     /// opens or rises and is not muted is raised (and marked notified), one
     /// that recovers and is not muted is recovered, and a muted one, or one
     /// whose level fell, says nothing here (the monitor's update tells it).
+    /// An alert that opens and is not muted is then given to the follow-ups,
+    /// under the evaluation lock; one whose raise failed is not.
     ///
     /// A raise that fails mid-evaluation (the store errors after the alert
     /// is saved open) leaves an alert open with `notified_at` empty. Its
@@ -896,7 +913,15 @@ impl MonitorService {
         match change {
             Change::Opened(alert) => {
                 tracing::info!(monitor = %monitor.id, kind = monitor.kind.as_str(), "alert opened");
-                self.raise(alert, mute, now).await
+                self.raise(alert, mute, now).await?;
+                if let Some(follow_ups) = &self.follow_ups {
+                    // A muted alert, or one of a muted monitor, runs nothing.
+                    let alert = present(alert.clone(), mute, now);
+                    if !alert.muted {
+                        follow_ups.opened(monitor, &alert, now).await;
+                    }
+                }
+                Ok(())
             }
             Change::Escalated(alert) => self.raise(alert, mute, now).await,
             Change::Recovered(alert) => {
@@ -1075,7 +1100,7 @@ fn base_of_declared(declared: &Declared) -> Monitor {
     let plugin_id = &declared.plugin_id;
     let secs = |text: &Option<String>| text.as_deref().and_then(Span::parse).map(|span| span.secs);
     Monitor {
-        id: format!("{plugin_id}:{}", decl.id),
+        id: declared.monitor_id(),
         origin: MonitorOrigin::Plugin {
             plugin_id: plugin_id.clone(),
         },

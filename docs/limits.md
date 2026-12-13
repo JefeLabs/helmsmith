@@ -4,7 +4,7 @@
 
 Every limit is off until you set it. With every limit off, starting an intent does not ask the limits anything, so nothing about limits can hold or fail a start, and the queue behaves as it did before there were limits. The daemon still measures the machine, records what every run used and keeps the plan's last readings, so the numbers can be shown before you set anything.
 
-Contents: [setting a limit](#setting-a-limit), [with several runtimes](#with-several-runtimes), [what holds and what never waits](#what-holds-and-what-never-waits), [measuring the machine](#measuring-the-machine), [token budgets](#token-budgets), [the plan's windows](#the-plans-windows), [spacing](#spacing), [what the app shows](#what-the-app-shows), [the API](#the-api), [agents in containers](#agents-in-containers), [not built / known gaps](#not-built--known-gaps).
+Contents: [setting a limit](#setting-a-limit), [with several runtimes](#with-several-runtimes), [what holds and what never waits](#what-holds-and-what-never-waits), [measuring the machine](#measuring-the-machine), [token budgets](#token-budgets), [the plan's windows](#the-plans-windows), [spacing](#spacing), [what the app shows](#what-the-app-shows), [the API](#the-api), [the caps of prompt-based operations](#the-caps-of-prompt-based-operations), [agents in containers](#agents-in-containers), [not built / known gaps](#not-built--known-gaps).
 
 ## Setting a limit
 
@@ -55,6 +55,8 @@ A repository held by its disk waits as a busy plain folder does: its intents tak
 **A program's hold is not one of these.** A program that keeps refusing (a usage limit it reports, a refused sign-in, or two runs in a row that fail before they begin) is held by the daemon whatever the limits are, with every limit off and with no limits monitor connected. It holds that program's queued intents, its messages and its polish passes, ends at its own times, and is listed in the program status (`GET /v1/programs`), never in `holds` below. The `plan` hold above is the plan's own reading, which is a setting; the program hold needs none. Each runtime's daemon keeps its own: [when a program keeps refusing](agent-programs.md#when-a-program-keeps-refusing).
 
 **Never held by a limit:** a turn that is running (it is never stopped, paused or slowed), a chat message, an agent you start yourself, and a polish pass. Only an intent's own start waits. Turns that are running finish, so a day or a week can end above its budget.
+
+**An agent a prompt-based operation starts** counts toward **Agents working at once**, as any agent does. Called by hand it is never held back, as an agent you message is not. Run automatically, when a monitor alerts, it is held back by **Agents working at once** when that is set, by a bound of its own of 3 automatic runs at once, by the holds above and by their spacing; it is then not run, never queued, and its call says why ([when a monitor alerts](plugins.md#when-a-monitor-alerts)).
 
 **A hold ends by itself.** While a limit keeps intents waiting, the daemon runs the queue again after every sample of the machine, every 5 seconds, so an intent starts within about 5 seconds of its hold ending, whatever ended it (a new day, the plan's reset time, the machine calming down). This happens with the app closed too: a local daemon does not stop as idle while intents wait only for a limit, for as long as they wait.
 
@@ -267,6 +269,25 @@ curl -s -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/settings/ag
 ```
 
 Treat the token like a password: it grants full control of the local daemon.
+
+## The caps of prompt-based operations
+
+Two caps bound what [prompt-based operations](plugins.md#prompt-based-operations) take. They are not limits: they hold nothing in the queue.
+
+- **The record cap**: how many records a call over a selection or a dataset hands its agent; the rest are left out, and the message says how many. The default is 2,000. An operation can have its own (`record_cap`: 1 to 100,000, or no limit), set where the operation is made.
+- **The run cap**: how many automatic runs a monitor's operation makes in the last 24 hours. The default is 5. A monitor's operation can have its own (`run_cap`: 1 to 1,000, or no limit), set with it on the monitor (`PUT /v1/monitors/{id}/on-alert`).
+
+The defaults are read with `GET /v1/settings/operation-caps` and set with `PUT` there, with both members: `{"record_cap": 2000, "run_cap": 5}`. A blank (`null`) is no limit, and a `0` is read as blank. They are not in the app yet.
+
+Whatever the run caps say, a blank one included, a daemon starts at most **50 automatic runs in 24 hours** over all its monitors, and no setting raises that. The run cap and this ceiling both count runs still starting and runs that failed, never runs that were not run.
+
+Each daemon has its own caps and its own ceiling, as it has its own limits: they are never shared or added up across runtimes.
+
+```sh
+curl -s -H "Authorization: Bearer $token" "http://127.0.0.1:$port/v1/settings/operation-caps"
+curl -s -X PUT -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"record_cap": 500, "run_cap": null}' "http://127.0.0.1:$port/v1/settings/operation-caps"
+```
 
 ## Agents in containers
 

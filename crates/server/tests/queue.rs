@@ -936,6 +936,34 @@ async fn a_dependency_made_from_a_ticket_is_marked_in_the_brief() {
     assert_eq!(first.matches(OUTSIDE_TICKET_MARK).count(), 1, "{first}");
 }
 
+// An intent a prompt-based operation made holds records of another service:
+// as a dependency, its entry is marked as one made from a ticket is.
+#[tokio::test]
+async fn a_dependency_made_by_an_operation_is_marked_in_the_brief() {
+    let f = fx().await;
+    let mut base = f.intent("base", &[]).await;
+    base.origin = Some(IntentOrigin::Operation(
+        smithagents_core::intent::OperationCallOrigin {
+            call_id: smithagents_core::ids::OperationCallId::new(),
+            operation_id: "op".into(),
+            label: "Plan".into(),
+            records: vec![],
+            record_count: 3,
+        },
+    ));
+    base.content.title = "Tokens".into();
+    f.store.save_intent(&base).await.unwrap();
+    f.mark_resolved(base.id).await;
+    let x = f.intent("dependent", &[base.id]).await;
+
+    let sent = f.svc.send(x.id).await.unwrap();
+    assert_eq!(sent.state, IntentState::Sent);
+    let first = f.messages(sent.agent_id.unwrap()).await.remove(0).text;
+    let marked = format!("- {OUTSIDE_TICKET_MARK} Tokens (base)");
+    assert!(first.lines().any(|l| l.starts_with(&marked)), "{first}");
+    assert_eq!(first.matches(OUTSIDE_TICKET_MARK).count(), 1, "{first}");
+}
+
 #[tokio::test]
 async fn resolving_the_dependency_starts_the_dependent() {
     let f = fx().await;

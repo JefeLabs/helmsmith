@@ -91,6 +91,18 @@ impl Paths {
         self.sandboxes_dir().join(id.to_string())
     }
 
+    /// The records of prompt-based operations' calls live under here, one
+    /// folder per call ([`Paths::operation_call_dir`]).
+    pub fn operations_dir(&self) -> PathBuf {
+        self.home.join("operations")
+    }
+
+    /// The folder of the records file a call's agent reads:
+    /// `operations_dir()/<call id>`, outside every worktree.
+    pub fn operation_call_dir(&self, id: smithagents_core::ids::OperationCallId) -> PathBuf {
+        self.operations_dir().join(id.to_string())
+    }
+
     /// Installed plugins live in `plugins_dir()/<id>/`.
     pub fn plugins_dir(&self) -> PathBuf {
         self.home.join("plugins")

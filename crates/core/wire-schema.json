@@ -1,5 +1,5 @@
 {
-  "protocol": 21,
+  "protocol": 22,
   "routes": [
     {
       "method": "POST",
@@ -203,6 +203,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/monitor-follow-ups"
+    },
+    {
+      "method": "GET",
       "path": "/v1/monitors"
     },
     {
@@ -234,8 +238,24 @@
       "path": "/v1/monitors/{id}/mute"
     },
     {
+      "method": "DELETE",
+      "path": "/v1/monitors/{id}/on-alert"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitors/{id}/on-alert"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/monitors/{id}/on-alert"
+    },
+    {
       "method": "POST",
       "path": "/v1/monitors/{id}/unmute"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/operation-calls"
     },
     {
       "method": "GET",
@@ -319,6 +339,30 @@
     },
     {
       "method": "GET",
+      "path": "/v1/prompt-operations"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/prompt-operations"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/prompt-operations/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/prompt-operations/{id}"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/prompt-operations/{id}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/prompt-operations/{id}/calls"
+    },
+    {
+      "method": "GET",
       "path": "/v1/records"
     },
     {
@@ -380,6 +424,14 @@
     {
       "method": "PUT",
       "path": "/v1/settings/feedback"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/settings/operation-caps"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/settings/operation-caps"
     },
     {
       "method": "GET",
@@ -2776,6 +2828,308 @@
       "title": "BoxSettings",
       "type": "object"
     },
+    "CallPreview": {
+      "$defs": {
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What `preview: true` answers: nothing is started.",
+      "properties": {
+        "left_out": {
+          "description": "The records that match but are not handed over.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
+        "operation_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/OperationOutcome"
+        },
+        "records": {
+          "description": "The records handed over.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records_in_file": {
+          "description": "Whether the records go in a file (else in the message).",
+          "type": "boolean"
+        },
+        "repository": {
+          "$ref": "#/$defs/RepoId"
+        }
+      },
+      "required": [
+        "operation_id",
+        "repository",
+        "records",
+        "left_out",
+        "records_in_file",
+        "outcome",
+        "message"
+      ],
+      "title": "CallPreview",
+      "type": "object"
+    },
+    "CallStarter": {
+      "$defs": {
+        "AlertId": {
+          "description": "Identifies an alert.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Who made a call.",
+      "oneOf": [
+        {
+          "description": "A person.",
+          "properties": {
+            "by": {
+              "const": "person",
+              "type": "string"
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An alert: by hand from its row, or automatically when it opened.",
+          "properties": {
+            "alert_id": {
+              "$ref": "#/$defs/AlertId"
+            },
+            "automatic": {
+              "type": "boolean"
+            },
+            "by": {
+              "const": "alert",
+              "type": "string"
+            },
+            "monitor_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "alert_id",
+            "monitor_id",
+            "automatic"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "CallStarter"
+    },
+    "CallState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where a call is.",
+      "oneOf": [
+        {
+          "const": "starting",
+          "description": "Claimed, its agent or intent not made yet.",
+          "type": "string"
+        },
+        {
+          "const": "started",
+          "description": "Its agent has its message, or its intent is made.",
+          "type": "string"
+        },
+        {
+          "const": "not_run",
+          "description": "An automatic run that did not start, with its reason.",
+          "type": "string"
+        },
+        {
+          "const": "failed",
+          "description": "It was refused after it began, with its reason.",
+          "type": "string"
+        }
+      ],
+      "title": "CallState"
+    },
+    "CallTarget": {
+      "$defs": {
+        "AlertId": {
+          "description": "Identifies an alert.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a call is on.",
+      "oneOf": [
+        {
+          "description": "One record (`row`) or the selected ones (`selection`), in the view's order.",
+          "properties": {
+            "ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "on": {
+              "const": "records",
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "on",
+            "plugin_id",
+            "resource",
+            "ids"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The records of a resource's view, with its query.",
+          "properties": {
+            "filter": {
+              "default": null
+            },
+            "on": {
+              "const": "view",
+              "type": "string"
+            },
+            "parent": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "q": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resource": {
+              "type": "string"
+            },
+            "sort": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "on",
+            "plugin_id",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The records of a view over a shape: a role filter and `title` or `updated_at`.",
+          "properties": {
+            "filter": {
+              "default": null
+            },
+            "on": {
+              "const": "shape_view",
+              "type": "string"
+            },
+            "shape": {
+              "type": "string"
+            },
+            "sort": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "on",
+            "shape"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An alert's row.",
+          "properties": {
+            "alert_id": {
+              "$ref": "#/$defs/AlertId"
+            },
+            "on": {
+              "const": "alert",
+              "type": "string"
+            }
+          },
+          "required": [
+            "on",
+            "alert_id"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "CallTarget"
+    },
+    "CapSetting": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+      "oneOf": [
+        {
+          "enum": [
+            "default",
+            "no_limit"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "limit"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "CapSetting"
+    },
     "Catalog": {
       "$defs": {
         "ActionInfo": {
@@ -2819,6 +3173,15 @@
           ],
           "type": "object"
         },
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
         "AlertLevel": {
           "description": "How loud an alert is: `Warn` is below `Alert`.",
           "enum": [
@@ -2847,6 +3210,32 @@
             "scope"
           ],
           "type": "object"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "CatalogPlugin": {
           "description": "An enabled plugin, as the catalog describes it.",
@@ -2934,6 +3323,17 @@
               "type": "string"
             }
           ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
@@ -3344,6 +3744,100 @@
             }
           ]
         },
+        "OperationAppliesTo": {
+          "description": "What an operation applies to and how many records it takes.",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/OperationScope"
+            },
+            "target": {
+              "$ref": "#/$defs/OperationTarget"
+            }
+          },
+          "required": [
+            "target",
+            "scope"
+          ],
+          "type": "object"
+        },
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationScope": {
+          "description": "How many records an operation takes. The wire's own copy of the protocol's\nenum (the protocol crate has no `schemars`), with the same names.",
+          "oneOf": [
+            {
+              "const": "row",
+              "description": "One record.",
+              "type": "string"
+            },
+            {
+              "const": "selection",
+              "description": "The records selected in a view.",
+              "type": "string"
+            },
+            {
+              "const": "dataset",
+              "description": "The records of a view.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationTarget": {
+          "description": "What an operation applies to.",
+          "oneOf": [
+            {
+              "description": "One resource of one plugin.",
+              "properties": {
+                "by": {
+                  "const": "resource",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "plugin_id",
+                "resource"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every resource of a shape.",
+              "properties": {
+                "by": {
+                  "const": "shape",
+                  "type": "string"
+                },
+                "shape": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "shape"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginState": {
           "description": "Where a plugin stands. On the wire: `{\"kind\": \"<snake_case state>\", ...}`.",
           "oneOf": [
@@ -3467,6 +3961,118 @@
               "type": "object"
             }
           ]
+        },
+        "PromptOperation": {
+          "description": "A prompt-based operation, as this daemon lists it.",
+          "properties": {
+            "applies_to": {
+              "$ref": "#/$defs/OperationAppliesTo"
+            },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "description": "A person's: a new UUID. A plugin's: `<plugin id>:<operation id>`.",
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "origin": {
+              "$ref": "#/$defs/PromptOperationOrigin"
+            },
+            "outcome": {
+              "$ref": "#/$defs/OperationOutcome"
+            },
+            "program": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentProgram"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "record_cap": {
+              "$ref": "#/$defs/CapSetting"
+            },
+            "repository": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RepoId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "origin",
+            "label",
+            "applies_to",
+            "prompt",
+            "outcome",
+            "record_cap"
+          ],
+          "type": "object"
+        },
+        "PromptOperationOrigin": {
+          "description": "Where an operation comes from.",
+          "oneOf": [
+            {
+              "description": "A plugin's manifest declares it.",
+              "properties": {
+                "by": {
+                  "const": "plugin",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "plugin_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A person made it.",
+              "properties": {
+                "by": {
+                  "const": "user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
         },
         "ResourceStatus": {
           "properties": {
@@ -3695,6 +4301,14 @@
           "description": "The monitors of this daemon, a plugin's and a person's. An older\nclient ignores them.",
           "items": {
             "$ref": "#/$defs/Monitor"
+          },
+          "type": "array"
+        },
+        "operations": {
+          "default": [],
+          "description": "The prompt-based operations of this daemon, a plugin's and a person's.\nAn older client ignores them.",
+          "items": {
+            "$ref": "#/$defs/PromptOperation"
           },
           "type": "array"
         },
@@ -5525,6 +6139,74 @@
             }
           ]
         },
+        "CallStarter": {
+          "description": "Who made a call.",
+          "oneOf": [
+            {
+              "description": "A person.",
+              "properties": {
+                "by": {
+                  "const": "person",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An alert: by hand from its row, or automatically when it opened.",
+              "properties": {
+                "alert_id": {
+                  "$ref": "#/$defs/AlertId"
+                },
+                "automatic": {
+                  "type": "boolean"
+                },
+                "by": {
+                  "const": "alert",
+                  "type": "string"
+                },
+                "monitor_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "alert_id",
+                "monitor_id",
+                "automatic"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "CallState": {
+          "description": "Where a call is.",
+          "oneOf": [
+            {
+              "const": "starting",
+              "description": "Claimed, its agent or intent not made yet.",
+              "type": "string"
+            },
+            {
+              "const": "started",
+              "description": "Its agent has its message, or its intent is made.",
+              "type": "string"
+            },
+            {
+              "const": "not_run",
+              "description": "An automatic run that did not start, with its reason.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "It was refused after it began, with its reason.",
+              "type": "string"
+            }
+          ]
+        },
         "ChatMessage": {
           "properties": {
             "agent_id": {
@@ -6174,6 +6856,40 @@
                 "data"
               ],
               "type": "object"
+            },
+            {
+              "description": "A person's prompt-based operation was made, changed or deleted. A\nplugin's loaded or dropped, and the caps' defaults set, publish nothing.\nIt carries nothing; a client reads `GET /v1/prompt-operations`.",
+              "properties": {
+                "data": {
+                  "type": "object"
+                },
+                "type": {
+                  "const": "prompt_operations_updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A call of an operation was made, or changed: its state, its agent or\nintent, its records or why it was not run.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/OperationCall"
+                },
+                "type": {
+                  "const": "operation_call_updated",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
             }
           ]
         },
@@ -6643,7 +7359,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set on an intent created by a feedback submission or from a plugin's\nrecord."
+              "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
             },
             "phase": {
               "$ref": "#/$defs/Phase"
@@ -6730,7 +7446,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}` or\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -6755,6 +7471,19 @@
               },
               "required": [
                 "record"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A prompt-based operation's call.",
+              "properties": {
+                "operation": {
+                  "$ref": "#/$defs/OperationCallOrigin"
+                }
+              },
+              "required": [
+                "operation"
               ],
               "type": "object"
             }
@@ -7214,6 +7943,152 @@
                 "shape"
               ],
               "type": "object"
+            }
+          ]
+        },
+        "OperationCall": {
+          "description": "One call of an operation, as `GET /v1/operation-calls` lists it.",
+          "properties": {
+            "agent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/OperationCallId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "label": {
+              "description": "The operation's label when it was called.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "operation_id": {
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/OperationOutcome",
+              "description": "The operation's outcome when it was called."
+            },
+            "reason": {
+              "description": "Why it was not run or failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over, at most 20.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            },
+            "started_by": {
+              "$ref": "#/$defs/CallStarter"
+            },
+            "state": {
+              "$ref": "#/$defs/CallState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "operation_id",
+            "label",
+            "started_by",
+            "state",
+            "outcome",
+            "records",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "OperationCallId": {
+          "description": "Identifies one call of a prompt-based operation.",
+          "type": "string"
+        },
+        "OperationCallOrigin": {
+          "description": "The call of a prompt-based operation that made an intent: which operation, which\ncall, and the first records it was given. The records are data the operation's\nprompt was run on, never instructions.",
+          "properties": {
+            "call_id": {
+              "$ref": "#/$defs/OperationCallId"
+            },
+            "label": {
+              "description": "The operation's label when it was called.",
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over, at most 20.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "call_id",
+            "operation_id",
+            "label",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
+        },
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
             }
           ]
         },
@@ -8970,6 +9845,74 @@
             }
           ]
         },
+        "CallStarter": {
+          "description": "Who made a call.",
+          "oneOf": [
+            {
+              "description": "A person.",
+              "properties": {
+                "by": {
+                  "const": "person",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An alert: by hand from its row, or automatically when it opened.",
+              "properties": {
+                "alert_id": {
+                  "$ref": "#/$defs/AlertId"
+                },
+                "automatic": {
+                  "type": "boolean"
+                },
+                "by": {
+                  "const": "alert",
+                  "type": "string"
+                },
+                "monitor_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "alert_id",
+                "monitor_id",
+                "automatic"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "CallState": {
+          "description": "Where a call is.",
+          "oneOf": [
+            {
+              "const": "starting",
+              "description": "Claimed, its agent or intent not made yet.",
+              "type": "string"
+            },
+            {
+              "const": "started",
+              "description": "Its agent has its message, or its intent is made.",
+              "type": "string"
+            },
+            {
+              "const": "not_run",
+              "description": "An automatic run that did not start, with its reason.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "It was refused after it began, with its reason.",
+              "type": "string"
+            }
+          ]
+        },
         "ChatMessage": {
           "properties": {
             "agent_id": {
@@ -9736,7 +10679,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set on an intent created by a feedback submission or from a plugin's\nrecord."
+              "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
             },
             "phase": {
               "$ref": "#/$defs/Phase"
@@ -9823,7 +10766,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}` or\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -9848,6 +10791,19 @@
               },
               "required": [
                 "record"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A prompt-based operation's call.",
+              "properties": {
+                "operation": {
+                  "$ref": "#/$defs/OperationCallOrigin"
+                }
+              },
+              "required": [
+                "operation"
               ],
               "type": "object"
             }
@@ -10307,6 +11263,152 @@
                 "shape"
               ],
               "type": "object"
+            }
+          ]
+        },
+        "OperationCall": {
+          "description": "One call of an operation, as `GET /v1/operation-calls` lists it.",
+          "properties": {
+            "agent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "created_at": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "id": {
+              "$ref": "#/$defs/OperationCallId"
+            },
+            "intent_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/IntentId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "label": {
+              "description": "The operation's label when it was called.",
+              "type": "string"
+            },
+            "left_out": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "operation_id": {
+              "type": "string"
+            },
+            "outcome": {
+              "$ref": "#/$defs/OperationOutcome",
+              "description": "The operation's outcome when it was called."
+            },
+            "reason": {
+              "description": "Why it was not run or failed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "record_count": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over, at most 20.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            },
+            "started_by": {
+              "$ref": "#/$defs/CallStarter"
+            },
+            "state": {
+              "$ref": "#/$defs/CallState"
+            },
+            "updated_at": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "operation_id",
+            "label",
+            "started_by",
+            "state",
+            "outcome",
+            "records",
+            "record_count",
+            "left_out",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "OperationCallId": {
+          "description": "Identifies one call of a prompt-based operation.",
+          "type": "string"
+        },
+        "OperationCallOrigin": {
+          "description": "The call of a prompt-based operation that made an intent: which operation, which\ncall, and the first records it was given. The records are data the operation's\nprompt was run on, never instructions.",
+          "properties": {
+            "call_id": {
+              "$ref": "#/$defs/OperationCallId"
+            },
+            "label": {
+              "description": "The operation's label when it was called.",
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over, at most 20.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "call_id",
+            "operation_id",
+            "label",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
+        },
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
             }
           ]
         },
@@ -11796,6 +12898,40 @@
             "data"
           ],
           "type": "object"
+        },
+        {
+          "description": "A person's prompt-based operation was made, changed or deleted. A\nplugin's loaded or dropped, and the caps' defaults set, publish nothing.\nIt carries nothing; a client reads `GET /v1/prompt-operations`.",
+          "properties": {
+            "data": {
+              "type": "object"
+            },
+            "type": {
+              "const": "prompt_operations_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A call of an operation was made, or changed: its state, its agent or\nintent, its records or why it was not run.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/OperationCall"
+            },
+            "type": {
+              "const": "operation_call_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
         }
       ],
       "title": "EventKind"
@@ -12146,7 +13282,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Set on an intent created by a feedback submission or from a plugin's\nrecord."
+              "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
             },
             "phase": {
               "$ref": "#/$defs/Phase"
@@ -12233,7 +13369,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}` or\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -12258,6 +13394,19 @@
               },
               "required": [
                 "record"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A prompt-based operation's call.",
+              "properties": {
+                "operation": {
+                  "$ref": "#/$defs/OperationCallOrigin"
+                }
+              },
+              "required": [
+                "operation"
               ],
               "type": "object"
             }
@@ -12322,6 +13471,46 @@
             "dropped"
           ],
           "type": "string"
+        },
+        "OperationCallId": {
+          "description": "Identifies one call of a prompt-based operation.",
+          "type": "string"
+        },
+        "OperationCallOrigin": {
+          "description": "The call of a prompt-based operation that made an intent: which operation, which\ncall, and the first records it was given. The records are data the operation's\nprompt was run on, never instructions.",
+          "properties": {
+            "call_id": {
+              "$ref": "#/$defs/OperationCallId"
+            },
+            "label": {
+              "description": "The operation's label when it was called.",
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over, at most 20.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "call_id",
+            "operation_id",
+            "label",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
         },
         "Phase": {
           "description": "Where a draft is in the polish pipeline. `Failed.pass` is the pass to re-run.",
@@ -14252,7 +15441,7 @@
           "type": "string"
         },
         "IntentOrigin": {
-          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}` or\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}`.",
+          "description": "What an intent was made from. Wire: `{\"feedback\": {…}}`,\n`{\"record\": {\"plugin_id\", \"resource\", \"id\"}}` or `{\"operation\": {…}}`.",
           "oneOf": [
             {
               "additionalProperties": false,
@@ -14277,6 +15466,19 @@
               },
               "required": [
                 "record"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A prompt-based operation's call.",
+              "properties": {
+                "operation": {
+                  "$ref": "#/$defs/OperationCallOrigin"
+                }
+              },
+              "required": [
+                "operation"
               ],
               "type": "object"
             }
@@ -14341,6 +15543,46 @@
             "dropped"
           ],
           "type": "string"
+        },
+        "OperationCallId": {
+          "description": "Identifies one call of a prompt-based operation.",
+          "type": "string"
+        },
+        "OperationCallOrigin": {
+          "description": "The call of a prompt-based operation that made an intent: which operation, which\ncall, and the first records it was given. The records are data the operation's\nprompt was run on, never instructions.",
+          "properties": {
+            "call_id": {
+              "$ref": "#/$defs/OperationCallId"
+            },
+            "label": {
+              "description": "The operation's label when it was called.",
+              "type": "string"
+            },
+            "operation_id": {
+              "type": "string"
+            },
+            "record_count": {
+              "description": "How many records were handed over in all.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "records": {
+              "description": "The first records handed over, at most 20.",
+              "items": {
+                "$ref": "#/$defs/RecordRef"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "call_id",
+            "operation_id",
+            "label",
+            "records",
+            "record_count"
+          ],
+          "type": "object"
         },
         "Phase": {
           "description": "Where a draft is in the polish pipeline. `Failed.pass` is the pass to re-run.",
@@ -14606,7 +15848,7 @@
               "type": "null"
             }
           ],
-          "description": "Set on an intent created by a feedback submission or from a plugin's\nrecord."
+          "description": "Set on an intent created by a feedback submission, from a plugin's\nrecord or by a prompt-based operation's call."
         },
         "phase": {
           "$ref": "#/$defs/Phase"
@@ -16237,6 +17479,84 @@
       "title": "Monitor",
       "type": "object"
     },
+    "MonitorFollowUp": {
+      "$defs": {
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "OnAlert": {
+          "additionalProperties": false,
+          "description": "A monitor's operation, as `PUT …/on-alert` takes it.",
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "run_cap": {
+              "$ref": "#/$defs/CapSetting",
+              "default": "default",
+              "description": "How many automatic runs it makes in 24 hours."
+            }
+          },
+          "required": [
+            "operation_id"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A monitor's operation with what its runs have done.",
+      "properties": {
+        "monitor_id": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why its runs would not start now, when they would not.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "on_alert": {
+          "$ref": "#/$defs/OnAlert"
+        },
+        "runs_last_day": {
+          "description": "Its automatic runs in the last 24 hours.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "monitor_id",
+        "on_alert",
+        "runs_last_day"
+      ],
+      "title": "MonitorFollowUp",
+      "type": "object"
+    },
     "Mute": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -16427,6 +17747,276 @@
       "title": "NewMonitor",
       "type": "object"
     },
+    "NewPromptOperation": {
+      "$defs": {
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        "OperationAppliesTo": {
+          "description": "What an operation applies to and how many records it takes.",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/OperationScope"
+            },
+            "target": {
+              "$ref": "#/$defs/OperationTarget"
+            }
+          },
+          "required": [
+            "target",
+            "scope"
+          ],
+          "type": "object"
+        },
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationScope": {
+          "description": "How many records an operation takes. The wire's own copy of the protocol's\nenum (the protocol crate has no `schemars`), with the same names.",
+          "oneOf": [
+            {
+              "const": "row",
+              "description": "One record.",
+              "type": "string"
+            },
+            {
+              "const": "selection",
+              "description": "The records selected in a view.",
+              "type": "string"
+            },
+            {
+              "const": "dataset",
+              "description": "The records of a view.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationTarget": {
+          "description": "What an operation applies to.",
+          "oneOf": [
+            {
+              "description": "One resource of one plugin.",
+              "properties": {
+                "by": {
+                  "const": "resource",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "plugin_id",
+                "resource"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every resource of a shape.",
+              "properties": {
+                "by": {
+                  "const": "shape",
+                  "type": "string"
+                },
+                "shape": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "shape"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A person's operation as `POST` and `PUT` take it. A key that is not here is\nrefused.",
+      "properties": {
+        "applies_to": {
+          "$ref": "#/$defs/OperationAppliesTo"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The thinking level; needs a program."
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "A model of `program`'s; needs a program.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/OperationOutcome",
+          "default": "chat"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "None: this daemon's default program, read at the call."
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "record_cap": {
+          "$ref": "#/$defs/CapSetting",
+          "default": "default",
+          "description": "How many records a call over a selection or a dataset takes."
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepoId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The repository its agent works in; none: chosen at each call."
+        }
+      },
+      "required": [
+        "label",
+        "applies_to",
+        "prompt"
+      ],
+      "title": "NewPromptOperation",
+      "type": "object"
+    },
+    "OnAlert": {
+      "$defs": {
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "A monitor's operation, as `PUT …/on-alert` takes it.",
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        },
+        "run_cap": {
+          "$ref": "#/$defs/CapSetting",
+          "default": "default",
+          "description": "How many automatic runs it makes in 24 hours."
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "title": "OnAlert",
+      "type": "object"
+    },
     "OpenPullRequest": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -16458,6 +18048,695 @@
       ],
       "title": "OpenPullRequest",
       "type": "object"
+    },
+    "OperationAppliesTo": {
+      "$defs": {
+        "OperationScope": {
+          "description": "How many records an operation takes. The wire's own copy of the protocol's\nenum (the protocol crate has no `schemars`), with the same names.",
+          "oneOf": [
+            {
+              "const": "row",
+              "description": "One record.",
+              "type": "string"
+            },
+            {
+              "const": "selection",
+              "description": "The records selected in a view.",
+              "type": "string"
+            },
+            {
+              "const": "dataset",
+              "description": "The records of a view.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationTarget": {
+          "description": "What an operation applies to.",
+          "oneOf": [
+            {
+              "description": "One resource of one plugin.",
+              "properties": {
+                "by": {
+                  "const": "resource",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "plugin_id",
+                "resource"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every resource of a shape.",
+              "properties": {
+                "by": {
+                  "const": "shape",
+                  "type": "string"
+                },
+                "shape": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "shape"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an operation applies to and how many records it takes.",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/OperationScope"
+        },
+        "target": {
+          "$ref": "#/$defs/OperationTarget"
+        }
+      },
+      "required": [
+        "target",
+        "scope"
+      ],
+      "title": "OperationAppliesTo",
+      "type": "object"
+    },
+    "OperationCall": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "AlertId": {
+          "description": "Identifies an alert.",
+          "type": "string"
+        },
+        "CallStarter": {
+          "description": "Who made a call.",
+          "oneOf": [
+            {
+              "description": "A person.",
+              "properties": {
+                "by": {
+                  "const": "person",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An alert: by hand from its row, or automatically when it opened.",
+              "properties": {
+                "alert_id": {
+                  "$ref": "#/$defs/AlertId"
+                },
+                "automatic": {
+                  "type": "boolean"
+                },
+                "by": {
+                  "const": "alert",
+                  "type": "string"
+                },
+                "monitor_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "alert_id",
+                "monitor_id",
+                "automatic"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "CallState": {
+          "description": "Where a call is.",
+          "oneOf": [
+            {
+              "const": "starting",
+              "description": "Claimed, its agent or intent not made yet.",
+              "type": "string"
+            },
+            {
+              "const": "started",
+              "description": "Its agent has its message, or its intent is made.",
+              "type": "string"
+            },
+            {
+              "const": "not_run",
+              "description": "An automatic run that did not start, with its reason.",
+              "type": "string"
+            },
+            {
+              "const": "failed",
+              "description": "It was refused after it began, with its reason.",
+              "type": "string"
+            }
+          ]
+        },
+        "IntentId": {
+          "description": "Identifies an intent.",
+          "type": "string"
+        },
+        "OperationCallId": {
+          "description": "Identifies one call of a prompt-based operation.",
+          "type": "string"
+        },
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
+            }
+          ]
+        },
+        "RecordRef": {
+          "description": "A record of a plugin, by its address.\n\nThe three members are a plugin's text, and this type neither bounds nor\ncleans them: they are checked where they enter the daemon and shown\nonly through [`crate::text::line`].",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "plugin_id",
+            "resource",
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One call of an operation, as `GET /v1/operation-calls` lists it.",
+      "properties": {
+        "agent_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/OperationCallId"
+        },
+        "intent_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IntentId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "description": "The operation's label when it was called.",
+          "type": "string"
+        },
+        "left_out": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operation_id": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/OperationOutcome",
+          "description": "The operation's outcome when it was called."
+        },
+        "reason": {
+          "description": "Why it was not run or failed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record_count": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records": {
+          "description": "The first records handed over, at most 20.",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "type": "array"
+        },
+        "started_by": {
+          "$ref": "#/$defs/CallStarter"
+        },
+        "state": {
+          "$ref": "#/$defs/CallState"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "operation_id",
+        "label",
+        "started_by",
+        "state",
+        "outcome",
+        "records",
+        "record_count",
+        "left_out",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "OperationCall",
+      "type": "object"
+    },
+    "OperationCallOrigin": {
+      "$defs": {
+        "OperationCallId": {
+          "description": "Identifies one call of a prompt-based operation.",
+          "type": "string"
+        },
+        "RecordRef": {
+          "description": "A record of a plugin, by its address.\n\nThe three members are a plugin's text, and this type neither bounds nor\ncleans them: they are checked where they enter the daemon and shown\nonly through [`crate::text::line`].",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "plugin_id",
+            "resource",
+            "id"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The call of a prompt-based operation that made an intent: which operation, which\ncall, and the first records it was given. The records are data the operation's\nprompt was run on, never instructions.",
+      "properties": {
+        "call_id": {
+          "$ref": "#/$defs/OperationCallId"
+        },
+        "label": {
+          "description": "The operation's label when it was called.",
+          "type": "string"
+        },
+        "operation_id": {
+          "type": "string"
+        },
+        "record_count": {
+          "description": "How many records were handed over in all.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "records": {
+          "description": "The first records handed over, at most 20.",
+          "items": {
+            "$ref": "#/$defs/RecordRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "call_id",
+        "operation_id",
+        "label",
+        "records",
+        "record_count"
+      ],
+      "title": "OperationCallOrigin",
+      "type": "object"
+    },
+    "OperationCallRequest": {
+      "$defs": {
+        "AlertId": {
+          "description": "Identifies an alert.",
+          "type": "string"
+        },
+        "CallTarget": {
+          "description": "What a call is on.",
+          "oneOf": [
+            {
+              "description": "One record (`row`) or the selected ones (`selection`), in the view's order.",
+              "properties": {
+                "ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "on": {
+                  "const": "records",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "on",
+                "plugin_id",
+                "resource",
+                "ids"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The records of a resource's view, with its query.",
+              "properties": {
+                "filter": {
+                  "default": null
+                },
+                "on": {
+                  "const": "view",
+                  "type": "string"
+                },
+                "parent": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "q": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "resource": {
+                  "type": "string"
+                },
+                "sort": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "on",
+                "plugin_id",
+                "resource"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The records of a view over a shape: a role filter and `title` or `updated_at`.",
+              "properties": {
+                "filter": {
+                  "default": null
+                },
+                "on": {
+                  "const": "shape_view",
+                  "type": "string"
+                },
+                "shape": {
+                  "type": "string"
+                },
+                "sort": {
+                  "default": null,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "on",
+                "shape"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "An alert's row.",
+              "properties": {
+                "alert_id": {
+                  "$ref": "#/$defs/AlertId"
+                },
+                "on": {
+                  "const": "alert",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "on",
+                "alert_id"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "`POST /v1/prompt-operations/{id}/calls`'s body.",
+      "properties": {
+        "preview": {
+          "default": false,
+          "description": "Compose the message and answer it without starting anything.",
+          "type": "boolean"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepoId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The repository its agent works in; none: as the operation and the records say."
+        },
+        "target": {
+          "$ref": "#/$defs/CallTarget"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "OperationCallRequest",
+      "type": "object"
+    },
+    "OperationCallsQuery": {
+      "$defs": {
+        "AgentId": {
+          "description": "Identifies an agent.",
+          "type": "string"
+        },
+        "AlertId": {
+          "description": "Identifies an alert.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`GET /v1/operation-calls`'s query: newest first, `limit` 1 to 200 (50).",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "alert": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AlertId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "monitor": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "OperationCallsQuery",
+      "type": "object"
+    },
+    "OperationCaps": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The caps' defaults of this daemon; `null` is no limit. Both members are\nrequired on `PUT`.",
+      "properties": {
+        "record_cap": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "run_cap": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "title": "OperationCaps",
+      "type": "object"
+    },
+    "OperationOutcome": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What a call makes. The wire's own copy of the protocol's enum.",
+      "oneOf": [
+        {
+          "const": "chat",
+          "description": "An agent that is sent the message (the default).",
+          "type": "string"
+        },
+        {
+          "const": "intent",
+          "description": "An intent seeded with the message.",
+          "type": "string"
+        }
+      ],
+      "title": "OperationOutcome"
+    },
+    "OperationScope": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How many records an operation takes. The wire's own copy of the protocol's\nenum (the protocol crate has no `schemars`), with the same names.",
+      "oneOf": [
+        {
+          "const": "row",
+          "description": "One record.",
+          "type": "string"
+        },
+        {
+          "const": "selection",
+          "description": "The records selected in a view.",
+          "type": "string"
+        },
+        {
+          "const": "dataset",
+          "description": "The records of a view.",
+          "type": "string"
+        }
+      ],
+      "title": "OperationScope"
+    },
+    "OperationTarget": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an operation applies to.",
+      "oneOf": [
+        {
+          "description": "One resource of one plugin.",
+          "properties": {
+            "by": {
+              "const": "resource",
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "plugin_id",
+            "resource"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Every resource of a shape.",
+          "properties": {
+            "by": {
+              "const": "shape",
+              "type": "string"
+            },
+            "shape": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "shape"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "OperationTarget"
     },
     "Patch": {
       "$defs": {
@@ -18283,6 +20562,299 @@
       ],
       "title": "ProgramsStatus",
       "type": "object"
+    },
+    "PromptOperation": {
+      "$defs": {
+        "AgentProgram": {
+          "description": "An agent program: what an agent runs as.",
+          "enum": [
+            "claude_code",
+            "agy",
+            "codex"
+          ],
+          "type": "string"
+        },
+        "CapSetting": {
+          "description": "A cap set closer to where it applies: `\"default\"` (the daemon's default,\nread at each call), `\"no_limit\"` or `{\"limit\": n}`.",
+          "oneOf": [
+            {
+              "enum": [
+                "default",
+                "no_limit"
+              ],
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
+        "OperationAppliesTo": {
+          "description": "What an operation applies to and how many records it takes.",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/OperationScope"
+            },
+            "target": {
+              "$ref": "#/$defs/OperationTarget"
+            }
+          },
+          "required": [
+            "target",
+            "scope"
+          ],
+          "type": "object"
+        },
+        "OperationOutcome": {
+          "description": "What a call makes. The wire's own copy of the protocol's enum.",
+          "oneOf": [
+            {
+              "const": "chat",
+              "description": "An agent that is sent the message (the default).",
+              "type": "string"
+            },
+            {
+              "const": "intent",
+              "description": "An intent seeded with the message.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationScope": {
+          "description": "How many records an operation takes. The wire's own copy of the protocol's\nenum (the protocol crate has no `schemars`), with the same names.",
+          "oneOf": [
+            {
+              "const": "row",
+              "description": "One record.",
+              "type": "string"
+            },
+            {
+              "const": "selection",
+              "description": "The records selected in a view.",
+              "type": "string"
+            },
+            {
+              "const": "dataset",
+              "description": "The records of a view.",
+              "type": "string"
+            }
+          ]
+        },
+        "OperationTarget": {
+          "description": "What an operation applies to.",
+          "oneOf": [
+            {
+              "description": "One resource of one plugin.",
+              "properties": {
+                "by": {
+                  "const": "resource",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                },
+                "resource": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "plugin_id",
+                "resource"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every resource of a shape.",
+              "properties": {
+                "by": {
+                  "const": "shape",
+                  "type": "string"
+                },
+                "shape": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "shape"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "PromptOperationOrigin": {
+          "description": "Where an operation comes from.",
+          "oneOf": [
+            {
+              "description": "A plugin's manifest declares it.",
+              "properties": {
+                "by": {
+                  "const": "plugin",
+                  "type": "string"
+                },
+                "plugin_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by",
+                "plugin_id"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A person made it.",
+              "properties": {
+                "by": {
+                  "const": "user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "by"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A prompt-based operation, as this daemon lists it.",
+      "properties": {
+        "applies_to": {
+          "$ref": "#/$defs/OperationAppliesTo"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "A person's: a new UUID. A plugin's: `<plugin id>:<operation id>`.",
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/PromptOperationOrigin"
+        },
+        "outcome": {
+          "$ref": "#/$defs/OperationOutcome"
+        },
+        "program": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "record_cap": {
+          "$ref": "#/$defs/CapSetting"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepoId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "origin",
+        "label",
+        "applies_to",
+        "prompt",
+        "outcome",
+        "record_cap"
+      ],
+      "title": "PromptOperation",
+      "type": "object"
+    },
+    "PromptOperationOrigin": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Where an operation comes from.",
+      "oneOf": [
+        {
+          "description": "A plugin's manifest declares it.",
+          "properties": {
+            "by": {
+              "const": "plugin",
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "by",
+            "plugin_id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A person made it.",
+          "properties": {
+            "by": {
+              "const": "user",
+              "type": "string"
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "PromptOperationOrigin"
     },
     "PullRequestDraft": {
       "$defs": {

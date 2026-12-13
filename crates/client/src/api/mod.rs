@@ -13,6 +13,7 @@ pub mod feedback;
 pub mod hosts;
 pub mod intents;
 pub mod monitors;
+pub mod operations;
 pub mod plugins;
 pub mod programs;
 pub mod secrets;

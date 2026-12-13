@@ -25,7 +25,7 @@ use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::ServerConfig;
 use smithagents_client::remote::{Connected, Connector, RemoteError};
-use smithagents_client::{ensure_daemon_with, Client, EnsureError, SpawnOptions};
+use smithagents_client::{ensure_daemon_with, Client, ClientError, EnsureError, SpawnOptions};
 use smithagents_core::agent::{AddSourceControl, AgentState, Role};
 use smithagents_core::daemon::Fingerprint;
 use smithagents_core::event::EventKind;
@@ -213,14 +213,18 @@ pub const PLUGIN_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 pub const TOOL_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#;
 
 /// Installs the packed wasm fixture as `fixture-wasm` in `home`'s `plugins/`
-/// directory, with a manifest of its own: the packed one declares hostile
-/// test resources the scheduler would run once enabled. Its own manifest
-/// declares one secret, `token`, an icon file, a tool with an icon file of
-/// its own, and a resource, `items`, with a filterable field the fixture's
-/// items leave out. An installed plugin starts disabled.
-pub fn install_plugin(home: &Path) {
+/// directory, under a manifest of the test's own: the packed one declares
+/// hostile test resources the scheduler would run once enabled. The manifest
+/// is the fixture's `id`, `name`, `version`, `contract`, `host`, `entry` and
+/// `hosts = ["fixture.invalid"]`, then `rest`: its other keys and tables, as
+/// TOML. An installed plugin starts disabled.
+///
+/// # Errors
+///
+/// A folder, the fixture's copy or the manifest that cannot be written.
+pub fn install_fixture(home: &Path, contract: u32, rest: &str) -> io::Result<()> {
     let dir = home.join("plugins").join("fixture-wasm");
-    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&dir)?;
     chmod(home, 0o700);
     chmod(&home.join("plugins"), 0o755);
     let wasm = dir.join(FIXTURE_ENTRY);
@@ -230,34 +234,47 @@ pub fn install_plugin(home: &Path) {
             .join("fixture-wasm")
             .join(FIXTURE_ENTRY),
         &wasm,
-    )
-    .unwrap();
+    )?;
     chmod(&wasm, 0o644);
     let manifest = dir.join("plugin.toml");
     fs::write(
         &manifest,
         format!(
-            "id = \"fixture-wasm\"\nname = \"Fixture\"\nversion = \"0.1.0\"\ncontract = 1\n\
-             host = \"wasm\"\nentry = \"{FIXTURE_ENTRY}\"\nhosts = [\"fixture.invalid\"]\n\
-             icon = {{ file = \"icons/plugin.svg\" }}\n\
-             [[secrets]]\nkey = \"token\"\nlabel = \"Token\"\nhosts = [\"fixture.invalid\"]\n\
-             [[settings]]\nkey = \"note\"\nlabel = \"Note\"\nkind = \"text\"\n\
-             [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
-             [[resources.fields]]\nkey = \"note\"\nlabel = \"Note\"\ntype = \"text\"\nfilterable = true\n\
-             [[tools]]\nid = \"items\"\nlabel = \"Items\"\nresource = \"items\"\n\
-             icon = {{ file = \"icons/items.svg\" }}\n"
+            "id = \"fixture-wasm\"\nname = \"Fixture\"\nversion = \"0.1.0\"\n\
+             contract = {contract}\nhost = \"wasm\"\nentry = \"{FIXTURE_ENTRY}\"\n\
+             hosts = [\"fixture.invalid\"]\n{rest}"
         ),
-    )
-    .unwrap();
+    )?;
     chmod(&manifest, 0o644);
-    let icons = dir.join("icons");
-    fs::create_dir_all(&icons).unwrap();
+    chmod(&dir, 0o755);
+    Ok(())
+}
+
+/// [`install_fixture`] under contract 1, declaring one secret, `token`, an
+/// icon file, a tool with an icon file of its own, and a resource, `items`,
+/// with a filterable field the fixture's items leave out.
+pub fn install_plugin(home: &Path) {
+    let rest = "icon = { file = \"icons/plugin.svg\" }\n\
+                [[secrets]]\nkey = \"token\"\nlabel = \"Token\"\nhosts = [\"fixture.invalid\"]\n\
+                [[settings]]\nkey = \"note\"\nlabel = \"Note\"\nkind = \"text\"\n\
+                [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
+                [[resources.fields]]\nkey = \"note\"\nlabel = \"Note\"\ntype = \"text\"\n\
+                filterable = true\n\
+                [[tools]]\nid = \"items\"\nlabel = \"Items\"\nresource = \"items\"\n\
+                icon = { file = \"icons/items.svg\" }\n";
+    install_fixture(home, 1, rest).unwrap_or_else(|e| panic!("the fixture was not installed: {e}"));
+    let icons = home.join("plugins").join("fixture-wasm").join("icons");
+    fs::create_dir_all(&icons).unwrap_or_else(|e| panic!("no icons folder: {e}"));
     for (name, svg) in [("plugin.svg", PLUGIN_SVG), ("items.svg", TOOL_SVG)] {
-        fs::write(icons.join(name), svg).unwrap();
+        fs::write(icons.join(name), svg).unwrap_or_else(|e| panic!("no icon {name}: {e}"));
         chmod(&icons.join(name), 0o644);
     }
     chmod(&icons, 0o755);
-    chmod(&dir, 0o755);
+}
+
+/// Whether `err` is the daemon's answer `status` with `code`.
+pub fn answered(err: &ClientError, status: u16, code: &str) -> bool {
+    matches!(err, ClientError::Api { status: s, code: c, .. } if *s == status && c == code)
 }
 
 /// The `origin` of [`github_repo_with_local_origin`]: a GitHub address that

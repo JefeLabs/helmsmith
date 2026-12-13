@@ -75,6 +75,27 @@ impl AgentService {
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
     ) -> Result<Agent, ServiceError> {
+        self.create_agent_with_env(repo_id, base, program, (isolation, sandbox), None)
+            .await
+    }
+
+    /// As [`Self::create_agent_with_sandbox`] (`place`: the isolation and the
+    /// sandbox asked for), with the environment the caller already resolved
+    /// for a container or a sandboxed agent, whose checks then use it
+    /// instead of resolving it a second time (`None`: they resolve it).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::create_agent_with_sandbox`].
+    pub(crate) async fn create_agent_with_env(
+        &self,
+        repo_id: RepoId,
+        base: Option<&str>,
+        program: Option<AgentProgram>,
+        place: (Option<Isolation>, Option<SandboxChoice>),
+        env: Option<crate::secrets::AgentEnv>,
+    ) -> Result<Agent, ServiceError> {
+        let (isolation, sandbox) = place;
         let repo = self
             .inner
             .store
@@ -83,14 +104,9 @@ impl AgentService {
             .ok_or(ServiceError::RepoNotFound)?;
         let defaults = self.inner.store.agent_defaults().await?;
         let program = program.unwrap_or(defaults.program);
-        let isolation = new_agent_isolation(
-            isolation,
-            repo.is_plain(),
-            base.is_some(),
-            defaults.isolation.default,
-        )?;
+        let (isolation, sandbox) =
+            agent_place(&repo, base.is_some(), (isolation, sandbox), &defaults)?;
         let in_container = isolation == Isolation::Container;
-        let sandbox = new_agent_sandbox(sandbox, isolation, defaults.isolation.sandbox.default)?;
         if !in_container {
             if let Some(programs) = self.programs() {
                 // A sandbox that brings its own program needs none on this
@@ -117,6 +133,7 @@ impl AgentService {
                 Isolation::Worktree
             },
             sandbox,
+            env: (in_container || sandbox.is_some()).then_some(env).flatten(),
             ..Default::default()
         };
         match base {
@@ -126,6 +143,21 @@ impl AgentService {
             }
             None => self.create_agent_with(repo_id, opts).await,
         }
+    }
+
+    /// The isolation and sandbox a new agent of `repo` gets with none asked
+    /// for, as [`Self::create_agent_with_sandbox`] decides them.
+    ///
+    /// # Errors
+    ///
+    /// As `create_agent_with_sandbox`'s isolation and sandbox refusals; a
+    /// store failure.
+    pub(crate) async fn new_agent_place(
+        &self,
+        repo: &Repo,
+    ) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
+        let defaults = self.inner.store.agent_defaults().await?;
+        default_place(repo, &defaults)
     }
 
     /// [`Self::create_agent_with`]; with `commit` (a commit id: what a
@@ -456,6 +488,16 @@ impl AgentService {
         self.inner.start_gates.of(program)
     }
 
+    /// The tests' hold of `program`'s start gate: every start of it waits
+    /// until the guard is dropped, as during a change of its sign-in.
+    #[cfg(feature = "test-util")]
+    pub async fn hold_starts(
+        &self,
+        program: AgentProgram,
+    ) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.gate_of(program).write_owned().await
+    }
+
     /// Closes `program`'s start gate and reserves every open host agent of it
     /// with [`Slot::SignInChange`], for a change of its sign-in folder (a
     /// container agent, which does not use this machine's sign-in folder and
@@ -633,6 +675,39 @@ pub(super) fn new_agent_isolation(
     }
 }
 
+/// The isolation and the sandbox a new agent of `repo` gets with none asked
+/// for under `defaults`, read already: what
+/// [`AgentService::new_agent_place`] answers with this daemon's.
+///
+/// # Errors
+///
+/// As `create_agent_with_sandbox`'s isolation and sandbox refusals.
+pub(crate) fn default_place(
+    repo: &Repo,
+    defaults: &smithagents_core::intent::AgentDefaults,
+) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
+    agent_place(repo, false, (None, None), defaults)
+}
+
+/// The isolation and the sandbox of a new agent of `repo`: those `asked`
+/// for, else `defaults`' (the isolation first, then the sandbox, which a
+/// container agent never has).
+fn agent_place(
+    repo: &Repo,
+    from_branch: bool,
+    asked: (Option<Isolation>, Option<SandboxChoice>),
+    defaults: &smithagents_core::intent::AgentDefaults,
+) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
+    let isolation = new_agent_isolation(
+        asked.0,
+        repo.is_plain(),
+        from_branch,
+        defaults.isolation.default,
+    )?;
+    let sandbox = new_agent_sandbox(asked.1, isolation, defaults.isolation.sandbox.default)?;
+    Ok((isolation, sandbox))
+}
+
 /// `agent/<lowercase name, spaces as dashes>-<first 8 hex digits of the id>`.
 pub(super) fn agent_branch(name: &str, id: AgentId) -> String {
     let hex = id.0.simple().to_string();
@@ -731,6 +806,67 @@ mod tests {
             boxed_branch(None, "Alpha Centauri", id),
             format!("agent/{h}/alpha-centauri")
         );
+    }
+
+    #[test]
+    fn a_new_agent_s_place_follows_the_defaults_it_is_given() {
+        use smithagents_core::intent::AgentDefaults;
+        let repo = Repo {
+            id: smithagents_core::ids::RepoId::new(),
+            path: "/path/to/alpha".into(),
+            source_control: Some(smithagents_core::agent::SourceControl::Git {
+                default_branch: "main".into(),
+            }),
+            created_at: chrono::Utc::now(),
+        };
+        let mut defaults = AgentDefaults::default();
+        defaults.isolation.default = Container;
+        assert_eq!(
+            default_place(&repo, &defaults).ok(),
+            Some((Container, None))
+        );
+        defaults.isolation.default = Worktree;
+        defaults.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+        assert_eq!(
+            default_place(&repo, &defaults).ok(),
+            Some((Worktree, Some(SandboxKind::StrandsBox)))
+        );
+    }
+
+    /// With nothing asked, no default refuses a place: a follow-up's note
+    /// and an automatic run read a refusal as a place they may not use, and
+    /// that branch is reached only if this changes.
+    #[test]
+    fn a_new_agent_s_place_with_nothing_asked_is_never_refused() {
+        use smithagents_core::intent::AgentDefaults;
+        let repo = |source_control| Repo {
+            id: smithagents_core::ids::RepoId::new(),
+            path: "/path/to/alpha".into(),
+            source_control,
+            created_at: chrono::Utc::now(),
+        };
+        let git = Some(smithagents_core::agent::SourceControl::Git {
+            default_branch: "main".into(),
+        });
+        let sandboxes = [
+            None,
+            Some(SandboxKind::StrandsBox),
+            Some(SandboxKind::DockerSandboxes),
+        ];
+        for repo in [repo(git), repo(None)] {
+            for isolation in [Folder, Worktree, Container] {
+                for sandbox in sandboxes {
+                    let mut defaults = AgentDefaults::default();
+                    defaults.isolation.default = isolation;
+                    defaults.isolation.sandbox.default = sandbox;
+                    assert!(
+                        default_place(&repo, &defaults).is_ok(),
+                        "plain {} default {isolation:?} sandbox {sandbox:?}",
+                        repo.is_plain()
+                    );
+                }
+            }
+        }
     }
 
     #[test]

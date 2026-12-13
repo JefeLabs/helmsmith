@@ -1215,3 +1215,15 @@ with records (not seen by that reader; all my calls):
 - The product may be renamed. This document uses today's names; a rename
   changes identifiers here (`SMITHAGENTS_*`, the home folder) and nothing in
   the design.
+
+## 10. Corrections from prompt-based operations plan 1 (2026-12-10)
+
+Prompt-based operations' first plan (`docs/superpowers/plans/2026-12-09-prompt-based-operations.md`, the daemon's side) departs from this design in these places. What follows is what it builds; its Decisions hold.
+
+1. **Where operations live** (4.13, "The two caps": "a default in the Workspace's settings"). Each runtime's daemon keeps its own operations, calls, monitors' operations and the caps' defaults, as it keeps its plugins, settings, records and limits; nothing is shared between runtimes. The caps' defaults have a settings route of their own, `/v1/settings/operation-caps`.
+2. **A monitor's operation** (4.13, "Tied to an alert, automatically"; 4.7's follow-ups). It is set through routes of its own, `/v1/monitors/{id}/on-alert`, on a plugin's monitor or a person's, never in a monitor's body or a manifest.
+3. **A ceiling past "a blank value means no limit"** (4.13, "The two caps"). Whatever a monitor's run cap says, a blank one included, a daemon starts at most 50 automatic runs in 24 hours over every monitor, a number no setting changes; both it and the run cap count runs still starting and runs that failed, over the last 24 hours rather than a calendar day.
+4. **Automatic runs are held back** (4.13, "Record and limits": "never held back, as the parent spec says of routines"). That still holds of a call by hand. An automatic run is held back by the limit on agents working at once when one is set, by a bound of its own of 3 automatic runs at once (3 intents being polished, for the `intent` outcome), by the limits and by their spacing; a run held back is not run, never queued, and its call says why.
+5. **Where an automatic run's agent works** (4.13, "Tied to an alert, automatically", and "The risk to weigh"). An automatic `chat` run starts its agent only in a container or as a worktree agent in a sandbox; with a daemon's new agents in a folder of its computer, a sandboxed folder agent included, it is not run. The `intent` outcome stays allowed: its only automatic runs are its read-only polish passes in the repository's folder.
+6. **A record's run once a day** (4.13, "Tied to an alert, automatically": "It runs once per alert"). An `each` monitor's automatic run also skips a record that already had an automatic run of the same operation in the last 24 hours, so a record that recovers and matches again, or that the operation's own agent changes, is not run again within the day.
+7. **Records in the message** (4.13, "What the agent is given": a file "in a folder the daemon owns"). The records file is given only to an agent that works in a folder of this computer with no sandbox. A container agent, a sandboxed agent and the `intent` outcome are given the records in the message, up to 200 KiB, and the message says how many were left out.

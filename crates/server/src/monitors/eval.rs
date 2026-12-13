@@ -154,6 +154,13 @@ pub async fn evaluate(
         sink: Mutex::new(sink),
     };
     let resolved = resolve(&monitor.target, &monitor.filter, all);
+    // A live alert whose row cannot be read is recovered by its columns,
+    // once, before anything reads the live alerts: it would still hold its
+    // record's place, and a new alert of that record would be refused by the
+    // store.
+    store
+        .settle_unreadable_live_alerts(&monitor.id, now)
+        .await?;
     let found = match resolved.broken {
         Some(why) => Found {
             notes: vec![why.to_owned()],
@@ -795,7 +802,7 @@ fn rfc3339(at: DateTime<Utc>) -> String {
 
 /// What a message's `{key}` says of a record: a built-in member or a field,
 /// as text; `None` for an absent value or a key that is neither.
-fn item_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
+pub(crate) fn item_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
     match key {
         "id" => Some(item.id.clone()),
         "title" => Some(item.title.clone()),

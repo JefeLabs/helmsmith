@@ -86,6 +86,10 @@ id_type!(
     /// Identifies an alert.
     AlertId
 );
+id_type!(
+    /// Identifies one call of a prompt-based operation.
+    OperationCallId
+);
 
 #[cfg(test)]
 mod tests {

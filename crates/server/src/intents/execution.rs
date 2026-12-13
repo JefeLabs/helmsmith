@@ -641,7 +641,7 @@ impl IntentService {
         for target in targets {
             if let Some(t) = self.inner.store.get_intent(target).await? {
                 deps.push(DepSummary {
-                    from_record: t.record_origin().is_some(),
+                    from_record: t.from_outside_records(),
                     slug: t.slug,
                     title: t.content.title,
                     current_behavior: t.content.current_behavior,

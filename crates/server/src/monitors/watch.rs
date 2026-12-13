@@ -441,7 +441,19 @@ pub enum ShapeSort {
 }
 
 impl ShapeSort {
-    fn parts(self) -> (&'static str, SortDir) {
+    /// `title`, `title:desc`, `updated_at` or `updated_at:desc`; no other.
+    pub fn parse(value: &str) -> Option<ShapeSort> {
+        match value {
+            "title" => Some(ShapeSort::Title(SortDir::Asc)),
+            "title:desc" => Some(ShapeSort::Title(SortDir::Desc)),
+            "updated_at" => Some(ShapeSort::UpdatedAt(SortDir::Asc)),
+            "updated_at:desc" => Some(ShapeSort::UpdatedAt(SortDir::Desc)),
+            _ => None,
+        }
+    }
+
+    /// The store's sort key and direction.
+    pub(crate) fn parts(self) -> (&'static str, SortDir) {
         match self {
             ShapeSort::Title(dir) => ("title", dir),
             ShapeSort::UpdatedAt(dir) => (UPDATED_AT, dir),
@@ -535,22 +547,28 @@ fn merge(
 
 /// Two records in `sort`'s order; ties go by where a record came from, so
 /// the order is the same every time.
-fn compare(a: &ShapeRecord, b: &ShapeRecord, sort: ShapeSort) -> Ordering {
-    let (by, dir) = match sort {
+pub(crate) fn compare(a: &ShapeRecord, b: &ShapeRecord, sort: ShapeSort) -> Ordering {
+    let directed = |by: Ordering, dir: SortDir| match dir {
+        SortDir::Asc => by,
+        SortDir::Desc | _ => by.reverse(),
+    };
+    let by = match sort {
         // As the store orders a title: ignoring (ASCII) case.
-        ShapeSort::Title(dir) => (
+        ShapeSort::Title(dir) => directed(
             a.item
                 .title
                 .to_ascii_lowercase()
                 .cmp(&b.item.title.to_ascii_lowercase()),
             dir,
         ),
-        // A record with no time comes first, as the store orders it.
-        ShapeSort::UpdatedAt(dir) => (a.item.updated_at.cmp(&b.item.updated_at), dir),
-    };
-    let by = match dir {
-        SortDir::Asc => by,
-        SortDir::Desc | _ => by.reverse(),
+        // As the store orders a time (`NULLS LAST`): a record with none comes
+        // last, whichever the way.
+        ShapeSort::UpdatedAt(dir) => match (a.item.updated_at, b.item.updated_at) {
+            (Some(x), Some(y)) => directed(x.cmp(&y), dir),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        },
     };
     by.then_with(|| {
         (&a.plugin_id, &a.resource, &a.item.id).cmp(&(&b.plugin_id, &b.resource, &b.item.id))

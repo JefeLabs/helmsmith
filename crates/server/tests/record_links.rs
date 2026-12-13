@@ -9,15 +9,18 @@ use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, MAX_BRANCH_BYTES,
 };
-use smithagents_core::ids::{AgentId, IntentId, ItemId, RepoId};
+use smithagents_core::ids::{AgentId, IntentId, ItemId, OperationCallId, RepoId};
 use smithagents_core::intent::{
     Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item, ItemStatus, Phase,
     Seed, SeedSource, VersionAuthor,
 };
 use smithagents_core::palette::palette;
 use smithagents_core::plugin::{RecordLinks, RecordRef};
+use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
 use smithagents_server::record_links::{links, LinkKeys, MAX_LINKS};
 use smithagents_server::store::Store;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::SqlitePool;
 use tempfile::TempDir;
 
 fn git(dir: &Path, args: &[&str]) {
@@ -423,6 +426,95 @@ async fn a_record_links_to_the_intents_made_from_it() {
 }
 
 #[tokio::test]
+async fn a_record_links_to_the_agent_and_the_intent_an_operation_made_on_it() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let store = Store::open_in_memory()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let repo = add_repo(&store, &tmp, "widgets", "https://example.com/octo/widgets").await;
+    let record = pull_request("#8");
+    let open = agent_at(repo.id, &tmp.path().join("open"), None);
+    let mut closed = agent_at(repo.id, &tmp.path().join("closed"), None);
+    closed.closed_at = Some(Utc::now());
+    for a in [&open, &closed] {
+        save(&store, a).await;
+    }
+    let made = intent_from(repo.id, "made", None, Utc::now());
+    save_intent(&store, &made).await;
+    let base = Utc::now();
+    let call = |agent: Option<AgentId>, intent: Option<IntentId>, n: i64| OperationCall {
+        id: OperationCallId::new(),
+        operation_id: "op".into(),
+        label: "Plan".into(),
+        started_by: CallStarter::Person,
+        state: CallState::Started,
+        outcome: OperationOutcome::Chat,
+        agent_id: agent,
+        intent_id: intent,
+        records: vec![record.clone()],
+        record_count: 1,
+        left_out: 0,
+        reason: None,
+        created_at: base + TimeDelta::seconds(n),
+        updated_at: base + TimeDelta::seconds(n),
+    };
+    for c in [
+        call(Some(open.id), None, 1),
+        call(None, Some(made.id), 2),
+        call(Some(closed.id), None, 3),
+    ] {
+        assert!(store
+            .insert_call(&c, std::slice::from_ref(&record), false)
+            .await
+            .unwrap_or_else(|e| panic!("insert call: {e}")));
+    }
+    let found = links(&store, &record, &LinkKeys::default())
+        .await
+        .unwrap_or_else(|e| panic!("links: {e}"));
+    assert_eq!(found.agents, [open.id]);
+    assert_eq!(found.intents, [made.id]);
+    let elsewhere = links(&store, &pull_request("#9"), &LinkKeys::default())
+        .await
+        .unwrap_or_else(|e| panic!("links: {e}"));
+    assert!(elsewhere.agents.is_empty() && elsewhere.intents.is_empty());
+
+    // An agent the record names by its folder that an operation also made
+    // on it is linked once, and each list is newest first across both.
+    let mut twice = agent_at(repo.id, &tmp.path().join("twice"), None);
+    twice.created_at = open.created_at + TimeDelta::seconds(10);
+    save(&store, &twice).await;
+    let older = intent_from(
+        repo.id,
+        "older",
+        Some(&record),
+        made.created_at - TimeDelta::seconds(10),
+    );
+    let newer = intent_from(
+        repo.id,
+        "newer",
+        Some(&record),
+        made.created_at + TimeDelta::seconds(10),
+    );
+    for i in [&older, &newer] {
+        save_intent(&store, i).await;
+    }
+    assert!(store
+        .insert_call(
+            &call(Some(twice.id), None, 4),
+            std::slice::from_ref(&record),
+            false
+        )
+        .await
+        .unwrap_or_else(|e| panic!("insert call: {e}")));
+    let by_folder = keys(Some(&text_of(&twice.worktree_path)), None, None);
+    let found = links(&store, &record, &by_folder)
+        .await
+        .unwrap_or_else(|e| panic!("links: {e}"));
+    assert_eq!(found.agents, [twice.id, open.id]);
+    assert_eq!(found.intents, [newer.id, made.id, older.id]);
+}
+
+#[tokio::test]
 async fn links_are_capped_newest_first() {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}"));
     let store = Store::open_in_memory()
@@ -477,4 +569,57 @@ async fn links_are_capped_newest_first() {
         .unwrap_or_else(|e| panic!("links: {e}"));
     let newest: Vec<IntentId> = intents.iter().rev().take(MAX_LINKS).map(|i| i.id).collect();
     assert_eq!(found.intents, newest);
+}
+
+#[tokio::test]
+async fn an_intent_this_build_cannot_read_does_not_fail_a_record_s_links() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let db = tmp.path().join("smithagents.db");
+    let store = Store::open(&db).await.unwrap_or_else(|e| panic!("{e}"));
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap_or_else(|e| panic!("raw pool: {e}"));
+    let repo = add_repo(&store, &tmp, "widgets", "https://example.com/octo/widgets").await;
+    let record = pull_request("#8");
+    let base = Utc::now();
+    let made = intent_from(repo.id, "made", None, base);
+    let unread = intent_from(
+        repo.id,
+        "unread",
+        Some(&record),
+        base + TimeDelta::seconds(5),
+    );
+    for i in [&made, &unread] {
+        save_intent(&store, i).await;
+    }
+    let call = OperationCall {
+        id: OperationCallId::new(),
+        operation_id: "op".into(),
+        label: "Plan".into(),
+        started_by: CallStarter::Person,
+        state: CallState::Started,
+        outcome: OperationOutcome::Intent,
+        agent_id: None,
+        intent_id: Some(made.id),
+        records: vec![record.clone()],
+        record_count: 1,
+        left_out: 0,
+        reason: None,
+        created_at: base,
+        updated_at: base,
+    };
+    assert!(store
+        .insert_call(&call, std::slice::from_ref(&record), false)
+        .await
+        .unwrap_or_else(|e| panic!("insert call: {e}")));
+    sqlx::query("UPDATE intents SET state = 'no-such-state' WHERE id = ?")
+        .bind(unread.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not spoilt: {e}"));
+    let found = links(&store, &record, &LinkKeys::default())
+        .await
+        .unwrap_or_else(|e| panic!("links: {e}"));
+    // Listed by id and time alone, newest first: the row is never read whole.
+    assert_eq!(found.intents, [unread.id, made.id]);
 }

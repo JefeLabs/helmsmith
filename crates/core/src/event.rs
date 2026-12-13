@@ -10,6 +10,7 @@ use crate::intent::Intent;
 use crate::limits::LimitsStatus;
 use crate::monitor::{Alert, Monitor};
 use crate::plugin::PluginStatus;
+use crate::prompt_operation::OperationCall;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -93,13 +94,20 @@ pub enum EventKind {
     /// sentence, a time or the settings. It carries nothing; a client reads
     /// `GET /v1/sign-ins`.
     SignInsUpdated {},
+    /// A person's prompt-based operation was made, changed or deleted. A
+    /// plugin's loaded or dropped, and the caps' defaults set, publish nothing.
+    /// It carries nothing; a client reads `GET /v1/prompt-operations`.
+    PromptOperationsUpdated {},
+    /// A call of an operation was made, or changed: its state, its agent or
+    /// intent, its records or why it was not run.
+    OperationCallUpdated(OperationCall),
 }
 
 impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 18] = [
+    pub const TYPES: [&'static str; 20] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
@@ -118,6 +126,8 @@ impl EventKind {
         "alert_recovered",
         "monitor_updated",
         "sign_ins_updated",
+        "prompt_operations_updated",
+        "operation_call_updated",
     ];
 
     /// The `type` this kind is sent with.
@@ -141,6 +151,8 @@ impl EventKind {
             EventKind::AlertRecovered(_) => "alert_recovered",
             EventKind::MonitorUpdated(_) => "monitor_updated",
             EventKind::SignInsUpdated {} => "sign_ins_updated",
+            EventKind::PromptOperationsUpdated {} => "prompt_operations_updated",
+            EventKind::OperationCallUpdated(_) => "operation_call_updated",
         }
     }
 }
@@ -169,7 +181,8 @@ mod tests {
     };
     use crate::palette::AgentColor;
     use crate::parts::PartKind;
-    use crate::plugin::{PluginState, ResourceStatus, SettingField};
+    use crate::plugin::{PluginState, RecordRef, ResourceStatus, SettingField};
+    use crate::prompt_operation::{CallStarter, CallState, OperationOutcome};
 
     const AGENT_ID: &str = "6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10";
     const REPO_ID: &str = "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35";
@@ -470,6 +483,35 @@ mod tests {
 
     const MONITOR_JSON: &str = r#"{"id":"github:review-waiting","origin":{"kind":"plugin","plugin_id":"github"},"label":"Reviews waiting","target":{"by":"resource","plugin_id":"github","resource":"pulls"},"filter":{"state":"open"},"kind":"each","level":"warn","warn_at":null,"alert_at":null,"compare":"at_least","hold_secs":600,"renotify_secs":null,"message":null,"enabled":false,"muted":false,"muted_until":null,"state":"no_data","state_since":null,"stale":true,"open_alerts":0,"notes":[],"evaluated_at":null}"#;
 
+    fn operation_call() -> OperationCall {
+        OperationCall {
+            id: "4a8c2e60-1b7d-4f93-a5c8-6e0d9b3f7a21".parse().unwrap(),
+            operation_id: "github:triage".into(),
+            label: "Triage".into(),
+            started_by: CallStarter::Alert {
+                alert_id: ALERT_ID.parse().unwrap(),
+                monitor_id: "github:review-waiting".into(),
+                automatic: true,
+            },
+            state: CallState::NotRun,
+            outcome: OperationOutcome::Chat,
+            agent_id: None,
+            intent_id: None,
+            records: vec![RecordRef {
+                plugin_id: "github".into(),
+                resource: "pulls".into(),
+                id: "octo/alpha#7".into(),
+            }],
+            record_count: 1,
+            left_out: 0,
+            reason: Some("this daemon has started its 50 automatic runs of the day".into()),
+            created_at: time("2026-12-09T08:00:00Z"),
+            updated_at: time("2026-12-09T08:00:01Z"),
+        }
+    }
+
+    const OPERATION_CALL_JSON: &str = r#"{"id":"4a8c2e60-1b7d-4f93-a5c8-6e0d9b3f7a21","operation_id":"github:triage","label":"Triage","started_by":{"by":"alert","alert_id":"7d2e4b90-3c1a-4f86-b5e7-9a0c2d4e6f18","monitor_id":"github:review-waiting","automatic":true},"state":"not_run","outcome":"chat","agent_id":null,"intent_id":null,"records":[{"plugin_id":"github","resource":"pulls","id":"octo/alpha#7"}],"record_count":1,"left_out":0,"reason":"this daemon has started its 50 automatic runs of the day","created_at":"2026-12-09T08:00:00Z","updated_at":"2026-12-09T08:00:01Z"}"#;
+
     /// A folded tool call, its keys in order at every level: a `Value` writes
     /// them sorted, or in the order read when serde_json keeps that order.
     const TOOL_CALL_PART: &str = r#"{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"status":"in_progress","title":"cargo test","toolCallId":"toolu_01"}"#;
@@ -507,7 +549,8 @@ mod tests {
         }
     }
 
-    /// One event of every kind, with the exact JSON the daemon sends for it.
+    /// One event of every kind from before the operations, with the exact JSON the
+    /// daemon sends for it; `operation_kinds()` holds the kinds for operations.
     fn every_kind() -> Vec<(EventKind, String)> {
         vec![
             (
@@ -602,9 +645,23 @@ mod tests {
         ]
     }
 
+    /// The kinds of prompt-based operations, with the exact JSON sent for them.
+    fn operation_kinds() -> Vec<(EventKind, String)> {
+        vec![
+            (
+                EventKind::PromptOperationsUpdated {},
+                r#"{"type":"prompt_operations_updated","data":{}}"#.to_owned(),
+            ),
+            (
+                EventKind::OperationCallUpdated(operation_call()),
+                format!(r#"{{"type":"operation_call_updated","data":{OPERATION_CALL_JSON}}}"#),
+            ),
+        ]
+    }
+
     #[test]
     fn every_kind_has_its_pinned_json_and_round_trips() {
-        for (kind, json) in every_kind() {
+        for (kind, json) in every_kind().into_iter().chain(operation_kinds()) {
             let event = Event {
                 seq: 7,
                 at: time("2026-11-24T10:00:00Z"),
@@ -619,7 +676,7 @@ mod tests {
     #[test]
     fn types_lists_exactly_the_type_of_every_kind() {
         let mut seen = HashSet::new();
-        for (kind, _) in every_kind() {
+        for (kind, _) in every_kind().into_iter().chain(operation_kinds()) {
             let value = serde_json::to_value(&kind).unwrap();
             assert_eq!(value["type"], Value::from(kind.type_name()));
             assert!(EventKind::TYPES.contains(&kind.type_name()), "{kind:?}");

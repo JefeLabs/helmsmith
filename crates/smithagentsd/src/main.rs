@@ -42,6 +42,7 @@ use smithagents_server::lifecycle::{
 };
 use smithagents_server::limits::{LimitsMonitor, SysinfoProbe, SystemClock};
 use smithagents_server::monitors::{MonitorEngine, MonitorService};
+use smithagents_server::operations::{AutomaticRuns, OperationService};
 use smithagents_server::parts::close_all_open;
 use smithagents_server::paths::{ensure_private_real_dir, Paths};
 use smithagents_server::plugins::{
@@ -496,7 +497,6 @@ async fn run(
         &bus,
         &tasks,
     );
-    let (monitors, monitor_engine) = start_monitors(&store, &bus, &plugins, &tasks);
     let programs = Programs::new(program_service.clone(), tasks.clone());
     let harness: Arc<dyn Harness> = Arc::new(programs);
     // The gate answers from the last sample and never waits for one, and
@@ -537,6 +537,29 @@ async fn run(
     // failed, so the user can retry them. Must precede the scheduler.
     let recovered = intents.recover().await?;
     tracing::info!(count = recovered, "recovered intents left polishing");
+    // Calls of prompt-based operations the last daemon left starting are
+    // settled by what was made; then the records folders of finished calls
+    // go, and each call's goes when its agent is closed.
+    let operations = OperationService::new(
+        store.clone(),
+        bus.clone(),
+        plugins.clone(),
+        service.clone(),
+        intents.clone(),
+        None,
+    );
+    operations.recover(&tasks).await?;
+    operations.start_housekeeping(&tasks).await;
+    // Only now: a call left starting is settled before an automatic run's
+    // slot counts it, and an alert of the first pass already has its
+    // operation checked.
+    let (monitors, monitor_engine) = start_monitors(
+        &store,
+        &bus,
+        &plugins,
+        &tasks,
+        AutomaticRuns::new(operations, tasks.clone()),
+    );
     // Runs a first pass at once, so queued intents whose dependencies
     // resolved while the daemon was down start now.
     let scheduler = Scheduler::spawn(
@@ -893,14 +916,17 @@ fn mise_installer(no_install: Option<OsString>, home: Option<OsString>) -> MiseI
     MiseInstaller::published(user_home(home))
 }
 
-/// The monitors over `plugins`, and their engine started under `tasks`.
+/// The monitors over `plugins`, whose alerts that open are given to `runs`,
+/// and their engine started under `tasks`.
 fn start_monitors(
     store: &Store,
     bus: &EventBus,
     plugins: &PluginManager,
     tasks: &TaskScope,
+    runs: AutomaticRuns,
 ) -> (MonitorService, MonitorEngine) {
-    let monitors = MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()));
+    let monitors = MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()))
+        .with_follow_ups(Arc::new(runs));
     let engine = monitors.start(tasks.child_token());
     (monitors, engine)
 }

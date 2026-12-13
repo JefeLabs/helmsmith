@@ -84,7 +84,7 @@ pub(super) struct UnreadableRows(Arc<Mutex<BTreeSet<String>>>);
 impl UnreadableRows {
     /// Whether to warn about `key` now: at its first unreadable read, and at
     /// every one while the set is full and does not hold it.
-    fn first_sight(&self, key: &str) -> bool {
+    pub(super) fn first_sight(&self, key: &str) -> bool {
         let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if seen.contains(key) {
             return false;
@@ -289,8 +289,9 @@ impl Store {
         Ok(self.readable(&rows, "monitor", monitor_of))
     }
 
-    /// Removes the monitor, its state row and its alerts in one transaction.
-    /// `false` when there is no such monitor (nothing is then removed).
+    /// Removes the monitor, its state row, its alerts and its follow-up in
+    /// one transaction. `false` when there is no such monitor (nothing is
+    /// then removed).
     ///
     /// # Errors
     ///
@@ -304,14 +305,13 @@ impl Store {
         if done.rows_affected() == 0 {
             return Ok(false);
         }
-        sqlx::query("DELETE FROM monitor_state WHERE monitor_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM alerts WHERE monitor_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        for statement in [
+            "DELETE FROM monitor_state WHERE monitor_id = ?",
+            "DELETE FROM alerts WHERE monitor_id = ?",
+            "DELETE FROM monitor_follow_ups WHERE monitor_id = ?",
+        ] {
+            sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(true)
     }
@@ -608,11 +608,61 @@ impl Store {
         Ok(recovered)
     }
 
-    /// In one transaction: first sets `seen_at = now` on the state row of
-    /// every id in `known` that has one; then removes recovered alerts
-    /// recovered before `now - 30 days`, then all but the newest 5,000
-    /// recovered alerts of each monitor, and the state rows and alerts of
-    /// monitors not in `known` whose `seen_at` is before `now - 30 days`.
+    /// Recovers, by its columns, every live alert of `monitor_id` whose row
+    /// cannot be read (phase `recovered`, `recovered_at` = `at`; its JSON is
+    /// not written), so it no longer holds its record's place; how many. Each
+    /// is warned about by its id. Nothing is written when every row reads.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure.
+    pub async fn settle_unreadable_live_alerts(
+        &self,
+        monitor_id: &str,
+        at: DateTime<Utc>,
+    ) -> Result<u64, StoreError> {
+        let rows = sqlx::query(select_alert!(
+            "WHERE monitor_id = ? AND phase IN ('pending', 'open') ORDER BY since, id"
+        ))
+        .bind(monitor_id)
+        .fetch_all(self.state.reader())
+        .await?;
+        let unreadable: Vec<String> = rows
+            .iter()
+            .filter(|row| stored_alert_of(row).is_none())
+            .map(id_of)
+            .collect();
+        if unreadable.is_empty() {
+            return Ok(0);
+        }
+        let mut tx = self.state.begin_write().await?;
+        let mut settled = 0;
+        for id in &unreadable {
+            self.warn_unreadable("alert", id);
+            settled += sqlx::query(
+                "UPDATE alerts SET phase = 'recovered', recovered_at = ? \
+                 WHERE id = ? AND phase IN ('pending', 'open')",
+            )
+            .bind(ts(at))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        }
+        tx.commit().await?;
+        Ok(settled)
+    }
+
+    /// In one transaction: first sets `seen_at = now` on the state row, and
+    /// `updated_at = now` on the follow-up, of every id in `known` that has
+    /// one; then removes recovered alerts recovered before `now - 30 days`,
+    /// then all but the newest 5,000 recovered alerts of each monitor, and
+    /// the state rows, alerts and follow-ups of monitors not in `known` whose
+    /// `seen_at` is before `now - 30 days`; then the follow-ups of monitors
+    /// not in `known` with no state row (a plugin's never turned on) whose
+    /// `updated_at` is before it. A person's monitor (a row in `monitors`) is
+    /// never purged, even one whose row cannot be read and so is not in
+    /// `known`.
     ///
     /// # Errors
     ///
@@ -630,6 +680,11 @@ impl Store {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("UPDATE monitor_follow_ups SET updated_at = ? WHERE monitor_id = ?")
+                .bind(ts(now))
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
         }
         let mut purged = Purged {
             alerts: 0,
@@ -643,7 +698,8 @@ impl Store {
                 .rows_affected();
         purged.alerts += trim_recovered(&mut tx).await?;
         let stale = sqlx::query_scalar::<_, String>(
-            "SELECT monitor_id FROM monitor_state WHERE seen_at < ?",
+            "SELECT monitor_id FROM monitor_state WHERE seen_at < ? \
+             AND monitor_id NOT IN (SELECT id FROM monitors)",
         )
         .bind(&cutoff)
         .fetch_all(&mut *tx)
@@ -660,6 +716,24 @@ impl Store {
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();
+            sqlx::query("DELETE FROM monitor_follow_ups WHERE monitor_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let unseen = sqlx::query_scalar::<_, String>(
+            "SELECT monitor_id FROM monitor_follow_ups WHERE updated_at < ? \
+             AND monitor_id NOT IN (SELECT monitor_id FROM monitor_state) \
+             AND monitor_id NOT IN (SELECT id FROM monitors)",
+        )
+        .bind(&cutoff)
+        .fetch_all(&mut *tx)
+        .await?;
+        for id in unseen.iter().filter(|id| !known.contains(id.as_str())) {
+            sqlx::query("DELETE FROM monitor_follow_ups WHERE monitor_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(purged)

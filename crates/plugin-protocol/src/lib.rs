@@ -41,6 +41,7 @@ mod hosts;
 mod manifest;
 mod monitors;
 mod overrides;
+pub mod prompt_operations;
 mod resource_command;
 mod tools;
 mod views;
@@ -75,6 +76,11 @@ pub use monitors::{
 pub use overrides::{
     split_schema, stored_schema, FieldOverride, OverrideError, Overrides, ResourceOverrides,
     ValueOverride,
+};
+pub use prompt_operations::{
+    check_prompt, placeholders, row_key_known, substitute, OperationAppliesTo, OperationOutcome,
+    OperationScope, Placeholder, PromptError, PromptOperationDecl, MAX_OPERATIONS_PER_PLUGIN,
+    MAX_PROMPT_CHARS, MAX_ROW_VALUE_CHARS,
 };
 pub use resource_command::{
     is_usable_cursor, parse_command_page, PageError, ResourceCommand, SyncPageCommandExt,

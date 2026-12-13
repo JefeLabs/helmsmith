@@ -57,8 +57,8 @@ use smithagents_plugin_host::{
 };
 use smithagents_plugin_protocol::{
     split_schema, stored_schema, CommandDecl, FieldType, Filter, FilterError, HostMode, IconDecl,
-    Manifest, ResourceDecl, Role, Shape, SortDecl, SortDir, ToolDecl, BUILT_IN_FIELDS,
-    FILTER_GRAMMAR,
+    Manifest, PromptOperationDecl, ResourceDecl, Role, Shape, SortDecl, SortDir, ToolDecl,
+    BUILT_IN_FIELDS, FILTER_GRAMMAR,
 };
 use tokio::sync::{watch, Notify, Semaphore};
 use tokio::task::JoinHandle;
@@ -391,6 +391,15 @@ pub struct CommandsChecked {
 
 /// Where the manager reads the time it stores and publishes.
 pub type WallClock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+
+/// A plugin's declared prompt-based operation, with the plugin's name. A
+/// manifest's declaration is file text, never record text.
+#[derive(Debug, Clone)]
+pub struct DeclaredOperation {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub decl: PromptOperationDecl,
+}
 
 /// Owns every plugin. Cheap to clone; clones share one manager.
 #[derive(Clone)]
@@ -781,6 +790,55 @@ fn parse_sort<'r>(decl: &ResourceDecl, raw: &'r str) -> Result<(&'r str, SortDir
     Ok((key, dir))
 }
 
+/// A listing request read against its resource's declaration: its sort and its
+/// filter, parsed.
+struct ReadRequest {
+    sort: (String, SortDir),
+    filter: Option<Filter>,
+}
+
+impl ReadRequest {
+    /// The store's query for `req`, which this was read from.
+    fn query<'a>(&'a self, req: &'a ItemsRequest) -> ItemsQuery<'a> {
+        ItemsQuery {
+            limit: req.limit,
+            after: req.after.as_deref(),
+            q: req.q.as_deref(),
+            sort: (self.sort.0.as_str(), self.sort.1),
+            filter: self.filter.as_ref(),
+            parent: req.parent.as_deref(),
+        }
+    }
+}
+
+/// Checks `req` against `decl`: a sort it does not allow is `InvalidSort`, and
+/// a filter, or a parent on a resource without a parent field, is
+/// `InvalidFilter`.
+fn read_request(decl: &ResourceDecl, req: &ItemsRequest) -> Result<ReadRequest, ManagerError> {
+    let sort = match req.sort.as_deref() {
+        Some(raw) => {
+            let (key, dir) = parse_sort(decl, raw)?;
+            (key.to_owned(), dir)
+        }
+        None => {
+            let default = SortDecl::default();
+            (default.by, default.dir)
+        }
+    };
+    let filter = req
+        .filter
+        .as_ref()
+        .map(|raw| Filter::parse(raw, decl))
+        .transpose()
+        .map_err(ManagerError::InvalidFilter)?;
+    if req.parent.is_some() && decl.parent_field().is_none() {
+        return Err(ManagerError::InvalidFilter(FilterError::UnknownField(
+            PARENT.to_owned(),
+        )));
+    }
+    Ok(ReadRequest { sort, filter })
+}
+
 /// Appends to each of `plugins` its own `notes`, which are aligned with `plugins`.
 fn add_notes(plugins: &mut [LoadedPlugin], notes: Vec<Vec<String>>) {
     for (plugin, extra_notes) in plugins.iter_mut().zip(notes) {
@@ -1022,6 +1080,7 @@ impl PluginManager {
             plugins,
             vocabulary: status::vocabulary(),
             monitors: Vec::new(),
+            operations: Vec::new(),
         }
     }
 
@@ -1371,30 +1430,8 @@ impl PluginManager {
             .manifest
             .resource(resource)
             .ok_or(ManagerError::UnknownResource)?;
-        let default = SortDecl::default();
-        let sort = match req.sort.as_deref() {
-            Some(raw) => parse_sort(decl, raw)?,
-            None => (default.by.as_str(), default.dir),
-        };
-        let filter = req
-            .filter
-            .as_ref()
-            .map(|raw| Filter::parse(raw, decl))
-            .transpose()
-            .map_err(ManagerError::InvalidFilter)?;
-        if req.parent.is_some() && decl.parent_field().is_none() {
-            return Err(ManagerError::InvalidFilter(FilterError::UnknownField(
-                PARENT.to_owned(),
-            )));
-        }
-        let query = ItemsQuery {
-            limit: req.limit,
-            after: req.after.as_deref(),
-            q: req.q.as_deref(),
-            sort,
-            filter: filter.as_ref(),
-            parent: req.parent.as_deref(),
-        };
+        let read = read_request(decl, &req)?;
+        let query = read.query(&req);
         let page = self
             .inner
             .store
@@ -1405,6 +1442,35 @@ impl PluginManager {
             tracing::error!(plugin = %id, resource, "the store refused a listing its checks allowed: {reason}");
         }
         Ok(page?)
+    }
+
+    /// How many items `items(id, resource, req)` pages through (the request's
+    /// `limit` and `after` are not read). The request is checked exactly as
+    /// `items` checks it; a count the store refuses all the same is returned
+    /// as `ManagerError::Store` for the caller to answer and log.
+    ///
+    /// # Errors
+    ///
+    /// As [`items`](Self::items).
+    pub async fn count_items(
+        &self,
+        id: &str,
+        resource: &str,
+        req: &ItemsRequest,
+    ) -> Result<u64, ManagerError> {
+        let plugin = self.inner.plugin(id)?;
+        let effective = plugin.effective();
+        let decl = effective
+            .manifest
+            .resource(resource)
+            .ok_or(ManagerError::UnknownResource)?;
+        let read = read_request(decl, req)?;
+        let query = read.query(req);
+        Ok(self
+            .inner
+            .store
+            .count_listing(id, decl, &query, self.inner.now())
+            .await?)
     }
 
     /// The distinct values of a filterable text, enum, tags, link or ref
@@ -1696,6 +1762,28 @@ impl PluginManager {
             }));
         }
         (watched, declared)
+    }
+
+    /// The prompt-based operations of every plugin that is enabled and can
+    /// run, in plugin order and manifest order, and every plugin's name by
+    /// id. Copied out of memory: each plugin's lock is held only to copy.
+    pub fn operation_inputs(&self) -> (Vec<DeclaredOperation>, BTreeMap<String, String>) {
+        let mut operations = Vec::new();
+        let mut names = BTreeMap::new();
+        for plugin in self.inner.plugins.values() {
+            names.insert(plugin.id.clone(), plugin.manifest.name().to_owned());
+            if !(plugin.can_run() && plugin.live().enabled) {
+                continue;
+            }
+            operations.extend(plugin.manifest.prompt_operations().iter().map(|decl| {
+                DeclaredOperation {
+                    plugin_id: plugin.id.clone(),
+                    plugin_name: plugin.manifest.name().to_owned(),
+                    decl: decl.clone(),
+                }
+            }));
+        }
+        (operations, names)
     }
 }
 
