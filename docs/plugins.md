@@ -2058,7 +2058,9 @@ code in a prompt survives.
   `^[a-z][a-z0-9_]{0,63}$` and names a member every record has (`id`,
   `title`, `url`, `updated_at`), a field of the resource, or a role the
   resource gives a field (`{row.reference}`); over a shape, a role or one of
-  the four members.
+  the four members, never a field by its key: there `{row.body}` reads the
+  field that carries the role `body` on the record's resource, never one
+  merely keyed `body`.
 - **`{count}`**, for `selection` and `dataset` only: how many records the
   call hands over.
 

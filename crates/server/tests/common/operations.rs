@@ -1529,6 +1529,22 @@ impl OpsFx {
             .unwrap_or_else(|e| panic!("the overrides were not set: {e}"));
     }
 
+    /// This daemon's overrides of the `tickets` plugin: a new text field
+    /// `summary`, which no ticket fills, given the role `body`, while the
+    /// tickets' own field keyed `body` keeps no role.
+    pub async fn summary_as_body_override(&self) {
+        let overrides = json!({"resources": [{"kind": "ticket", "fields": [
+            {"key": "summary", "label": "Summary", "type": "text", "role": "body"}
+        ]}]});
+        let overrides = serde_json::from_value(overrides)
+            .unwrap_or_else(|e| panic!("the overrides do not read: {e}"));
+        self.state
+            .plugins
+            .set_vocabulary("tickets", overrides)
+            .await
+            .unwrap_or_else(|e| panic!("the overrides were not set: {e}"));
+    }
+
     /// The records `target` names for `op`, as the operations part reads them at
     /// this moment.
     pub async fn gather(

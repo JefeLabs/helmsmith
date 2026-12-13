@@ -1700,6 +1700,37 @@ async fn over_a_shape_a_role_the_record_s_resource_leaves_unfilled_reads_empty()
 }
 
 #[tokio::test]
+async fn over_a_shape_a_placeholder_reads_its_role_never_a_field_of_that_key() {
+    // The override gives the tickets' role `body` to a new `summary` field, which no ticket
+    // fills; their own field keyed `body` ("Body of T3") keeps no role.
+    let fx = ops_fixture().await;
+    fx.summary_as_body_override().await;
+    let over_shape = fx
+        .operations()
+        .create(shape_row_op("Plan", "Plan {row.body}."))
+        .await
+        .unwrap();
+    let on_tickets = fx
+        .operations()
+        .create(row_op("Plan", "Plan {row.body}."))
+        .await
+        .unwrap();
+    for (op, wanted) in [(&over_shape, "Plan ."), (&on_tickets, "Plan Body of T3.")] {
+        let before = fx.harness.requests().len();
+        assert!(matches!(
+            fx.operations()
+                .call(&op.id, records_call(&["T3"]))
+                .await
+                .unwrap(),
+            CallAnswer::Started(_)
+        ));
+        let sent = wait_for_requests(&fx.harness, before + 1).await;
+        let prompt = &sent[before].prompt;
+        assert!(prompt.starts_with(wanted), "wanted {wanted:?}: {prompt}");
+    }
+}
+
+#[tokio::test]
 async fn over_a_shape_a_role_no_resource_of_it_gives_any_more_refuses_the_call() {
     let fx = ops_fixture().await;
     fx.assignee_override(true).await;
