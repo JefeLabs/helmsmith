@@ -16,7 +16,7 @@ use common::bar::{agent_event, label_of, open_tab};
 use common::hosts::{pull_request_draft, ready_host, FakeHosts, HostCall};
 use common::intents::intent;
 use common::sandboxes::in_sandbox;
-use common::steps::drawn;
+use common::steps::{click, drawn};
 use common::ui::{agent, fake_connection, open_shell_options};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
@@ -171,16 +171,6 @@ fn open_bar(
     cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
         .unwrap_or_else(|e| panic!("the window: {e}"));
     (window, state)
-}
-
-fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
-    let id = id.into();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(id, cx);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
-    cx.run_until_parked();
 }
 
 fn disabled(

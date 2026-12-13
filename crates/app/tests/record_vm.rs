@@ -157,16 +157,22 @@ fn a_blocked_docker_host_carries_the_command_that_allows_it() {
     );
     assert_eq!(shown[0].blocked.as_deref(), Some("Blocked: no rule allows it. To allow it for this agent, run in a terminal: sbx policy allow network --sandbox sa-000000-000000000000 telemetry.example.com."));
     assert_eq!(
+        shown[0].command.as_deref(),
+        Some("sbx policy allow network --sandbox sa-000000-000000000000 telemetry.example.com"),
+        "the command a person copies has no full stop"
+    );
+    assert_eq!(
         (
             shown[1].time.as_str(),
             shown[1].denied,
-            shown[1].blocked.as_deref()
+            shown[1].blocked.as_deref(),
+            shown[1].command.as_deref()
         ),
-        ("", false, None)
+        ("", false, None, None)
     );
     assert_eq!(
-        shown[2].blocked.as_deref(),
-        Some(BLOCKED_TEXT),
+        (shown[2].blocked.as_deref(), shown[2].command.as_deref()),
+        (Some(BLOCKED_TEXT), None),
         "a blocked entry kept without its sandbox's name"
     );
     assert_eq!(
@@ -194,6 +200,7 @@ fn a_host_or_name_that_is_not_plain_gets_no_command() {
     ] {
         let shown = record_entries(SandboxKind::DockerSandboxes, &[blocked(host, name)], false);
         assert_eq!(shown[0].blocked.as_deref(), Some(BLOCKED_TEXT), "{host:?}");
+        assert_eq!(shown[0].command, None, "{host:?}");
     }
     for sandbox in ["sa-0 x", "sb-000", "sa-;touch", "SA-000", "sa-"] {
         let shown = record_entries(
@@ -206,6 +213,7 @@ fn a_host_or_name_that_is_not_plain_gets_no_command() {
             Some(BLOCKED_TEXT),
             "{sandbox:?}"
         );
+        assert_eq!(shown[0].command, None, "{sandbox:?}");
     }
     assert!(
         is_plain_host("api.github.com")

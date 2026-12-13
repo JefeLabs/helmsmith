@@ -32,6 +32,7 @@ pub mod pull_request_form;
 pub(crate) mod question;
 pub mod rail;
 pub mod record_pane;
+pub mod record_sheet;
 pub mod run_sheet;
 pub mod settings;
 pub mod sign_ins;

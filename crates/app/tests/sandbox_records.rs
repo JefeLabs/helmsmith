@@ -9,11 +9,15 @@ mod common;
 
 use std::fs;
 use std::rc::Rc;
+use std::time::Duration;
 
-use common::bar::{agent_event, label_of, open_tab, texts_within};
+use common::bar::{agent_event, label_of, open_tab};
 use common::hosts::git_repo;
 use common::intents::FakeIntents;
-use common::sandboxes::{box_row, docker_row, in_sandbox, row, FakeSandboxes, SandboxCall};
+use common::sandboxes::{
+    box_row, docker_row, in_sandbox, record_of, row, FakeSandboxes, SandboxCall,
+};
+use common::steps::{click, drawn, with_window};
 use common::tab_groups::{open_tabs_shell_with, TabsShell};
 use common::ui::{fake_connection, open_shell_options};
 use gpui_kit::base::{test_support, Placement, Root};
@@ -24,18 +28,30 @@ use gpui_kit::{
 };
 use serde_json::{json, Value};
 use smithagents_app::app_state::AppStateStore;
+use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
+use smithagents_app::record_vm::{
+    BLOCKED_TEXT, COLUMNS, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
+};
+use smithagents_app::sandbox_vm::records_text;
 use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
+use smithagents_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
+use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::agent_bar::{
     agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORD_LINE_ID,
     AGENT_BAR_RECORD_SAID_ID,
 };
 use smithagents_app::views::chat_panel::chat_panel_id;
+use smithagents_app::views::record_sheet::{
+    record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id, record_unplaced_id,
+    DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID, RECORD_SHEET_ERROR_ID,
+    RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_NOTE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID,
+    RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
+};
 use smithagents_core::agent::{Agent, AgentState, Repo};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::sandbox::{RecordState, SandboxKind};
+use smithagents_core::sandbox::{RecordState, SandboxKind, SandboxRecord, SandboxRecordRow};
 
 fn connected(agents: Vec<Agent>, repos: Vec<Repo>) -> ShellModel {
     let mut model = ShellModel::new();
@@ -104,24 +120,18 @@ fn update_of(agent: &Agent, now: AgentState) -> EventKind {
     })
 }
 
-/// The record line drawn in `agent`'s chat panel in a fresh frame.
+/// The record line drawn in `agent`'s chat panel in a fresh frame: the name of its button.
 fn record_line_in(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,
     agent: AgentId,
 ) -> Option<String> {
-    let panel = chat_panel_id(agent);
-    let line = ElementId::from(AGENT_BAR_RECORD_LINE_ID);
-    let mut found = None;
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        found = test_support::texts(window)
-            .into_iter()
-            .find(|text| text.path().contains(&panel) && text.path().contains(&line))
-            .map(|text| text.text().to_owned());
+    with_window(cx, window, |window, _| {
+        window
+            .within(chat_panel_id(agent))
+            .try_find(AGENT_BAR_RECORD_LINE_ID)
+            .and_then(|line| line.label().map(str::to_owned))
     })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
-    found
 }
 
 /// A saved row of groups side by side, each with one chat tab, of `agents` in order, as the
@@ -148,16 +158,11 @@ fn saved_row(agents: &[&Agent]) -> Value {
     serde_json::to_value(row).unwrap_or_else(|e| panic!("a layout is JSON: {e}"))
 }
 
-/// The top of the first text drawn inside `id` in a fresh frame; it is drawn.
+/// The top of the element `id` in a fresh frame; it is drawn.
 fn top_of(cx: &mut TestAppContext, window: WindowHandle<Root>, id: ElementId) -> Pixels {
-    let mut top = None;
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        top = texts_within(window, &id)
-            .first()
-            .map(|(_, bounds)| bounds.origin.y);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
+    let top = with_window(cx, window, |window, _| {
+        window.try_find(id).map(|line| line.bounds().origin.y)
+    });
     top.unwrap_or_else(|| panic!("a line the test reads is not drawn"))
 }
 
@@ -869,4 +874,517 @@ fn the_same_record_after_a_turn_draws_no_line(cx: &mut TestAppContext) {
     agent_event(cx, &state, update_of(&mercury, AgentState::Done), 2);
     assert_eq!(fake.calls.borrow().len(), 2, "the turn's end is read");
     assert_eq!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID), None);
+}
+
+/// Opens `agent`'s tab (its bar reading `first`), then its sheet, whose list reads `rows` and
+/// whose newest record reads `record`.
+fn open_sheet(
+    cx: &mut TestAppContext,
+    agent: &Agent,
+    first: SandboxRecordRow,
+    rows: Vec<SandboxRecordRow>,
+    record: Result<SandboxRecord, LinkError>,
+) -> (WindowHandle<Root>, Rc<FakeSandboxes>) {
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![first]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![agent.clone()], vec![], &fake));
+    open_tab(cx, &state, agent.id);
+    fake.queue_rows(Ok(rows));
+    fake.queue_record(record);
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    (window, fake)
+}
+
+fn box_entries() -> Vec<Value> {
+    vec![
+        json!({"time": "2026-12-09T10:00:01Z", "result": "deny", "action": "net:connect", "resource": "blocked.example.com:443"}),
+        json!({"time": "2026-12-09T10:00:00Z", "result": "permit", "action": "shell:exec", "resource": "git status"}),
+    ]
+}
+
+/// A blocked Docker Sandboxes entry whose host and sandbox's name are plain.
+fn blocked_entry() -> Value {
+    json!({"host": "telemetry.example.com", "count": 3, "result": "blocked", "proxy_type": "forward",
+           "rule": "default", "reason": "not allowed", "sandbox": "sa-000000-000000000000"})
+}
+
+/// Whether some text painted in a fresh frame is `text`.
+fn painted(cx: &mut TestAppContext, window: WindowHandle<Root>, text: &str) -> bool {
+    with_window(cx, window, |window, _| {
+        test_support::texts(window)
+            .iter()
+            .any(|painted| painted.text() == text)
+    })
+}
+
+#[gpui_kit::test]
+fn the_line_opens_the_sheet_with_every_record_and_the_newest_read_whole(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![box_row(9, 1, 1), box_row(8, 4, 0)],
+        Ok(record_of(box_row(9, 1, 1), box_entries())),
+    );
+    assert_eq!(
+        fake.calls.borrow()[1..],
+        [
+            SandboxCall::Records {
+                agent: mercury.id,
+                limit: 100
+            },
+            SandboxCall::Record {
+                agent: mercury.id,
+                record: 9
+            }
+        ]
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_TITLE_ID).as_deref(),
+        Some(SHEET_TITLE)
+    );
+    assert!(label_of(cx, window, record_row_id(9))
+        .unwrap_or_default()
+        .ends_with("Strands Box: 1 allowed, 1 denied."));
+    assert!(label_of(cx, window, record_row_id(8)).is_some());
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_RECORDS_ID).as_deref(),
+        Some(records_text(SandboxKind::StrandsBox))
+    );
+    for caption in COLUMNS {
+        assert!(painted(cx, window, caption), "the column {caption}");
+    }
+    assert!(label_of(cx, window, record_entry_id(1)).is_some());
+    click(cx, window, DENIED_ONLY_ID);
+    assert!(label_of(cx, window, record_entry_id(0)).is_some());
+    assert_eq!(
+        label_of(cx, window, record_entry_id(1)),
+        None,
+        "the allowed entry is hidden"
+    );
+}
+
+#[gpui_kit::test]
+fn another_row_is_read_when_chosen(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![box_row(9, 1, 1), box_row(8, 4, 0)],
+        Ok(record_of(box_row(9, 1, 1), box_entries())),
+    );
+    fake.queue_record(Ok(record_of(box_row(8, 4, 0), vec![])));
+    click(cx, window, record_row_id(8));
+    assert_eq!(
+        fake.calls.borrow().last(),
+        Some(&SandboxCall::Record {
+            agent: mercury.id,
+            record: 8
+        })
+    );
+    assert_eq!(label_of(cx, window, record_entry_id(0)), None);
+}
+
+#[gpui_kit::test]
+fn an_answer_for_a_row_no_longer_chosen_is_never_drawn(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1), box_row(8, 4, 0)]));
+    let ninth = fake.hold_record();
+    let eighth = fake.hold_record();
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    click(cx, window, record_row_id(8));
+    assert_eq!(
+        fake.calls.borrow().last(),
+        Some(&SandboxCall::Record {
+            agent: mercury.id,
+            record: 8
+        })
+    );
+    // Row 9's answer comes once row 8 is chosen. Its read may have been given up: whether it
+    // still listens is not what this test is about.
+    let _ = ninth.send(Ok(record_of(box_row(9, 1, 1), box_entries())));
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_RECORDS_ID),
+        None,
+        "row 9's record is not drawn as row 8's"
+    );
+    assert_eq!(label_of(cx, window, record_entry_id(0)), None);
+    let own = json!({"time": "2026-12-08T09:00:00Z", "result": "permit", "action": "shell:exec", "resource": "cargo build"});
+    assert!(
+        eighth
+            .send(Ok(record_of(box_row(8, 4, 0), vec![own])))
+            .is_ok(),
+        "row 8's read waits"
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, record_entry_id(0)).as_deref(),
+        Some("2026-12-08T09:00:00Z"),
+        "row 8's own record is drawn"
+    );
+    assert_eq!(label_of(cx, window, record_entry_id(1)), None);
+}
+
+#[gpui_kit::test]
+fn a_sheet_opened_again_draws_only_its_own_answers(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1)]));
+    let first = fake.hold_record();
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    click(cx, window, RECORD_SHEET_CLOSE_ID);
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1)]));
+    let second = fake.hold_record();
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    assert_eq!(
+        fake.calls.borrow().len(),
+        5,
+        "the sheet read its list and record again"
+    );
+    let _ = first.send(Ok(record_of(box_row(9, 1, 1), box_entries())));
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, record_entry_id(0)),
+        None,
+        "the first sheet's answer is not the second's"
+    );
+    assert!(
+        second.send(Ok(record_of(box_row(9, 1, 1), vec![]))).is_ok(),
+        "the second sheet's read waits"
+    );
+    cx.run_until_parked();
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+    assert_eq!(label_of(cx, window, record_entry_id(0)), None);
+}
+
+/// Mercury's and Venus's tabs side by side, Venus's group used last and each bar's record line
+/// drawn; the reads of a sheet of Mercury's are queued.
+fn side_by_side(cx: &mut TestAppContext) -> (TabsShell, Rc<FakeSandboxes>, AgentId, AgentId) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
+    let options = ShellOptions {
+        sandbox_commands: Some(fake.clone()),
+        ..Default::default()
+    };
+    let shell = open_tabs_shell_with(
+        cx,
+        options,
+        (1200., 800.),
+        &[&mercury, &venus],
+        &[&mercury, &venus],
+    );
+    shell.split(cx, &venus, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
+    assert_eq!(
+        shell.active(cx),
+        Some(venus.id),
+        "Venus's group was used last"
+    );
+    assert!(record_line_in(cx, shell.window, mercury.id).is_some());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_record(Ok(record_of(box_row(1, 1, 0), vec![])));
+    (shell, fake, mercury.id, venus.id)
+}
+
+/// The reads of a sheet of `agent`'s, after the bars' own two.
+fn sheet_reads_of(agent: AgentId) -> [SandboxCall; 2] {
+    [
+        SandboxCall::Records { agent, limit: 100 },
+        SandboxCall::Record { agent, record: 1 },
+    ]
+}
+
+#[gpui_kit::test]
+fn the_line_opens_the_sheet_of_its_own_bar_s_agent(cx: &mut TestAppContext) {
+    let (shell, fake, mercury, _) = side_by_side(cx);
+    with_window(cx, shell.window, |window, cx| {
+        window
+            .within(chat_panel_id(mercury))
+            .click(AGENT_BAR_RECORD_LINE_ID, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow()[2..],
+        sheet_reads_of(mercury),
+        "the sheet is of the agent whose bar was pressed"
+    );
+}
+
+#[gpui_kit::test]
+fn the_line_pressed_from_the_keyboard_opens_the_sheet_of_its_own_bar_s_agent(
+    cx: &mut TestAppContext,
+) {
+    let (shell, fake, mercury, venus) = side_by_side(cx);
+    let mut focused = false;
+    for _ in 0..64 {
+        focused = with_window(cx, shell.window, |window, cx| {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            window
+                .within(chat_panel_id(mercury))
+                .try_find(AGENT_BAR_RECORD_LINE_ID)
+                .and_then(|line| line.focused())
+                == Some(true)
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused, "Mercury's record line takes the keyboard");
+    assert_eq!(
+        shell.active(cx),
+        Some(venus),
+        "the keyboard alone leaves Venus the active agent"
+    );
+    with_window(cx, shell.window, |window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow()[2..],
+        sheet_reads_of(mercury),
+        "the sheet is of the agent whose bar was pressed, not the active one"
+    );
+}
+
+#[gpui_kit::test]
+fn the_chosen_record_s_head(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let head = row(
+        5,
+        SandboxKind::DockerSandboxes,
+        RecordState::Read,
+        json!({
+            "counts": {"hosts": {"allowed": 1, "blocked": 0}},
+            "held_back": ["LOG_LEVEL"],
+            "said": "Its branch agent/Venus is on this computer.",
+            "unplaced": [{"variable": "NPM_TOKEN", "reason": "header"}],
+            "truncated": true,
+            "note": "A note of the tool's.",
+        }),
+    );
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 1, 0),
+        vec![head.clone()],
+        Ok(record_of(head, vec![])),
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_RECORDS_ID).as_deref(),
+        Some(records_text(SandboxKind::DockerSandboxes))
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_SAID_ID).as_deref(),
+        Some("Its branch agent/Venus is on this computer.")
+    );
+    assert_eq!(label_of(cx, window, RECORD_SHEET_HELD_BACK_ID).as_deref(),
+               Some("Not given to this sandboxed agent: LOG_LEVEL. Give each a route in Settings to pass it."));
+    assert_eq!(label_of(cx, window, record_unplaced_id(0)).as_deref(),
+               Some("Docker Sandboxes cannot place the header of NPM_TOKEN: change each route's header to bearer, token or a named header."));
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_TRUNCATED_ID).as_deref(),
+        Some(TRUNCATED_TEXT)
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_NOTE_ID).as_deref(),
+        Some("A note of the tool's.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_blocked_docker_host_shows_the_command_that_allows_it(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 1, 1),
+        vec![docker_row(5, 1, 1)],
+        Ok(record_of(docker_row(5, 1, 1), vec![blocked_entry()])),
+    );
+    assert_eq!(label_of(cx, window, record_blocked_id(0)).as_deref(),
+               Some("Blocked: no rule allows it. To allow it for this agent, run in a terminal: sbx policy allow network --sandbox sa-000000-000000000000 telemetry.example.com."));
+}
+
+#[gpui_kit::test]
+fn copy_puts_the_command_without_the_full_stop_on_the_clipboard(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let unnamed = json!({"host": "old.example.com", "count": 1, "result": "blocked"});
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 0, 2),
+        vec![docker_row(5, 0, 2)],
+        Ok(record_of(
+            docker_row(5, 0, 2),
+            vec![blocked_entry(), unnamed],
+        )),
+    );
+    click(cx, window, record_blocked_copy_id(0));
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("sbx policy allow network --sandbox sa-000000-000000000000 telemetry.example.com")
+    );
+    assert_eq!(
+        label_of(cx, window, record_blocked_id(1)).as_deref(),
+        Some(BLOCKED_TEXT)
+    );
+    assert!(
+        !drawn(cx, window, record_blocked_copy_id(1)),
+        "an entry with no command offers nothing to copy"
+    );
+}
+
+#[gpui_kit::test]
+fn an_empty_list_says_so(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![],
+        Ok(record_of(box_row(9, 1, 1), vec![])),
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_EMPTY_ID).as_deref(),
+        Some(NO_RECORDS_TEXT)
+    );
+    assert_eq!(
+        fake.calls.borrow().len(),
+        2,
+        "no record is read from an empty list"
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_read_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(4, 1, 0),
+        vec![box_row(4, 1, 0)],
+        Err(FakeIntents::api_error(
+            404,
+            "not_found",
+            "the record was not found",
+        )),
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        Some("the record was not found")
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_list_read_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Err(FakeIntents::api_error(
+        500,
+        "internal",
+        "the records could not be listed",
+    )));
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        Some("the records could not be listed")
+    );
+    assert_eq!(
+        fake.calls.borrow().len(),
+        2,
+        "no record is read without a list"
+    );
+}
+
+#[gpui_kit::test]
+fn a_read_with_no_answer_in_time_says_so(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    // No answer is queued for the record: it never comes.
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    cx.executor()
+        .advance_clock(DEFAULT_COMMAND_TIMEOUT + Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        Some(DAEMON_SILENT_TEXT)
+    );
+}
+
+#[gpui_kit::test]
+fn a_read_given_up_when_the_link_goes_away_says_so(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let _unanswered = fake.hold_record();
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    dispatch(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+}
+
+#[gpui_kit::test]
+fn the_sheet_closes(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![box_row(9, 1, 1)],
+        Ok(record_of(box_row(9, 1, 1), vec![])),
+    );
+    click(cx, window, RECORD_SHEET_CLOSE_ID);
+    assert_eq!(label_of(cx, window, RECORD_SHEET_TITLE_ID), None);
+}
+
+#[gpui_kit::test]
+fn close_has_the_focus_and_escape_closes_the_sheet(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![box_row(9, 1, 1)],
+        Ok(record_of(box_row(9, 1, 1), vec![])),
+    );
+    let focused = with_window(cx, window, |window, _| {
+        window
+            .try_find(RECORD_SHEET_CLOSE_ID)
+            .and_then(|close| close.focused())
+    });
+    assert_eq!(focused, Some(true), "Close has the focus");
+    with_window(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert_eq!(label_of(cx, window, RECORD_SHEET_TITLE_ID), None);
 }

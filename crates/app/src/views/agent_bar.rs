@@ -17,9 +17,12 @@
 //!
 //! For a sandboxed agent the bar also says its last turn's record: where a Docker Sandboxes
 //! worktree agent's work is, the record's line, what followed the turn, and what the agent
-//! was not given. The newest record is read when the agent's tab is shown in any group and was
-//! not read since its last turn ended, so a turn that ended behind another tab is read when its
-//! tab returns. There is one read at a time, the active tab's agent's first, and none while the
+//! was not given. The record's line opens the sheet of every record of the bar's own agent
+//! ([`record_sheet`]).
+//!
+//! The newest record is read when the agent's tab is shown in any group and was not read
+//! since its last turn ended, so a turn that ended behind another tab is read when its tab
+//! returns. There is one read at a time, the active tab's agent's first, and none while the
 //! link is away. A record is drawn as the last turn's only while no turn ended since it was
 //! read, the link has not gone away and no snapshot came since; after a turn ends, only a
 //! record newer than the one drawn before is drawn. When a turn's record was not stored, the
@@ -54,7 +57,7 @@ use crate::view_models::{
 };
 use crate::views::agents::{notify_link_error_in_one_line, notify_unreachable};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
-use crate::views::pull_request_form;
+use crate::views::{pull_request_form, record_sheet};
 
 /// Element id of the bar.
 pub const AGENT_BAR_ID: &str = "agent-bar";
@@ -625,53 +628,66 @@ impl AgentBar {
     }
 
     /// What the bar says of a sandboxed agent, under the top row: where a Docker Sandboxes
-    /// worktree agent's work is, then its last turn's record: the line, what followed the turn,
-    /// what the agent was not given and each route its tool could not place. `None` for an
-    /// agent with no sandbox, and while there is nothing to say.
+    /// worktree agent's work is, then its last turn's record: the line, which opens the sheet
+    /// of the agent's records, what followed the turn, what the agent was not given and each
+    /// route its tool could not place. `None` for an agent with no sandbox, and while there is
+    /// nothing to say.
     fn record_lines(&self, agent: &Agent, cx: &Context<Self>) -> Option<impl IntoElement> {
         agent.sandbox?;
         let agents = self.services.agents.read(cx);
         let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
-        let mut lines: Vec<(ElementId, String)> = Vec::new();
-        lines.extend(place_line(agent, repo).map(|text| (AGENT_BAR_PLACE_ID.into(), text)));
+        let native = self.services.appearance.read(cx).native_theme();
+        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
+        let line = |id: ElementId, text: String| muted_line(id, text, muted).into_any_element();
+        let mut lines: Vec<AnyElement> = Vec::new();
+        lines.extend(place_line(agent, repo).map(|text| line(AGENT_BAR_PLACE_ID.into(), text)));
         let turns = agents.turns_ended(agent.id);
         let drawn = self
             .records
             .get(&agent.id)
             .and_then(|kept| kept.drawn(turns));
         if let Some(record) = drawn {
-            lines.push((AGENT_BAR_RECORD_LINE_ID.into(), record_line(record)));
+            lines.push(Self::record_line_button(agent.id, record_line(record), cx));
             let notes = record_notes(record);
             lines.extend(
                 notes
                     .said
-                    .map(|text| (AGENT_BAR_RECORD_SAID_ID.into(), text)),
+                    .map(|text| line(AGENT_BAR_RECORD_SAID_ID.into(), text)),
             );
             lines.extend(
                 notes
                     .held_back
-                    .map(|text| (AGENT_BAR_HELD_BACK_ID.into(), text)),
+                    .map(|text| line(AGENT_BAR_HELD_BACK_ID.into(), text)),
             );
             lines.extend(
                 notes
                     .unplaced
                     .into_iter()
                     .enumerate()
-                    .map(|(n, text)| (agent_bar_unplaced_id(n), text)),
+                    .map(|(n, text)| line(agent_bar_unplaced_id(n), text)),
             );
         }
         if lines.is_empty() {
             return None;
         }
-        let native = self.services.appearance.read(cx).native_theme();
-        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
-        Some(
-            v_flex().w_full().gap_0p5().children(
-                lines
-                    .into_iter()
-                    .map(move |(id, text)| muted_line(id, text, muted)),
-            ),
-        )
+        Some(v_flex().w_full().gap_0p5().children(lines))
+    }
+
+    /// The record line, `text`: a button that opens the sheet of the records of `bars_own_agent`,
+    /// the agent this bar is drawn for, in whichever group its panel is. The active tab's agent
+    /// can be another, as when the button is pressed from the keyboard.
+    fn record_line_button(bars_own_agent: AgentId, text: String, cx: &Context<Self>) -> AnyElement {
+        h_flex()
+            .child(
+                Button::new(AGENT_BAR_RECORD_LINE_ID)
+                    .label(text)
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        record_sheet::open(this.services.clone(), bars_own_agent, window, cx);
+                    })),
+            )
+            .into_any_element()
     }
 
     /// What the last delivery said, under the top row.

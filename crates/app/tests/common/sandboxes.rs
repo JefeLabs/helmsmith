@@ -33,11 +33,14 @@ pub enum SandboxCall {
 pub struct FakeSandboxes {
     pub calls: RefCell<Vec<SandboxCall>>,
     rows: RefCell<VecDeque<RecordsAnswer>>,
-    records: RefCell<VecDeque<Result<SandboxRecord, LinkError>>>,
+    records: RefCell<VecDeque<RecordAnswer>>,
 }
 
 /// The answer a held read of an agent's records gets once the test sends it.
 pub type HeldRows = oneshot::Sender<Result<Vec<SandboxRecordRow>, LinkError>>;
+
+/// The answer a held read of one record gets once the test sends it.
+pub type HeldRecord = oneshot::Sender<Result<SandboxRecord, LinkError>>;
 
 impl FakeSandboxes {
     /// Queues the answer of the next read of an agent's records.
@@ -53,6 +56,24 @@ impl FakeSandboxes {
     pub fn hold_rows(&self) -> HeldRows {
         let (sender, held) = oneshot::channel();
         self.rows
+            .borrow_mut()
+            .push_back(async move { held.await.unwrap_or(Err(LinkError::Stopped)) }.boxed_local());
+        sender
+    }
+
+    /// Queues the answer of the next read of one record.
+    pub fn queue_record(&self, answer: Result<SandboxRecord, LinkError>) {
+        self.records
+            .borrow_mut()
+            .push_back(async move { answer }.boxed_local());
+    }
+
+    /// Queues, for the next read of one record, an answer the test sends later through the
+    /// sender returned: the read waits until then, and fails as a stopped link if the sender is
+    /// dropped unsent.
+    pub fn hold_record(&self) -> HeldRecord {
+        let (sender, held) = oneshot::channel();
+        self.records
             .borrow_mut()
             .push_back(async move { held.await.unwrap_or(Err(LinkError::Stopped)) }.boxed_local());
         sender
@@ -75,7 +96,7 @@ impl SandboxCommands for FakeSandboxes {
             .borrow_mut()
             .push(SandboxCall::Record { agent, record });
         match self.records.borrow_mut().pop_front() {
-            Some(answer) => async move { answer }.boxed_local(),
+            Some(answer) => answer,
             None => futures::future::pending().boxed_local(),
         }
     }
@@ -212,4 +233,18 @@ pub fn docker_row(id: i64, allowed: u64, blocked: u64) -> SandboxRecordRow {
         RecordState::Read,
         serde_json::json!({ "counts": counts }),
     )
+}
+
+/// The record of `row`, with these entries.
+pub fn record_of(row: SandboxRecordRow, entries: Vec<serde_json::Value>) -> SandboxRecord {
+    SandboxRecord {
+        id: row.id,
+        message_id: row.message_id,
+        provider: row.provider,
+        started_at: row.started_at,
+        ended_at: row.ended_at,
+        state: row.state,
+        summary: row.summary,
+        entries,
+    }
 }

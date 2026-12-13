@@ -148,6 +148,9 @@ pub struct EntryVm {
     /// Under a blocked Docker Sandboxes entry: the design's command that allows its host, or
     /// [`BLOCKED_TEXT`] alone ([`blocked_text`]).
     pub blocked: Option<String>,
+    /// The command of `blocked`'s sentence alone, without its full stop, for a person to copy;
+    /// `None` when the sentence gives none.
+    pub command: Option<String>,
 }
 
 // An entry names hosts, commands, files and its sandbox: `Debug` prints whether it was denied
@@ -182,12 +185,13 @@ fn box_entry(entry: &Value) -> EntryVm {
         rule: member(entry, "rule"),
         reason: member(entry, "reason"),
         blocked: None,
+        command: None,
     }
 }
 
 /// A Docker Sandboxes entry: What is `HOST (COUNT)` (the host alone when it has no count),
 /// Action its `proxy_type`; blocked when its `result` is `blocked`, with [`blocked_text`] for
-/// its host and the sandbox it names.
+/// its host and the sandbox it names, and that sentence's command.
 fn docker_entry(entry: &Value) -> EntryVm {
     let result = member(entry, "result");
     let host = member(entry, "host");
@@ -196,10 +200,9 @@ fn docker_entry(entry: &Value) -> EntryVm {
         None => host.clone(),
     };
     let denied = result == "blocked";
-    let blocked = denied.then(|| {
-        let sandbox = entry.get("sandbox").and_then(Value::as_str);
-        blocked_text(sandbox, &host)
-    });
+    let sandbox = entry.get("sandbox").and_then(Value::as_str);
+    let blocked = denied.then(|| blocked_text(sandbox, &host));
+    let command = denied.then(|| blocked_command(sandbox, &host)).flatten();
     EntryVm {
         time: member(entry, "time"),
         result,
@@ -209,6 +212,7 @@ fn docker_entry(entry: &Value) -> EntryVm {
         reason: member(entry, "reason"),
         denied,
         blocked,
+        command,
     }
 }
 
@@ -249,16 +253,23 @@ pub fn is_sandbox_name(name: &str) -> bool {
     })
 }
 
-/// The design's command when `host` is a plain host name and `sandbox` a sandbox's name,
-/// else `BLOCKED_TEXT`: the host comes from a log the agent can write to, and a person pastes
-/// the command into a shell.
+/// The design's command that allows `host` for the sandbox `sandbox`, when `host` is a plain
+/// host name and `sandbox` a sandbox's name; `None` otherwise: the host comes from a log the
+/// agent can write to, and a person pastes the command into a shell.
+fn blocked_command(sandbox: Option<&str>, host: &str) -> Option<String> {
+    sandbox
+        .filter(|name| is_sandbox_name(name) && is_plain_host(host))
+        .map(|name| format!("sbx policy allow network --sandbox {name} {host}"))
+}
+
+/// The design's sentence with its command ([`blocked_command`]) when there is one, else
+/// `BLOCKED_TEXT`.
 pub fn blocked_text(sandbox: Option<&str>, host: &str) -> String {
-    match sandbox {
-        Some(name) if is_sandbox_name(name) && is_plain_host(host) => format!(
-            "{BLOCKED_TEXT} To allow it for this agent, run in a terminal: sbx policy allow \
-             network --sandbox {name} {host}."
-        ),
-        _ => BLOCKED_TEXT.to_owned(),
+    match blocked_command(sandbox, host) {
+        Some(command) => {
+            format!("{BLOCKED_TEXT} To allow it for this agent, run in a terminal: {command}.")
+        }
+        None => BLOCKED_TEXT.to_owned(),
     }
 }
 
