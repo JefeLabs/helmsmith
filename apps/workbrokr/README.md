@@ -57,8 +57,25 @@ This writes `helmsmith.config.mjs` (edit the service commands, the scope templat
 - `work reap [--dry-run]`: the same for expired leases, parking the effort.
 - `work retire`: archive, remove the worktree, delete the local branches that are on origin, and run `services.postgres.purge` for the slot the area last held when no effort holds it and its ports are silent (`purgeSkipped` says why otherwise). The only destructive verb; refuses unpushed work.
 - `work audit`: dirty or unpushed worktrees, foreign checkouts, aging leases, drift, stale notices, archive size.
+- `work plugin sync <effort|lease> [--cursor <cursor>]`: one page of JSON of every effort or lease in the registry, for a tool that lists what workbrokr holds page by page (a command plugin, such as SmithAgents' workbrokr plugin). See [Listing for another tool](#listing-for-another-tool-work-plugin-sync).
 
 Exit codes: 0 ok, 2 refused (first stderr line is the reason; `--json` prints `{ code, message, details }`), 1 error. The registry is `$HELMSMITH_HOME/registry.json`, default `~/.cache/helmsmith`, written atomically under a lock.
+
+## Listing for another tool: `work plugin sync`
+
+`work plugin sync effort` and `work plugin sync lease` print one page of JSON on stdout and nothing else, in the shape of a command plugin's listing:
+
+```json
+{"upserts":[{"id":"eff_7f3a0001","title":"checkout (t-12)","url":"https://example.com/octo/alpha/pull/12","updated_at":"2026-12-01T10:30:00.000Z","version":"<sha256 of the listed record>","fields":{"project":"alpha","area":"checkout","task":"t-12","branch_type":"feature","mode":"fullstack","state":"active","branch":"feature/checkout","worktree":"/path/to/alpha/.claude/worktrees/checkout--t-12","project_root":"/path/to/alpha","pull_request":"https://example.com/octo/alpha/pull/12","started_at":"2026-12-01T08:00:00.000Z"}}],"deletes":[],"next_cursor":null,"done":true,"snapshot_complete":true}
+```
+
+- **An effort** is one worktree of one area, from `work start` to `work retire`: `project`, `area`, `task`, `branch_type` (the effort's type), `mode`, `state` (`starting`, `active`, `parked`, `finished`), `branch`, `worktree`, `project_root` (the project's root as the registry holds it), `pull_request` and `started_at`. Its title is `<area>` or `<area> (<task>)`, its url the pull request, its `updated_at` the last activity.
+- **A lease** is a slot, a Storybook instance or a shared area an effort holds: `effort` (its parent), `kind` (`slot`, `storybook`, `commons`), `value` (as text), `ports` (`name=port` tags), `services` (the services it started), `expires_at` and `touched_at`. Its title is `<kind> <value>`, its `updated_at` the last touch.
+- A field with no value is left out (an effort with no task has no `task`). `version` is a digest of everything listed for the record, so it changes whenever the record does.
+- **Pages.** Records come in id order, at most 500 (and about 4 MiB) a page. A page that is not the last has `done: false` and a `next_cursor`; give it back with `--cursor` for the next page. The last page is `done` and `snapshot_complete` with `next_cursor: null`: the listing was the whole registry. A cursor it does not know (another resource's, an old one) prints the first page.
+- **What it touches.** Nothing: it needs no project and runs from any folder, reads the registry once without its lock (every write renames a whole file into place), makes no folder (a missing `$HELMSMITH_HOME` is an empty listing), and starts or stops nothing.
+- **Exit codes.** 0 with a page; 2 with `{ code, message, details }` on stderr for `RESOURCE_UNKNOWN` (neither `effort` nor `lease`) or `CURSOR_INVALID` (a cursor no page could have printed: empty, beginning with `-`, holding a NUL or a line break, over 4 KiB); 1 when the registry does not read.
+- A value that a listing's limits would refuse is cut or left out: a title over 512 characters is cut, at most 50 tags of at most 128 characters are kept, a pull request that is not a plain `http(s)` address and a time that is not RFC 3339 are left out, and a record whose id could not be a cursor, or whose fields are over 64 KiB, is not listed.
 
 ## What this phase does not do yet
 

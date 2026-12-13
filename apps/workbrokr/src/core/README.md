@@ -7,7 +7,7 @@ The shared core under helmsmith's work brokers. It knows nothing about any proje
 | `types` | `Manifest`, `Lease`, `Effort`, `RegistryFile`, `Owner`, `Mode`, `Notice` |
 | `errors` | `WorkkitError(code, message, details?)`, `exitCodeFor` (2 refused, 1 fault), `toErrorBody` |
 | `manifest` | `loadManifest(repoRoot)` for `.ts` / `.mjs` / `.json`, `validateManifest` (leaf areas, ports ↔ services, reserved slots, template variables) |
-| `registry` | `Registry.open(home)`: projects, leases, efforts; `update()` serialises every mutation under a directory lock and writes atomically; `allocateSlot` hands out the lowest free non-reserved slot |
+| `registry` | `Registry.open(home)`: projects, leases, efforts; `update()` serialises every mutation under a directory lock and writes atomically; `allocateSlot` hands out the lowest free non-reserved slot; `readRegistry(home)` reads it once with no lock and no folder made (`work plugin sync`) |
 | `ports` | `portsForSlot`, `rangesFor`, `claimRanges` (per-project ranges, overlap refused) |
 | `scopes` | `expandScopes(m, area, mode)`, `globsOverlap`, `pathsMatching`, `commonsTouched` |
 | `git` | `Git`: main-checkout detection, `syncFrom` (ff / merge / conflict left in place), worktrees, branches, push |

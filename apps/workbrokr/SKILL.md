@@ -47,6 +47,7 @@ description: Start, run, finish and audit area-based work with `work` (@helmsmit
 | `work reap [--dry-run] [--json]` | Expire idle leases |
 | `work retire --area a [--json]` | Archive and remove an area's worktree, and drop the database of the slot it last used if that slot is free (destructive) |
 | `work audit [--json]` | What would otherwise be forgotten |
+| `work plugin sync <effort\|lease> [--cursor c]` | One page of JSON of every effort or lease in the registry, in id order, for a tool that lists them (a command plugin); give `next_cursor` back for the next page. Reads only: no project, no lock, no writes |
 | `work mcp` | MCP stdio server |
 
 Every command takes `--project-root <dir>`; without it the repo is the main checkout of the current directory. Exit codes: 0 ok, 2 refused, 1 error.
@@ -57,7 +58,7 @@ Every command takes `--project-root <dir>`; without it the repo is the main chec
 
 ## Error codes
 
-Refusals (exit 2): `MANIFEST_INVALID`, `AREA_UNKNOWN`, `TYPE_UNKNOWN`, `MODE_UNKNOWN`, `MAIN_CHECKOUT`, `PROTECTED_BRANCH`, `EFFORT_OPEN`, `EFFORT_NOT_FOUND`, `SCOPE_CONFLICT`, `COMMONS_LOCKED`, `NO_FREE_SLOT`, `LEASE_NOT_FOUND`, `PORT_RANGE_TAKEN`, `SYNC_CONFLICT`, `DIRTY_WORKTREE`, `UNPUSHED`. Faults (exit 1): `MANIFEST_NOT_FOUND`, `HEALTH_TIMEOUT` (the last probe output is attached), `SERVICE_FAILED`, `STORYBROKR_FAILED`, `GIT_FAILED`, `INTERNAL`.
+Refusals (exit 2): `MANIFEST_INVALID`, `AREA_UNKNOWN`, `TYPE_UNKNOWN`, `MODE_UNKNOWN`, `MAIN_CHECKOUT`, `PROTECTED_BRANCH`, `EFFORT_OPEN`, `EFFORT_NOT_FOUND`, `SCOPE_CONFLICT`, `COMMONS_LOCKED`, `NO_FREE_SLOT`, `LEASE_NOT_FOUND`, `PORT_RANGE_TAKEN`, `SYNC_CONFLICT`, `DIRTY_WORKTREE`, `UNPUSHED`, `RESOURCE_UNKNOWN` and `CURSOR_INVALID` (`work plugin sync` only). Faults (exit 1): `MANIFEST_NOT_FOUND`, `HEALTH_TIMEOUT` (the last probe output is attached), `SERVICE_FAILED`, `STORYBROKR_FAILED`, `GIT_FAILED`, `INTERNAL`.
 
 ## Opening the pull request: `work pr`
 
