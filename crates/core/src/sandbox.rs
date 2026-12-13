@@ -914,11 +914,11 @@ mod tests {
         let text = format!("{summary:?}");
         assert!(
             text.contains("unplaced: 1") && text.contains("said: true"),
-            "{text}"
+            "the Debug text does not count the routes or mark the sentence"
         );
         assert!(
             !text.contains("NPM_TOKEN") && !text.contains("mercury"),
-            "{text}"
+            "the Debug text names a variable or quotes the sentence"
         );
         assert!(!format!("{:?}", summary.unplaced[0]).contains("NPM_TOKEN"));
     }

@@ -1697,11 +1697,11 @@ async fn a_record_names_the_routes_its_tool_could_not_place_and_what_it_said() {
         ]
     );
     let said = rows[0].summary.said.clone().unwrap_or_default();
-    assert!(said.starts_with("The branch moved."), "{said}");
     assert!(
-        !said.contains("5ecret-npm-77"),
-        "the value was kept: {said}"
+        said.starts_with("The branch moved."),
+        "the record does not keep what the tool said"
     );
+    assert!(!said.contains("5ecret-npm-77"), "the value was kept");
 }
 
 /// One turn of a fresh Strands Box agent in `sx`; `stop`: the daemon is shut

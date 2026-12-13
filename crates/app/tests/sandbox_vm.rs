@@ -689,7 +689,7 @@ fn the_editor_s_form_and_the_route_it_saves() {
     let shown = format!("{form:?}");
     assert!(
         !shown.contains("api.example.com") && !shown.contains("X-Octo"),
-        "{shown}"
+        "the Debug text names a host or a header"
     );
 }
 
@@ -745,6 +745,6 @@ fn a_route_change_replaces_its_variable_s_route_only() {
     );
     assert!(
         !shown.contains("NPM_TOKEN") && !shown.contains("registry"),
-        "{shown}"
+        "the Debug text names a variable or a host"
     );
 }

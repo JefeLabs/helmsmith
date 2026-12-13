@@ -596,9 +596,18 @@ mod tests {
         row.sign_in_variables = vec!["SA_OCTO_SIGN_IN".into(), "SA_OCTO_BASE".into()];
         row.sign_in_folder = Some("SA_OCTO_FOLDER".into());
         let text = format!("{row:?}");
-        assert!(text.contains("sign_in_variables: 2"), "{text}");
-        assert!(text.contains("sign_in_folder: Some(..)"), "{text}");
-        assert!(!text.contains("SA_OCTO"), "{text}");
+        assert!(
+            text.contains("sign_in_variables: 2"),
+            "the Debug text does not count the sign-in variables"
+        );
+        assert!(
+            text.contains("sign_in_folder: Some(..)"),
+            "the Debug text does not hide the sign-in folder"
+        );
+        assert!(
+            !text.contains("SA_OCTO"),
+            "the Debug text names a sign-in variable or folder"
+        );
     }
 
     #[test]
