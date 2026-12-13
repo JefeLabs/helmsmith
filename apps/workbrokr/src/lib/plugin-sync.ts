@@ -65,11 +65,14 @@ type Draft = Omit<SyncItem, 'version'>;
 const bytes = (s: string) => Buffer.byteLength(s, 'utf8');
 /**
  * A lone UTF-16 surrogate becomes U+FFFD: JSON.stringify writes one as `\udXXX`, which a strict
- * reader (serde_json) refuses, and one would refuse the whole page. (Node 20 or later; the lib
- * this package compiles against predates the method's typing.)
+ * reader (serde_json) refuses, and one would refuse the whole page. The method is Node 20's: an
+ * older Node a caller may run this on lists the value as it is rather than failing every page.
+ * (The lib this package compiles against predates the method's typing.)
  */
-const wellFormed = (s: string): string =>
-  (s as unknown as { toWellFormed(): string }).toWellFormed();
+const wellFormed = (s: string): string => {
+  const w = s as unknown as { toWellFormed?: () => string };
+  return typeof w.toWellFormed === 'function' ? w.toWellFormed() : s;
+};
 const text = (v: unknown): string | undefined =>
   typeof v === 'string' ? wellFormed(v) : undefined;
 const cut = (s: string, max: number) => {

@@ -514,6 +514,17 @@ describe('a value the contract would refuse never reaches the page', () => {
     expect(l.fields.ports).toEqual([`web${replaced}=3003`]);
   });
 
+  it('still lists on a Node without toWellFormed (18 or 19), leaving values as they are', () => {
+    const saved = Object.getOwnPropertyDescriptor(String.prototype, 'toWellFormed');
+    expect(saved).toBeDefined();
+    delete (String.prototype as { toWellFormed?: unknown }).toWellFormed;
+    try {
+      expect(only(syncPage(registry(), 'effort')).fields.area).toBe('checkout');
+    } finally {
+      Object.defineProperty(String.prototype, 'toWellFormed', saved as PropertyDescriptor);
+    }
+  });
+
   it('skips a record whose fields are over 64 KiB', () => {
     const page = syncPage(
       registry({
