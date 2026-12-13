@@ -1858,6 +1858,21 @@ impl PlanFx {
             .unwrap_or_else(|e| panic!("the key was not named: {e}"));
     }
 
+    /// Waits, at most 15 s, until the start's plan run has recorded agy's four
+    /// windows, then for its lock (held to the run's end, its publish
+    /// included): every event after this is the test's own.
+    async fn start_ended(&self) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while self.agy_windows().await.len() < 4 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start's plan run never recorded"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.answer().await;
+    }
+
     /// Waits, at most 5 s, until the service's key note reads `want`.
     async fn key_use_becomes(&self, want: Option<bool>, what: &str) {
         let note = self.service.agy_key_use();
@@ -2521,6 +2536,67 @@ async fn a_check_again_writes_the_names_answer_over_a_runs() {
     fx.service.agy_key_use().record(false);
     fx.check().await;
     assert_eq!(fx.service.agy_key_use().on_key(), Some(true));
+}
+
+#[tokio::test]
+async fn a_turns_write_does_not_hide_a_change_of_the_names() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "nothing named").await;
+    fx.start_ended().await;
+    // A turn given a key of its own writes it before the follower reads the
+    // names; it publishes nothing.
+    fx.service.agy_key_use().record(true);
+    let mut events = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    fx.name_the_key().await;
+    next_limits_updated(&mut events).await;
+}
+
+/// Pins the other half: the names' answer is the one last published, but a
+/// run wrote the other since (and a status published since may show it).
+#[tokio::test]
+async fn the_names_answer_over_a_runs_write_is_published() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    fx.name_the_key().await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(true), "the start").await;
+    fx.start_ended().await;
+    // As a run on the login would write it.
+    fx.service.agy_key_use().record(false);
+    let mut events = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    fx.check().await;
+    assert_eq!(fx.service.agy_key_use().on_key(), Some(true));
+    next_limits_updated(&mut events).await;
+}
+
+/// Pins the follower's `Lagged` arm: the service hears a bus of its own, of
+/// one event, which the secrets' events never reach; two events at once make
+/// it lag, and a lost event may have been the secrets', so it reads the
+/// names again.
+#[tokio::test]
+async fn a_lagging_follower_reads_the_names_again() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    let own = EventBus::new(1);
+    let _handle = fx.service.start(own.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "nothing named").await;
+    fx.start_ended().await;
+    fx.name_the_key().await;
+    assert_eq!(
+        fx.service.agy_key_use().on_key(),
+        Some(false),
+        "the secrets' event reached the service"
+    );
+    own.publish(EventKind::SignInsUpdated {});
+    own.publish(EventKind::SignInsUpdated {});
+    fx.key_use_becomes(Some(true), "after the lag").await;
 }
 
 // ---------------------------------------------------------------------------

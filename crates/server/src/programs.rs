@@ -359,6 +359,10 @@ pub struct ProgramService {
     sandboxes: Option<SandboxService>,
     /// Where every agy run of this service records whether it runs on a key.
     agy_key_use: AgyKeyUse,
+    /// The names' answer the service last published from (true: on a key;
+    /// false, as before any answer: the login), behind the lock that lets one
+    /// [`ProgramService::record_key_by_names`] at a time read and write it.
+    key_names: Arc<tokio::sync::Mutex<bool>>,
     /// agy's folders in the daemon's home; none until
     /// [`ProgramService::with_agy`], and without them agy is `unsupported`.
     agy: Option<AgyFolders>,
@@ -668,6 +672,7 @@ impl ProgramService {
             engine: None,
             sandboxes: None,
             agy_key_use: AgyKeyUse::default(),
+            key_names: Arc::default(),
             agy: None,
             plans: Arc::default(),
             limits: None,
@@ -726,11 +731,15 @@ impl ProgramService {
     /// agy's key use from the names alone ([`on_key_by_names`]): the names of
     /// `[agent_env]` and the daemon's variables
     /// [`Self::with_agent_env_names`] gave, written to the service's key
-    /// note. A change of what a hold reads (on a key or not: not known is the
-    /// login) publishes the limits and wakes the queue, as a hold may begin or
-    /// end; the start's first answer on the login publishes nothing. Nothing
-    /// without those names or agy's provider. Only the answer is logged, never
-    /// a name or a value.
+    /// note. The answer publishes the limits and wakes the queue, as a hold
+    /// may begin or end, when it differs from the names' answer last
+    /// published (a turn's own write, which publishes nothing, cannot hide
+    /// it) or from what the note held (a run wrote the other since); not
+    /// known is the login, so the start's first answer on the login publishes
+    /// nothing. One call at a time reads the names and writes the answer, so
+    /// an answer read before a change never lands after the change's. Nothing
+    /// without those names or agy's provider. Only the answer is logged,
+    /// never a name or a value.
     async fn record_key_by_names(&self) {
         let Some(names) = &self.agent_env_names else {
             return;
@@ -738,6 +747,7 @@ impl ProgramService {
         let Some(provider) = self.provider(AgentProgram::Agy) else {
             return;
         };
+        let mut published = self.key_names.lock().await;
         let AgentEnvNames { secrets, inherited } = &**names;
         let named: Vec<String> = secrets
             .overview()
@@ -748,7 +758,9 @@ impl ProgramService {
             .collect();
         let on = on_key_by_names(inherited, &named, &self.rules, &provider.fixed_env());
         tracing::debug!(on_key = on, "agy's key use read from its names");
-        if self.agy_key_use.record_for_holds(on) {
+        let note_moved = self.agy_key_use.record_for_holds(on);
+        let names_moved = std::mem::replace(&mut *published, on) != on;
+        if note_moved || names_moved {
             if let Some(limits) = &self.limits {
                 limits.recheck_holds().await;
             }

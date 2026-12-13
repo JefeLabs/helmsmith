@@ -302,6 +302,89 @@ fn unsupported(program: AgentProgram, sentence: fn(&Unusable) -> String) -> Harn
 mod tests {
     use super::*;
 
+    /// Pins `agy_structured`'s snapshot branch, which no request reaches
+    /// while agy does not polish ([`polishes`]): a structured run of a
+    /// harness given a snapshot builds agy's environment from it alone, so a
+    /// variable this test process has and the snapshot lacks never reaches
+    /// agy. Only names are recorded; the run's answer is not read.
+    #[tokio::test]
+    async fn agys_structured_run_reads_the_harness_snapshot() {
+        use crate::events::EventBus;
+        use crate::harness::agy::{AgyFolders, AgyKeyUse};
+        use crate::paths::Paths;
+        use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+        use crate::store::Store;
+        use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+
+        const PROCESS_ONLY: &str = "CARGO_MANIFEST_DIR";
+        assert!(
+            std::env::var_os(PROCESS_ONLY).is_some(),
+            "cargo sets {PROCESS_ONLY} for a test"
+        );
+        let tmp = tempfile::TempDir::new().unwrap();
+        let names = tmp.path().join("env-names");
+        std::fs::create_dir(tmp.path().join("cwd")).unwrap();
+        let quoted =
+            |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        let agy = smithagents_test_support::shell_script(
+            &tmp.path().join("agy"),
+            &format!(
+                "export FAKE_AGY_ENV_NAMES_FILE={}\nexec {} \"$@\"",
+                quoted(&names),
+                quoted(&smithagents_test_support::fake_agy())
+            ),
+        );
+        let manager = PluginManager::start(
+            Store::open_in_memory().await.unwrap(),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![tmp.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let home = tmp.path().join("home");
+        let snapshot = vec![
+            (
+                OsString::from("PATH"),
+                std::env::var_os("PATH").unwrap_or_default(),
+            ),
+            (OsString::from("HOME"), home.clone().into_os_string()),
+        ];
+        let programs = Programs::new(ProgramService::new(manager), TaskScope::new())
+            .with_env_snapshot(snapshot);
+        let harness = AgyHarness {
+            bin: agy,
+            version: None,
+            rules: Arc::default(),
+            fixed_env: Vec::new(),
+            default_model: None,
+            folders: AgyFolders::of(&Paths { home }),
+            first_step: std::time::Duration::from_secs(10),
+            key_use: AgyKeyUse::default(),
+        };
+        let req = StructuredRequest {
+            program: AgentProgram::Agy,
+            prompt: "hello".into(),
+            cwd: tmp.path().join("cwd"),
+            schema: serde_json::json!({"type": "object"}),
+            model: None,
+            effort: None,
+            system_prompt_append: None,
+            timeout: std::time::Duration::from_secs(10),
+            env: crate::secrets::AgentEnv::default(),
+        };
+        let _answer = programs.agy_structured(harness, req).await;
+        let names =
+            std::fs::read_to_string(&names).unwrap_or_else(|e| panic!("agy wrote no names: {e}"));
+        let has = |key: &str| names.lines().any(|name| name == key);
+        assert!(has("PATH") && has("HOME"), "the snapshot did not reach agy");
+        assert!(!has(PROCESS_ONLY), "{PROCESS_ONLY} reached agy");
+    }
+
     #[test]
     fn can_run_and_the_adapters_agree() {
         for program in AgentProgram::ALL {

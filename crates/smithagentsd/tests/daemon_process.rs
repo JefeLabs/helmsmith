@@ -2477,6 +2477,11 @@ async fn agys_plan_run_gets_the_named_variables_and_no_key() {
         smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST,
         "the guide names the session's variables of this system"
     );
+    assert_eq!(
+        CHECK_VARIABLES,
+        smithagents_plugin_host::BASE_ENV_ALLOWLIST,
+        "the guide names the variables the plugin host gives every check"
+    );
     let tmp = tempfile::tempdir().unwrap();
     let names_file = tmp.path().join("plan-env-names");
     let names_path = names_file.to_string_lossy().into_owned();
