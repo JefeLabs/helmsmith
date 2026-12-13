@@ -1137,6 +1137,25 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare, commits: n });
     });
 
+    it('NESTED_REPOSITORY: in a worktree git lists in another case, a local URL inside it spelled as the file system does is no cache (a case-insensitive file system)', async (ctx) => {
+      const parent = dirname(wt);
+      const upper = join(dirname(parent), basename(parent).toUpperCase());
+      if (!existsSync(upper)) return ctx.skip();
+      // the worktree added again through its parent typed in another case, as git then lists it
+      gitIn(repo.main, 'worktree', 'remove', wt);
+      wt = join(upper, basename(wt));
+      gitIn(repo.main, 'worktree', 'add', '-q', wt, 'feat/x');
+      expect(listed()).toContain(wt);
+      ignoring('.build/\n');
+      const source = bareCopy('a', network);
+      const disk = realpathSync.native(source);
+      expect(disk).not.toBe(source);
+      const bare = bareCopy('b', disk, source);
+      const n = strictly(bare);
+      expect(n).toBeGreaterThan(0);
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare, commits: n });
+    });
+
     // its own config may name a command: git status runs core.fsmonitor's to refresh the index
     // (git-config(1)), and `-c` overrides every config file (git(1)). Pinned by the arguments
     // workbrokr gives git; no such command is run
