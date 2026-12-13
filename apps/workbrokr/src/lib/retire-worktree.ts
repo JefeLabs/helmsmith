@@ -1177,8 +1177,8 @@ const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
 /**
  * The token a registration holds: undefined only when it or its token file is not there. One it
- * cannot search (its folder, or the folder of registrations) is FOLDER_UNREADABLE, as git lists
- * such a registration nowhere, which would read as after a prune.
+ * cannot search (its folder, or the folder of registrations) is FOLDER_UNREADABLE: git 2.54 and
+ * 2.56.1 were seen to list such a registration nowhere, which would read as after a prune.
  */
 const readToken = (admin: string) => {
   try {
@@ -1265,9 +1265,9 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     // a registration that still holds the token lives on at another path (`git worktree move`,
     // or `mv` and `git worktree repair`): the worktree moved away, and nothing here is the
     // removal's to finish. A cut-off leaves the path listed, and a prune takes the registration.
-    // One without its `gitdir`, which git lists nowhere, cannot show that it still names this path
-    // (git's documentation does not say it goes only after the folder): stale too, its branch kept,
-    // until `git worktree prune` removes it
+    // One without its `gitdir` (a hand edit, or a removal that stopped part way), which git 2.54
+    // and 2.56.1 were seen to list nowhere, cannot show that it still names this path: stale too,
+    // its branch kept, until `git worktree prune` removes it
     const registration = join(s.common, 'worktrees', m.name);
     if (readToken(registration) === m.token) return 'stale';
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
@@ -1357,7 +1357,8 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   let live: Mark | undefined;
   let liveFile = '';
   let refusal: WorkkitError | undefined;
-  // a registration that holds a dropped mark's token without its `gitdir`: git lists it nowhere
+  // a registration that holds a dropped mark's token without its `gitdir`, which git 2.54 and
+  // 2.56.1 were seen to list nowhere
   let lostGitdir: { registration: string; branch: string } | undefined;
   for (const { file, mark } of marksFor(common, target)) {
     const verdict = live ? 'stale' : judge(s, mark);

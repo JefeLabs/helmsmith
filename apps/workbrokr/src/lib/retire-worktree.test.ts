@@ -1759,8 +1759,8 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ).rejects.toThrow('cut off');
     expect(existsSync(wt)).toBe(false);
     expect(marks()).toHaveLength(1);
-    // as a `git worktree remove` cut off while deleting the registration leaves it, or a hand
-    // edit; git then lists it nowhere
+    // a hand edit, or a removal that stopped part way; git 2.54 and 2.56.1 were seen to list it
+    // nowhere, as the next line checks
     rmSync(join(registration(), 'gitdir'));
     expect(listed()).not.toContain(wt);
     // the mark goes stale, as for a moved worktree: dropped, and the refusal says what happened
