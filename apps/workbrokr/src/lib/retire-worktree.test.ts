@@ -1861,9 +1861,21 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     push();
     await expect(
       retire({ removeEntry: meanwhile(() => rmSync(join(registration(), 'gitdir'))) }),
-    ).rejects.toMatchObject({ code: 'WORKTREE_INVALID', details: { worktree: wt } });
+    ).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { worktree: wt },
+      message: expect.not.stringMatching(/retire again/),
+    });
     expect(existsSync(wt)).toBe(false);
     expect(existsSync(registration())).toBe(true);
+    expect(branchExists('feat/x')).toBe(true);
+    expect(marks()).toHaveLength(1);
+    // a retire after it drops the mark, and says what happened (point 43)
+    await expect(retire()).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { path: wt, registration: realpathSync(registration()) },
+    });
+    expect(marks()).toEqual([]);
     expect(branchExists('feat/x')).toBe(true);
   });
 
@@ -1893,8 +1905,21 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
           gitIn(repo.main, 'worktree', 'repair', other);
         }),
       }),
-    ).rejects.toMatchObject({ code: 'WORKTREE_INVALID', details: { worktree: wt } });
+    ).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { worktree: wt },
+      message: expect.not.stringMatching(/retire again/),
+    });
     expect(existsSync(registration())).toBe(true);
+    expect(listed()).toContain(realpathSync(other));
+    expect(branchExists('feat/x')).toBe(true);
+    expect(marks()).toHaveLength(1);
+    // a retire after it drops the mark: the path is no longer listed
+    await expect(retire()).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { path: wt },
+    });
+    expect(marks()).toEqual([]);
     expect(listed()).toContain(realpathSync(other));
     expect(branchExists('feat/x')).toBe(true);
   });
@@ -1916,10 +1941,19 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ).rejects.toMatchObject({
       code: 'WORKTREE_INVALID',
       details: { worktree: wt, registration: reg },
+      message: expect.stringMatching(/move it away, then retire again to finish/),
     });
     expect(readFileSync(work, 'utf8')).toBe('new work');
     expect(existsSync(registration())).toBe(true);
     expect(branchExists('feat/x')).toBe(true);
+    expect(marks()).toHaveLength(1);
+    // moved away, as the refusal asks: a retire after it finishes, and leaves the moved folder
+    const away = join(dirname(wt), 'wt-new');
+    renameSync(wt, away);
+    expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(readFileSync(join(away, 'new.txt'), 'utf8')).toBe('new work');
+    expect(existsSync(registration())).toBe(false);
+    expect(marks()).toEqual([]);
   });
 
   it('WORKTREE_INVALID: when git removes another registration that came to name the path, the one holding the mark is kept, with its branch', async (ctx) => {
@@ -1940,11 +1974,17 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ).rejects.toMatchObject({
       code: 'WORKTREE_INVALID',
       details: { worktree: wt, registration: reg },
+      message: expect.stringMatching(/retire again to finish/),
     });
     // git took the other one: the check after it can only find that out
     expect(existsSync(otherRegistration)).toBe(false);
     expect(existsSync(registration())).toBe(true);
     expect(branchExists('feat/x')).toBe(true);
+    expect(marks()).toHaveLength(1);
+    // a retire after it finishes
+    expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(registration())).toBe(false);
+    expect(marks()).toEqual([]);
   });
 });
 
