@@ -414,6 +414,38 @@ describe('retireWorktree: refusals change nothing', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
+  // as root every folder can be read
+  it.skipIf(process.getuid?.() === 0)(
+    'FOLDER_UNREADABLE: a folder it cannot read on the way to a hidden entry whose name is not valid UTF-8 is refused for that, naming the folder; made readable, the retire finishes',
+    async () => {
+      const blob = gitBytes(['hash-object', '-w', '--stdin'], Buffer.from('x'));
+      const name = Buffer.concat([Buffer.from('sub/'), badName]);
+      gitBytes(
+        ['update-index', '-z', '--index-info'],
+        Buffer.concat([Buffer.from(`100644 ${blob}\t`), name, nul]),
+      );
+      gitBytes(['update-index', '--skip-worktree', '-z', '--stdin'], Buffer.concat([name, nul]));
+      gitIn(wt, 'commit', '-q', '-m', 'a name that is not valid UTF-8, left out');
+      push();
+      const sub = join(wt, 'sub');
+      mkdirSync(sub);
+      chmodSync(sub, 0o000);
+      let err: unknown;
+      try {
+        err = await retire().catch((e: unknown) => e);
+      } finally {
+        chmodSync(sub, 0o755);
+      }
+      expect(err).toMatchObject({ code: 'FOLDER_UNREADABLE', details: { path: sub } });
+      expect((err as Error).message).toMatch(/cannot be read \(EACCES\).+make it readable/);
+      expect((err as Error).message).not.toMatch(/UTF-8|[Rr]ename/);
+      expect(marks()).toEqual([]);
+      // the way forward: readable, the entry is judged by its bit, as any absent one
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    },
+  );
+
   // never run here, as APFS refuses the name; the walk has no seam that could give it one
   it('DIRTY_WORKTREE: a hidden file on disk whose name is not valid UTF-8 cannot be told from another: the refusal says to rename it and commit the rename, and the retire after finishes (on a file system that takes such a name)', async (ctx) => {
     try {

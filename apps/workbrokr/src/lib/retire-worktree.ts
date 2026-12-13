@@ -307,7 +307,8 @@ function hiddenEntries(records: string[]): string[] {
 /**
  * Whether a name on disk below `top` reads as `rel` does, as workbrokr reads git's paths (UTF-8,
  * a byte that is not valid UTF-8 becoming U+FFFD), so a file git lists that way may stand there.
- * A folder it cannot read may hold one.
+ * A folder on the way it has no permission to read is refused for that, FOLDER_UNREADABLE naming
+ * it, as what it holds cannot be told; any other error but a missing folder is thrown as it is.
  */
 function mayStand(top: string, rel: string): boolean {
   let at: Buffer[] = [Buffer.from(top)];
@@ -320,7 +321,7 @@ function mayStand(top: string, rel: string): boolean {
       } catch (err) {
         const code = (err as NodeJS.ErrnoException).code;
         if (code === 'ENOENT' || code === 'ENOTDIR') continue;
-        return true;
+        throw unreadable(dir.toString(), err);
       }
       for (const name of names)
         if (name.toString('utf8') === part) next.push(Buffer.concat([dir, Buffer.from(sep), name]));
