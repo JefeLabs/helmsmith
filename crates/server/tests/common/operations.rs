@@ -345,6 +345,16 @@ pub async fn ops_fixture_with_follow_ups_and_programs(n: usize) -> OpsFx {
     follow_ups_fixture(n, true, true, true).await
 }
 
+/// The sandboxed one, whose agent environments are refused with
+/// [`REFUSED_ENV`], as a sign-in that cannot be resolved is.
+pub async fn ops_fixture_with_follow_ups_sandboxed_refused(n: usize) -> OpsFx {
+    let setup = Setup {
+        env: Some(Err(REFUSED_ENV.to_owned())),
+        ..follow_ups_setup(n, true, true, false)
+    };
+    build(setup, memory().await).await
+}
+
 async fn follow_ups_fixture(
     tickets: usize,
     automatic_intents: bool,
@@ -1411,6 +1421,14 @@ impl OpsFx {
     /// This daemon's home folder.
     pub fn home(&self) -> PathBuf {
         self.tmp.path().join("home")
+    }
+
+    /// Takes the `claude` stand-in out of the folder the program service
+    /// looks in, as Claude Code not installed; before anything asked whether
+    /// it runs, so no answer of it is kept.
+    pub fn uninstall_claude(&self) {
+        let claude = self.tmp.path().join("program-bin").join("claude");
+        std::fs::remove_file(claude).unwrap_or_else(|e| panic!("claude was not removed: {e}"));
     }
 
     /// The program service of [`ops_fixture_with_programs`].

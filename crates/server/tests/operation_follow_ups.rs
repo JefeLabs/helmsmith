@@ -1,8 +1,11 @@
-//! A monitor's operation, checked when one of its alerts opens: each check
-//! that needs no slow work, made under the evaluation lock, and the call it
-//! writes `not_run` with its reason. Over the fixture of
-//! `common/operations.rs`, whose monitor service runs on a clock 25 hours
-//! behind the real time and is evaluated by each test.
+//! A monitor's operation, run when one of its alerts opens: each check that
+//! needs no slow work, made under the evaluation lock, and the call it writes
+//! `not_run` with its reason; then the run of a claimed call, off the lock
+//! (the records, the repository, the place, the disk, the program's checks,
+//! the agent or the intent), which ends its call `started`, `not_run` or
+//! `failed`. Over the fixture of `common/operations.rs`, whose monitor
+//! service runs on a clock 25 hours behind the real time and is evaluated by
+//! each test.
 
 mod common;
 #[path = "common/operations.rs"]
@@ -11,10 +14,11 @@ mod operations_support;
 use chrono::{TimeDelta, Utc};
 use common::logs::logs;
 use operations_support::{
-    dataset_op, ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,
-    ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_on,
-    ops_fixture_with_follow_ups_sandboxed, records_call, row_op, ticket_monitor, wait_for_requests,
-    wait_until_calls, wait_until_settled,
+    dataset_op, dir_is_empty, ops_fixture_with_follow_ups,
+    ops_fixture_with_follow_ups_and_programs, ops_fixture_with_follow_ups_no_intents,
+    ops_fixture_with_follow_ups_on, ops_fixture_with_follow_ups_sandboxed,
+    ops_fixture_with_follow_ups_sandboxed_refused, records_call, row_op, ticket_monitor,
+    wait_for_requests, wait_until_calls, wait_until_settled, REFUSED_ENV,
 };
 use smithagents_core::agent::{AgentProgram, Isolation};
 use smithagents_core::intent::{CreateIntentRequest, IntentFilter, Phase, SeedInput};
@@ -1396,6 +1400,144 @@ async fn a_count_monitor_hands_its_matching_records_as_a_dataset() {
     assert!(sent.starts_with("Sort 3 tickets."));
     // A sandboxed agent is given them in the message.
     assert!(sent.contains("BEGIN RECORDS FROM Tickets"));
+}
+
+/// The reason of a run held by the disk of its repository's folder.
+const REPO_DISK_HELD: &str = "not run: this daemon's limits hold new agents now: the free disk \
+                              space of this repository's folder is under the limit";
+
+#[tokio::test]
+async fn the_disk_of_the_run_s_repository_holds_an_automatic_chat_run() {
+    // T1 open, naming the fixture's repository. The operation names none, so the repository and
+    // its disk are known only in the run.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
+    repository_disk_low(&fx).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, row_op("Triage", "{row.title}")).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].reason.as_deref(), Some(REPO_DISK_HELD));
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(no_records_folder(&fx));
+}
+
+#[tokio::test]
+async fn the_disk_of_the_run_s_repository_holds_an_automatic_intent_run() {
+    // T1 open, naming the fixture's repository; the operation names none.
+    let fx = ops_fixture_with_follow_ups(2).await;
+    repository_disk_low(&fx).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = NewPromptOperation {
+        outcome: OperationOutcome::Intent,
+        ..row_op("Triage", "{row.title}")
+    };
+    follow_up(&fx, &monitor, op).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].reason.as_deref(), Some(REPO_DISK_HELD));
+    assert!(fx
+        .state
+        .intents
+        .list(IntentFilter::default())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_count_call_refused_in_the_run_names_its_records() {
+    // T1, T3, T5 open: the count monitor alerts at 3, and the run is held by the disk of the
+    // repository its records name.
+    let fx = ops_fixture_with_follow_ups_sandboxed(5).await;
+    repository_disk_low(&fx).await;
+    let monitor = fx.count_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, dataset_op("Sweep", "Sort {count} tickets.")).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let call = &wait_until_settled(&fx, &monitor, 1).await[0];
+    assert_eq!(call.reason.as_deref(), Some(REPO_DISK_HELD));
+    let mut named: Vec<&str> = call.records.iter().map(|r| r.id.as_str()).collect();
+    named.sort_unstable();
+    assert_eq!((call.record_count, named), (3, vec!["T1", "T3", "T5"]));
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_holds_an_automatic_chat_run() {
+    // T1 open. The sign-in is resolved only in the run, by its program's checks.
+    let fx = ops_fixture_with_follow_ups_sandboxed_refused(2).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, row_op("Triage", "{row.title}")).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some(format!("not run: {REFUSED_ENV}").as_str())
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(no_records_folder(&fx));
+}
+
+#[tokio::test]
+async fn an_automatic_intent_run_whose_polish_program_is_not_installed_is_not_run() {
+    // T1 open. This daemon's default program, which polishes an intent, is not installed: the
+    // program service looks only in the test's own folder, and its `claude` stand-in is taken out.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
+    fx.uninstall_claude();
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = NewPromptOperation {
+        outcome: OperationOutcome::Intent,
+        ..row_op("Triage", "{row.title}")
+    };
+    follow_up(&fx, &monitor, op).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some(
+            "not run: Claude Code is not installed on this runtime: no claude where the daemon \
+             looks for it. Install it in Settings, Agent defaults, then Check again there."
+        )
+    );
+    assert!(fx
+        .state
+        .intents
+        .list(IntentFilter::default())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+/// Operation `new` made `monitor`'s, with no run cap.
+async fn follow_up(fx: &operations_support::OpsFx, monitor: &str, new: NewPromptOperation) {
+    let op = fx
+        .operations()
+        .create(new)
+        .await
+        .unwrap_or_else(|e| panic!("the operation was not made: {e}"));
+    fx.operations()
+        .set_follow_up(
+            monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the follow-up was not set: {e}"));
+}
+
+/// A floor of 10 GiB of free disk space, which only the fixture's repository's folder is under.
+async fn repository_disk_low(fx: &operations_support::OpsFx) {
+    fx.set_defaults(|d| d.limits.disk_min_free_gb = Some(10))
+        .await;
+    fx.probe.set_disks(Some(disk(500)));
+    fx.probe.set_disk(&fx.repo.path, Some(disk(1)));
+    fx.limits.sample_now().await;
+}
+
+/// Whether no call's records folder was made.
+fn no_records_folder(fx: &operations_support::OpsFx) -> bool {
+    let folders = fx.home().join("operations");
+    !folders.exists() || dir_is_empty(&folders)
 }
 
 fn disk(free_gib: u64) -> DiskReading {
