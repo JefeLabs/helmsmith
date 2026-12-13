@@ -50,6 +50,25 @@ impl PluginsModel {
             .find(|r| r.kind == kind)
     }
 
+    /// The roles the resources of `shape` give their fields, each once, in
+    /// plugin order then field order.
+    pub fn shape_roles(&self, shape: &str) -> Vec<String> {
+        let mut roles: Vec<String> = Vec::new();
+        let fields = self
+            .statuses
+            .iter()
+            .flatten()
+            .flat_map(|plugin| &plugin.resources)
+            .filter(|resource| resource.shape.as_deref() == Some(shape))
+            .flat_map(|resource| &resource.fields);
+        for role in fields.filter_map(|field| field.role.as_ref()) {
+            if !roles.contains(role) {
+                roles.push(role.clone());
+            }
+        }
+        roles
+    }
+
     /// Moves when the resource's records may have changed; 0 before. It is
     /// raised for every resource by each load, for a resource by a
     /// `resource_synced` that names it and by a `plugin_updated` that changes

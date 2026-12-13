@@ -18,9 +18,11 @@ use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::operations::OperationsRead;
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_client::ClientError;
+use smithagents_core::agent::{AgentProgram, Repo};
 use smithagents_core::ids::{OperationCallId, RepoId};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::monitor::{Alert, AlertRecord, Monitor, MonitorKind, MonitorTarget};
-use smithagents_core::plugin::{RecordRef, ResourceStatus};
+use smithagents_core::plugin::{PluginStatus, RecordRef, ResourceStatus};
 use smithagents_core::prompt_operation::{
     CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
     NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallsQuery,
@@ -213,12 +215,41 @@ pub fn caps(record: Option<u32>, run: Option<u32>) -> OperationCaps {
 /// The plugins as a model holds them once `tools::github_status()` is loaded:
 /// GitHub's `issue` is labelled `Issues`.
 pub fn plugins_with_github() -> PluginsModel {
+    plugins_with(vec![github_status()])
+}
+
+/// The plugins as a model holds them once `plugins` are loaded, in that order.
+pub fn plugins_with(plugins: Vec<PluginStatus>) -> PluginsModel {
     let mut model = ShellModel::new();
     model.apply(Action::PluginsLoaded {
-        plugins: vec![github_status()],
+        plugins,
         tools: Vec::new(),
     });
     model.plugins().clone()
+}
+
+/// Agent defaults whose new agents use `program`, every other default as it
+/// starts.
+pub fn defaults_with(program: AgentProgram) -> AgentDefaults {
+    AgentDefaults {
+        program,
+        ..AgentDefaults::default()
+    }
+}
+
+/// Repository id `n`.
+pub fn repo_id(n: u128) -> RepoId {
+    RepoId(Uuid::from_u128(n))
+}
+
+/// Repository `n`, a plain folder at `path`, added at [`CALL_TIME`].
+pub fn repo_at(path: &str, n: u128) -> Repo {
+    Repo {
+        id: repo_id(n),
+        path: path.into(),
+        source_control: None,
+        created_at: call_time(),
+    }
 }
 
 /// `call`, given the records `ids` of GitHub's `issue`, `count` of them in all.

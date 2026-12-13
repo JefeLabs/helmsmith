@@ -43,6 +43,7 @@ pub mod model;
 pub mod monitor_form_vm;
 pub mod monitors;
 pub mod notifier;
+pub mod operation_form_vm;
 pub mod operations;
 pub mod operations_vm;
 pub mod persistence;

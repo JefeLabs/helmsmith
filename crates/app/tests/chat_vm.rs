@@ -17,9 +17,9 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::{AppContext as _, TestAppContext};
 use smithagents_app::chat_vm::{
     effort_label, effort_menu, empty_lines, given_back, header_detail, mine_markdown, mode_label,
-    mode_meaning, model_menu, offered_modes, opening_mode, placeholder, send_allowed,
-    status_sentence, ChatItem, Menu, Settled, Transcript, LOST, NO_ANSWER, SEND_LABEL,
-    STILL_WORKING, WORKING,
+    mode_meaning, model_menu, offered_modes, opening_mode, placeholder, program_effort_menu,
+    program_model_menu, send_allowed, status_sentence, ChatItem, Menu, Settled, Transcript, LOST,
+    NO_ANSWER, SEND_LABEL, STILL_WORKING, WORKING,
 };
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
@@ -846,6 +846,94 @@ fn the_thinking_menu_is_hidden_for_a_program_without_levels() {
     assert_eq!(
         Effort::ALL.map(effort_label),
         ["Low", "Medium", "High", "Extra high", "Max"]
+    );
+}
+
+#[test]
+fn the_composer_s_menus_are_the_program_s_menus() {
+    let status = programs_with_models();
+    let claude_code = entry_of(&status, AgentProgram::ClaudeCode);
+    let defaults = runtime(Some("opus"), Some(Effort::High));
+    let agents = [
+        Agent {
+            model: Some("sonnet".to_owned()),
+            effort: Some(Effort::Low),
+            ..agent("Earth")
+        },
+        Agent {
+            model: Some("claude-opus-5-5".to_owned()),
+            effort: Some(Effort::Max),
+            ..agent("Mars")
+        },
+        agent("Mercury"),
+    ];
+    for agent in &agents {
+        for defaults in [None, Some(&defaults)] {
+            assert_eq!(
+                model_menu(agent, Some(&claude_code), defaults),
+                program_model_menu(
+                    agent.program,
+                    agent.model.as_deref(),
+                    Some(&claude_code),
+                    defaults
+                ),
+                "{}'s models",
+                agent.name
+            );
+            assert_eq!(
+                effort_menu(agent, Some(&claude_code), defaults),
+                program_effort_menu(agent.program, agent.effort, Some(&claude_code), defaults),
+                "{}'s thinking levels",
+                agent.name
+            );
+        }
+    }
+
+    // A program's own menus, with no agent.
+    let menu = program_model_menu(
+        AgentProgram::ClaudeCode,
+        Some("sonnet"),
+        Some(&claude_code),
+        Some(&defaults),
+    )
+    .unwrap_or_else(|| panic!("Claude Code has no model menu"));
+    assert_eq!(
+        (menu.shown.as_str(), menu.chosen.as_deref()),
+        ("Claude Sonnet", Some("sonnet"))
+    );
+    assert_eq!(texts(&menu).first().copied(), Some("Default (Claude Opus)"));
+    let menu = program_effort_menu(
+        AgentProgram::ClaudeCode,
+        None,
+        Some(&claude_code),
+        Some(&defaults),
+    )
+    .unwrap_or_else(|| panic!("Claude Code has no thinking menu"));
+    assert_eq!(
+        (menu.shown.as_str(), menu.chosen),
+        ("Default (High thinking)", None)
+    );
+    // The program picks the runtime's defaults: these name none for agy.
+    let agy = entry_of(&status, AgentProgram::Agy);
+    assert_eq!(
+        first_text(program_model_menu(
+            AgentProgram::Agy,
+            None,
+            Some(&agy),
+            Some(&defaults)
+        ))
+        .as_deref(),
+        Some("Default")
+    );
+    assert_eq!(
+        program_effort_menu(AgentProgram::Agy, None, Some(&agy), Some(&defaults)),
+        None,
+        "agy lists no thinking level"
+    );
+    assert_eq!(
+        program_model_menu(AgentProgram::ClaudeCode, None, None, None),
+        None,
+        "no model listed and none chosen"
     );
 }
 
