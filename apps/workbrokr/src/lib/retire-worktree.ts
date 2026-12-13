@@ -1134,15 +1134,14 @@ const readToken = (admin: string) => {
   return existsSync(f) ? readFileSync(f, 'utf8').trim() : undefined;
 };
 
-function marksFor(common: string, real: string): { file: string; mark: Mark }[] {
+function allMarks(common: string): { file: string; mark: Mark }[] {
   const dir = marksDir(common);
   if (!existsSync(dir)) return [];
   const found: { file: string; mark: Mark }[] = [];
   for (const f of readdirSync(dir).filter((n) => n.endsWith('.json'))) {
     try {
       const mark = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Mark;
-      if (mark.version === 1 && canonical(mark.path) === real)
-        found.push({ file: join(dir, f), mark });
+      if (mark.version === 1) found.push({ file: join(dir, f), mark });
     } catch {
       // an unreadable mark is no mark: the full checks run
     }
@@ -1150,7 +1149,23 @@ function marksFor(common: string, real: string): { file: string; mark: Mark }[] 
   return found;
 }
 
+const marksFor = (common: string, real: string) =>
+  allMarks(common).filter(({ mark }) => canonical(mark.path) === real);
+
+/**
+ * Writes the mark's token into its registration, then the mark. First it drops every mark that
+ * names the registration with the token it holds now, which is being replaced: one left at a moved
+ * worktree's old path would read as a cut-off there once the registration is gone, and delete the
+ * branch by its own decision. A mark of an earlier registration of the same name (pruned, its folder
+ * half deleted) holds another token, and is kept for the rerun that finishes it.
+ */
 function writeMark(common: string, mark: Mark): string {
+  const registration = join(common, 'worktrees', mark.name);
+  const held = readToken(registration);
+  if (held)
+    for (const { file, mark: other } of allMarks(common))
+      if (other.name === mark.name && other.token === held) rmSync(file, { force: true });
+  writeFileSync(join(registration, TOKEN_FILE), `${mark.token}\n`);
   mkdirSync(marksDir(common), { recursive: true });
   const file = join(marksDir(common), `${mark.token}.json`);
   writeFileSync(`${file}.tmp`, `${JSON.stringify(mark, null, 2)}\n`);
@@ -1192,8 +1207,15 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     // a registration that still holds the token lives on at another path (`git worktree move`,
     // or `mv` and `git worktree repair`): the worktree moved away, and nothing here is the
     // removal's to finish. A cut-off leaves the path listed, and a prune takes the registration.
+    // One without its `gitdir`, which git lists nowhere, is one git was part way through
+    // deleting, after the folder: the removal's own, finished below
     const registration = join(s.common, 'worktrees', m.name);
-    if (existsSync(registration) && readToken(registration) === m.token) return 'stale';
+    if (
+      existsSync(registration) &&
+      readToken(registration) === m.token &&
+      existsSync(join(registration, 'gitdir'))
+    )
+      return 'stale';
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
     // `.git` of its own, is finished, or an empty one, as the removal leaves between its marker
     // and the folder
@@ -1334,7 +1356,6 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     // followed directly by the removal
     const archived = o.manifest && folder ? archivePaths(main.path, o.manifest, label, e.path) : [];
     const token = randomUUID();
-    writeFileSync(join(common, 'worktrees', name, TOKEN_FILE), `${token}\n`);
     mark = { version: 1, token, name, path: e.path, head, branch, deleteBranch, archived, last };
     markFile = writeMark(common, mark);
     // after the mark: a cut-off between the two leaves an untouched folder, checked in full again
@@ -1397,11 +1418,12 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
   if (existsSync(admin) && readToken(admin) === mark.token) {
-    // with the folder gone, git drops only the registration; an older git that will not is
-    // helped by hand, but only when the registration still names this path and is not locked:
-    // either can change while the folder is deleted, and the token moves with the registration.
-    // git 2.56 removes such a registration itself, so no test reaches the removal by hand
-    // (its two refusals are tested)
+    // with the folder gone, git drops only the registration. One it will not drop is removed by
+    // hand: one without its `gitdir` (git was part way through deleting it), which git lists
+    // nowhere, so `worktree remove` cannot name it; and one an older git keeps. Only when the
+    // registration still names this path, or none, and is not locked: either can change while the
+    // folder is deleted, and the token moves with the registration. git 2.56 removes one whose
+    // `gitdir` is there itself (its two refusals are tested)
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
     if (r.code !== 0) {
       if (existsSync(join(admin, 'locked')))
@@ -1410,7 +1432,8 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
           `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
           { worktree: mark.path, registration: admin },
         );
-      if (folderOf(admin) !== canonical(mark.path))
+      const named = folderOf(admin);
+      if (named !== undefined && named !== canonical(mark.path))
         throw new WorkkitError(
           'WORKTREE_INVALID',
           `the registration ${admin} names another folder than ${mark.path} (git: ${r.err.trim().split('\n')[0]}), so it is kept with its branch; the folder at ${mark.path} is gone`,
