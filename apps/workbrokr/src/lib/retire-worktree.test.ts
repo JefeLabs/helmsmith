@@ -1706,14 +1706,26 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     // edit; git then lists it nowhere
     rmSync(join(registration(), 'gitdir'));
     expect(listed()).not.toContain(wt);
-    // the mark goes stale, as for a moved worktree: dropped, and the full checks refuse
-    await expect(retire()).rejects.toMatchObject({
+    // the mark goes stale, as for a moved worktree: dropped, and the refusal says what happened
+    // and what to do
+    const err = await retire().catch((e: unknown) => e);
+    expect(err).toMatchObject({
       code: 'WORKTREE_INVALID',
-      details: { path: wt },
+      details: { path: wt, registration: realpathSync(registration()), branch: 'feat/x' },
     });
+    const { message } = err as Error;
+    expect(message).toMatch(/has lost its `gitdir` file/);
+    expect(message).toMatch(/`git worktree prune`/);
+    expect(message).toMatch(/the branch feat\/x is now yours to delete/);
     expect(marks()).toEqual([]);
     expect(existsSync(registration())).toBe(true);
     expect(branchExists('feat/x')).toBe(true);
+    // said once: with the mark dropped, a retire again finds only a path git does not list
+    await expect(retire()).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { path: wt },
+      message: expect.stringMatching(/is not a worktree of this repository/),
+    });
     gitIn(repo.main, 'worktree', 'prune');
     expect(existsSync(registration())).toBe(false);
     expect(branchExists('feat/x')).toBe(true);

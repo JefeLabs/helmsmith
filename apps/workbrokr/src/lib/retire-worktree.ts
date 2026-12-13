@@ -1338,18 +1338,35 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   let live: Mark | undefined;
   let liveFile = '';
   let refusal: WorkkitError | undefined;
+  // a registration that holds a dropped mark's token without its `gitdir`: git lists it nowhere
+  let lostGitdir: { registration: string; branch: string } | undefined;
   for (const { file, mark } of marksFor(common, target)) {
     const verdict = live ? 'stale' : judge(s, mark);
     if (verdict === 'live') {
       live = mark;
       liveFile = file;
     } else if (verdict === 'stale') {
+      const registration = join(common, 'worktrees', mark.name);
+      if (
+        !entry &&
+        readToken(registration) === mark.token &&
+        !existsSync(join(registration, 'gitdir'))
+      )
+        lostGitdir ??= { registration, branch: mark.branch };
       if (markerIn(mark.path) === mark.token) rmSync(join(mark.path, MARKER), { force: true });
       rmSync(file, { force: true });
     } else refusal ??= verdict; // its mark kept for the rerun that finishes once the folder is moved
   }
   if (!live && refusal) throw refusal;
 
+  if (!live && !entry && lostGitdir) {
+    const { registration, branch } = lostGitdir;
+    throw new WorkkitError(
+      'WORKTREE_INVALID',
+      `${o.path} is not listed by git: its registration ${registration} holds the mark of a cut-off \`work retire\` but has lost its \`gitdir\` file, so workbrokr cannot tell that it still names this path; run \`git worktree prune\` to remove the registration. The mark is dropped, so the branch ${branch} is now yours to delete (\`git branch -d ${branch}\`)`,
+      { path: target, registration, branch },
+    );
+  }
   if (!live && !entry)
     throw new WorkkitError(
       'WORKTREE_INVALID',
