@@ -1272,28 +1272,40 @@ const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
 /**
  * The token a registration holds: undefined only when it or its token file is not there. One it
- * cannot search for want of permission (EACCES, EPERM) is FOLDER_UNREADABLE, naming the folder at
- * fault (the registration, or the folder of registrations): git 2.54 and 2.56.1 were seen to list
- * such a registration nowhere, which would read as after a prune. Any other error is thrown as it
- * is (INTERNAL, exit 1), which stops the retire there.
+ * cannot read for want of permission (EACCES, EPERM) is FOLDER_UNREADABLE, naming what is at
+ * fault: the folder of registrations or the registration, which cannot be searched (git 2.54 and
+ * 2.56.1 were seen to list such a registration nowhere, which would read as after a prune), or
+ * else the token file, which cannot be read. Any other error is thrown as it is (INTERNAL, exit
+ * 1), which stops the retire there.
  */
 const readToken = (admin: string) => {
+  const file = join(admin, TOKEN_FILE);
   try {
-    return readFileSync(join(admin, TOKEN_FILE), 'utf8').trim();
+    return readFileSync(file, 'utf8').trim();
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
     if (code !== 'EACCES' && code !== 'EPERM') throw err;
-    let at = admin;
-    try {
-      accessSync(dirname(admin), constants.X_OK);
-    } catch {
-      at = dirname(admin);
-    }
+    const searchable = (dir: string) => {
+      try {
+        accessSync(dir, constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const folder = [dirname(admin), admin].find((dir) => !searchable(dir));
+    const why = `so workbrokr cannot tell whether the registration ${admin} still holds the mark of this removal`;
+    if (folder)
+      throw new WorkkitError(
+        'FOLDER_UNREADABLE',
+        `${folder} cannot be searched, ${why}; make it searchable, then retire again`,
+        { path: folder },
+      );
     throw new WorkkitError(
       'FOLDER_UNREADABLE',
-      `${at} cannot be searched, so workbrokr cannot tell whether the registration ${admin} still holds the mark of this removal; make it searchable, then retire again`,
-      { path: at },
+      `${file} cannot be read, ${why}; make it readable, then retire again`,
+      { path: file },
     );
   }
 };

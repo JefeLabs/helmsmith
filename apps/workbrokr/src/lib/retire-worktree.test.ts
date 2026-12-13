@@ -1898,6 +1898,38 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     },
   );
 
+  it.skipIf(process.getuid?.() === 0)(
+    'FOLDER_UNREADABLE: a token file it cannot read, in folders it can search, is said to be that: the rerun refuses, naming the file, keeps the mark and the branch, and finishes once it can read it',
+    async () => {
+      push();
+      await expect(
+        retire({
+          removeFolder: (p) => {
+            rmdirSync(p);
+            throw new Error('cut off');
+          },
+        }),
+      ).rejects.toThrow('cut off');
+      const file = join(registration(), 'workbrokr-retiring');
+      const path = realpathSync(file);
+      chmodSync(file, 0o000);
+      let err: unknown;
+      try {
+        err = await retire().catch((e: unknown) => e);
+      } finally {
+        chmodSync(file, 0o644);
+      }
+      expect(err).toMatchObject({ code: 'FOLDER_UNREADABLE', details: { path } });
+      expect((err as Error).message).toMatch(
+        /cannot be read, so workbrokr cannot tell whether the registration .+ still holds the mark of this removal; make it readable, then retire again/,
+      );
+      expect((err as Error).message).not.toMatch(/searched|searchable/);
+      expect(marks()).toHaveLength(1);
+      expect(branchExists('feat/x')).toBe(true);
+      expect((await retire()).message).toMatch(/finished a removal that was cut off/);
+    },
+  );
+
   it.skipIf(process.getuid?.() === 0).each([
     ['the registration', () => registration()],
     ['the folder of registrations', () => dirname(registration())],
