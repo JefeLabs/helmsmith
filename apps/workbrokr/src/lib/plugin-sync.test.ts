@@ -387,6 +387,26 @@ describe('a value the contract would refuse never reaches the page', () => {
     expect(item.fields).not.toHaveProperty('started_at');
   });
 
+  it('leaves out a date or an hour that does not exist, which Date.parse would take', () => {
+    for (const bad of [
+      '2026-02-30T10:00:00Z',
+      '2026-04-31T10:00:00Z',
+      '2025-02-29T10:00:00Z',
+      '2026-12-01T24:00:00Z',
+      '2026-12-01T10:00:00+24:00',
+    ]) {
+      const efforts = [effort({ started: bad, lastActivity: bad })];
+      const item = only(syncPage(registry({ efforts }), 'effort'));
+      expect(item.updated_at, bad).toBeNull();
+      expect(item.fields, bad).not.toHaveProperty('started_at');
+    }
+    for (const good of ['2028-02-29T23:59:59Z', '2026-12-01T10:30:00.123+05:30']) {
+      const efforts = [effort({ started: good, lastActivity: good })];
+      const item = only(syncPage(registry({ efforts }), 'effort'));
+      expect([item.updated_at, item.fields.started_at], good).toEqual([good, good]);
+    }
+  });
+
   it('leaves out a parent that is no id, and a value that is no text', () => {
     const item = only(
       syncPage(

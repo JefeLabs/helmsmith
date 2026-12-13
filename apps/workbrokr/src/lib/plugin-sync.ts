@@ -71,9 +71,22 @@ const entriesOf = (o: unknown): [string, unknown][] =>
 const present = (entries: [string, unknown][]): Record<string, unknown> =>
   Object.fromEntries(entries.filter(([, v]) => v !== undefined));
 
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-const time = (v: unknown): string | undefined =>
-  typeof v === 'string' && RFC3339.test(v) && Number.isFinite(Date.parse(v)) ? v : undefined;
+const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
+
+/**
+ * `v` when it is an RFC 3339 time that exists: `Date.parse` alone takes 2026-02-30 and 24:00,
+ * which a strict reader refuses (and one refused time would refuse the whole page). A leap
+ * second is left out too.
+ */
+function time(v: unknown): string | undefined {
+  const m = typeof v === 'string' ? RFC3339.exec(v) : null;
+  if (!m) return undefined;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);
+  const days = new Date(Date.UTC(y, mo, 0)).getUTCDate(); // the last day of month `mo`
+  const offsetOk = m[8] === 'Z' || (Number(m[9]) <= 23 && Number(m[10]) <= 59);
+  const ok = mo >= 1 && mo <= 12 && d >= 1 && d <= days && h <= 23 && mi <= 59 && s <= 59;
+  return ok && offsetOk ? (v as string) : undefined;
+}
 
 /** A host, or a bracketed IPv6 address, with an optional port of 0 to 65535. */
 function plainHostPort(hostport: string): boolean {
