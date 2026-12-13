@@ -424,6 +424,36 @@ fn the_operation_sent_is_the_draft_and_the_two_texts() {
 }
 
 #[test]
+fn every_choice_of_an_edit_is_sent_as_it_stands() {
+    let mut op = operation("op1", OperationScope::Selection);
+    op.outcome = OperationOutcome::Intent;
+    op.repository = Some(repo_id(3));
+    op.program = Some(AgentProgram::Agy);
+    op.model = Some("model-a".into());
+    op.effort = Some(Effort::Low);
+    op.record_cap = CapSetting::Limit(1234);
+    let draft = draft_from_operation(&op, &plugins_with_github());
+    let sent = new_operation(
+        &draft,
+        &json!({"label": "Triage op1", "prompt": "Triage this issue"}),
+    );
+    assert_eq!(
+        sent,
+        NewPromptOperation {
+            label: op.label.clone(),
+            applies_to: op.applies_to.clone(),
+            prompt: op.prompt.clone(),
+            outcome: OperationOutcome::Intent,
+            repository: Some(repo_id(3)),
+            program: Some(AgentProgram::Agy),
+            model: Some("model-a".into()),
+            effort: Some(Effort::Low),
+            record_cap: CapSetting::Limit(1234),
+        }
+    );
+}
+
+#[test]
 fn an_intent_with_a_model_says_it_keeps_the_program_only() {
     let mut draft = draft_from_table("github", &github_issue_resource());
     draft.outcome = OperationOutcome::Intent;
