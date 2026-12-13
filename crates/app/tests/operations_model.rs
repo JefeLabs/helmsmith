@@ -14,14 +14,14 @@ use std::rc::Rc;
 
 use common::monitors::{alert_id, event, monitor};
 use common::operations::{
-    automatic, by_hand_on, call, caps, follow_up, loaded, operation, plugin_operation,
+    automatic, by_hand_on, call, call_id, caps, follow_up, loaded, operation, plugin_operation,
 };
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::{Entity, TestAppContext};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operations::{
-    moves_operations, OperationsModel, OperationsRead, MAX_CALLS_HELD,
+    moves_operations, OperationsModel, OperationsRead, MAX_CALLS_HELD, MAX_CALL_NEWS,
 };
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::ShellState;
@@ -585,6 +585,103 @@ fn a_held_read_s_answer_after_a_newer_begin_keeps_what_events_changed() {
     }
     assert_eq!(model.calls().len(), 1);
     assert_eq!(model.calls()[0].state, CallState::Started);
+}
+
+#[test]
+fn the_news_stops_at_sixty_four_and_the_serial_counts_on() {
+    let mut model = OperationsModel::default();
+    model.load(loaded());
+    for n in 1..=70 {
+        model.apply_event(&EventKind::OperationCallUpdated(call(
+            n,
+            CallState::Started,
+            automatic(n),
+        )));
+    }
+    assert_eq!(model.news().len(), MAX_CALL_NEWS);
+    assert_eq!(model.last_serial(), 70);
+    let serials: Vec<u64> = model.news().iter().map(|n| n.serial).collect();
+    assert_eq!(
+        serials,
+        (7..=70).collect::<Vec<u64>>(),
+        "the oldest go first"
+    );
+}
+
+#[test]
+fn a_failed_automatic_call_is_news() {
+    let mut model = OperationsModel::default();
+    model.load(loaded());
+    model.apply_event(&EventKind::OperationCallUpdated(call(
+        1,
+        CallState::Failed,
+        automatic(1),
+    )));
+    let told: Vec<_> = model.news().iter().map(|n| n.call.id).collect();
+    assert_eq!(told, vec![call_id(1)]);
+}
+
+#[test]
+fn a_call_no_longer_held_is_forgotten_by_the_news() {
+    let mut model = OperationsModel::default();
+    model.load(loaded());
+    model.apply_event(&EventKind::OperationCallUpdated(call(
+        1,
+        CallState::Started,
+        automatic(1),
+    )));
+    assert_eq!(model.last_serial(), 1);
+    // A connect's read answers 500 newer calls: call 1 is no longer held.
+    model.read_started(2);
+    model.load(OperationsRead {
+        number: 2,
+        calls: Some(
+            (2..=501)
+                .map(|n| call(n, CallState::Started, CallStarter::Person))
+                .collect(),
+        ),
+        ..loaded()
+    });
+    assert!(model.calls().iter().all(|c| c.id != call_id(1)));
+    // So its end is not remembered as told.
+    model.apply_event(&EventKind::OperationCallUpdated(call(
+        1,
+        CallState::Failed,
+        automatic(1),
+    )));
+    assert_eq!(model.last_serial(), 2);
+}
+
+#[test]
+fn a_connect_s_calls_drop_a_held_call_no_event_changed() {
+    let mut model = OperationsModel::default();
+    model.load(OperationsRead {
+        calls: Some(vec![
+            call(2, CallState::Started, CallStarter::Person),
+            call(1, CallState::Started, CallStarter::Person),
+        ]),
+        ..loaded()
+    });
+    model.read_started(2);
+    model.load(OperationsRead {
+        number: 2,
+        calls: Some(vec![call(2, CallState::Started, CallStarter::Person)]),
+        ..loaded()
+    });
+    let held: Vec<_> = model.calls().iter().map(|c| c.id).collect();
+    assert_eq!(held, vec![call_id(2)]);
+}
+
+#[test]
+fn a_plugin_s_update_while_the_plugins_are_unknown_marks_the_operations_stale() {
+    let mut model = ShellModel::new();
+    model.apply(Action::OperationsReadStarted(1));
+    model.apply(Action::OperationsRead(loaded()));
+    assert!(model.operations().operations_current());
+    assert!(model.plugins().plugin("github").is_none());
+    model.apply(event(1, EventKind::PluginUpdated(github_status())));
+    assert!(model.operations().reread_wanted());
+    assert!(!model.operations().operations_current());
 }
 
 #[test]
