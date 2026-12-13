@@ -686,6 +686,30 @@ fn a_chat_s_start_waits_as_a_create_does(cx: &mut TestAppContext) {
     );
 }
 
+/// What Start does is read from the preview, which is what Start sends: a preview that makes an
+/// intent waits the command timeout and says the intent may have been made, even for an
+/// operation the model holds as a chat.
+#[gpui_kit::test]
+fn start_waits_and_tells_the_outcome_previewed(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    answer_connect(&fake, vec![triage()]);
+    let opened = open_shell(cx, fake, |model| {
+        model.apply(Action::AgentDefaultsLoaded(container_defaults()));
+    });
+    let mut previewed = preview(1, 0, false);
+    previewed.outcome = OperationOutcome::Intent;
+    opened.fake.answer_preview(Ok(previewed));
+    open_sheet(cx, &opened, request());
+    assert!(start_on(cx, &opened));
+    opened.fake.hold_answers();
+    click(cx, opened.window, CALL_START_ID);
+    advance(cx, &opened, TIMEOUT + Duration::from_millis(1));
+    assert_eq!(
+        said(cx, &opened).as_deref(),
+        Some(start_silent_text(OperationOutcome::Intent))
+    );
+}
+
 #[gpui_kit::test]
 fn a_started_intent_opens_the_intent(cx: &mut TestAppContext) {
     let mut seed = triage();

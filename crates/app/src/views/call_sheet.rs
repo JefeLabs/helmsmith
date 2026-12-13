@@ -32,7 +32,8 @@
 //!   preview again for the operation as the model holds it now (the title
 //!   follows it).
 //! - **Start's wait** is a create's for a chat and the command timeout for an
-//!   intent, and is kept on the shell's command host, so the sheet may be
+//!   intent, the outcome the preview's (what Start sends, as the sentence
+//!   above Start says), and is kept on the shell's command host, so the sheet may be
 //!   closed while it waits: `Cancel` stays on and closes the sheet, never the
 //!   call. With the sheet open at the answer, a call made closes it and opens
 //!   what it made (the agent's chat once the model holds the agent, or the
@@ -589,7 +590,9 @@ impl CallSheet {
             return;
         };
         let id = shown.operation.id.clone();
-        let outcome = shown.operation.outcome;
+        // What Start makes is the preview's: it is what Start sends (a changed operation is
+        // refused as changed).
+        let outcome = shown.preview.outcome;
         let repository = shown.preview.repository;
         let label = operation_name(&shown.operation);
         let (future, wait) = {
@@ -736,7 +739,7 @@ impl CallSheet {
         if self.silent {
             let outcome = self
                 .shown()
-                .map_or(self.asked.outcome, |s| s.operation.outcome);
+                .map_or(self.asked.outcome, |s| s.preview.outcome);
             return Some(say(
                 start_silent_text(outcome).to_owned(),
                 paint.destructive,
