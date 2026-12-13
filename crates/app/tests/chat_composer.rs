@@ -35,7 +35,7 @@ use gpui_kit::{
     Pixels, Point, Render, Role, Styled as _, Subscription, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use smithagents_app::chat_vm::{status_sentence, STILL_WORKING};
+use smithagents_app::chat_vm::{status_sentence, LOST, STILL_WORKING};
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
@@ -1081,6 +1081,114 @@ fn sending_is_off_while_a_choice_is_in_flight_or_waits(cx: &mut TestAppContext) 
     h.focus_box(cx, earth.id);
     press(cx, h.window, "enter");
     assert_eq!(h.sent(), sent(earth.id, "hello"));
+}
+
+/// Earth's tab with the models loaded and "hello" typed: Send is on.
+fn hello_typed(cx: &mut TestAppContext) -> (Chat, Agent) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    type_text(cx, h.window, "hello");
+    assert!(!disabled(cx, h.window, SEND_ID), "on before a choice");
+    (h, earth)
+}
+
+#[gpui_kit::test]
+fn enter_while_a_choice_settles_sends_nothing_and_keeps_the_text(cx: &mut TestAppContext) {
+    let (h, earth) = hello_typed(cx);
+    let _reply = h.fake.reply();
+    let sonnet = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.focus_box(cx, earth.id);
+    press(cx, h.window, "enter");
+    assert_eq!(h.sent(), Vec::new(), "Enter while the choice is in flight");
+    assert_eq!(box_text(cx, h.window), "hello", "the box keeps its text");
+
+    release(cx, h.window, sonnet);
+    assert!(
+        !disabled(cx, h.window, SEND_ID),
+        "Send is back on once the choice is answered, with no further input"
+    );
+    press(cx, h.window, "enter");
+    assert_eq!(h.sent(), sent(earth.id, "hello"));
+}
+
+#[gpui_kit::test]
+fn sending_comes_back_after_a_refused_choice(cx: &mut TestAppContext) {
+    let (h, _) = hello_typed(cx);
+    h.fake.refuse_choice(invalid_model());
+    let refused = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert!(
+        disabled(cx, h.window, SEND_ID),
+        "while the choice is in flight"
+    );
+
+    release(cx, h.window, refused);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL)
+    );
+    assert!(
+        !disabled(cx, h.window, SEND_ID),
+        "on once the refusal is answered"
+    );
+}
+
+#[gpui_kit::test]
+fn sending_comes_back_after_the_link_is_lost_with_a_choice_in_flight(cx: &mut TestAppContext) {
+    let (h, _) = hello_typed(cx);
+    let gone = LinkError::Client(ClientError::Transport("the connection went".to_owned()));
+    h.fake.refuse_choice(gone);
+    let lost = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert!(
+        disabled(cx, h.window, SEND_ID),
+        "while the choice is in flight"
+    );
+    h.act(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    release(cx, h.window, lost);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(LOST),
+        "the choice in flight ends with the link"
+    );
+
+    h.act(cx, Action::ConnectionChanged(Connection::Connected));
+    assert!(!disabled(cx, h.window, SEND_ID), "on once the link is back");
+}
+
+#[gpui_kit::test]
+fn sending_comes_back_after_a_waiting_choice_falls_due_with_no_connection(cx: &mut TestAppContext) {
+    let (h, earth) = hello_typed(cx);
+    let sonnet = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.fake.refuse_choice(LinkError::NotConnected);
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    assert!(
+        disabled(cx, h.window, SEND_ID),
+        "while Sonnet is in flight and High waits"
+    );
+
+    release(cx, h.window, sonnet);
+    assert_eq!(
+        h.fake.chosen(),
+        [
+            (earth.id, model(Some("sonnet"))),
+            (earth.id, thinking(Effort::High))
+        ],
+        "High fell due and was sent"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(LOST),
+        "and answered that there is no connection"
+    );
+    assert!(
+        !disabled(cx, h.window, SEND_ID),
+        "on once the waiting choice is answered"
+    );
 }
 
 #[gpui_kit::test]
