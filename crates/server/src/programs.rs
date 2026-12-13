@@ -874,7 +874,8 @@ impl ProgramService {
     /// [`Self::plan_run`]'s body, taking what `kept` says is kept: for
     /// `AnyAge`, the held answer of agy's commands whatever its age
     /// ([`Self::held_or_checked`]) and its last plan run of the same file
-    /// and version whatever its age.
+    /// and version whatever its age; for `Pinned`, a pinned plan run only
+    /// (the commands' answer as for `YoungOrPinned`).
     async fn plan_run_with(&self, program: AgentProgram, kept: Kept) -> Option<PlanRun> {
         if program != AgentProgram::Agy {
             return None;
