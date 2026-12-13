@@ -133,9 +133,10 @@ pub(super) struct Found {
 /// # Errors
 ///
 /// The records' refusals ([`gather`]), the prompt's placeholders checked
-/// again against the records' resources ([`check_call_prompt`]), the
-/// repository's (`repo_not_found`, `RepositoryGone`, `NoRepository`), the
-/// place's and the message's ([`compose`]), and the store's.
+/// again against the records' resources, or the shape's
+/// ([`check_call_prompt`]), the repository's (`repo_not_found`,
+/// `RepositoryGone`, `NoRepository`), the place's and the message's
+/// ([`compose`]), and the store's.
 pub(crate) async fn prepare(
     svc: &OperationService,
     op: PromptOperation,
@@ -151,7 +152,7 @@ pub(crate) async fn prepare(
         now: Utc::now(),
     };
     let gathered = gather(&g, &op, target, cap).await?;
-    check_call_prompt(&op, &gathered.sources)?;
+    check_call_prompt(&op, &gathered.sources, &svc.plugins.monitor_inputs().0)?;
     let repo = repository_of(svc, &op, repository, &gathered).await?;
     let program = program_of(svc, &op).await?;
     let place = svc.agents.new_agent_place(&repo).await?;

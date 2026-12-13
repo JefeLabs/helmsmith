@@ -17,8 +17,8 @@ use operations_support::{
     big_dataset_op, big_view, dataset_op, dir_is_empty, ids, ops_fixture, ops_fixture_on,
     ops_fixture_with_big_items, ops_fixture_with_containers, ops_fixture_with_env,
     ops_fixture_with_programs, ops_fixture_without_repos, records_call, records_preview,
-    records_target, row_op, selection_op, shape_dataset_op, view_call, wait_for_requests,
-    wait_until, REFUSED_ENV, WAIT,
+    records_target, row_op, selection_op, shape_dataset_op, shape_row_op, view_call,
+    wait_for_requests, wait_until, REFUSED_ENV, WAIT,
 };
 use serde_json::json;
 use smithagents_core::agent::{
@@ -1656,6 +1656,80 @@ async fn a_placeholder_an_override_took_away_refuses_the_call() {
             .unwrap(),
         CallAnswer::Started(_)
     ));
+}
+
+/// A call on `desk`'s case `C1`, in `repo` since a case names none.
+fn case_call(repo: RepoId, preview: bool) -> OperationCallRequest {
+    OperationCallRequest {
+        target: CallTarget::Records {
+            plugin_id: "desk".into(),
+            resource: "case".into(),
+            ids: vec!["C1".into()],
+        },
+        repository: Some(repo),
+        preview,
+    }
+}
+
+#[tokio::test]
+async fn over_a_shape_a_role_the_record_s_resource_leaves_unfilled_reads_empty() {
+    // The override gives the shape `ticket` the role `assignee` (the tickets' `body`); `desk`'s
+    // cases, of that shape too, give it no field.
+    let fx = ops_fixture().await;
+    fx.assignee_override(true).await;
+    let op = fx
+        .operations()
+        .create(shape_row_op("Triage", "Triage {row.assignee}: {row.title}"))
+        .await
+        .unwrap();
+    let CallAnswer::Started(call) = fx
+        .operations()
+        .call(&op.id, case_call(fx.repo.id, false))
+        .await
+        .unwrap()
+    else {
+        panic!("started")
+    };
+    assert_eq!(call.state, CallState::Started);
+    let sent = wait_for_requests(&fx.harness, 1).await;
+    assert!(
+        sent[0].prompt.starts_with("Triage : Case 1"),
+        "{}",
+        sent[0].prompt
+    );
+}
+
+#[tokio::test]
+async fn over_a_shape_a_role_no_resource_of_it_gives_any_more_refuses_the_call() {
+    let fx = ops_fixture().await;
+    fx.assignee_override(true).await;
+    let op = fx
+        .operations()
+        .create(shape_row_op("Triage", "Triage {row.assignee}: {row.title}"))
+        .await
+        .unwrap();
+    // Taken away: no resource of the shape gives `assignee` a field now.
+    fx.assignee_override(false).await;
+    for preview in [true, false] {
+        let e = fx
+            .operations()
+            .call(&op.id, case_call(fx.repo.id, preview))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (e.code(), e.message()),
+            ("invalid_call", ASSIGNEE_GONE.to_owned())
+        );
+    }
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(fx.harness.requests().is_empty());
 }
 
 #[tokio::test]

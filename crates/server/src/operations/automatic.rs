@@ -591,9 +591,10 @@ impl AutomaticRuns {
     /// What the claimed run works with: the records its alert hands, read
     /// at the evaluation's time (a call claimed with none, a `count`
     /// monitor's, is given them and their counts), the prompt's
-    /// placeholders checked again against the records' resources, the
-    /// repository (the operation's own, the records', then the one used
-    /// last), its program and a new agent's place in that repository.
+    /// placeholders checked again against the records' resources, or the
+    /// shape's, the repository (the operation's own, the records', then the
+    /// one used last), its program and a new agent's place in that
+    /// repository.
     async fn found(
         &self,
         claimed: &Claimed,
@@ -620,7 +621,7 @@ impl AutomaticRuns {
             call.updated_at = Utc::now();
             self.svc.store.update_call(call).await?;
         }
-        check_call_prompt(&op, &gathered.sources)?;
+        check_call_prompt(&op, &gathered.sources, &self.svc.plugins.monitor_inputs().0)?;
         let repo = runner::repository_of(&self.svc, &op, None, &gathered).await?;
         let program = runner::program_of(&self.svc, &op).await?;
         let place = self.svc.agents.new_agent_place(&repo).await?;

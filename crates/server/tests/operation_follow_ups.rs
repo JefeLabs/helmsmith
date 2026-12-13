@@ -17,8 +17,8 @@ use operations_support::{
     dataset_op, ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,
     ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_on,
     ops_fixture_with_follow_ups_sandboxed, ops_fixture_with_follow_ups_sandboxed_refused,
-    records_call, row_op, ticket_monitor, wait_for_requests, wait_until_calls, wait_until_settled,
-    REFUSED_ENV,
+    records_call, row_op, shape_row_op, ticket_monitor, wait_for_requests, wait_until_calls,
+    wait_until_settled, REFUSED_ENV,
 };
 use smithagents_core::agent::{AgentProgram, Isolation};
 use smithagents_core::intent::{CreateIntentRequest, IntentFilter, Phase, SeedInput};
@@ -761,6 +761,36 @@ async fn an_automatic_run_whose_placeholder_an_override_took_away_is_not_run() {
     );
     assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
     assert!(fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_automatic_run_over_a_shape_reads_a_role_its_record_leaves_unfilled_as_empty() {
+    // C1 and C2 open. The override gives the shape `ticket` the role `assignee` (the tickets'
+    // `body`); `desk`'s cases, of that shape too, give it no field, and name no repository.
+    let fx = ops_fixture_with_follow_ups_sandboxed(3).await;
+    fx.assignee_override(true).await;
+    let monitor = fx.each_monitor_on_desk_cases().await;
+    let op = NewPromptOperation {
+        repository: Some(fx.repo.id),
+        ..shape_row_op("Triage", "Triage {row.assignee}: {row.title}")
+    };
+    follow_up(&fx, &monitor, op).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    assert!(
+        calls.iter().all(|c| c.state == CallState::Started),
+        "{calls:?}"
+    );
+    let mut prompts: Vec<String> = wait_for_requests(&fx.harness, 2)
+        .await
+        .into_iter()
+        .map(|r| r.prompt)
+        .collect();
+    prompts.sort();
+    assert!(
+        prompts[0].starts_with("Triage : Case 1") && prompts[1].starts_with("Triage : Case 2"),
+        "{prompts:?}"
+    );
 }
 
 #[tokio::test]

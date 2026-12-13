@@ -12,7 +12,7 @@ use smithagents_core::sandbox::SandboxKind;
 use smithagents_core::text::hidden;
 use smithagents_plugin_protocol::{
     check_prompt, row_key_known, OperationOutcome as DeclOutcome, OperationScope as DeclScope,
-    ResourceDecl, Shape,
+    ResourceDecl, Role, Shape, MESSAGE_BUILT_INS,
 };
 
 use super::records::Source;
@@ -76,13 +76,16 @@ pub(crate) async fn check_new(
     check_record_cap(&new.record_cap)
 }
 
-/// A call's check of `op`'s prompt again, against each resource its records
-/// came from as this daemon reads it now (`sources`, overrides included): a
-/// key that no longer names anything of the record's resource (a role an
-/// override took away, a field a plugin's update dropped) refuses the call,
-/// as does a role a shape operation names that the record's own resource
-/// gives no field. With no source, the rules that need none (the length,
-/// the hidden characters, the scope's placeholders).
+/// A call's check of `op`'s prompt again, as this daemon reads its
+/// resources now (overrides included). An operation on a resource is
+/// checked against each resource its records came from (`sources`): a key
+/// that no longer names anything of it (a role an override took away, a
+/// field a plugin's update dropped) refuses the call. An operation on a
+/// shape is checked against the shape's resources among `watched`: a role
+/// that none of them gives a field any more refuses the call, while one
+/// that only the record's own resource leaves unfilled reads empty. With no
+/// source, an operation on a resource meets the rules that need none (the
+/// length, the hidden characters, the scope's placeholders).
 ///
 /// # Errors
 ///
@@ -91,17 +94,35 @@ pub(crate) async fn check_new(
 pub(crate) fn check_call_prompt(
     op: &PromptOperation,
     sources: &[Source],
+    watched: &[Watched],
 ) -> Result<(), OperationError> {
     let scope = to_decl_scope(op.applies_to.scope);
-    let check = |decl: Option<&ResourceDecl>| {
-        check_prompt(&op.prompt, scope, |key| row_key_known(decl, key))
-    };
-    let checked = if sources.is_empty() {
-        check(None)
-    } else {
-        sources.iter().try_for_each(|s| check(Some(&s.decl)))
+    let check = |known: &dyn Fn(&str) -> bool| check_prompt(&op.prompt, scope, known);
+    let checked = match &op.applies_to.target {
+        target @ OperationTarget::Shape { .. } => {
+            let of_shape: Vec<&ResourceDecl> = watched
+                .iter()
+                .filter(|w| applies(target, &w.plugin_id, &w.decl))
+                .map(|w| &w.decl)
+                .collect();
+            check(&|key| shape_key_known(&of_shape, key))
+        }
+        OperationTarget::Resource { .. } if sources.is_empty() => {
+            check(&|key| row_key_known(None, key))
+        }
+        OperationTarget::Resource { .. } => sources
+            .iter()
+            .try_for_each(|s| check(&|key| row_key_known(Some(&s.decl), key))),
     };
     checked.map_err(|why| OperationError::InvalidCall(why.to_string()))
+}
+
+/// Whether `{row.<key>}` names something over a shape whose resources are
+/// `of_shape`: a built-in member, or a role one of them gives a field.
+fn shape_key_known(of_shape: &[&ResourceDecl], key: &str) -> bool {
+    MESSAGE_BUILT_INS.contains(&key)
+        || Role::parse(key)
+            .is_some_and(|role| of_shape.iter().any(|d| d.role_field(role).is_some()))
 }
 
 /// The label: shown text of 1 to 128 characters, none of them hidden.

@@ -1185,6 +1185,21 @@ impl OpsFx {
         .await
     }
 
+    /// A person's `each` monitor over every one of `desk`'s cases, of level
+    /// `warn`; its id.
+    pub async fn each_monitor_on_desk_cases(&self) -> String {
+        self.made_monitor(NewMonitor {
+            label: "Cases".into(),
+            target: MonitorTarget::Resource {
+                plugin_id: "desk".into(),
+                resource: "case".into(),
+            },
+            filter: json!({}),
+            ..ticket_monitor(MonitorKind::Each)
+        })
+        .await
+    }
+
     /// Made through the monitor service, which evaluates it at once; in a
     /// follow-ups fixture stored as it is, so its alerts open at the test's
     /// first `evaluate_one`, after its operation is set.
@@ -1737,6 +1752,15 @@ pub fn ticket_monitor(kind: MonitorKind) -> NewMonitor {
 /// `chat`.
 pub fn shape_dataset_op(label: &str, prompt: &str) -> NewPromptOperation {
     let mut new = operation(label, prompt, OperationScope::Dataset);
+    new.applies_to.target = OperationTarget::Shape {
+        shape: "ticket".into(),
+    };
+    new
+}
+
+/// An operation on one record of the `ticket` shape, with outcome `chat`.
+pub fn shape_row_op(label: &str, prompt: &str) -> NewPromptOperation {
+    let mut new = operation(label, prompt, OperationScope::Row);
     new.applies_to.target = OperationTarget::Shape {
         shape: "ticket".into(),
     };

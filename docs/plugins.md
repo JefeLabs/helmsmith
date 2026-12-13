@@ -2069,9 +2069,13 @@ are checked again at each call, against the resource the records come from
 as this daemon reads it then: a key that no longer names anything of it (a
 role an override took away, a field a plugin's update dropped) refuses the
 call (`invalid_call`, with the sentence below) and nothing is made, and an
-automatic run is not run with that sentence. Over a shape, a role is checked
-against the record's own resource, so a role that resource gives no field
-refuses the call too. The sentences: `the
+automatic run is not run with that sentence. Over a shape, any role passes
+when the operation is saved or its manifest loaded, and at each call a role
+is checked against every resource of the shape this daemon holds: a role
+that none of them gives a field any more (or ever did) refuses the call in
+the same way, while a role that the record's own resource leaves unfilled,
+though another resource of the shape gives it a field, reads empty. The
+sentences: `the
 prompt must be 1 to 20000 characters`, `the prompt holds a character that
 draws nothing or reorders the text around it; only line breaks and tabs may`,
 `the prompt names {row.<key>}, but an operation on more than one record is
