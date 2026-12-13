@@ -19,6 +19,19 @@ describe('Git', () => {
     expect(scopes.filter((scope) => scope === 'global' || scope === 'system')).toEqual([]);
   });
 
+  it('reads all of what git prints, past spawnSync’s default 1 MiB (a large repository’s file list)', () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const blob = join(f.main, 'big.txt');
+    const text = 'a'.repeat(2 * 1024 * 1024);
+    writeFileSync(blob, text);
+    const oid = gitIn(f.main, 'hash-object', '-w', blob).trim();
+    const r = new Git(f.main).tryRun(['cat-file', '-p', oid]);
+    expect(r.code).toBe(0);
+    expect(r.out.length).toBe(text.length);
+    expect(r.out === text).toBe(true);
+  });
+
   it('knows the main checkout from a linked worktree', () => {
     const f = makeRepo();
     cleanup = f.cleanup;

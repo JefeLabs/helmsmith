@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import picomatch from 'picomatch';
 import { WorkkitError } from './errors.js';
+import { Git } from './git.js';
 import type { RefreshEntry } from './types.js';
 
 function matchesWhen(glob: string): (p: string) => boolean {
@@ -29,10 +30,11 @@ function matchedFilesInWorktree(worktree: string, whenGlob: string): string[] {
   if (!/[*?[{]/.test(whenGlob)) {
     return existsSync(join(worktree, whenGlob)) ? [whenGlob] : [];
   }
-  const r = spawnSync('git', ['ls-files'], { cwd: worktree, encoding: 'utf8' });
-  if (r.status !== 0) return [];
+  // through Git, which reads all of the list: a large repository's passes spawnSync's 1 MiB
+  const r = new Git(worktree).tryRun(['ls-files']);
+  if (r.code !== 0) return [];
   const isMatch = matchesWhen(whenGlob);
-  return (r.stdout ?? '')
+  return r.out
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && isMatch(l) && existsSync(join(worktree, l)));
@@ -52,11 +54,8 @@ function hashFiles(worktree: string, relPaths: string[]): string | null {
 }
 
 function isFileCleanInGit(worktree: string, relPath: string): boolean {
-  const r = spawnSync('git', ['status', '--porcelain', '--', relPath], {
-    cwd: worktree,
-    encoding: 'utf8',
-  });
-  return r.status === 0 && (r.stdout ?? '').trim().length === 0;
+  const r = new Git(worktree).tryRun(['status', '--porcelain', '--', relPath]);
+  return r.code === 0 && r.out.trim().length === 0;
 }
 
 export interface SelectRefreshOptions {
@@ -147,7 +146,7 @@ export function runRefresh(
   if (opts?.restoreFiles && opts.restoreFiles.length > 0) {
     for (const rel of opts.restoreFiles) {
       if (!isFileCleanInGit(cwd, rel)) {
-        spawnSync('git', ['checkout', '--', rel], { cwd, encoding: 'utf8' });
+        new Git(cwd).tryRun(['checkout', '--', rel]);
       }
     }
   }
