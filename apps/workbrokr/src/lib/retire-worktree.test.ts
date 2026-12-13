@@ -296,6 +296,39 @@ describe('retireWorktree: refusals change nothing', () => {
     await refused(retire({ keepBranch: true }), 'DIRTY_WORKTREE', { worktree: wt, files: 1 });
   });
 
+  describe('NESTED_REPOSITORY', () => {
+    const ignoreVendor = () => commitFile(wt, '.gitignore', 'vendor/\n', 'ignore vendor');
+    /** A repository of its own at vendor/tool, with a commit only it holds. */
+    const nestedRepo = () => {
+      const at = join(wt, 'vendor', 'tool');
+      mkdirSync(at, { recursive: true });
+      gitIn(at, 'init', '-q');
+      commitFile(at, 't.txt', 't', 'held only here');
+      return at;
+    };
+
+    it('an ignored one, which git status does not list', async () => {
+      ignoreVendor();
+      const at = nestedRepo();
+      expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at });
+      expect(existsSync(join(at, 't.txt'))).toBe(true);
+    });
+
+    it('an untracked one, refused for what it is before the status sees an untracked folder', async () => {
+      const at = nestedRepo();
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at });
+    });
+
+    it('a `.git` file in an ignored folder, as a repository kept elsewhere leaves', async () => {
+      ignoreVendor();
+      const at = join(wt, 'vendor', 'linked');
+      mkdirSync(at, { recursive: true });
+      writeFileSync(join(at, '.git'), `gitdir: ${join(dirname(repo.main), 'elsewhere.git')}\n`);
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at });
+    });
+  });
+
   it('EFFORT_OPEN: an open effort works in it, when there is a manifest', async () => {
     Registry.open(home).addEffort(effortAt(wt, 'active'));
     await refused(retire({ manifest: withArchive() }), 'EFFORT_OPEN', { owner: 's1' });

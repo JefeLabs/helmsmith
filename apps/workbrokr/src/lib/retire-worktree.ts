@@ -264,9 +264,11 @@ function unpushedIn(git: Git, gitDir: string, survivor: string | undefined): num
  * lives in the worktree's folder: either goes with the worktree, its branches and tags with it, so
  * only what its remote-tracking branches hold is held elsewhere. A submodule kept anywhere else
  * loses nothing. Uncommitted changes in an initialized submodule are `git status`'s, checked after.
+ * Returns the `.git` of every initialized submodule, at any depth.
  */
-function submoduleChecks(s: Scene, e: Listed, admin: string): void {
+function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
   const dying = new Map<string, { gitDir: string; shown: string }>();
+  const initialized = new Set<string>();
   function cannotTell(shown: string, why: string): never {
     throw new WorkkitError(
       'SUBMODULE_UNPUSHED',
@@ -309,6 +311,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): void {
           );
         continue;
       }
+      initialized.add(join(folder, '.git'));
       if (goes(at.gitDir)) dying.set(canonical(at.gitDir), { gitDir: at.gitDir, shown });
       walk(at.gitDir, folder, shown);
     }
@@ -339,6 +342,28 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): void {
         { worktree: e.path, submodule: shown, commits: n },
       );
   }
+  return initialized;
+}
+
+/**
+ * The folder of the first git repository below the worktree's root that is neither the worktree
+ * itself nor one of its initialized submodules: a `.git` file or folder anywhere, ignored folders
+ * included, as `git status` lists no ignored folder and only an untracked one's top.
+ */
+function nestedRepository(root: string, own: Set<string>): string | undefined {
+  const walk = (dir: string): string | undefined => {
+    for (const d of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, d.name);
+      if (d.name === '.git') {
+        if ((d.isFile() || d.isDirectory()) && !own.has(p)) return dir;
+      } else if (d.isDirectory()) {
+        const found = walk(p);
+        if (found) return found;
+      }
+    }
+    return undefined;
+  };
+  return walk(root);
 }
 
 /**
@@ -737,8 +762,16 @@ function checks(s: Scene, e: Listed, branchStays: boolean): string {
       { worktree: e.path, head: e.head },
     );
   // before `git status`, which fails on a submodule it cannot read; --keep-branch keeps none of it
-  submoduleChecks(s, e, admin);
+  const own = submoduleChecks(s, e, admin);
   if (existsSync(e.path)) {
+    own.add(join(e.path, '.git'));
+    const nested = nestedRepository(e.path, own);
+    if (nested)
+      throw new WorkkitError(
+        'NESTED_REPOSITORY',
+        `${nested} is a git repository inside ${e.path} that is neither the worktree nor one of its submodules, so its commits may be held nowhere else; move it out, or delete it yourself, before retiring the worktree`,
+        { path: nested },
+      );
     // a marker whose mark is gone is this tool's own leftover, never work
     const files = statusLines(s.git, admin, e.path).filter((l) => l !== `?? ${MARKER}`).length;
     if (files > 0)
