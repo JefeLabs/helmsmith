@@ -27,18 +27,23 @@ pub const FOLDER_LABEL: &str = "Folder";
 /// The detail that names the prompt-based operation that made the agent.
 pub const OPERATION_LABEL: &str = "Operation";
 
-/// `("Operation", "<label>, on <records>[, when an alert opened]")` for the
+/// `("Operation", "<label>[, on <records>][, when an alert opened]")` for the
 /// call that made the agent: its label as one clean line, what it was given
-/// ([`records_text`]), and whether an alert started it when it opened.
+/// ([`records_text`]) when it was given a record, and whether an alert
+/// started it when it opened.
 pub fn operation_detail(call: &OperationCall, plugins: &PluginsModel) -> (&'static str, String) {
     let label = shown_text(&call.label, MAX_SHOWN_LABEL_CHARS);
-    let records = records_text(call, plugins);
+    let on = if call.record_count == 0 {
+        String::new()
+    } else {
+        format!(", on {}", records_text(call, plugins))
+    };
     let when = if started_automatically(call) {
         ", when an alert opened"
     } else {
         ""
     };
-    (OPERATION_LABEL, format!("{label}, on {records}{when}"))
+    (OPERATION_LABEL, format!("{label}{on}{when}"))
 }
 
 /// What the card shows of an agent.

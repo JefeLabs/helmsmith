@@ -138,6 +138,26 @@ fn an_agent_s_info_names_its_operation_and_records() {
 }
 
 #[test]
+fn a_call_given_no_record_is_named_by_its_operation_alone() {
+    let plugins = plugins_with_github();
+    let none = with_records(call(1, CallState::Started, CallStarter::Person), &[], 0);
+    assert_eq!(
+        operation_detail(&none, &plugins),
+        (OPERATION_LABEL, "Triage this issue".to_owned())
+    );
+    let listed = with_records(call(2, CallState::Started, automatic(2)), &["1"], 0);
+    assert_eq!(
+        operation_detail(&listed, &plugins).1,
+        "Triage this issue, when an alert opened"
+    );
+    assert_eq!(
+        records_text(&none, &plugins),
+        "No records",
+        "standing alone"
+    );
+}
+
+#[test]
 fn a_resource_the_model_does_not_hold_is_named_by_its_kind() {
     let unknown = PluginsModel::default();
     let one = call(1, CallState::Started, CallStarter::Person);
