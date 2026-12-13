@@ -577,6 +577,16 @@ fn a_create_that_got_no_answer_never_creates_twice(cx: &mut TestAppContext) {
     assert_eq!(creates(&opened.fake).len(), 1, "never a second create");
     // The operations are to be read again.
     assert!(!model(cx, &opened).operations_current());
+    // Edits would go nowhere: the menus and the boxes are off too.
+    for menu in [OP_APPLIES_TO_ID, OP_PROGRAM_ID, OP_INSERT_ID] {
+        assert!(!enabled(cx, window, menu), "{menu} is still on");
+    }
+    type_into(cx, window, form_control_id("label"), "Changed");
+    assert_eq!(
+        value(cx, window, form_control_id("label")),
+        "Triage this issue",
+        "the Label box took an edit"
+    );
 }
 
 #[gpui_kit::test]

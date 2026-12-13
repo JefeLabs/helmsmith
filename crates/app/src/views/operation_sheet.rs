@@ -368,6 +368,10 @@ impl OperationSheet {
                 tracing::warn!("the daemon did not answer an operation's save in time");
                 self.note = Some(SAVE_SILENT_TEXT.into());
                 self.silent = self.draft.edit_of.is_none();
+                if self.silent {
+                    // Save is off for good, so the sheet takes no more edits.
+                    self.input.update(cx, |input, cx| input.set_off(true, cx));
+                }
                 // A person sees whether it exists: the watch reads the lists.
                 ShellDispatcher::dispatch(&self.services, Action::OperationsStale, cx);
             }
@@ -599,9 +603,10 @@ impl OperationSheet {
         )
     }
 
-    /// The menus are off while a save is out, and for good once saved.
+    /// The menus are off while a save is out, and for good once saved or
+    /// once a create got no answer.
     fn menus_off(&self) -> bool {
-        self.saving.is_busy() || self.saved
+        self.saving.is_busy() || self.saved || self.silent
     }
 
     /// `Applies to`, `Scope`, the two boxes and `Insert a field`.
