@@ -51,7 +51,8 @@ pub struct OperationsRead {
     pub operations: Option<Vec<PromptOperation>>,
     pub follow_ups: Option<Vec<MonitorFollowUp>>,
     pub caps: Option<OperationCaps>,
-    /// Read at a connect; `None` on a re-read, which keeps the calls held.
+    /// Read from a connect until they answer; `None` when the read left them
+    /// out or could not get them, which keeps the calls held.
     pub calls: Option<Vec<OperationCall>>,
     /// Why the operations' read failed, as a person reads it, when `operations` is `None`.
     pub failure: Option<String>,
