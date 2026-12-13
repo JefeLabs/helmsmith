@@ -13,6 +13,7 @@ import {
   rmdirSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -2148,6 +2149,25 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
       path: mount,
     });
     expect(existsSync(join(mount, 'f.txt'))).toBe(true);
+  });
+
+  it('MOUNT_POINT: a rerun refuses a mount made in the marked folder since the cut-off, whose files keep their older times, and keeps the mark', async () => {
+    commitFile(wt, '.gitignore', 'mnt/\n', 'ignore mounts');
+    push();
+    await cutOff(() => {});
+    const mount = join(wt, 'mnt', 'share');
+    mkdirSync(mount, { recursive: true });
+    const file = join(mount, 'f.txt');
+    writeFileSync(file, 'on the other file system');
+    // a mounted file system's files keep their own times, older than the marker
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(file, old, old);
+    await expect(retire({ deviceOf: (p) => (p === mount ? 2n : 1n) })).rejects.toMatchObject({
+      code: 'MOUNT_POINT',
+      details: { worktree: wt, path: mount },
+    });
+    expect(existsSync(file)).toBe(true);
+    expect(marks()).toHaveLength(1);
   });
 
   /** A bare repository's shape (HEAD, objects, refs) committed as test data, as git libraries do. */

@@ -1090,13 +1090,24 @@ function removalFailed(worktree: string, err: unknown): unknown {
  * where the file system cannot clone, as on ext4; cargo links its incremental objects). So a file
  * moved or copied in with its old mtime is not seen. Before it deletes more, the rerun also refuses
  * a folder it cannot delete from, as the first walk does (`deletableIn`): one that holds entries,
- * and the folder's parent.
+ * and the folder's parent; and a mount point made since (`deviceOf`), whose files keep their own
+ * times.
  */
-function changedAfterMarker(folder: string): string | undefined {
+function changedAfterMarker(
+  folder: string,
+  deviceOf: (path: string) => bigint,
+): string | undefined {
   const marker = join(folder, MARKER);
   const since = statIn(folder, marker).mtimeNs;
   deletableIn(dirname(folder));
+  const device = deviceOf(folder);
   const walk = (dir: string): string | undefined => {
+    if (dir !== folder && deviceOf(dir) !== device)
+      throw new WorkkitError(
+        'MOUNT_POINT',
+        `${dir} is a mount point inside ${folder} (another file system), mounted since a cut-off \`work retire\` marked the folder, and finishing the removal would delete what it holds there; unmount it, then retire again`,
+        { worktree: folder, path: dir },
+      );
     const entries = entriesOf(dir);
     if (entries.length > 0) deletableIn(dir);
     for (const d of entries) {
@@ -1117,8 +1128,11 @@ function changedAfterMarker(folder: string): string | undefined {
  * cut-off took, or any after a prune). Retire writes nothing in the folder after the mark but the
  * marker.
  */
-function unchangedSinceMarker(folder: string): 'live' | WorkkitError {
-  const file = changedAfterMarker(folder);
+function unchangedSinceMarker(
+  folder: string,
+  deviceOf: (path: string) => bigint,
+): 'live' | WorkkitError {
+  const file = changedAfterMarker(folder, deviceOf);
   if (!file) return 'live';
   return new WorkkitError(
     'FOLDER_CHANGED',
@@ -1190,11 +1204,13 @@ function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   try {
     return judgeMark(s, m);
   } catch (err) {
-    // a folder it cannot read, or delete from, is refused like a changed one, its mark kept for the
-    // rerun that can
+    // a folder it cannot read, or delete from, or a mount point, is refused like a changed one,
+    // its mark kept for the rerun that can
     if (
       err instanceof WorkkitError &&
-      (err.code === 'FOLDER_UNREADABLE' || err.code === 'FOLDER_UNWRITABLE')
+      (err.code === 'FOLDER_UNREADABLE' ||
+        err.code === 'FOLDER_UNWRITABLE' ||
+        err.code === 'MOUNT_POINT')
     )
       return err;
     throw err;
@@ -1223,7 +1239,7 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     if (found !== 'marked') return notMarked(m.path);
     if (existsSync(join(m.path, '.git'))) return 'stale';
     // `git status` cannot run without the registration: a file's time is what is left to judge
-    return unchangedSinceMarker(m.path);
+    return unchangedSinceMarker(m.path, s.deviceOf);
   }
   const admin = join(s.common, 'worktrees', m.name);
   // a new worktree made at the path has a registration of another name, or without the token
@@ -1236,7 +1252,7 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   // a cut-off removal only takes files away; anything changed, added or untracked is new work
   if (!onlyTakenAway(s.git, admin, m.path, true)) return 'stale';
   // and what git status does not list is judged by its time
-  return unchangedSinceMarker(m.path);
+  return unchangedSinceMarker(m.path, s.deviceOf);
 }
 
 const isOpen = (e: Effort) => e.state === 'starting' || e.state === 'active';
