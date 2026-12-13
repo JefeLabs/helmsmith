@@ -73,7 +73,7 @@ The close asks the sandbox first: whether it holds changes that are not committe
 
 Commits on a branch the sandbox does not have checked out, and stashes, are not asked about. **Close and discard** closes it anyway and removes `refs/sandboxes/NAME/`.
 
-A message or a close can be refused with `This agent's sandbox is being cleared up after its last turn; try again in a moment.` for up to 45 seconds, until about three minutes after a turn's end. When a message is refused this way while no turn runs, the chat shows that sentence.
+A message or a close can be refused with `This agent's sandbox is being cleared up after its last turn; try again in a moment.` for up to 45 seconds, until about three minutes after a turn's end. When a message is refused this way while no turn runs, the chat shows that sentence until the next message is sent, or until a later turn shows in the chat: a new message or reply arrives, or the agent is shown working and then no longer.
 
 ## Agents that work in a folder
 
