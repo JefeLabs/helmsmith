@@ -11,7 +11,9 @@ use chrono::SecondsFormat;
 use serde_json::{json, Value};
 use smithagents_core::monitor::AlertLevel;
 use smithagents_core::plugin::{RecordRef, ResourceItem};
-use smithagents_core::prompt_operation::{OperationScope, PromptOperation, MAX_RECORDS_FILE_BYTES};
+use smithagents_core::prompt_operation::{
+    OperationScope, OperationTarget, PromptOperation, MAX_RECORDS_FILE_BYTES,
+};
 use smithagents_core::text::{hidden, keep_lines, line, ELLIPSIS};
 use smithagents_plugin_protocol::{
     substitute, Placeholder, ResourceDecl, Role, MAX_MESSAGE_TEMPLATE_CHARS, MAX_ROW_VALUE_CHARS,
@@ -406,19 +408,27 @@ fn prompt_text(
     record: Option<(&Source, &ResourceItem)>,
     handed: usize,
 ) -> String {
+    let over_shape = matches!(op.applies_to.target, OperationTarget::Shape { .. });
     substitute(&op.prompt, |placeholder| match placeholder {
         Placeholder::Row(key) => record
-            .and_then(|(source, item)| row_value(&source.decl, item, key))
+            .and_then(|(source, item)| row_value(&source.decl, item, key, over_shape))
             .map(|value| line(&value, MAX_ROW_VALUE_CHARS))
             .unwrap_or_default(),
         Placeholder::Count => handed.to_string(),
     })
 }
 
-/// What `{row.<key>}` names: a built-in member or a field by its key, else
-/// the field the resource gives the role `key`.
-fn row_value(decl: &ResourceDecl, item: &ResourceItem, key: &str) -> Option<String> {
-    if MESSAGE_BUILT_INS.contains(&key) || decl.field(key).is_some() {
+/// What `{row.<key>}` names: a built-in member; on a resource, a field by
+/// its key; else the field the resource gives the role `key`. Over a shape
+/// (`over_shape`) a key names a role, never a field by its key: a field
+/// merely keyed like the role is not read.
+fn row_value(
+    decl: &ResourceDecl,
+    item: &ResourceItem,
+    key: &str,
+    over_shape: bool,
+) -> Option<String> {
+    if MESSAGE_BUILT_INS.contains(&key) || (!over_shape && decl.field(key).is_some()) {
         return item_value(decl, item, key);
     }
     let field = decl.role_field(Role::parse(key)?)?;

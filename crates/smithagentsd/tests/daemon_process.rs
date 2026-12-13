@@ -1866,7 +1866,20 @@ async fn calls_left_starting_fail_and_finished_calls_lose_their_folders_at_a_sta
         }
     }
 
-    let mut daemon = Daemon::spawn(tmp.path(), "daemon", &home, &[], None);
+    // agy and Codex at files that do not exist: the daemon finds and runs neither.
+    let (no_agy, no_codex) = (tmp.path().join("no-agy"), tmp.path().join("no-codex"));
+    let mut daemon = Daemon::spawn(
+        tmp.path(),
+        "daemon",
+        &home,
+        &[
+            "--agy-bin",
+            no_agy.to_str().unwrap(),
+            "--codex-bin",
+            no_codex.to_str().unwrap(),
+        ],
+        None,
+    );
     daemon.wait_for_lockfile(&home).await;
     let log = daemon.log_text();
     drop(daemon);

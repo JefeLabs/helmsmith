@@ -1185,6 +1185,21 @@ impl OpsFx {
         .await
     }
 
+    /// A person's `each` monitor over every one of `desk`'s cases, of level
+    /// `warn`; its id.
+    pub async fn each_monitor_on_desk_cases(&self) -> String {
+        self.made_monitor(NewMonitor {
+            label: "Cases".into(),
+            target: MonitorTarget::Resource {
+                plugin_id: "desk".into(),
+                resource: "case".into(),
+            },
+            filter: json!({}),
+            ..ticket_monitor(MonitorKind::Each)
+        })
+        .await
+    }
+
     /// Made through the monitor service, which evaluates it at once; in a
     /// follow-ups fixture stored as it is, so its alerts open at the test's
     /// first `evaluate_one`, after its operation is set.
@@ -1496,6 +1511,19 @@ impl OpsFx {
         self.seed(TICKETS, "ticket", vec![item]).await;
     }
 
+    /// Writes ticket `id` again, as the plugin gave it, with its field `key`
+    /// set to `value` (a field an override declares, for instance).
+    pub async fn set_ticket_field(&self, id: &str, key: &str, value: Value) {
+        let item = tickets(&self.repo_identity())
+            .into_iter()
+            .find(|item| item.id == id)
+            .unwrap_or_else(|| panic!("no ticket {id}"));
+        let mut fields = item.fields.clone();
+        fields[key] = value;
+        self.seed(TICKETS, "ticket", vec![item.with_fields(fields)])
+            .await;
+    }
+
     /// This daemon's overrides of the `tickets` plugin: with `assignee`, the
     /// tickets' `body` field given the role `assignee`, so `{row.assignee}`
     /// names it; without, none.
@@ -1505,6 +1533,22 @@ impl OpsFx {
         } else {
             json!({"resources": []})
         };
+        let overrides = serde_json::from_value(overrides)
+            .unwrap_or_else(|e| panic!("the overrides do not read: {e}"));
+        self.state
+            .plugins
+            .set_vocabulary("tickets", overrides)
+            .await
+            .unwrap_or_else(|e| panic!("the overrides were not set: {e}"));
+    }
+
+    /// This daemon's overrides of the `tickets` plugin: a new text field
+    /// `summary`, which no ticket fills, given the role `body`, while the
+    /// tickets' own field keyed `body` keeps no role.
+    pub async fn summary_as_body_override(&self) {
+        let overrides = json!({"resources": [{"kind": "ticket", "fields": [
+            {"key": "summary", "label": "Summary", "type": "text", "role": "body"}
+        ]}]});
         let overrides = serde_json::from_value(overrides)
             .unwrap_or_else(|e| panic!("the overrides do not read: {e}"));
         self.state
@@ -1584,12 +1628,30 @@ impl OpsFx {
 
     /// Every event published since the fixture was made, oldest first.
     pub fn published(&self) -> Vec<Event> {
+        self.drained(false)
+    }
+
+    /// The same, but failing when the bus dropped events before this
+    /// fixture read them (more than its 1024 published between two reads):
+    /// for a test that asserts an event was never published.
+    pub fn published_all(&self) -> Vec<Event> {
+        self.drained(true)
+    }
+
+    /// The events read so far and those waiting, a drop by the bus failing
+    /// the test when `whole`.
+    fn drained(&self, whole: bool) -> Vec<Event> {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let mut live = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             match live.try_recv() {
                 Ok(event) => seen.push(event),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                    assert!(
+                        !whole,
+                        "the event bus dropped {n} events before they were read"
+                    );
+                }
                 Err(_) => break,
             }
         }
@@ -1737,6 +1799,15 @@ pub fn ticket_monitor(kind: MonitorKind) -> NewMonitor {
 /// `chat`.
 pub fn shape_dataset_op(label: &str, prompt: &str) -> NewPromptOperation {
     let mut new = operation(label, prompt, OperationScope::Dataset);
+    new.applies_to.target = OperationTarget::Shape {
+        shape: "ticket".into(),
+    };
+    new
+}
+
+/// An operation on one record of the `ticket` shape, with outcome `chat`.
+pub fn shape_row_op(label: &str, prompt: &str) -> NewPromptOperation {
+    let mut new = operation(label, prompt, OperationScope::Row);
     new.applies_to.target = OperationTarget::Shape {
         shape: "ticket".into(),
     };
