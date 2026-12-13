@@ -1723,8 +1723,8 @@ describe('retireWorktree: a cut-off never leaves ignored files without their ign
 
   /**
    * A worktree holding what builds leave, all ignored: node_modules and target (by the root's
-   * rules), app/dist (by app's), and a cache ignored only by its own `.gitignore` of `*`, as
-   * pytest writes it.
+   * rules), app/dist (by app's), and a cache ignored only by its own `.gitignore` of `*`, as a
+   * test runner may write it.
    */
   function built(name: string): string {
     const at = addWorktree(join(dirname(repo.main), `wt-${name}`), `feat/${name}`);
