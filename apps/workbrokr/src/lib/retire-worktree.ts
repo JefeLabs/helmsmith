@@ -1247,6 +1247,10 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     return 'stale';
   // the marker comes before any deletion: a full folder without it was never touched
   if (found === 'other' || s.entry.head !== m.head) return 'stale';
+  // a root `.git` that is not the registration's (another repository's, moved in with its older
+  // times, which the walk below would not see), judged by the full checks; a missing one is what a
+  // cut-off leaves
+  if (foreignGit(m.path, admin)) return 'stale';
   // an empty folder is what the removal leaves between its marker and the folder
   if (found === 'gone' || found === 'empty') return 'live';
   // a cut-off removal only takes files away; anything changed, added or untracked is new work

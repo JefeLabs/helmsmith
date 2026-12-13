@@ -1241,6 +1241,19 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
+  it('WORKTREE_INVALID: a rerun drops the mark of a folder whose root `.git` is now another repository’s, moved in with its older times, and the full checks refuse it', async () => {
+    const other = join(dirname(repo.main), 'other');
+    gitIn(dirname(repo.main), 'init', '-q', other);
+    commitFile(other, 'o.txt', 'o', 'held only in its .git');
+    push();
+    await cutOff(() => {});
+    rmSync(join(wt, '.git'));
+    // a move keeps every file's time, all older than the marker
+    renameSync(join(other, '.git'), join(wt, '.git'));
+    await refused(retire(), 'WORKTREE_INVALID', { worktree: wt, gitdir: join(wt, '.git') });
+    expect(existsSync(join(wt, '.git', 'HEAD'))).toBe(true);
+  });
+
   it('checks in full a new dirty worktree made at the same path, with the same name and HEAD', async () => {
     push();
     await cutOff((folder) => {
