@@ -1531,24 +1531,13 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     // the release notes) does not say since which version, and this command needs 2.31 or later
     // (`rev-parse --path-format`). So no test reaches the removal by hand; its refusals are tested:
     // a lock, a repair, a lost `gitdir`, a folder made again and another registration removed,
-    // each while the folder is deleted, with the retire after each
+    // each while the folder is deleted, with the retire after each, and a lock and a repair as git
+    // starts, which git then refuses
     const kept = (why: string, then: string) =>
       new WorkkitError(
         'WORKTREE_INVALID',
         `${why}, so the registration ${admin}, which holds the mark of this removal, is kept with its branch; ${then}`,
         { worktree: mark.path, registration: admin },
-      );
-    if (existsSync(join(admin, 'locked')))
-      throw new WorkkitError(
-        'WORKTREE_LOCKED',
-        `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
-        { worktree: mark.path, registration: admin },
-      );
-    // a retire after it drops the mark: the path is no longer listed as this registration's
-    if (folderOf(admin) !== canonical(mark.path))
-      throw kept(
-        `the registration no longer names ${mark.path}`,
-        `the folder at ${mark.path} is gone (see \`git worktree list\`)`,
       );
     const stands = () => {
       try {
@@ -1564,10 +1553,37 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
         `something stands at ${mark.path} again, made while its folder was being deleted, which git could delete with the registration`,
         'move it away, then retire again to finish',
       );
-    if (stands()) throw madeAgain();
+    // before git, and again before the removal by hand when git refuses: a lock, a repair or a
+    // lost `gitdir` may come while git starts, and is then what it refused
+    const guard = () => {
+      if (existsSync(join(admin, 'locked')))
+        throw new WorkkitError(
+          'WORKTREE_LOCKED',
+          `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
+          { worktree: mark.path, registration: admin },
+        );
+      // a retire after it drops the mark: the path is no longer listed as this registration's
+      if (folderOf(admin) !== canonical(mark.path))
+        throw kept(
+          `the registration no longer names ${mark.path}`,
+          `the folder at ${mark.path} is gone (see \`git worktree list\`)`,
+        );
+      if (stands()) throw madeAgain();
+    };
+    guard();
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
-    if (r.code !== 0) rmSync(admin, { recursive: true, force: true });
-    else if (stands()) throw madeAgain();
+    if (r.code !== 0) {
+      if (readToken(admin) === mark.token) {
+        guard();
+        rmSync(admin, { recursive: true, force: true });
+      } else if (existsSync(admin))
+        throw new WorkkitError(
+          'WORKTREE_INVALID',
+          `the registration ${admin} no longer holds the mark of this removal (git: ${r.err.trim().split('\n')[0]}), so it is kept, with the branch; the folder at ${mark.path} is gone (see \`git worktree list\`)`,
+          { worktree: mark.path, registration: admin },
+        );
+      // else something removed it meanwhile: nothing is left to remove
+    } else if (stands()) throw madeAgain();
     // git found the path in another registration that names it too, and removed that one
     else if (readToken(admin) === mark.token)
       throw kept(

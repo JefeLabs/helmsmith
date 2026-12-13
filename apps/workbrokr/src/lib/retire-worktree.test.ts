@@ -1985,6 +1985,54 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(marks()).toEqual([]);
   });
 
+  /** Has `then` run as git's `worktree remove` starts (another process acting meanwhile). */
+  const asGitRemoves = (then: () => void) => {
+    const tryRun = Git.prototype.tryRun;
+    let first = true;
+    return vi.spyOn(Git.prototype, 'tryRun').mockImplementation(function (
+      this: Git,
+      args,
+      env,
+      input,
+    ) {
+      if (first && args.includes('worktree') && args.includes('remove')) {
+        first = false;
+        then();
+      }
+      return tryRun.call(this, args, env, input);
+    });
+  };
+
+  it.for([
+    ['repaired to a copy elsewhere', 'WORKTREE_INVALID'],
+    ['locked', 'WORKTREE_LOCKED'],
+  ] as const)(
+    '%s as git starts, so git refuses it, the registration is kept, with the mark and the branch',
+    async ([how, code]) => {
+      push();
+      const copy = join(dirname(wt), 'wt-copy');
+      const spy = asGitRemoves(() => {
+        if (how === 'locked') gitIn(repo.main, 'worktree', 'lock', wt);
+        else {
+          // what `mv` and `git worktree repair` do to a worktree copied by hand
+          mkdirSync(copy);
+          writeFileSync(join(copy, '.git'), `gitdir: ${registration()}\n`);
+          gitIn(repo.main, 'worktree', 'repair', copy);
+        }
+      });
+      try {
+        await expect(retire()).rejects.toMatchObject({ code, details: { worktree: wt } });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(existsSync(wt)).toBe(false);
+      expect(existsSync(registration())).toBe(true);
+      if (how !== 'locked') expect(listed()).toContain(realpathSync(copy));
+      expect(marks()).toHaveLength(1);
+      expect(branchExists('feat/x')).toBe(true);
+    },
+  );
+
   it('WORKTREE_INVALID: when git removes another registration that came to name the path, the one holding the mark is kept, with its branch', async (ctx) => {
     push();
     // another worktree, whose registration git lists before this one's
