@@ -23,7 +23,9 @@ mod common;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::operations::{github_issue_resource, operation, FakeOperations, OpCommand};
+use common::operations::{
+    github_issue_resource, operation, repo_at, repo_id, FakeOperations, OpCommand,
+};
 use common::programs::{entry_of, programs_with_models};
 use common::tools::github_status;
 use common::ui::open_shell_options;
@@ -35,10 +37,11 @@ use gpui_kit::{
     AppContext as _, ElementId, Entity, ParentElement as _, Role, TestAppContext, WindowHandle,
 };
 use smithagents_app::chat_vm::{program_effort_menu, program_model_menu};
-use smithagents_app::model::{Action, Connection};
+use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operation_form_vm::{
     draft_from_operation, draft_from_table, OperationDraft, CHOOSE_PROGRAM_TEXT, INTENT_MODEL_TEXT,
-    INTENT_OFF_TEXT, NEW_TITLE, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL, SAVE_SILENT_TEXT,
+    INTENT_OFF_TEXT, NEW_TITLE, RECORD_CAP_CHOICES, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL,
+    REPOSITORY_GONE_LABEL, SAVE_SILENT_TEXT,
 };
 use smithagents_app::operations::OperationsModel;
 use smithagents_app::sheet_vm::CLOSE_LABEL;
@@ -206,6 +209,11 @@ struct Opened {
 /// and every thinking level) held, in a window tall enough for the whole
 /// sheet.
 fn open(cx: &mut TestAppContext) -> Opened {
+    open_with(cx, |_| {})
+}
+
+/// [`open`], its model then given to `prepare`.
+fn open_with(cx: &mut TestAppContext, prepare: impl FnOnce(&mut ShellModel)) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
     let fake = FakeOperations::default();
     fake.answer_connect();
@@ -224,6 +232,7 @@ fn open(cx: &mut TestAppContext) -> Opened {
     options
         .model
         .apply(Action::ProgramsLoaded(programs_with_models()));
+    prepare(&mut options.model);
     let (window, shell) = open_shell_options(cx, options, (1200., 1600.));
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
     frame(cx, window);
@@ -233,6 +242,15 @@ fn open(cx: &mut TestAppContext) -> Opened {
         services,
         fake,
     }
+}
+
+/// The repositories `alpha` (1) and `beta` (2), as a connect's snapshot gives them.
+fn two_repos(model: &mut ShellModel) {
+    model.apply(Action::Snapshot {
+        agents: Vec::new(),
+        repos: vec![repo_at("/work/alpha", 1), repo_at("/work/beta", 2)],
+        latest_seq: 1,
+    });
 }
 
 /// The draft of a new operation from GitHub's issues table.
@@ -619,6 +637,41 @@ fn an_edit_keeps_offering_the_program_it_stored(cx: &mut TestAppContext) {
         entries(cx, window, OP_PROGRAM_ID),
         ["Default", "Claude Code", "agy", "Codex"]
     );
+}
+
+#[gpui_kit::test]
+fn an_edit_keeps_offering_the_repository_and_cap_it_stored(cx: &mut TestAppContext) {
+    let opened = open_with(cx, two_repos);
+    let mut stored = operation("op1", OperationScope::Row);
+    stored.repository = Some(repo_id(7));
+    stored.record_cap = CapSetting::Limit(1234);
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    let window = opened.window;
+    assert_eq!(
+        text(cx, window, OP_REPOSITORY_ID).as_deref(),
+        Some(REPOSITORY_GONE_LABEL)
+    );
+    assert_eq!(text(cx, window, OP_RECORD_CAP_ID).as_deref(), Some("1234"));
+    // Another of each chosen: the stored ones stay offered, to go back to.
+    choose(cx, window, OP_REPOSITORY_ID, 1);
+    choose(cx, window, OP_RECORD_CAP_ID, 2);
+    assert_eq!(text(cx, window, OP_REPOSITORY_ID).as_deref(), Some("alpha"));
+    assert_eq!(text(cx, window, OP_RECORD_CAP_ID).as_deref(), Some("100"));
+    assert_eq!(
+        entries(cx, window, OP_REPOSITORY_ID),
+        [
+            REPOSITORY_DEFAULT_LABEL,
+            "alpha",
+            "beta",
+            REPOSITORY_GONE_LABEL
+        ]
+    );
+    let caps = entries(cx, window, OP_RECORD_CAP_ID);
+    assert_eq!(caps.last().map(String::as_str), Some("1234"), "{caps:?}");
+    assert_eq!(caps.len(), RECORD_CAP_CHOICES.len() + 3, "{caps:?}");
 }
 
 #[gpui_kit::test]
