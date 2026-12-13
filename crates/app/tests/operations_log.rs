@@ -3,7 +3,8 @@
 //! operation's label or prompt, a refusal's sentence, a run's reason). Flows
 //! so far: the watch's read, a read the daemon refuses with a sentence that
 //! names a value, the tell of a burst of automatic runs, a create from the
-//! editor refused with a sentence that quotes the prompt, a delete from
+//! editor refused with a sentence that quotes the prompt, a create from the
+//! editor answered with an operation of a secret label, a delete from
 //! Settings refused, and a call previewed and started from its sheet (its
 //! message and its record's id secrets).
 //! Headless (`#[gpui_kit::test]`): no daemon, no real window.
@@ -36,7 +37,9 @@ use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use smithagents_app::views::call_sheet::{self, CallRequest, CALL_SHEET_ID, CALL_START_ID};
 use smithagents_app::views::input_form::form_control_id;
-use smithagents_app::views::operation_sheet::{self, OP_CANCEL_ID, OP_SAID_ID, OP_SAVE_ID};
+use smithagents_app::views::operation_sheet::{
+    self, OPERATION_SHEET_ID, OP_CANCEL_ID, OP_SAID_ID, OP_SAVE_ID,
+};
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
     operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
@@ -265,6 +268,7 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
     cx.simulate_window_resize(window.into(), size(px(1200.), px(4800.)));
     frame(cx, window);
     an_editor_s_refusal(cx, window, &shell, &fake, &captured);
+    an_editor_s_save(cx, window, &shell, &fake, &captured);
     a_delete_s_refusal(cx, window, &shell, &fake, &captured);
     a_call_previewed_and_started(cx, window, &shell, &fake, &captured);
 }
@@ -316,6 +320,48 @@ fn an_editor_s_refusal(
         assert!(!log.contains(value), "the log holds a value it must not");
     }
     click(cx, window, OP_CANCEL_ID);
+}
+
+/// A create from the editor, answered with an operation whose label and prompt are secrets:
+/// logged by its kind and the saved operation's id.
+fn an_editor_s_save(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+    fake: &FakeOperations,
+    captured: &Captured,
+) {
+    let mut saved = operation("op-saved", OperationScope::Row);
+    saved.label = "Secret Label Saved".into();
+    saved.prompt = "Secret prompt {row.title}".into();
+    fake.answer_operation(Ok(saved));
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let draft = draft_from_table("github", &github_issue_resource());
+    with_window(cx, window, |window, cx| {
+        operation_sheet::open(services, draft, window, cx)
+    });
+    frame(cx, window);
+    type_into(cx, window, form_control_id("label"), "Secret Label Saved");
+    type_into(
+        cx,
+        window,
+        form_control_id("prompt"),
+        "Secret prompt {row.title}",
+    );
+    click(cx, window, OP_SAVE_ID);
+    assert!(
+        !drawn(cx, window, OPERATION_SHEET_ID),
+        "the save was not answered"
+    );
+    let log = captured.text();
+    let saved = line_with(&log, "an operation was saved");
+    assert!(
+        saved.contains("op-saved"),
+        "the saved operation's id is not logged"
+    );
+    for value in NEVER {
+        assert!(!log.contains(value), "the log holds a value it must not");
+    }
 }
 
 /// A delete from Settings, refused with the daemon's own sentence: logged by

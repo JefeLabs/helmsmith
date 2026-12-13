@@ -3,9 +3,10 @@
 //! person's own with `Edit…` and `Delete…` and a plugin's with neither; while
 //! the list is not known it says why (not connected, loading, or unreadable
 //! with `Try again`) and never that there is none; `Delete…` asks first, and
-//! a refusal or a silence is said on the row; `Edit…` opens the editor with
-//! the operation. The section fits the room every Settings test window gives
-//! it.
+//! a refusal or a silence is said on the row; a delete after a drop says the
+//! daemon is not connected and sends nothing, and a drop during a delete says
+//! to look; `Edit…` opens the editor with the operation. The section fits the
+//! room every Settings test window gives it.
 //!
 //! Every shell here is offline, its operation commands a [`FakeOperations`]
 //! (or none at all); a wait is the test executor's clock.
@@ -453,4 +454,50 @@ fn edit_opens_the_sheet_with_the_operation(cx: &mut TestAppContext) {
         other => panic!("not an update: {other:?}"),
     }
     assert!(!drawn(cx, window, OPERATION_SHEET_ID));
+}
+
+/// A loaded list stays after a drop; a delete pressed then says so on the row and sends nothing.
+#[gpui_kit::test]
+fn a_delete_after_a_drop_says_not_connected(cx: &mut TestAppContext) {
+    let fake = answering(two());
+    let opened = open(cx, Some(&fake), true);
+    let window = opened.window;
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert!(
+        drawn(cx, window, operation_row_id("triage")),
+        "the list stays"
+    );
+    delete(cx, window, "triage");
+    assert_eq!(
+        text(cx, window, operation_failure_id("triage")).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert!(deletes(&fake).is_empty());
+}
+
+/// A drop while a delete is out ends its wait at once: the row says to look, and the list is
+/// read again.
+#[gpui_kit::test]
+fn a_drop_during_a_delete_says_to_look(cx: &mut TestAppContext) {
+    let fake = answering(two());
+    let opened = open(cx, Some(&fake), true);
+    let window = opened.window;
+    fake.hold_answers();
+    delete(cx, window, "triage");
+    assert_eq!(deletes(&fake).len(), 1);
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert_eq!(
+        text(cx, window, operation_failure_id("triage")).as_deref(),
+        Some("The daemon did not answer in time. Look at the list to see whether the operation was deleted.")
+    );
+    assert!(!model(cx, &opened).operations_current());
+    assert_eq!(deletes(&fake).len(), 1, "nothing is sent again");
 }

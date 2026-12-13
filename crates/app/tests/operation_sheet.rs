@@ -9,7 +9,10 @@
 //! prompt's caret, the count for a scope over many records; the outcome says
 //! that a monitor never makes an intent, and nothing offers to; the model and
 //! thinking menus wait for a program; Enter saves nothing, and a save that is
-//! out cannot be closed; a save answered under another dialog closes neither.
+//! out cannot be closed; a save answered under another dialog closes neither;
+//! a menu's button never reads empty; Save names a new operation or its
+//! changes; a plugin the model does not hold is named by its id; an outside
+//! click closes nothing; a Save after a drop says the daemon is not connected.
 //!
 //! Every shell here is offline and connected, its operation commands a
 //! [`FakeOperations`] that answered the connect's reads; a wait is the test
@@ -34,7 +37,9 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, ElementId, Entity, ParentElement as _, Role, TestAppContext, WindowHandle,
+    px, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Role, TestAppContext,
+    WindowHandle,
 };
 use smithagents_app::chat_vm::{program_effort_menu, program_model_menu};
 use smithagents_app::model::{Action, Connection, ShellModel};
@@ -47,6 +52,7 @@ use smithagents_app::operations::OperationsModel;
 use smithagents_app::sheet_vm::CLOSE_LABEL;
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::ShellServices;
+use smithagents_app::view_models::NOT_CONNECTED_TEXT;
 use smithagents_app::views::input_form::{form_control_id, form_problem_id};
 use smithagents_app::views::operation_sheet::{
     self, op_choice_id, OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
@@ -931,4 +937,134 @@ fn enter_saves_nothing_and_a_save_out_cannot_be_closed(cx: &mut TestAppContext) 
     assert!(enabled(cx, window, OP_CANCEL_ID));
     click(cx, window, OP_CANCEL_ID);
     assert!(!drawn(cx, window, OPERATION_SHEET_ID));
+}
+
+/// Whether the element `id` has the keyboard.
+fn focused(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window.try_find(id).and_then(|element| element.focused()) == Some(true)
+    })
+}
+
+/// Presses Tab until `id` has the keyboard, at most 32 times; whether it took it.
+fn tab_to(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    (0..32).any(|_| {
+        let has = focused(cx, window, id.clone());
+        if !has {
+            press(cx, window, "tab");
+        }
+        has
+    })
+}
+
+/// A left click at `at` on the frame as last drawn.
+fn click_at(window: &mut gpui_kit::Window, at: Point<Pixels>, cx: &mut gpui_kit::App) {
+    let modifiers = Modifiers::default();
+    window.dispatch_event(
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        cx,
+    );
+    window.dispatch_event(
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers,
+            click_count: 1,
+        }
+        .to_platform_input(),
+        cx,
+    );
+}
+
+#[gpui_kit::test]
+fn an_outside_click_closes_nothing_and_enter_on_save_saves_nothing(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    with_window(cx, window, |window, cx| {
+        let sheet = window.find(OPERATION_SHEET_ID).bounds();
+        assert!(sheet.left() > px(120.), "the dialog is centred");
+        click_at(window, Point::new(px(100.), sheet.center().y), cx);
+    });
+    frame(cx, window);
+    assert!(drawn(cx, window, OPERATION_SHEET_ID), "the click closed it");
+    assert!(tab_to(cx, window, OP_SAVE_ID), "Save takes the keyboard");
+    press(cx, window, "enter");
+    assert!(creates(&opened.fake).is_empty(), "Enter saved");
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
+}
+
+#[gpui_kit::test]
+fn save_names_a_new_operation_or_its_changes(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    assert_eq!(
+        text(cx, window, OP_SAVE_ID).as_deref(),
+        Some("Save operation")
+    );
+    click(cx, window, OP_CANCEL_ID);
+    let stored = operation("op1", OperationScope::Row);
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    assert_eq!(
+        text(cx, window, OP_SAVE_ID).as_deref(),
+        Some("Save changes")
+    );
+}
+
+/// An operation on a plugin the model does not hold names the plugin by its id.
+#[gpui_kit::test]
+fn a_plugin_the_model_does_not_hold_is_named_by_its_id(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let mut stored = operation("op1", OperationScope::Row);
+    stored.applies_to.target = OperationTarget::Resource {
+        plugin_id: "tracker".into(),
+        resource: "ticket".into(),
+    };
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    assert_eq!(
+        text(cx, opened.window, OP_APPLIES_TO_ID).as_deref(),
+        Some("ticket in tracker")
+    );
+}
+
+/// A Save pressed after the connection dropped says so and sends nothing.
+#[gpui_kit::test]
+fn a_save_after_a_drop_says_not_connected(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(
+        text(cx, window, OP_SAID_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert!(opened
+        .fake
+        .sent()
+        .iter()
+        .all(|command| !matches!(command, OpCommand::Create(_) | OpCommand::Update { .. })));
+    assert!(drawn(cx, window, OPERATION_SHEET_ID));
 }
