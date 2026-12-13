@@ -1654,6 +1654,26 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(branchExists('feat/x')).toBe(true);
   });
 
+  it('…and with no retire before the prune, the mark stays: the rerun after `git worktree prune` finishes, the branch as decided', async () => {
+    push();
+    await expect(
+      retire({
+        removeFolder: (p) => {
+          rmdirSync(p);
+          throw new Error('cut off');
+        },
+      }),
+    ).rejects.toThrow('cut off');
+    rmSync(join(registration(), 'gitdir'));
+    gitIn(repo.main, 'worktree', 'prune');
+    expect(existsSync(registration())).toBe(false);
+    expect(marks()).toHaveLength(1);
+    const r = await retire();
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(r.branchDeleted).toBe(true);
+    expect(marks()).toEqual([]);
+  });
+
   it('WORKTREE_INVALID: a registration that lost its gitdir while its folder was being deleted is kept, with its branch', async () => {
     push();
     await expect(
