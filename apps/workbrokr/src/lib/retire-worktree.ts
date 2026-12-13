@@ -1013,7 +1013,10 @@ function nestedChecks(
       const records = listed.out.split('\0').filter((rec) => rec.length > 0);
       const hidden = hiddenChanged(s.git, at.gitDir, dir, hiddenEntries(records), NESTED);
       if (typeof hidden === 'object')
-        cannotTell(dir, `${hidden.unnamed}, a hidden file, has a name that is not valid UTF-8`);
+        cannotTell(
+          dir,
+          `${hidden.unnamed}, a file git was told not to look at, has a name that is not valid UTF-8, so which file on disk it is cannot be told: rename it to a valid name and commit that`,
+        );
       if (typeof hidden === 'string') cannotTell(dir, hidden);
       if (hidden > 0)
         refuse(
@@ -1247,7 +1250,7 @@ const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
  * cannot search for want of permission (EACCES, EPERM) is FOLDER_UNREADABLE, naming the folder at
  * fault (the registration, or the folder of registrations): git 2.54 and 2.56.1 were seen to list
  * such a registration nowhere, which would read as after a prune. Any other error is thrown as it
- * is, which also refuses.
+ * is (INTERNAL, exit 1), which stops the retire there.
  */
 const readToken = (admin: string) => {
   try {

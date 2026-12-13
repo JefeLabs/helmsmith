@@ -414,7 +414,11 @@ describe('retireWorktree: refusals change nothing', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
-  // the retire after is not run: the walks read such a name as a raw error (before point 51)
+  // no retire after: it was never run here, as APFS refuses the name. Read from the code, not run:
+  // with the bit cleared, the checks pass (the file is committed and pushed), but the removal reads
+  // the folder's names as UTF-8, so `rmSync` is given a path no file has and `force` passes it by;
+  // the folder then stays with that file in it, FOLDER_CHANGED (as before point 51, for any name
+  // that is not valid UTF-8)
   it('DIRTY_WORKTREE: a hidden file on disk whose name is not valid UTF-8 cannot be told from another: the refusal says how to clear its bit (on a file system that takes such a name)', async (ctx) => {
     try {
       writeFileSync(Buffer.concat([Buffer.from(`${wt}/`), badName]), 'x');
