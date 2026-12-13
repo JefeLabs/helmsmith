@@ -822,7 +822,9 @@ function nestedChecks(
   }
   // a bare-shaped folder whose HEAD its holder tracks is tracked content, judged by git status, as
   // long as nothing under it is ignored: a status lists no ignored file, and a push into a real
-  // bare repository whose refs and objects are ignored changes nothing it lists
+  // bare repository whose refs and objects are ignored changes nothing it lists. What is ignored
+  // in one, as `ls-files` lists it (a folder whole), is kept for the refusal
+  const ignoredIn = new Map<string, string[]>();
   const tracked = (dir: string): boolean => {
     const h = holderOf(e, admin, own, dir);
     if (typeof h === 'string') return false;
@@ -849,7 +851,13 @@ function nestedChecks(
       '--',
       relative(h.holder, dir),
     ]);
-    return ignored.code === 0 && ignored.out.length === 0;
+    if (ignored.code !== 0) return false;
+    const entries = ignored.out
+      .split('\0')
+      .filter((p) => p.length > 0)
+      .map((p) => join(h.holder, p));
+    if (entries.length > 0) ignoredIn.set(dir, entries);
+    return entries.length === 0;
   };
   const repos = found.filter(({ dir, bare }) => !(bare && tracked(dir)));
   // a worktree of this repository is no dependency checkout: its own status lists its untracked
@@ -885,6 +893,15 @@ function nestedChecks(
   const judged = repos.map(({ dir, bare }) => ({ dir, bare, ignored: ignored(dir) }));
   for (const { dir, ignored } of judged) {
     if (typeof ignored === 'string') cannotTell(dir, ignored);
+    const held = ignoredIn.get(dir);
+    if (!ignored && held) {
+      const more = held.length - 1;
+      throw new WorkkitError(
+        'NESTED_REPOSITORY',
+        `${dir} is a git repository inside ${e.path} whose HEAD is tracked, but it holds ignored entries, which git status cannot judge: ${held[0]}${more > 0 ? ` and ${more} more` : ''} (\`git ls-files --others --ignored --exclude-standard --directory\` lists them); delete what is stray, such as a file the system or an editor leaves, but if they are the repository's own refs and objects, they may hold its only copy of a commit: push it elsewhere, or move the repository out; then retire again`,
+        { worktree: e.path, path: dir, ignored: held[0], more },
+      );
+    }
     if (!ignored)
       throw new WorkkitError(
         'NESTED_REPOSITORY',

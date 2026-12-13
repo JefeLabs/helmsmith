@@ -2589,6 +2589,22 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
+  it('NESTED_REPOSITORY: that tracked fixture holding a file the person ignores (a .DS_Store) is refused, naming it: no file is exempted', async () => {
+    const at = fixtureRepo();
+    // a personal ignore rule, as a global excludes file gives
+    writeFileSync(join(repo.main, '.git', 'info', 'exclude'), '.DS_Store\n');
+    writeFileSync(join(at, '.DS_Store'), '');
+    expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+    const err = retire().catch((e: unknown) => e);
+    await refused(
+      err.then((e) => Promise.reject(e)),
+      'NESTED_REPOSITORY',
+      { worktree: wt, path: at, ignored: join(at, '.DS_Store'), more: 0 },
+    );
+    expect(((await err) as Error).message).toMatch(/delete what is stray/);
+    expect(existsSync(join(at, '.DS_Store'))).toBe(true);
+  });
+
   it('NESTED_REPOSITORY: a bare repository whose HEAD is tracked but whose refs and objects are ignored, given a commit git status cannot see', async () => {
     const at = join(wt, 'test', 'fixtures', 'repo.git');
     gitIn(wt, 'init', '-q', '--bare', at);
@@ -2604,7 +2620,15 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     gitIn(wt, 'push', '-q', at, 'HEAD:refs/heads/main');
     gitIn(wt, 'reset', '-q', '--hard', 'HEAD~1');
     expect(gitIn(wt, 'status', '--porcelain')).toBe('');
-    await refused(retire(), 'NESTED_REPOSITORY', { worktree: wt, path: at });
+    // its refs and objects, a folder each, named first and counted
+    const err = retire().catch((e: unknown) => e);
+    await refused(
+      err.then((e) => Promise.reject(e)),
+      'NESTED_REPOSITORY',
+      { worktree: wt, path: at, ignored: expect.stringMatching(/^.+\/repo\.git\/.+/) },
+    );
+    expect(((await err) as { details: { more: number } }).details.more).toBeGreaterThan(0);
+    expect(((await err) as Error).message).toMatch(/only copy of a commit/);
     expect(gitIn(wt, '--git-dir', at, 'log', '-1', '--format=%s', 'main').trim()).toBe(
       'held only in the fixture, once pushed there',
     );
