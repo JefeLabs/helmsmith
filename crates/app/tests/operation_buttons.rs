@@ -359,6 +359,17 @@ fn previews(fake: &FakeOperations) -> Vec<CallTarget> {
         .collect()
 }
 
+/// The ids of the operations previewed, in order.
+fn previewed(fake: &FakeOperations) -> Vec<String> {
+    fake.sent()
+        .into_iter()
+        .filter_map(|command| match command {
+            OpCommand::Preview { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Read 50, numbered past the watch's own, with `operations`.
 fn read_number(operations: Vec<PromptOperation>) -> OperationsRead {
     OperationsRead {
@@ -496,6 +507,11 @@ fn a_menu_entry_opens_the_call_sheet_and_the_keyboard_comes_back(cx: &mut TestAp
     click(cx, window, more.clone());
     choose(cx, window, more_operation_entry_id(Place::Toolbar, "d4"));
     assert!(drawn(cx, window, CALL_SHEET_ID));
+    assert_eq!(
+        previewed(&opened.fake),
+        ["d4"],
+        "another operation was previewed"
+    );
     assert!(
         focused(cx, window, CALL_CANCEL_ID),
         "Cancel has the keyboard"

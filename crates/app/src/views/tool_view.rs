@@ -101,8 +101,7 @@ use crate::model::Connection;
 use crate::monitor_form_vm::draft_from_filter;
 use crate::operation_form_vm::draft_from_table;
 use crate::operations_vm::{
-    applies, dataset_target, placed, records_target, resource_operations, CalledOn,
-    NEW_OPERATION_LABEL,
+    dataset_target, placed, records_target, resource_operations, CalledOn, NEW_OPERATION_LABEL,
 };
 use crate::shell::TOOL_PANEL;
 use crate::shell_state::{PluginsState, RightView, SelectedRecord, ShellServices};
@@ -115,8 +114,8 @@ use crate::views::action_start::{ActionStarter, StarterEvent};
 use crate::views::call_sheet::CallRequest;
 use crate::views::filter_bar::{FilterBar, FilterBarEvent};
 use crate::views::operation_buttons::{
-    focus_keys, operation_buttons, operation_commands_connected, operations_offered,
-    sync_operation_focus, Place, Press,
+    focus_keys, open_call, operation_buttons, operation_commands_connected, operations_offered,
+    still_offered, sync_operation_focus, Place, Press, NO_LONGER_OFFERED,
 };
 use crate::views::pane_heading;
 use crate::views::settings::open_secrets_button;
@@ -923,16 +922,7 @@ impl ToolView {
     fn toolbar_request(&self, id: &str, cx: &App) -> Option<CallRequest> {
         let resource = self.operations_resource(cx)?;
         let table = self.table.read(cx).delegate();
-        let operation = self
-            .services
-            .plugins
-            .read(cx)
-            .operations()
-            .operation(id)
-            .filter(|op| {
-                op.applies_to.scope == OperationScope::Dataset
-                    && applies(op, table.plugin(), resource)
-            })?;
+        let operation = still_offered(self.view_operations(OperationScope::Dataset, cx), id)?;
         Some(CallRequest {
             operation: operation.clone(),
             target: dataset_target(
@@ -958,12 +948,15 @@ impl ToolView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(request) = self.toolbar_request(id, cx) else {
-            tracing::debug!("an operation's button was pressed after it was no longer offered");
-            return;
-        };
-        focus.focus(window, cx);
-        crate::views::call_sheet::open(self.services.clone(), request, window, cx);
+        let request = self.toolbar_request(id, cx);
+        open_call(
+            &self.services,
+            request,
+            NO_LONGER_OFFERED,
+            focus,
+            window,
+            cx,
+        );
     }
 
     /// The selection bar's operation buttons, drawn for the records
@@ -1004,16 +997,7 @@ impl ToolView {
         if ids.is_empty() || ids.as_slice() != drawn {
             return None;
         }
-        let operation = self
-            .services
-            .plugins
-            .read(cx)
-            .operations()
-            .operation(id)
-            .filter(|op| {
-                op.applies_to.scope == OperationScope::Selection
-                    && applies(op, table.plugin(), resource)
-            })?;
+        let operation = still_offered(self.view_operations(OperationScope::Selection, cx), id)?;
         let marks = self.table.downgrade();
         Some(CallRequest {
             operation: operation.clone(),
@@ -1039,14 +1023,10 @@ impl ToolView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(request) = self.selection_request(id, drawn, cx) else {
-            tracing::debug!(
-                "the marks or the operations changed since the button was drawn; nothing started"
-            );
-            return;
-        };
-        focus.focus(window, cx);
-        crate::views::call_sheet::open(self.services.clone(), request, window, cx);
+        let request = self.selection_request(id, drawn, cx);
+        let stale =
+            "the marks or the operations changed since the button was drawn; nothing started";
+        open_call(&self.services, request, stale, focus, window, cx);
     }
 
     fn new_operation_button(&self, cx: &mut Context<Self>) -> AnyElement {

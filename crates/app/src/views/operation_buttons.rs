@@ -23,10 +23,12 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, IntoElement as _, Window};
 use smithagents_core::ids::AlertId;
+use smithagents_core::prompt_operation::PromptOperation;
 
 use crate::model::Connection;
 use crate::operations_vm::{button_label, Placed, MORE_OPERATIONS_LABEL};
 use crate::shell_state::ShellServices;
+use crate::views::call_sheet::CallRequest;
 use crate::views::input_form::menu_entry;
 
 /// Where a button is drawn.
@@ -85,6 +87,39 @@ pub(crate) fn operation_commands_connected(services: &ShellServices, cx: &App) -
 /// operation commands and knows the operations.
 pub(crate) fn operations_offered(services: &ShellServices, cx: &App) -> bool {
     operation_commands_connected(services, cx) && services.plugins.read(cx).operations().known()
+}
+
+/// What a press logs when its operation is no longer offered where it was
+/// drawn.
+pub(crate) const NO_LONGER_OFFERED: &str =
+    "an operation's button was pressed after it was no longer offered";
+
+/// Operation `id` among `offered`, what a place offers now; `None` when it
+/// is no longer one of them.
+pub(crate) fn still_offered<'a>(
+    offered: Vec<&'a PromptOperation>,
+    id: &str,
+) -> Option<&'a PromptOperation> {
+    offered.into_iter().find(|operation| operation.id == id)
+}
+
+/// A press's end: the button pressed (`focus`) takes the keyboard, so it
+/// comes back there when the sheet closes, and the call sheet opens on
+/// `request`; without one, nothing opens and `stale` goes to the log.
+pub(crate) fn open_call(
+    services: &ShellServices,
+    request: Option<CallRequest>,
+    stale: &str,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(request) = request else {
+        tracing::debug!("{stale}");
+        return;
+    };
+    focus.focus(window, cx);
+    crate::views::call_sheet::open(services.clone(), request, window, cx);
 }
 
 /// The keys of the handles a place keeps for `placed`: each button's

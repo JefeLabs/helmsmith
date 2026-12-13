@@ -26,7 +26,7 @@ use gpui_kit::{
     Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
 use smithagents_core::ids::AlertId;
-use smithagents_core::monitor::MonitorTarget;
+use smithagents_core::monitor::{Alert, MonitorTarget};
 use smithagents_core::prompt_operation::{CallTarget, PromptOperation};
 
 use super::commands::{Change, Recovered, Request, Row, RowKey};
@@ -47,25 +47,38 @@ use crate::table_vm::LOADING_TEXT;
 use crate::views::call_sheet::CallRequest;
 use crate::views::changes::{cut, line};
 use crate::views::operation_buttons::{
-    focus_keys, operation_buttons, operations_offered, sync_operation_focus, Place, Press,
+    focus_keys, open_call, operation_buttons, operations_offered, still_offered,
+    sync_operation_focus, Place, Press, NO_LONGER_OFFERED,
 };
 
-/// The operations an open alert offers, as the model holds it and its
-/// monitor; none while the model lacks either.
-fn operations_of(state: &PluginsState, alert: AlertId) -> Vec<&PromptOperation> {
-    let monitors = state.monitors();
-    let Some(alert) = monitors.alerts().iter().find(|held| held.id == alert) else {
-        return Vec::new();
-    };
-    match monitors.monitor(&alert.monitor_id) {
-        Some(monitor) => alert_operations(
-            state.operations().operations(),
-            monitor,
-            alert,
-            state.plugins(),
-        ),
-        None => Vec::new(),
-    }
+/// The open alert `id` as the model holds it.
+fn open_alert(state: &PluginsState, id: AlertId) -> Option<&Alert> {
+    state.monitors().alerts().iter().find(|held| held.id == id)
+}
+
+/// The operations the open `alert` offers, with its monitor's label, as the
+/// model holds them; `None` while the model lacks the monitor.
+fn operations_of<'a>(
+    state: &'a PluginsState,
+    alert: &Alert,
+) -> Option<(&'a str, Vec<&'a PromptOperation>)> {
+    let monitor = state.monitors().monitor(&alert.monitor_id)?;
+    let operations = alert_operations(
+        state.operations().operations(),
+        monitor,
+        alert,
+        state.plugins(),
+    );
+    Some((monitor.label.as_str(), operations))
+}
+
+/// The operations the open alert `id` offers; none while the model lacks
+/// the alert or its monitor.
+fn operations_of_id(state: &PluginsState, id: AlertId) -> Vec<&PromptOperation> {
+    open_alert(state, id)
+        .and_then(|alert| operations_of(state, alert))
+        .map(|(_, operations)| operations)
+        .unwrap_or_default()
 }
 
 impl AlertsView {
@@ -102,10 +115,10 @@ impl AlertsView {
                 .alerts()
                 .iter()
                 .map(|alert| {
-                    (
-                        alert.id,
-                        focus_keys(&placed(operations_of(state, alert.id))),
-                    )
+                    let operations = operations_of(state, alert)
+                        .map(|(_, operations)| operations)
+                        .unwrap_or_default();
+                    (alert.id, focus_keys(&placed(operations)))
                 })
                 .collect()
         };
@@ -131,7 +144,7 @@ impl AlertsView {
                 this.press_alert_operation(id, operation, focus, window, cx)
             });
         });
-        let placed = placed(operations_of(self.services.plugins.read(cx), id));
+        let placed = placed(operations_of_id(self.services.plugins.read(cx), id));
         operation_buttons(Place::Alert(id), placed, false, focus, press)
     }
 
@@ -142,20 +155,14 @@ impl AlertsView {
             return None;
         }
         let state = self.services.plugins.read(cx);
-        let operation = operations_of(state, alert)
-            .into_iter()
-            .find(|operation| operation.id == id)?;
-        let monitor = state
-            .monitors()
-            .alerts()
-            .iter()
-            .find(|held| held.id == alert)
-            .and_then(|held| state.monitors().monitor(&held.monitor_id))
-            .map(|monitor| monitor.label.clone());
+        let (monitor, operations) = operations_of(state, open_alert(state, alert)?)?;
+        let operation = still_offered(operations, id)?;
         Some(CallRequest {
             operation: operation.clone(),
             target: CallTarget::Alert { alert_id: alert },
-            on: CalledOn::Alert { monitor },
+            on: CalledOn::Alert {
+                monitor: Some(monitor.to_owned()),
+            },
             on_started: None,
         })
     }
@@ -170,12 +177,15 @@ impl AlertsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(request) = self.alert_request(alert, id, cx) else {
-            tracing::debug!("an operation's button was pressed after it was no longer offered");
-            return;
-        };
-        focus.focus(window, cx);
-        crate::views::call_sheet::open(self.services.clone(), request, window, cx);
+        let request = self.alert_request(alert, id, cx);
+        open_call(
+            &self.services,
+            request,
+            NO_LONGER_OFFERED,
+            focus,
+            window,
+            cx,
+        );
     }
 
     /// A monitor's buttons.

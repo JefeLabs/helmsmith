@@ -17,11 +17,12 @@ use gpui_kit::{
 use smithagents_core::prompt_operation::{OperationScope, PromptOperation};
 
 use super::{RecordKey, RecordPanel, RECORD_OPERATIONS_ID};
-use crate::operations_vm::{applies, placed, records_target, resource_operations, CalledOn};
+use crate::operations_vm::{placed, records_target, resource_operations, CalledOn};
 use crate::shell_state::{PluginsState, SelectedRecord, ShellServices};
 use crate::views::call_sheet::CallRequest;
 use crate::views::operation_buttons::{
-    focus_keys, operation_buttons, operations_offered, Place, Press,
+    focus_keys, open_call, operation_buttons, operations_offered, still_offered, Place, Press,
+    NO_LONGER_OFFERED,
 };
 
 /// The `row` operations that apply to `record`'s resource, in the daemon's
@@ -103,9 +104,7 @@ impl RecordPanel {
         let resource = state
             .plugins()
             .resource(&record.plugin_id, &record.resource)?;
-        let operation = state.operations().operation(id).filter(|op| {
-            op.applies_to.scope == OperationScope::Row && applies(op, &record.plugin_id, resource)
-        })?;
+        let operation = still_offered(record_operations(state, record), id)?;
         Some(CallRequest {
             operation: operation.clone(),
             target: records_target(
@@ -131,11 +130,14 @@ impl RecordPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(request) = self.operation_request(id, drawn, cx) else {
-            tracing::debug!("an operation's button was pressed after it was no longer offered");
-            return;
-        };
-        focus.focus(window, cx);
-        crate::views::call_sheet::open(self.services.clone(), request, window, cx);
+        let request = self.operation_request(id, drawn, cx);
+        open_call(
+            &self.services,
+            request,
+            NO_LONGER_OFFERED,
+            focus,
+            window,
+            cx,
+        );
     }
 }
