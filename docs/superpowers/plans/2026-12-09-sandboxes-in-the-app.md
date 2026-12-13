@@ -2,6 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Status, 2026-12-13: built.** Tasks 1 to 12 and the whole-branch review's fix wave are built on `feat/sandboxes-in-the-app`, which took `main` at `f5b8f909`. Four things differ from the text below, which is kept as it was written:
+>
+> - **`PROTOCOL` is 23, not 17.** At the take of `main` (which D7 plan 1 had raised to 22), the coordinator ruled that this branch's wire change raises it once more, with its history line beside the constant. Decision 19 and every "stays 17" below no longer hold.
+> - **Task 11 is in the native chat** (`crates/app/src/shell_state/chats.rs`), not `web/src/Chat.tsx`, by decision 351. Its web test is void and owed no more. No web file changed but `web/src/generated/wire.ts`. Decision 14 no longer holds.
+> - **The bar draws the last turn's record only**, by decision 347. It draws no line when the newest record is not newer than the one held before that turn ended, nor while its read is failed, stale or not yet answered.
+> - **The sheet has two openers.** It opens from that line and, when the bar holds a record it draws no line for, from `Sandbox records` in the line's place.
+>
 > **Status, 2026-12-10.** Written against `main` at `c7f8aec8` and checked by two pre-flights against `545f90dc`, which changed nothing it names (`PROTOCOL` 17; state migrations up to `0019`; sandboxes plans 1 to 3 and B4 plan 3 merged). Each ruling on them is a line under "Decisions made while planning". Not built. Task 1 adds members to a record's summary and leaves `PROTOCOL` as it is, by the rule beside the constant (Decision 19); the three generated files change. No migration.
 >
 > - **Branch and merge.** Built on its own branch, `feat/sandboxes-in-the-app`, in the worktree `.worktrees/sandboxes-in-the-app`, cut from `main` at `545f90dc`, and merged into `main` alone, not before Task 11's web test is run (the bullet below). E1 plan 5 and D7 plan 1 may be built beside it: the files they share are under "Beside E1 plan 5 and D7 plan 1".

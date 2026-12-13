@@ -119,7 +119,7 @@ Its **Tools** are `git`, `cargo` and `npm`, of which at least one stays checked.
 
 A boxed worktree agent's branch sits in a folder of its own (`agent/<hex8>/<name>`, `intent/<hex8>/<slug>`), so it can move its own branch and no other. In Strands Box, git prints an error about `packed-refs.lock` after each commit or branch change; the change is made. A boxed agent cannot delete a branch. Strands Box has been tried only with repositories whose branches are stored as files, git's default.
 
-`cargo` works in a box made after Rust was installed; a toolchain installed later is expected to reach only the agents made after it. Not yet tried: after a Claude Code update removes the version an agent was made with, its turns are expected to fail with box's error: make a new agent.
+`cargo` works in a box made after Rust was installed. Not yet tried: a toolchain installed later is expected to reach only the agents made after it; and after a Claude Code update removes the version an agent was made with, its turns are expected to fail with box's error: make a new agent.
 
 Closing a Strands Box agent removes its profile, and SmithAgents keeps the records: `Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.`
 
