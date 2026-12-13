@@ -285,6 +285,21 @@ fn the_list_shows_a_person_s_with_edit_and_a_plugin_s_without(cx: &mut TestAppCo
     assert!(!drawn(cx, window, OPERATIONS_NOTE_ID));
 }
 
+/// A plugin's operation whose plugin the model does not hold is from the
+/// plugin's id.
+#[gpui_kit::test]
+fn a_plugin_the_model_does_not_hold_is_named_by_its_id(cx: &mut TestAppContext) {
+    let sweep = plugin_operation("tracker", "sweep", OperationScope::Dataset);
+    let fake = answering(vec![sweep]);
+    let opened = open(cx, Some(&fake), true);
+    let row = text(cx, opened.window, operation_row_id("tracker:sweep"));
+    assert_eq!(
+        row.as_deref().and_then(|row| row.lines().last()),
+        Some("From tracker"),
+        "the row reads {row:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn the_list_never_says_none_while_it_is_not_known(cx: &mut TestAppContext) {
     // A shell connected with no operation commands.

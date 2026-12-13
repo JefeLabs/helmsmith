@@ -922,6 +922,12 @@ fn a_call_made_under_another_dialog_closes_no_dialog(cx: &mut TestAppContext) {
     let opened = open(cx);
     let window = opened.window;
     let venus = agent("Venus");
+    // The agent is known before the answer: a chat that opened would open now.
+    dispatch(
+        cx,
+        &opened,
+        event(1, EventKind::AgentCreated(venus.clone())),
+    );
     opened.fake.answer_preview(Ok(preview(1, 0, false)));
     let (asked, count) = counted(request());
     open_sheet(cx, &opened, asked);
@@ -933,6 +939,10 @@ fn a_call_made_under_another_dialog_closes_no_dialog(cx: &mut TestAppContext) {
     frame(cx, window);
     assert!(drawn(cx, window, OVER_ID), "the other dialog stays open");
     assert!(drawn(cx, window, CALL_SHEET_ID), "and so does the sheet");
+    assert!(
+        !tabs(cx, &opened).contains(&venus.id),
+        "a chat opened under the other dialog"
+    );
     assert_eq!(said(cx, &opened).as_deref(), Some(AGENT_STARTED_TEXT));
     assert!(!drawn(cx, window, CALL_START_ID), "Start is gone");
     assert_eq!(
@@ -947,6 +957,10 @@ fn a_call_made_under_another_dialog_closes_no_dialog(cx: &mut TestAppContext) {
     click(cx, window, CALL_CANCEL_ID);
     assert!(!drawn(cx, window, CALL_SHEET_ID), "Close closes the sheet");
     assert_eq!(starts(&opened.fake).len(), 1, "one Start");
+    assert!(
+        !tabs(cx, &opened).contains(&venus.id),
+        "Close opened the chat"
+    );
 }
 
 /// With motion on, the sheet is still drawn while it leaves: after the call was made, or
