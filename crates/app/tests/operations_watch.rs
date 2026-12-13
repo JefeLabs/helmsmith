@@ -277,6 +277,87 @@ fn a_silent_daemon_is_given_up_after_the_command_timeout(cx: &mut TestAppContext
         caps_failure(cx, &opened).as_deref(),
         Some(DAEMON_SILENT_TEXT)
     );
+    // A failed read is not tried again by itself.
+    advance(cx, &opened, REREAD_GAP * 3);
+    assert_eq!(opened.fake.sent().len(), 4, "a failed read was tried again");
+}
+
+#[gpui_kit::test]
+fn an_event_during_a_read_leaves_its_answer_not_current_and_reads_once_more(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeOperations::default();
+    fake.hold_answers();
+    fake.answer_connect();
+    let opened = open(cx, fake);
+    dispatch(cx, &opened, updated(1));
+    // The read begun before the event answers with the list as it was.
+    opened.fake.release();
+    frame(cx, opened.window);
+    let held = model(cx, &opened);
+    assert!(held.known());
+    assert!(
+        !held.operations_current(),
+        "a read begun before the event made the list current"
+    );
+    assert_eq!(opened.fake.sent().len(), 4);
+    answer_re_read(&opened.fake, &["op1", "op2"]);
+    advance(cx, &opened, REREAD_GAP);
+    let sent = opened.fake.sent();
+    assert!(
+        same_commands(&sent[4..], &re_reads()),
+        "the read after the event: {sent:?}"
+    );
+    assert!(model(cx, &opened).operations_current());
+    advance(cx, &opened, REREAD_GAP * 3);
+    assert_eq!(opened.fake.sent().len(), 7, "read again with nothing asked");
+}
+
+#[gpui_kit::test]
+fn try_again_does_nothing_while_a_read_is_out(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    fake.hold_answers();
+    let opened = open(cx, fake);
+    read_again(cx, &opened);
+    assert_eq!(opened.fake.sent().len(), 4);
+    assert_eq!(read_state(cx, &opened), OperationsReadState::Reading);
+}
+
+#[gpui_kit::test]
+fn try_again_does_nothing_while_disconnected(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    fake.answer_connect();
+    let opened = open(cx, fake);
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    let before = revision(cx, &opened);
+    read_again(cx, &opened);
+    assert_eq!(opened.fake.sent().len(), 4);
+    assert_eq!(read_state(cx, &opened), OperationsReadState::Idle);
+    assert_eq!(revision(cx, &opened), before);
+}
+
+#[gpui_kit::test]
+fn try_again_does_nothing_with_no_commands(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let mut options = ShellOptions::default();
+    options
+        .model
+        .apply(Action::ConnectionChanged(Connection::Connected));
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    frame(cx, window);
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let watch = shell.read_with(cx, |shell, _| shell.operations_watch().clone());
+    let before = state.read_with(cx, |state, _| state.model().revision());
+    watch.update(cx, |watch, cx| watch.read_again(cx));
+    frame(cx, window);
+    let after = state.read_with(cx, |state, _| state.model().revision());
+    assert_eq!(after, before, "a read began with no commands");
+    let read = watch.read_with(cx, |watch, _| watch.read().clone());
+    assert_eq!(read, OperationsReadState::Idle);
 }
 
 #[gpui_kit::test]
