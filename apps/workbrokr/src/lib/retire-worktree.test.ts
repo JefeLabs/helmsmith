@@ -2380,6 +2380,36 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     expect(marks()).toHaveLength(1);
   });
 
+  it('MOUNT_POINT: a mark refused for a mount is one refusal among the marks at its path: a stale mark judged after it is still dropped', async (ctx) => {
+    commitFile(wt, '.gitignore', 'mnt/\n', 'ignore mounts');
+    push();
+    await cutOff(() => {});
+    const [own] = marks();
+    const mark = JSON.parse(readFileSync(join(marksDir(), own), 'utf8'));
+    // a second mark at the path, whose token the registration does not hold: stale. Its file name
+    // is picked so that it is listed, and so judged, after the refused one
+    let stale = '';
+    for (let i = 0; i < 16 && !stale; i++) {
+      const name = `stale-${i}.json`;
+      writeFileSync(join(marksDir(), name), JSON.stringify({ ...mark, token: `stale-${i}` }));
+      if (marks().indexOf(name) > marks().indexOf(own)) stale = name;
+      else rmSync(join(marksDir(), name));
+    }
+    if (!stale) return ctx.skip();
+    const mount = join(wt, 'mnt', 'share');
+    mkdirSync(mount, { recursive: true });
+    const file = join(mount, 'f.txt');
+    writeFileSync(file, 'on the other file system');
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(file, old, old);
+    await expect(retire({ deviceOf: (p) => (p === mount ? 2n : 1n) })).rejects.toMatchObject({
+      code: 'MOUNT_POINT',
+      details: { worktree: wt, path: mount },
+    });
+    expect(existsSync(file)).toBe(true);
+    expect(marks()).toEqual([own]);
+  });
+
   /** A bare repository's shape (HEAD, objects, refs) committed as test data, as git libraries do. */
   const fixtureRepo = () => {
     const at = join(wt, 'test', 'fixtures', 'repo.git');
