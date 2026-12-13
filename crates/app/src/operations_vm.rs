@@ -32,6 +32,8 @@ pub const MAX_BUTTONS: usize = 3;
 pub const MORE_OPERATIONS_LABEL: &str = "More operations";
 /// The toolbar's button that opens the editor.
 pub const NEW_OPERATION_LABEL: &str = "New prompt-based operation…";
+/// Before the reason the operations could not be read, wherever the list is waited on.
+pub const OPERATIONS_UNREAD_TEXT: &str = "Prompt-based operations could not be read: ";
 
 /// The operations of a place, split as drawn, in the daemon's order.
 #[derive(Debug, Clone, PartialEq)]

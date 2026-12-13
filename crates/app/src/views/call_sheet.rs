@@ -88,7 +88,7 @@ use crate::call_vm::{
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::CANCEL_LABEL;
-use crate::operations_vm::{on_text, operation_name, CalledOn};
+use crate::operations_vm::{on_text, operation_name, CalledOn, OPERATIONS_UNREAD_TEXT};
 use crate::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
@@ -131,8 +131,6 @@ const MESSAGE_SHARE: f32 = 0.45;
 const MESSAGE_OVERDRAW: f32 = 640.;
 /// How far Up and Down scroll the message.
 const MESSAGE_STEP: f32 = 20.;
-/// The Settings list's own sentence for operations that could not be read.
-const UNREAD_TEXT: &str = "Prompt-based operations could not be read: ";
 
 /// Line `n` of the message, a `Label`.
 pub fn message_line_id(n: usize) -> ElementId {
@@ -780,7 +778,7 @@ impl CallSheet {
             }
             return Some(match operations.failure() {
                 Some(reason) => Said {
-                    text: format!("{UNREAD_TEXT}{reason}"),
+                    text: format!("{OPERATIONS_UNREAD_TEXT}{reason}"),
                     color: paint.destructive,
                     retry: Some(Retry::List),
                 },

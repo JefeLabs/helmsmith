@@ -34,6 +34,7 @@ use crate::model::{Action, Connection};
 use crate::operation_form_vm::draft_from_operation;
 use crate::operations_vm::{
     applies_to_text, operation_name, outcome_text, scope_text, NEW_OPERATION_LABEL,
+    OPERATIONS_UNREAD_TEXT,
 };
 use crate::plugins_model::PluginsModel;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
@@ -57,8 +58,6 @@ pub const OPERATION_DELETE_CONFIRM_ID: &str = "operation-delete-confirm";
 
 /// What the section says with the list known and empty.
 const NO_OPERATIONS_TEXT: &str = "No prompt-based operations yet.";
-/// Before the reason a read failed.
-const UNREAD_TEXT: &str = "Prompt-based operations could not be read: ";
 /// Whose a person's own operation is.
 const YOURS_TEXT: &str = "Yours";
 const EDIT_LABEL: &str = "Edit…";
@@ -112,7 +111,7 @@ fn unknown_note(commands: bool, connected: bool, read: &OperationsReadState) -> 
         return (NOT_CONNECTED_TEXT.to_owned(), false);
     }
     if let OperationsReadState::Failed(reason) = read {
-        return (format!("{UNREAD_TEXT}{reason}"), true);
+        return (format!("{OPERATIONS_UNREAD_TEXT}{reason}"), true);
     }
     (LOADING_TEXT.to_owned(), false)
 }

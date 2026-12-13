@@ -492,6 +492,10 @@ fn start_s_press_checks_again(cx: &mut TestAppContext) {
     assert!(start_on(cx, &opened), "the re-read answered");
     click(cx, opened.window, CALL_START_ID);
     assert_eq!(starts(&opened.fake).len(), 1, "a click now starts it");
+    assert!(
+        !drawn(cx, opened.window, CALL_SHEET_ID),
+        "the call made closed the sheet"
+    );
 }
 
 #[gpui_kit::test]
