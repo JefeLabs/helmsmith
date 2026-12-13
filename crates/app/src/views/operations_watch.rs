@@ -23,9 +23,9 @@
 //! The model asks to be read again when an event may have left its lists
 //! wrong ([`OperationsModel::reread_wanted`](crate::operations::OperationsModel::reread_wanted)).
 //! The watch then reads the operations, the follow-ups and the caps (and the
-//! calls, while they have not answered) once more, but only while connected, never while a read is out, and no sooner
-//! than [`REREAD_GAP`] after the last read began, so a burst of events is
-//! read once. An event that arrives while a read is out leaves the mark set,
+//! calls, while they have not answered) once more, but only while
+//! connected, never while a read is out, and no sooner than [`REREAD_GAP`]
+//! after the last read began, so a burst of events is read once. An event that arrives while a read is out leaves the mark set,
 //! so exactly one more read follows it.
 //!
 //! When the connection drops, the reads in flight are given up, the watch is
@@ -80,7 +80,8 @@ use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT};
 use crate::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use crate::views::answered;
 
-/// How many calls a connect reads.
+/// How many calls (the newest) a read asks for while the calls are due:
+/// every read from a connect until the calls answer.
 pub const CALLS_READ: u32 = 200;
 
 /// The id of the text (a `Label`) of the one notice that counts a burst's

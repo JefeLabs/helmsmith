@@ -74,6 +74,34 @@ fn a_reason_is_one_clean_line() {
 }
 
 #[test]
+fn one_record_not_listed_is_singular() {
+    let plugins = plugins_with_github();
+    let unlisted = with_records(call(1, CallState::Started, CallStarter::Person), &[], 1);
+    assert_eq!(records_text(&unlisted, &plugins), "1 record");
+}
+
+#[test]
+fn no_records_read_as_no_records() {
+    let plugins = plugins_with_github();
+    let none = with_records(call(2, CallState::Started, CallStarter::Person), &[], 0);
+    assert_eq!(records_text(&none, &plugins), "No records");
+    let none_listed = with_records(call(3, CallState::Started, CallStarter::Person), &["1"], 0);
+    assert_eq!(records_text(&none_listed, &plugins), "No records");
+}
+
+#[test]
+fn one_more_automatic_run_is_singular() {
+    assert_eq!(
+        more_runs_text(1),
+        "1 more automatic run of monitors' operations ended. Look at the alerts' rows in Alerts."
+    );
+    assert_eq!(
+        more_runs_text(2),
+        "2 more automatic runs of monitors' operations ended. Look at the alerts' rows in Alerts."
+    );
+}
+
+#[test]
 fn a_reason_blank_once_cleaned_reads_as_no_reason() {
     let mut c = call(1, CallState::Failed, automatic(1));
     c.reason = Some(" \u{200b}\n\u{202e} ".into());

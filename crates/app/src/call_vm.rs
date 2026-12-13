@@ -67,14 +67,28 @@ pub fn automatic_notice(call: &OperationCall) -> Option<CallNotice> {
 }
 
 /// `<n> more automatic runs of monitors' operations ended. Look at the alerts' rows in Alerts.`
+/// (`1 more automatic run` for one).
 pub fn more_runs_text(n: u64) -> String {
-    format!("{n} more automatic runs of monitors' operations ended. Look at the alerts' rows in Alerts.")
+    let runs = if n == 1 { "run" } else { "runs" };
+    format!(
+        "{n} more automatic {runs} of monitors' operations ended. Look at the alerts' rows in Alerts."
+    )
 }
 
-/// What a call was given, as the agent's info says it: one record is
-/// `<resource> <id>`; more, all of one resource among the records the call
-/// lists, `<n> records of <resource>`; else `<n> records`. A resource is
-/// named by its label while `plugins` holds it, else by its kind.
+/// `No records`, `1 record` or `<n> records`.
+fn count_text(count: u64) -> String {
+    match count {
+        0 => "No records".to_owned(),
+        1 => "1 record".to_owned(),
+        n => format!("{n} records"),
+    }
+}
+
+/// What a call was given, as the agent's info says it: none is `No records`;
+/// one record is `<resource> <id>`; more, all of one resource among the
+/// records the call lists, `<n> records of <resource>`; else `<n> records`
+/// (`1 record` when the one is not listed). A resource is named by its label
+/// while `plugins` holds it, else by its kind.
 pub fn records_text(call: &OperationCall, plugins: &PluginsModel) -> String {
     let resource_name = |plugin: &str, kind: &str| {
         let label = plugins
@@ -84,8 +98,8 @@ pub fn records_text(call: &OperationCall, plugins: &PluginsModel) -> String {
         label.unwrap_or_else(|| shown_text(kind, MAX_SHOWN_LABEL_CHARS))
     };
     let count = call.record_count;
-    let Some(first) = call.records.first() else {
-        return format!("{count} records");
+    let Some(first) = call.records.first().filter(|_| count > 0) else {
+        return count_text(count);
     };
     if count == 1 {
         let id = shown_text(&first.id, MAX_SHOWN_LABEL_CHARS);
@@ -101,7 +115,7 @@ pub fn records_text(call: &OperationCall, plugins: &PluginsModel) -> String {
             resource_name(&first.plugin_id, &first.resource)
         )
     } else {
-        format!("{count} records")
+        count_text(count)
     }
 }
 
