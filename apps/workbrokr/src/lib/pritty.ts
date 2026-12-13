@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process';
-import { WorkkitError } from '../core/index.js';
+import { runProcess, WorkkitError } from '../core/index.js';
 import { compareSemver } from './storybrokr.js';
 
 export interface PrRecord {
@@ -45,7 +44,7 @@ export function assertPrittyVersion(client: PrittyClient): void {
 }
 
 function run(args: string[], cwd?: string): { code: number; out: string; err: string } {
-  const r = spawnSync('pritty', args, { cwd, encoding: 'utf8', env: process.env });
+  const r = runProcess('pritty', args, { cwd, env: process.env });
   if (r.error) {
     throw new WorkkitError(
       'PRITTY_FAILED',

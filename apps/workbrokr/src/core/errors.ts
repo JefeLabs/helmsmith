@@ -28,6 +28,46 @@ export type ErrorCode =
   | 'PUSH_REJECTED'
   | 'PRITTY_FAILED'
   | 'PR_CLOSED'
+  | 'RESOURCE_UNKNOWN'
+  | 'CURSOR_INVALID'
+  | 'WORKTREE_LOCKED'
+  | 'DETACHED_HEAD'
+  | 'OPERATION_IN_PROGRESS'
+  /** A folder stands where a cut-off retire was deleting a worktree, without that retire's marker. */
+  | 'FOLDER_NOT_MARKED'
+  /** A cut-off retire's marked folder holds a file changed after the retire marked it. */
+  | 'FOLDER_CHANGED'
+  /** A submodule's repository would go with the worktree holding commits nothing else holds, or could not be read. */
+  | 'SUBMODULE_UNPUSHED'
+  /**
+   * A git repository below a worktree's root, bare or not, that is neither the worktree nor one of
+   * its submodules: outside an ignored folder, or in one holding work of its own, or unreadable.
+   */
+  | 'NESTED_REPOSITORY'
+  /** A folder in the worktree that retire's walks cannot read, so what it holds cannot be judged. */
+  | 'FOLDER_UNREADABLE'
+  /**
+   * A folder in the worktree that retire can list but not enter or write (root-owned build output),
+   * so its removal would stop part way: refused before anything is marked, or on a rerun before more
+   * is deleted, its mark kept.
+   */
+  | 'FOLDER_UNWRITABLE'
+  /** A folder in the worktree on another file system (a mount), which the removal would cross into. */
+  | 'MOUNT_POINT'
+  /**
+   * A name that is not valid UTF-8, which retire reads as UTF-8 and cannot look up, refused before
+   * anything is marked: in the worktree, as a retire cut off part way could not be run again past
+   * it; in a folder above it, on the path git lists, which would be taken for a gone folder; or
+   * a submodule's repository under its registration, which would be deleted unjudged.
+   */
+  | 'NAME_NOT_UTF8'
+  /**
+   * Retire's removal could not delete an entry (EBUSY, EPERM): it stopped part way with the folder
+   * still marked, and a rerun finishes once that is fixed. No rule said no: exit 1.
+   */
+  | 'REMOVAL_FAILED'
+  /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
+  | 'USAGE'
   | 'INTERNAL';
 
 const REFUSALS = new Set<ErrorCode>([
@@ -53,6 +93,19 @@ const REFUSALS = new Set<ErrorCode>([
   'DIRTY_WORKTREE',
   'UNPUSHED',
   'PR_CLOSED',
+  'RESOURCE_UNKNOWN',
+  'CURSOR_INVALID',
+  'WORKTREE_LOCKED',
+  'DETACHED_HEAD',
+  'OPERATION_IN_PROGRESS',
+  'FOLDER_NOT_MARKED',
+  'FOLDER_CHANGED',
+  'SUBMODULE_UNPUSHED',
+  'NESTED_REPOSITORY',
+  'FOLDER_UNREADABLE',
+  'FOLDER_UNWRITABLE',
+  'MOUNT_POINT',
+  'NAME_NOT_UTF8',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

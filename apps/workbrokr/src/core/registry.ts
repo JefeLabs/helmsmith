@@ -35,6 +35,41 @@ function sleep(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * The registry under `home` as it is on disk, read once and changing nothing: no folder is
+ * made, no lock is taken (every write renames a whole file into place, so a read never sees
+ * half of one). A missing home or file reads as empty; a file that does not parse is refused.
+ */
+export function readRegistry(home: string): RegistryFile {
+  const file = registryFile(home);
+  if (!existsSync(file)) return structuredClone(EMPTY);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new WorkkitError(
+      'INTERNAL',
+      `${file} is corrupt (${err instanceof Error ? err.message : String(err)}); nothing was changed. Move it aside (mv ${file} ${file}.corrupt-$(date +%s)) to start fresh, knowing its leases and running pids are lost`,
+      { file },
+    );
+  }
+  const r = parsed as Partial<RegistryFile> | null;
+  if (!r || typeof r !== 'object' || r.version !== 1) {
+    throw new WorkkitError(
+      'INTERNAL',
+      `${file} has an unknown registry version (${String(r?.version)}); this build reads version 1`,
+      { file },
+    );
+  }
+  return {
+    version: 1,
+    projects: r.projects ?? {},
+    leases: r.leases ?? [],
+    efforts: r.efforts ?? [],
+    notices: r.notices ?? [],
+  };
+}
+
 export class Registry {
   private constructor(
     private readonly home: string,
@@ -48,33 +83,7 @@ export class Registry {
 
   /** The registry as it is on disk. A file that does not parse is refused, never replaced. */
   read(): RegistryFile {
-    const file = registryFile(this.home);
-    if (!existsSync(file)) return structuredClone(EMPTY);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(file, 'utf8'));
-    } catch (err) {
-      throw new WorkkitError(
-        'INTERNAL',
-        `${file} is corrupt (${err instanceof Error ? err.message : String(err)}); nothing was changed. Move it aside (mv ${file} ${file}.corrupt-$(date +%s)) to start fresh, knowing its leases and running pids are lost`,
-        { file },
-      );
-    }
-    const r = parsed as Partial<RegistryFile> | null;
-    if (!r || typeof r !== 'object' || r.version !== 1) {
-      throw new WorkkitError(
-        'INTERNAL',
-        `${file} has an unknown registry version (${String(r?.version)}); this build reads version 1`,
-        { file },
-      );
-    }
-    return {
-      version: 1,
-      projects: r.projects ?? {},
-      leases: r.leases ?? [],
-      efforts: r.efforts ?? [],
-      notices: r.notices ?? [],
-    };
+    return readRegistry(this.home);
   }
 
   /** Lock, re-read, mutate, write atomically, unlock. The only way state changes. */

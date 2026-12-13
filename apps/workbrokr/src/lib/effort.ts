@@ -1130,6 +1130,27 @@ export interface FinishResult {
   mergedIntoArea?: boolean;
   left?: boolean;
   notices: number;
+  /** One plain line saying what happened. */
+  message: string;
+}
+
+function finishMessage(effort: Effort, r: Omit<FinishResult, 'effort' | 'message'>): string {
+  const label = effortLabel(effort.area, effort.task);
+  if (r.left) return `Left ${label}; ${effort.owner.session} carries on with it.`;
+  const done: string[] = [];
+  if (r.parked) done.push(`committed its changes as wip(${label})`);
+  if (r.mergedIntoArea) done.push(`merged ${effort.branch} into the area branch`);
+  else done.push(r.pushed ? `pushed ${effort.branch}` : 'had nothing to push');
+  if (r.notices > 0)
+    done.push(`left ${r.notices} notice${r.notices === 1 ? '' : 's'} on other areas`);
+  const worktree = effort.task
+    ? 'removed its worktree'
+    : `its worktree stays until \`work retire --area ${effort.area}\``;
+  return `Finished ${label}: ${done.join(', ')}; ${worktree}.`;
+}
+
+function finishResult(effort: Effort, r: Omit<FinishResult, 'effort' | 'message'>): FinishResult {
+  return { effort, ...r, message: finishMessage(effort, r) };
 }
 
 /** Stop the runner, release every lease, push the branch (or merge --into-area), leave notices; area worktrees stay, task worktrees are cleaned up. */
@@ -1157,7 +1178,7 @@ export async function finishEffort(ctx: Ctx, o: FinishOptions): Promise<FinishRe
         lastActivity: now(),
       });
       touchEffort(ctx, updated);
-      return { effort: updated, pushed: false, parked: false, left: true, notices: 0 };
+      return finishResult(updated, { pushed: false, parked: false, left: true, notices: 0 });
     }
     if (effort.participants.some((p) => p.session === ctx.owner.session)) {
       const updated = ctx.registry.updateEffort(effort.id, {
@@ -1165,7 +1186,7 @@ export async function finishEffort(ctx: Ctx, o: FinishOptions): Promise<FinishRe
         lastActivity: now(),
       });
       touchEffort(ctx, updated);
-      return { effort: updated, pushed: false, parked: false, left: true, notices: 0 };
+      return finishResult(updated, { pushed: false, parked: false, left: true, notices: 0 });
     }
   }
 
@@ -1263,17 +1284,16 @@ export async function finishEffort(ctx: Ctx, o: FinishOptions): Promise<FinishRe
     }
     const finished: Effort = { ...effort, state: 'finished', lastActivity: now() };
     ctx.registry.removeEfforts((e) => e.id === effort.id);
-    return {
-      effort: finished,
+    return finishResult(finished, {
       pushed: shouldPush,
       parked,
       mergedIntoArea: Boolean(o.intoArea),
       notices,
-    };
+    });
   }
 
   const finished = ctx.registry.updateEffort(effort.id, { state: 'finished', lastActivity: now() });
-  return { effort: finished, pushed: shouldPush, parked, notices };
+  return finishResult(finished, { pushed: shouldPush, parked, notices });
 }
 
 /** Expire idle efforts as a whole: when any lease is expired (or garbage) every lease of that effort is released and the effort parked. */
@@ -1340,10 +1360,18 @@ function dirSize(path: string): number {
   return total;
 }
 
-/** `.slot-archive/<area>/<UTC to the second>/<path>`; retention runs only inside the area's own directory. */
 function archiveWorktree(ctx: Ctx, area: string, worktree: string): string[] {
-  const m = ctx.manifest;
-  const areaRoot = join(ctx.repoRoot, ARCHIVE_DIR, area);
+  return archivePaths(ctx.repoRoot, ctx.manifest, area, worktree);
+}
+
+/** `.slot-archive/<label>/<UTC to the second>/<path>`; retention runs only inside the label's own directory. */
+export function archivePaths(
+  repoRoot: string,
+  m: Manifest,
+  area: string,
+  worktree: string,
+): string[] {
+  const areaRoot = join(repoRoot, ARCHIVE_DIR, area);
   const stamp = now().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
   const target = join(areaRoot, stamp);
   const archived: string[] = [];
@@ -1355,10 +1383,12 @@ function archiveWorktree(ctx: Ctx, area: string, worktree: string): string[] {
     cpSync(src, dst, { recursive: true });
     archived.push(dst);
   }
-  if (archived.length > 0) ensureExcluded(ctx.repoRoot, [`${ARCHIVE_DIR}/`]);
+  if (archived.length > 0) ensureExcluded(repoRoot, [`${ARCHIVE_DIR}/`]);
   if (existsSync(areaRoot)) {
+    // only this area's own archives, named by their stamp: an area may hold another's folder
+    // (area `shop` holds `shop/cart`'s), which its retention never counts or deletes
     const stamps = readdirSync(areaRoot, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
+      .filter((d) => d.isDirectory() && /^\d{8}-\d{6}$/.test(d.name))
       .map((d) => d.name)
       .sort()
       .reverse();
@@ -1381,6 +1411,19 @@ export interface RetireResult {
   purged?: number;
   /** Why the purge did not run although a purge command exists. */
   purgeSkipped?: string;
+  /** One plain line saying what happened. */
+  message: string;
+}
+
+function retireMessage(area: string, existed: boolean, r: Omit<RetireResult, 'message'>): string {
+  const n = r.archived.length;
+  const done = [existed ? `removed ${r.removed}` : 'its worktree was already gone'];
+  if (n > 0) done.push(`archived ${n} path${n === 1 ? '' : 's'}`);
+  if (r.branchesDeleted.length > 0) done.push(`deleted ${r.branchesDeleted.join(', ')}`);
+  if (r.branchesKept.length > 0)
+    done.push(`kept ${r.branchesKept.join(', ')}, not fully on origin`);
+  if (r.purged !== undefined) done.push(`dropped the database of slot ${r.purged}`);
+  return `Retired ${area}: ${done.join('; ')}.`;
 }
 
 /** The only destructive verb: archive, remove the worktree, delete the local branches that are fully on origin or already in the base. */
@@ -1402,7 +1445,8 @@ export async function retireArea(ctx: Ctx, o: { area: string }): Promise<RetireR
   let archived: string[] = [];
   let purged: number | undefined;
   let purgeSkipped: string | undefined;
-  if (existsSync(worktree)) {
+  const existed = existsSync(worktree);
+  if (existed) {
     const g = new Git(worktree);
     if (g.isDirty())
       throw new WorkkitError(
@@ -1446,7 +1490,8 @@ export async function retireArea(ctx: Ctx, o: { area: string }): Promise<RetireR
   ctx.registry.removeEfforts((e) => e.project === m.project && e.area === o.area);
   ctx.registry.clearNotices(m.project, o.area);
   ctx.registry.clearNoticesFrom(m.project, allAreaBranches);
-  return { archived, removed: worktree, branchesDeleted, branchesKept, purged, purgeSkipped };
+  const r = { archived, removed: worktree, branchesDeleted, branchesKept, purged, purgeSkipped };
+  return { ...r, message: retireMessage(o.area, existed, r) };
 }
 
 /**

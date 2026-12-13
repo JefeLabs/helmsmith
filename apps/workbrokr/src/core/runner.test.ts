@@ -1,11 +1,11 @@
-import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { validateManifest } from './manifest.js';
-import { isAlive, pidSignature, startServices, stopServices } from './runner.js';
+import { isAlive, pidSignature, probe, startServices, stopServices } from './runner.js';
 
 const svc = fileURLToPath(new URL('./testing/http-service.mjs', import.meta.url));
 const manifest = (overrides: Record<string, unknown> = {}) =>
@@ -121,5 +121,40 @@ describe('runner', () => {
       pids: { ...r1.pids, ...r2.pids },
       signatures: { ...r1.signatures, ...r2.signatures },
     });
+  });
+
+  // a command that prints 2 MiB, past spawnSync's default 1 MiB, then its last word
+  const twoMiB = `head -c ${2 * 1024 * 1024} /dev/zero | tr '\\0' a; echo`;
+
+  it('a health check that prints more than 1 MiB is judged by its exit and last word, not read as unhealthy', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-run-'));
+    try {
+      const spec = manifest({ health: `${twoMiB}; echo 200` }).services.api;
+      expect(probe(spec, cwd, process.env)).toEqual({ healthy: true, last: '200' });
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('a stop command that prints more than 1 MiB runs to its end, and is not killed', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-run-'));
+    try {
+      const m = manifest({ stop: `${twoMiB}; touch stopped` });
+      // a pid that has exited, and a signature it never had: nothing is signalled
+      const done = spawnSync('true');
+      const log: string[] = [];
+      await stopServices({
+        m,
+        cwd,
+        env: process.env,
+        pids: { api: done.pid },
+        signatures: { api: 'never this one' },
+        onLog: (l) => log.push(l),
+      });
+      expect(log.filter((l) => l.startsWith('stop command for'))).toEqual([]);
+      expect(existsSync(join(cwd, 'stopped'))).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });

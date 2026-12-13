@@ -9,6 +9,42 @@ describe('Git', () => {
   let cleanup = () => {};
   afterEach(() => cleanup());
 
+  it('reads no global or system config in a test run, so the product judges as on any machine', () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const scopes = new Git(f.main)
+      .tryRun(['config', '--list', '--show-scope'])
+      .out.split('\n')
+      .map((line) => line.split('\t')[0]);
+    expect(scopes.filter((scope) => scope === 'global' || scope === 'system')).toEqual([]);
+  });
+
+  it('reads no default global ignore file either: one at ~/.config/git/ignore (here under a temporary HOME) changes nothing', () => {
+    const f = makeRepo();
+    const fakeHome = mkdtempSync(join(tmpdir(), 'wk-fake-home-'));
+    cleanup = () => {
+      f.cleanup();
+      rmSync(fakeHome, { recursive: true, force: true });
+    };
+    mkdirSync(join(fakeHome, '.config', 'git'), { recursive: true });
+    writeFileSync(join(fakeHome, '.config', 'git', 'ignore'), 'vendor/\n');
+    const r = new Git(f.main).tryRun(['check-ignore', '-q', 'vendor/tool'], { HOME: fakeHome });
+    expect(r).toMatchObject({ code: 1, err: '' });
+  });
+
+  it('reads all of what git prints, past spawnSync’s default 1 MiB (a large repository’s file list)', () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const blob = join(f.main, 'big.txt');
+    const text = 'a'.repeat(2 * 1024 * 1024);
+    writeFileSync(blob, text);
+    const oid = gitIn(f.main, 'hash-object', '-w', blob).trim();
+    const r = new Git(f.main).tryRun(['cat-file', '-p', oid]);
+    expect(r.code).toBe(0);
+    expect(r.out.length).toBe(text.length);
+    expect(r.out === text).toBe(true);
+  });
+
   it('knows the main checkout from a linked worktree', () => {
     const f = makeRepo();
     cleanup = f.cleanup;

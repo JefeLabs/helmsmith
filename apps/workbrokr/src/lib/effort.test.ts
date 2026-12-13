@@ -1,11 +1,22 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { currentOwner, ensureExcluded, Git, Registry, validateManifest } from '../core/index.js';
 import { commitFile, makeRepo } from '../core/testing/index.js';
 import {
+  ARCHIVE_DIR,
+  archivePaths,
   auditProject,
   type Ctx,
   effortEnv,
@@ -316,6 +327,9 @@ describe('finishEffort / reapLeases', () => {
     const done = await finishEffort(ctx, { area: 'shop/cart', park: true });
     expect(done.pushed).toBe(true);
     expect(done.parked).toBe(true);
+    expect(done.message).toBe(
+      'Finished shop/cart: committed its changes as wip(shop/cart), pushed feature/shop/cart; its worktree stays until `work retire --area shop/cart`.',
+    );
     expect(new Git(f.main).remoteBranchExists('feature/shop/cart')).toBe(true);
     expect(ctx.registry.leases()).toEqual([]);
     expect(ctx.runner.calls).toEqual(['start', 'stop']);
@@ -339,6 +353,9 @@ describe('finishEffort / reapLeases', () => {
     const done = await finishEffort(ctx, { area: 'platform/auth' });
     expect(sb.downs).toEqual(['sb_1']);
     expect(done.notices).toBe(2);
+    expect(done.message).toBe(
+      'Finished platform/auth: pushed fix/platform/auth, left 2 notices on other areas; its worktree stays until `work retire --area platform/auth`.',
+    );
     const s = statusFor(ctx, 'shop/cart');
     expect(s.areas[0].notices[0].text).toMatch(/commons auth changed on fix\/platform\/auth/);
   });
@@ -394,6 +411,9 @@ describe('retireArea / auditProject', () => {
     expect(existsSync(r.effort.worktree)).toBe(false);
     expect(new Git(f.main).branchExists('feature/shop/cart')).toBe(false);
     expect(out.archived).toHaveLength(1);
+    expect(out.message).toBe(
+      `Retired shop/cart: removed ${out.removed}; archived 1 path; deleted feature/shop/cart.`,
+    );
     expect(existsSync(join(out.archived[0], 'run.txt'))).toBe(true);
     expect(ctx.registry.efforts({ area: 'shop/cart' })).toEqual([]);
   });
@@ -669,6 +689,9 @@ describe('parallel waves, promote, join ref-counting & squash-merge recovery', (
 
     const finApi = await finishEffort(ctx, { area: 'shop/cart', task: 'api', intoArea: true });
     expect(finApi.mergedIntoArea).toBe(true);
+    expect(finApi.message).toBe(
+      'Finished shop/cart--api: merged feature/shop/cart--api into the area branch; removed its worktree.',
+    );
     expect(existsSync(api.effort.worktree)).toBe(false);
     await finishEffort(
       { ...ctx, owner: { session: 's2', pid: 2 } },
@@ -715,6 +738,7 @@ describe('parallel waves, promote, join ref-counting & squash-merge recovery', (
     expect(joined.effort.participants).toEqual([{ session: 's2', pid: 2 }]);
     const left = await finishEffort(other, { area: 'shop/cart' });
     expect(left.left).toBe(true);
+    expect(left.message).toBe('Left shop/cart; s1 carries on with it.');
     expect(left.pushed).toBe(false);
     expect(ctx.registry.openEffortFor('demo', 'shop/cart')).toBeDefined();
     commitFile(joined.effort.worktree, 'app-ui/app/shop/cart/j.tsx', 'j', 'joined work');
@@ -1474,5 +1498,35 @@ describe('work reset: a fresh database for an open fullstack effort', () => {
       code: 'MANIFEST_INVALID',
     });
     await finishEffort(ctx, { area: 'shop/cart' });
+  });
+});
+
+describe('archivePaths: retention', () => {
+  it('keeps only its own timestamped folders in count: area shop never deletes area shop/cart’s archive', () => {
+    const repo = makeRepo();
+    const worktree = mkdtempSync(join(tmpdir(), 'wk-archive-'));
+    try {
+      const repoRoot = repo.main;
+      mkdirSync(join(worktree, 'evidence'));
+      writeFileSync(join(worktree, 'evidence', 'run.log'), 'evidence');
+      const m = validateManifest({
+        ...manifest,
+        archive: { paths: ['evidence'], keepDays: 30, keepPerArea: 1 },
+      });
+      const [cart] = archivePaths(repoRoot, m, 'shop/cart', worktree);
+      // an old one: retention by age would take it too
+      const old = new Date(Date.now() - 60 * 86_400_000);
+      utimesSync(join(repoRoot, ARCHIVE_DIR, 'shop', 'cart'), old, old);
+      const [shop] = archivePaths(repoRoot, m, 'shop', worktree);
+      expect(readFileSync(join(cart, 'run.log'), 'utf8')).toBe('evidence');
+      expect(readFileSync(join(shop, 'run.log'), 'utf8')).toBe('evidence');
+      expect(readdirSync(join(repoRoot, ARCHIVE_DIR, 'shop')).sort()).toEqual([
+        basename(dirname(shop)),
+        'cart',
+      ]);
+    } finally {
+      repo.cleanup();
+      rmSync(worktree, { recursive: true, force: true });
+    }
   });
 });

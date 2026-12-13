@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     exclude: ['dist/**', 'tests/**'],
+    setupFiles: ['src/core/testing/vitest-setup.ts'],
     testTimeout: 20_000,
   },
 });
