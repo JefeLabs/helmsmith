@@ -1676,7 +1676,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
       } else if (existsSync(admin))
         throw new WorkkitError(
           'WORKTREE_INVALID',
-          `the registration ${admin} no longer holds the mark of this removal (git: ${r.err.trim().split('\n')[0]}), so it is kept, with the branch; the folder at ${mark.path} is gone (see \`git worktree list\`)`,
+          `the registration ${admin} no longer holds the mark of this removal (git: ${r.err.trim().split('\n')[0]}), so it is kept, with the branch; the folder at ${mark.path} is gone; retire again to finish (see \`git worktree list\`)`,
           { worktree: mark.path, registration: admin },
         );
       // else something removed it meanwhile: nothing is left to remove

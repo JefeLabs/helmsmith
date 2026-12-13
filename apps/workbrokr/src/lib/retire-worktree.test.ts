@@ -2187,6 +2187,38 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     },
   );
 
+  it('WORKTREE_INVALID: a registration that holds another token when git refuses it is kept, with the mark and the branch, and the refusal says to retire again, which finishes', async () => {
+    push();
+    // git refuses a locked registration; the token is another's, so nothing is guarded or removed
+    const spy = asGitRemoves(() => {
+      gitIn(repo.main, 'worktree', 'lock', wt);
+      writeFileSync(join(registration(), 'workbrokr-retiring'), 'another-token\n');
+    });
+    let err: unknown;
+    try {
+      err = await retire().catch((e: unknown) => e);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(err).toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { worktree: wt, registration: realpathSync(registration()) },
+    });
+    expect((err as Error).message).toMatch(
+      /no longer holds the mark of this removal .+ so it is kept, with the branch; the folder at .+ is gone; retire again to finish/,
+    );
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(registration())).toBe(true);
+    expect(marks()).toHaveLength(1);
+    expect(branchExists('feat/x')).toBe(true);
+    // the way forward, once the lock that made git refuse is gone
+    gitIn(repo.main, 'worktree', 'unlock', wt);
+    expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(registration())).toBe(false);
+    expect(marks()).toEqual([]);
+    expect(branchExists('feat/x')).toBe(false);
+  });
+
   it('WORKTREE_INVALID: when git removes another registration that came to name the path, the one holding the mark is kept, with its branch', async (ctx) => {
     push();
     // another worktree, whose registration git lists before this one's
