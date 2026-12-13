@@ -18,7 +18,8 @@
 //! For a sandboxed agent the bar also says its last turn's record: where a Docker Sandboxes
 //! worktree agent's work is, the record's line, what followed the turn, and what the agent
 //! was not given. The record's line opens the sheet of every record of the bar's own agent
-//! ([`record_sheet`]).
+//! ([`record_sheet`]), and so does the sheet's title in the line's place, when the bar holds a
+//! record it draws no line for.
 //!
 //! The newest record is read when the agent's tab is shown in any group and was not read
 //! since its last turn ended, so a turn that ended behind another tab is read when its tab

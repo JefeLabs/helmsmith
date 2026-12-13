@@ -1,5 +1,6 @@
 //! The sheet of a sandboxed agent's records, opened from the record line of the bar above the
-//! agent's chat, for that bar's own agent. It lists the records the daemon keeps of the agent,
+//! agent's chat or, when the bar holds a record it draws no line for, the sheet's title in the
+//! line's place, for that bar's own agent. It lists the records the daemon keeps of the agent,
 //! newest first and at most 100, each a row named by when its turn ended and its own line, and
 //! reads the chosen one whole: what its tool records, what followed the turn, what the agent
 //! was not given and which routes were not placed, whether its entries were cut, the tool's
@@ -480,8 +481,9 @@ impl RecordSheet {
             // keyboard then goes back to the closest of its holders still drawn, the entries'
             // box or the sheet, so Escape and Tab still work. The holder is found now, while
             // the loss is known, and given the keyboard once the frame is done: so the move
-            // draws its own frame (the box's ring shows at once), and it wins over any other
-            // listener, as the shell's fallback, whichever hears the loss first.
+            // draws its own frame (the box's ring shows at once), and it wins over a listener
+            // that moves the keyboard at once, as the shell's fallback, whichever hears the
+            // loss first.
             cx.on_focus_lost(window, |this, window, cx| {
                 let Some(target) = window.focus_lost_restore_target(cx) else {
                     return;
