@@ -1144,3 +1144,28 @@ fn a_read_taken_before_a_drop_is_read_again_before_anything_is_saved(cx: &mut Te
     assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
     assert!(writes(&opened.fake).is_empty());
 }
+
+#[gpui_kit::test]
+fn a_drop_while_the_read_is_out_offers_try_again(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    opened.fake.hold_answers();
+    click(cx, window, monitor_on_alert_id("m1"));
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID).as_deref(),
+        Some(LOADING_TEXT)
+    );
+    drop_link(cx, &opened);
+    reconnect(cx, &opened);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID),
+        Some(unanswered()),
+        "the read that the drop ended is still out"
+    );
+    assert!(drawn(cx, window, ON_ALERT_TRY_AGAIN_ID));
+    opened.fake.release();
+    frame(cx, window);
+    opened.fake.answer_on_alert(Ok(None));
+    click(cx, window, ON_ALERT_TRY_AGAIN_ID);
+    assert!(!drawn(cx, window, ON_ALERT_SAID_ID));
+}
