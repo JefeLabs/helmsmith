@@ -6,11 +6,11 @@
 //!   the marks; on its second, starting under the name, the title of the
 //!   agent's intent, else the state's words, on one line cut to the row.
 //! - **Compact** (the fixed 56 px strip, about 55 px of content): an icon-only
-//!   New agent button, then one marker per agent: the agent's color with its
-//!   initial on it, and its status dot. The accessibility label carries
-//!   "<name>, <state>", then the marks and the intent's title, so the color
-//!   is never the only identifier and colliding initials (Mercury, Mars) are
-//!   told apart.
+//!   New agent button, then one marker per agent: the agent's color as an
+//!   outline around its initial, and its status dot. The accessibility
+//!   label carries "<name>, <state>", then the marks and the intent's
+//!   title, so the color is never the only identifier and colliding
+//!   initials (Mercury, Mars) are told apart.
 //!
 //! In both modes the pointer resting on a row or a marker shows the agent's
 //! card ([`AGENT_CARD_ID`], [`agent_card`]) after the kit's tooltip delay,
@@ -93,9 +93,7 @@ use crate::shell_state::{
     ChromeState, ConnectionEvent, IntentsState, ShellDispatcher, ShellServices,
     WorkspaceAgentsState, WorkspaceMeta,
 };
-use crate::theme_adapter::{
-    agent_accent, initial_text_color, region_paint, region_token_paint, srgb_to_hsla, Region,
-};
+use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
     agent_rows_from, close_description, command_error_text, new_agent_entries_with,
@@ -139,7 +137,8 @@ pub const AGENT_LIST_ID: &str = "agent-list";
 pub const AGENTS_EMPTY_ID: &str = "agents-empty";
 /// Element id of a row's accent bar, inside the row.
 pub const ACCENT_BAR_ID: &str = "accent";
-/// Element id of a marker's color square, inside the marker.
+/// Element id of a marker's square outlined in the agent's color, inside the
+/// marker.
 pub const SWATCH_ID: &str = "swatch";
 /// Element id of a row's or a marker's status dot, inside it.
 pub const STATUS_DOT_ID: &str = "status";
@@ -182,7 +181,7 @@ const ROW_MIN_HEIGHT_REMS: f32 = 2.5;
 const ACCENT_BAR_WIDTH: f32 = 3.;
 const ROW_DOT: f32 = 8.;
 /// A compact marker's box: a 2 px selection ring, 2 px of space, then the
-/// 32 px color square.
+/// 32 px square with its 2 px outline in the agent's color.
 const MARKER_SIZE: f32 = 40.;
 const MARKER_INSET: f32 = 2.;
 /// A marker's status dot, including its 2 px ring in the pane's surface color
@@ -732,12 +731,14 @@ impl AgentsPane {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when_some(paint.accent(row.accent_hue), |this, accent| this.bg(accent))
+                    .when_some(paint.accent(row.accent_hue), |this, accent| {
+                        this.border_2().border_color(accent)
+                    })
                     .child(
                         Label::new(row.initial.clone())
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(paint.initial_color(row.accent_hue)),
+                            .text_color(paint.foreground),
                     ),
             )
             .child(
@@ -1065,15 +1066,6 @@ impl Paint {
         self.native
             .as_ref()
             .map(|native| srgb_to_hsla(agent_accent(native, hue)))
-    }
-
-    /// The text color of an initial drawn on the agent color for `hue`: the
-    /// more readable of two theme tokens ([`initial_text_color`]).
-    fn initial_color(&self, hue: f32) -> Hsla {
-        self.native
-            .as_ref()
-            .and_then(|native| initial_text_color(native, agent_accent(native, hue)))
-            .map_or(self.foreground, srgb_to_hsla)
     }
 
     /// A row's status dot: its shape ([`state_dot`]) and its token's color,
