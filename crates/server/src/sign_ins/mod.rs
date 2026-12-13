@@ -2958,7 +2958,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn only_a_persons_check_is_asked_as_a_persons() {
         // The start's, the interval's and a change's checks are nobody's, so
-        // agy's take its kept plan run (decision 354).
+        // agy's take its kept plan run.
         let (fake, svc, bus) = service(vec![claude_row()]);
         let t0 = Instant::now();
         let handle = svc.start(&bus);
@@ -3666,7 +3666,9 @@ mod tests {
             codex_row(),
         ]);
         let handle = svc.start(&bus);
-        fake.until_started("agents:agy").await;
+        tokio::time::timeout(Duration::from_secs(5), fake.until_started("agents:agy"))
+            .await
+            .unwrap_or_else(|e| panic!("agy's row's start check never started: {e}"));
         assert_eq!(fake.calls("agents:codex"), 0);
         handle.shutdown().await;
     }

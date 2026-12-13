@@ -3016,7 +3016,7 @@ impl PlanFx {
 
     /// agy in use, and a check of its row nobody asked for (an interval's
     /// or a change's): the sources' `check`, which the schedule calls for
-    /// them (Task 5's `only_a_persons_check_is_asked_as_a_persons`).
+    /// them (the sign-in service's `only_a_persons_check_is_asked_as_a_persons`).
     async fn check_agys_row(&self) -> Checked {
         self.use_agy().await;
         let sources = self.sources();
@@ -3203,20 +3203,28 @@ async fn the_checks_nobody_asked_for_check_no_version_while_one_is_held() {
         (versions, runs),
         "neither --version nor /usage"
     );
-    // A new agy installed through SmithAgents: the install forgets the held answer.
-    // (One of the same file and version would run `--version` alone.)
+    // An install through SmithAgents forgets the held answer. One of the same
+    // file and version runs `--version` alone: the kept plan run is still agy's.
+    fx.forget_agys_commands().await;
+    assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions + 1, runs),
+        "--version alone"
+    );
+    // A new agy installed: each once.
     fx.control("version", "1.5.19");
     fx.forget_agys_commands().await;
     assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
     assert_eq!(
         (fx.versions(), fx.runs()),
-        (versions + 1, runs + 1),
+        (versions + 2, runs + 1),
         "each once"
     );
     assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
     assert_eq!(
         (fx.versions(), fx.runs()),
-        (versions + 1, runs + 1),
+        (versions + 2, runs + 1),
         "then neither"
     );
 }
@@ -3293,6 +3301,27 @@ async fn agys_own_refusal_of_usage_reads_unknown_and_holds_nothing() {
         );
         assert_eq!(fx.hold(), None, "a refusal of /usage holds nothing");
     }
+}
+
+#[tokio::test]
+async fn after_agy_refused_its_folder_each_check_of_its_row_says_so() {
+    let fx = PlanFx::new(&[]).await;
+    fx.control("refuse", "");
+    // Check again in Settings: its plan run, which agy refuses for its folder, is kept.
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    // A check nobody asked for, then a person's: each ends before any run.
+    let checked = fx.check_agys_row().await;
+    assert_eq!(
+        (checked.state, checked.message.as_deref()),
+        (SignInState::Unknown, Some(OWN_FOLDER))
+    );
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(OWN_FOLDER.into()))
+    );
+    assert_eq!((fx.runs(), fx.hold()), (1, None));
 }
 
 #[tokio::test]
