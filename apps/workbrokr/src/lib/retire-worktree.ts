@@ -411,12 +411,42 @@ function commonOf(gitDir: string): string {
   return existsSync(file) ? resolve(gitDir, readFileSync(file, 'utf8').trim()) : gitDir;
 }
 
-/** Every git folder under `<gitDir>/modules`, at any depth: where git keeps a checkout's submodules. */
-function moduleRepos(gitDir: string): string[] {
+/**
+ * The first name in `dir` that is not valid UTF-8, as read (with U+FFFD), when one of its
+ * `entries`, read as UTF-8, holds U+FFFD: only then is the folder listed again, as bytes, to tell
+ * such a name from one that really holds U+FFFD.
+ */
+function notUtf8In(dir: string, entries: Dirent[]): string | undefined {
+  if (!entries.some((d) => d.name.includes('�'))) return undefined;
+  try {
+    return readdirSync(dir, { encoding: 'buffer' })
+      .find((name) => !isUtf8(name))
+      ?.toString();
+  } catch (err) {
+    throw unreadable(dir, err);
+  }
+}
+
+/**
+ * Every git folder under `<gitDir>/modules`, at any depth: where git keeps a checkout's submodules.
+ * One whose name is not valid UTF-8 is refused: read as UTF-8 it is a path no folder has, which
+ * would be skipped, and deleted with the registration unjudged.
+ */
+function moduleRepos(gitDir: string, worktree: string): string[] {
   const found: string[] = [];
   const walk = (dir: string) => {
     if (!existsSync(dir)) return;
-    for (const d of entriesOf(dir)) {
+    const entries = entriesOf(dir);
+    const bad = notUtf8In(dir, entries);
+    if (bad !== undefined) {
+      const path = join(dir, bad);
+      throw new WorkkitError(
+        'NAME_NOT_UTF8',
+        `${path}, kept in the worktree's registration where git keeps a submodule's repository, has a name that is not valid UTF-8 (U+FFFD stands for its bytes), which workbrokr reads as UTF-8 and cannot look up, so it cannot judge whether that repository holds commits held nowhere else, and it would be deleted with the registration. Check its commits by hand (\`git -C <that folder> log --branches --not --remotes\` shows those not pushed), then remove the worktree with git yourself (\`git worktree remove\`)`,
+        { worktree, path, name: bad },
+      );
+    }
+    for (const d of entries) {
       if (!d.isDirectory()) continue;
       const p = join(dir, d.name);
       if (existsSync(join(p, 'HEAD')) && existsSync(join(p, 'objects'))) {
@@ -559,7 +589,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
     }
   };
   if (existsSync(e.path)) walk(admin, e.path, '');
-  for (const gitDir of moduleRepos(admin)) {
+  for (const gitDir of moduleRepos(admin, e.path)) {
     const key = canonical(gitDir);
     if (dying.has(key)) continue;
     const shown = relative(join(admin, 'modules'), gitDir)
@@ -627,18 +657,12 @@ function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigi
   // to tell such a name from one that really holds U+FFFD
   const namesOf = (dir: string): Dirent[] => {
     const entries = entriesOf(dir);
-    if (!entries.some((d) => d.name.includes('�'))) return entries;
-    let bad: Buffer | undefined;
-    try {
-      bad = readdirSync(dir, { encoding: 'buffer' }).find((name) => !isUtf8(name));
-    } catch (err) {
-      throw unreadable(dir, err);
-    }
+    const bad = notUtf8In(dir, entries);
     if (bad !== undefined)
       throw new WorkkitError(
         'NAME_NOT_UTF8',
-        `${dir} holds a name that is not valid UTF-8 (${bad.toString()}, as read), which workbrokr reads as UTF-8 and cannot look up: a retire cut off part way could not be run again past it, as the rerun looks at every file by its name. Rename it to a valid name (and commit the rename, if git tracks it), then retire again; or remove the worktree by hand`,
-        { worktree: root, path: dir, name: bad.toString() },
+        `${dir} holds a name that is not valid UTF-8 (${bad}, as read), which workbrokr reads as UTF-8 and cannot look up: a retire cut off part way could not be run again past it, as the rerun looks at every file by its name. Rename it to a valid name (and commit the rename, if git tracks it), then retire again; or remove the worktree by hand`,
+        { worktree: root, path: dir, name: bad },
       );
     return entries;
   };

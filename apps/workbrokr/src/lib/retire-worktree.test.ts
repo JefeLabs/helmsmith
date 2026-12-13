@@ -560,6 +560,57 @@ describe('retireWorktree: refusals change nothing', () => {
     },
   );
 
+  /** A bare repository kept where git keeps a submodule's, under the registration, holding HEAD's commits. */
+  const moduleRepo = (name: string) => {
+    const at = join(repo.main, '.git', 'worktrees', basename(wt), 'modules', name);
+    gitIn(wt, 'init', '-q', '--bare', at);
+    gitIn(wt, 'push', '-q', at, 'HEAD:refs/heads/main');
+    return at;
+  };
+
+  // never run here, as APFS refuses the name; `moduleRepos` has no seam that could give it one
+  it('NAME_NOT_UTF8: a submodule repository under the registration whose name is not valid UTF-8 is refused, never deleted unjudged; checked by hand and removed with git, the worktree goes (on a file system that takes such a name)', async (ctx) => {
+    push();
+    const at = moduleRepo('sub-tmp');
+    const modules = dirname(at);
+    const bad = Buffer.concat([Buffer.from(`${modules}/`), badName]);
+    try {
+      renameSync(at, bad);
+    } catch {
+      return ctx.skip(); // the file system refuses the name, as APFS does
+    }
+    const err = await retire().catch((e: unknown) => e);
+    expect(err).toMatchObject({
+      code: 'NAME_NOT_UTF8',
+      details: { worktree: wt, path: join(modules, badName.toString()), name: badName.toString() },
+    });
+    expect((err as Error).message).toMatch(
+      /Check its commits by hand \(`git -C <that folder> log --branches --not --remotes` shows those not pushed\), then remove the worktree with git yourself/,
+    );
+    expect((err as Error).message).not.toMatch(/[Rr]ename|commit the/);
+    expect(marks()).toEqual([]);
+    expect(existsSync(bad)).toBe(true);
+    // the way forward: its commits listed by hand (the folder reached by a glob), then git removes it
+    const r = spawnSync('sh', ['-c', `git -C '${modules}'/bad-* log --branches --not --remotes`], {
+      encoding: 'utf8',
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toBe('');
+    gitIn(repo.main, 'worktree', 'remove', '--force', wt);
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(bad)).toBe(false);
+  });
+
+  it('…but a submodule repository whose name really holds U+FFFD is judged: its commits held nowhere else refuse the retire', async () => {
+    push();
+    moduleRepo('real-�');
+    await expect(retire()).rejects.toMatchObject({
+      code: 'SUBMODULE_UNPUSHED',
+      details: { worktree: wt, submodule: 'real-�' },
+    });
+    expect(marks()).toEqual([]);
+  });
+
   it('…but a worktree under a folder really named with U+FFFD, its folder deleted by hand, is retired as any gone one', async () => {
     const at = addWorktree(join(dirname(wt), 'real-�', 'wt-y'), 'feat/y');
     gitIn(at, 'push', '-q', 'origin', 'feat/y');

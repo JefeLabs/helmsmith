@@ -57,7 +57,8 @@ export type ErrorCode =
   /**
    * A name that is not valid UTF-8, which retire reads as UTF-8 and cannot look up, refused before
    * anything is marked: in the worktree, as a retire cut off part way could not be run again past
-   * it; or in a folder above it, on the path git lists, which would be taken for a gone folder.
+   * it; in a folder above it, on the path git lists, which would be taken for a gone folder; or
+   * a submodule's repository under its registration, which would be deleted unjudged.
    */
   | 'NAME_NOT_UTF8'
   /**
