@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import picomatch from 'picomatch';
 import { WorkkitError } from './errors.js';
 import { Git } from './git.js';
+import { runProcess } from './proc.js';
 import type { RefreshEntry } from './types.js';
 
 function matchesWhen(glob: string): (p: string) => boolean {
@@ -133,13 +133,8 @@ export function runRefresh(
 ): void {
   for (const cmd of runs) {
     log(`$ ${cmd}`);
-    // unbounded, as an install can print more than spawnSync's 1 MiB, which would kill it
-    const r = spawnSync('sh', ['-c', cmd], {
-      cwd,
-      env,
-      encoding: 'utf8',
-      maxBuffer: Number.POSITIVE_INFINITY,
-    });
+    // all of its output read, as an install can print more than spawnSync's 1 MiB
+    const r = runProcess('sh', ['-c', cmd], { cwd, env });
     if (r.stdout) log(r.stdout.trimEnd());
     if (r.stderr) log(r.stderr.trimEnd());
     if (r.status !== 0) {

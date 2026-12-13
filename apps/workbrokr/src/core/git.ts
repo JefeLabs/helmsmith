@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { WorkkitError } from './errors.js';
+import { runProcess } from './proc.js';
 
 const realpathOr = (p: string): string => {
   try {
@@ -27,20 +27,17 @@ export class Git {
 
   /**
    * `env`: variables to add to the inherited environment, as GIT_INDEX_FILE. `input`: what git reads
-   * on stdin, as paths too many for one argument list. All of what git prints is read: past
-   * spawnSync's default of 1 MiB, Node kills git and keeps what came so far, and a large
-   * repository's file list or status passes that.
+   * on stdin, as paths too many for one argument list. All of what git prints is read
+   * (`runProcess`): a large repository's file list or status passes spawnSync's default of 1 MiB.
    */
   tryRun(
     args: string[],
     env?: NodeJS.ProcessEnv,
     input?: string,
   ): { code: number; out: string; err: string } {
-    const r = spawnSync('git', args, {
+    const r = runProcess('git', args, {
       cwd: this.cwd,
-      encoding: 'utf8',
       env: env ? { ...process.env, ...env } : undefined,
-      maxBuffer: Number.POSITIVE_INFINITY,
       input,
     });
     return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };

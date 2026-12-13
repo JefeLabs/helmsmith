@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process';
-import { WorkkitError } from '../core/index.js';
+import { runProcess, WorkkitError } from '../core/index.js';
 
 export interface StorybrokrInstance {
   id: string;
@@ -45,7 +44,7 @@ export function compareSemver(a: string, b: string): number {
 }
 
 function run(args: string[]): { code: number; out: string; err: string } {
-  const r = spawnSync('storybrokr', args, { encoding: 'utf8' });
+  const r = runProcess('storybrokr', args);
   if (r.error) {
     throw new WorkkitError(
       'STORYBROKR_FAILED',
@@ -92,9 +91,7 @@ export const storybrokrCli: StorybrokrClient = {
   },
   async downHost(hostRoot) {
     // --if-running: never start a daemon just to find nothing to stop
-    const r = spawnSync('storybrokr', ['down', '--host', hostRoot, '--if-running', '--json'], {
-      encoding: 'utf8',
-    });
+    const r = runProcess('storybrokr', ['down', '--host', hostRoot, '--if-running', '--json']);
     if (r.error) return []; // storybrokr not installed: nothing can be running
     if (r.status !== 0) {
       throw new WorkkitError(
@@ -115,7 +112,7 @@ export const storybrokrCli: StorybrokrClient = {
   },
   async touch(id) {
     // Best-effort touch; ignore errors if the instance was already stopped.
-    const r = spawnSync('storybrokr', ['touch', id], { encoding: 'utf8' });
+    const r = runProcess('storybrokr', ['touch', id]);
     void r;
   },
 };

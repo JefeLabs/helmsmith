@@ -6,6 +6,7 @@ export * from './hooks.js';
 export * from './manifest.js';
 export * from './paths.js';
 export * from './ports.js';
+export * from './proc.js';
 export * from './refresh.js';
 export * from './registry.js';
 export * from './runner.js';

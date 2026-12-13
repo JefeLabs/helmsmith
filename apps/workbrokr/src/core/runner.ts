@@ -1,7 +1,8 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { WorkkitError } from './errors.js';
+import { runProcess } from './proc.js';
 import type { Manifest, ServiceSpec } from './types.js';
 
 const DEFAULT_HEALTH_TIMEOUT_MS = 180_000;
@@ -23,7 +24,7 @@ export function isAlive(pid: number): boolean {
 
 /** The process's start time as `ps` prints it: a pid plus this string identifies one process, not a reused number. */
 export function pidSignature(pid: number): string {
-  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8' });
+  const r = runProcess('ps', ['-o', 'lstart=', '-p', String(pid)]);
   return r.status === 0 ? (r.stdout ?? '').trim() : '';
 }
 
@@ -51,14 +52,12 @@ export function probe(
   env: NodeJS.ProcessEnv,
   timeoutMs: number = PROBE_CAP_MS,
 ): { healthy: boolean; last: string } {
-  // unbounded: a health check that prints a whole page is judged by its exit and last word, and
-  // not killed at spawnSync's 1 MiB
-  const r = spawnSync('sh', ['-c', spec.health], {
+  // all of its output read: a health check that prints a whole page is judged by its exit and
+  // last word, not killed at spawnSync's 1 MiB
+  const r = runProcess('sh', ['-c', spec.health], {
     cwd,
     env,
-    encoding: 'utf8',
     timeout: Math.max(100, timeoutMs),
-    maxBuffer: Number.POSITIVE_INFINITY,
   });
   const out = (r.stdout ?? '').trim();
   const last = out.split(/\s+/).filter(Boolean).pop() ?? '';
@@ -174,13 +173,11 @@ export async function stopServices(o: {
     for (const name of names) {
       const spec = o.m.services[name];
       o.onLog?.(`stopping ${name}: ${spec.stop}`);
-      // unbounded, so a stop command that prints more than 1 MiB is not killed part way
-      const r = spawnSync('sh', ['-c', spec.stop], {
+      // all of its output read, so a stop command that prints more than 1 MiB is not killed
+      const r = runProcess('sh', ['-c', spec.stop], {
         cwd: o.cwd,
         env: o.env,
-        encoding: 'utf8',
         timeout: STOP_COMMAND_TIMEOUT_MS,
-        maxBuffer: Number.POSITIVE_INFINITY,
       });
       if (r.error) o.onLog?.(`stop command for ${name} ${r.error.message}`);
     }
