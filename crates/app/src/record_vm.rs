@@ -26,6 +26,8 @@ pub const TRUNCATED_TEXT: &str =
     "This record holds its first 5,000 entries, denied ones first; the counts cover them all.";
 /// The entries' columns, in the order the sheet draws them.
 pub const COLUMNS: [&str; 6] = ["Time", "Result", "Action", "What", "Rule", "Reason"];
+/// The name of the box of the chosen record's entries, which takes the keyboard.
+pub const ENTRIES_LABEL: &str = "The record's entries";
 /// What a blocked Docker Sandboxes entry says when no command can be given for it.
 pub const BLOCKED_TEXT: &str = "Blocked: no rule allows it.";
 

@@ -81,9 +81,18 @@ fn open_bar(
     cx: &mut TestAppContext,
     options: ShellOptions,
 ) -> (WindowHandle<Root>, Entity<ShellState>) {
+    open_bar_sized(cx, options, (1200., 800.))
+}
+
+/// [`open_bar`] in a window `size` large.
+fn open_bar_sized(
+    cx: &mut TestAppContext,
+    options: ShellOptions,
+    size: (f32, f32),
+) -> (WindowHandle<Root>, Entity<ShellState>) {
     // A dialog closes at once: no frame of its exit follows.
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
         .unwrap_or_else(|e| panic!("the window: {e}"));
@@ -1024,6 +1033,45 @@ fn the_entries_box_holds_a_wrapped_entry_whole(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn in_a_tall_window_the_entries_box_keeps_its_height_when_the_filter_changes(
+    cx: &mut TestAppContext,
+) {
+    // 45% of a 1,600 px window: more than the list lays out past its view after a reset.
+    let tall = px(720.);
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let allowed = json!({"host": "registry.example.com", "count": 1, "result": "allowed"});
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![docker_row(5, 5_000, 0)]));
+    let (window, state) = open_bar_sized(
+        cx,
+        with_sandboxes(vec![venus.clone()], vec![], &fake),
+        (1200., 1600.),
+    );
+    open_tab(cx, &state, venus.id);
+    fake.queue_rows(Ok(vec![docker_row(5, 5_000, 0)]));
+    fake.queue_record(Ok(record_of(docker_row(5, 5_000, 0), vec![allowed; 5_000])));
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    assert_eq!(
+        bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID).size.height,
+        tall
+    );
+    click(cx, window, DENIED_ONLY_ID);
+    assert_eq!(
+        bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID).size.height,
+        tall,
+        "no denied entry: the box keeps its height"
+    );
+    // Every entry again, read in the first frame drawn after.
+    with_window(cx, window, |window, cx| window.click(DENIED_ONLY_ID, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID).size.height,
+        tall,
+        "every entry again, from the first frame"
+    );
+}
+
+#[gpui_kit::test]
 fn a_full_sheet_keeps_close_in_the_dialog(cx: &mut TestAppContext) {
     let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
     let head = row(
@@ -1946,6 +1994,55 @@ fn a_list_the_daemon_refused_is_not_read_again_when_the_link_returns(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_record_read_whole_is_not_read_again_when_the_link_returns(cx: &mut TestAppContext) {
+    let (window, state, fake) = open_sheet_moved(
+        cx,
+        Ok(vec![box_row(4, 1, 0)]),
+        Some(Ok(record_of(box_row(4, 1, 0), box_entries()))),
+    );
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+    link_away_and_back(cx, &state, &fake);
+    assert_eq!(
+        record_reads(&fake),
+        1,
+        "only what the link lost is read again"
+    );
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_failed_row_pressed_again_while_it_is_read_again_is_not_read_twice(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(4, 1, 0),
+        vec![box_row(4, 1, 0), box_row(3, 1, 0)],
+        Err(FakeIntents::api_error(
+            500,
+            "internal",
+            "the record could not be read",
+        )),
+    );
+    let _third = fake.hold_record();
+    let fourth = fake.hold_record();
+    click(cx, window, record_row_id(3));
+    // Back to the failed row: its failure is kept while it is read again.
+    click(cx, window, record_row_id(4));
+    assert_eq!(record_reads(&fake), 3);
+    click(cx, window, record_row_id(4));
+    assert_eq!(
+        record_reads(&fake),
+        3,
+        "the read already out is not made again"
+    );
+    let _ = fourth.send(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    cx.run_until_parked();
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
+#[gpui_kit::test]
 fn a_failed_record_is_read_again_when_its_row_is_pressed(cx: &mut TestAppContext) {
     let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
     let (window, fake) = open_sheet(
@@ -1983,6 +2080,63 @@ fn the_sheet_closes(cx: &mut TestAppContext) {
         Ok(record_of(box_row(9, 1, 1), vec![])),
     );
     click(cx, window, RECORD_SHEET_CLOSE_ID);
+    assert_eq!(label_of(cx, window, RECORD_SHEET_TITLE_ID), None);
+}
+
+/// Presses Tab until `id` has the keyboard, at most 64 times; whether it took it.
+fn tab_to(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    (0..64).any(|_| {
+        with_window(cx, window, |window, cx| {
+            let focused = window
+                .try_find(id.clone())
+                .and_then(|found| found.focused())
+                == Some(true);
+            if !focused {
+                window.press("tab", cx);
+            }
+            focused
+        })
+    })
+}
+
+/// Opens Venus's sheet on a Docker Sandboxes record of forty blocked hosts, each with `Copy`.
+fn open_forty_blocked(cx: &mut TestAppContext) -> WindowHandle<Root> {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 0, 40),
+        vec![docker_row(5, 0, 40)],
+        Ok(record_of(docker_row(5, 0, 40), vec![blocked_entry(); 40])),
+    );
+    window
+}
+
+#[gpui_kit::test]
+fn an_entry_out_of_view_is_reached_from_the_keyboard(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    let last = record_blocked_copy_id(39);
+    assert!(
+        !drawn(cx, window, last.clone()),
+        "the last entry is out of view"
+    );
+    assert!(
+        tab_to(cx, window, RECORD_SHEET_ENTRIES_ID),
+        "the entries take the keyboard"
+    );
+    with_window(cx, window, |window, cx| window.press("end", cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, window, last.clone()), "End shows the last entry");
+    assert!(tab_to(cx, window, last), "Tab reaches its Copy");
+}
+
+#[gpui_kit::test]
+fn escape_closes_the_sheet_from_its_entries(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));
+    with_window(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
     assert_eq!(label_of(cx, window, RECORD_SHEET_TITLE_ID), None);
 }
 

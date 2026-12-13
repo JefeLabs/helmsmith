@@ -11,7 +11,9 @@
 //! only those in view are drawn. Their box is as tall as 45% of the window, whatever the number
 //! of entries, so each entry is laid out at the box's own width; in a window too short for the
 //! whole sheet, the box gives up what the rest of the sheet needs, so `Close` stays in the
-//! dialog.
+//! dialog. The box, which holds the columns' captions too, takes the keyboard: Up, Down, Page
+//! Up, Page Down, Home and End scroll it, so an entry out of view, and its `Copy`, can be
+//! reached without a pointer; Tab alone moves only through the entries in view.
 //!
 //! One record is read at a time: a new choice replaces the read in flight. An answer is kept
 //! with the record it was asked for and drawn only while that record is still the chosen one,
@@ -37,9 +39,9 @@ use gpui_kit::component::{h_flex, v_flex, Selectable as _, Sizable as _, WindowE
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, list, px, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId,
-    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
+    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::ids::AgentId;
 use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
@@ -47,8 +49,8 @@ use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
 use crate::link::LinkError;
 use crate::model::Connection;
 use crate::record_vm::{
-    record_entries, record_header, row_label, EntryVm, COLUMNS, DENIED_ONLY_LABEL, NO_RECORDS_TEXT,
-    SHEET_TITLE, TRUNCATED_TEXT,
+    record_entries, record_header, row_label, EntryVm, COLUMNS, DENIED_ONLY_LABEL, ENTRIES_LABEL,
+    NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
 };
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, ShellServices};
@@ -93,6 +95,8 @@ const ROWS_HEIGHT: f32 = 160.;
 const ENTRIES_OVERDRAW: f32 = 640.;
 /// The entries' box's height, as a share of the window's.
 const ENTRIES_SHARE: f32 = 0.45;
+/// How far Up and Down scroll the entries.
+const ENTRIES_STEP: f32 = 20.;
 
 /// Record `id`'s row, a button named by its line.
 pub fn record_row_id(id: i64) -> ElementId {
@@ -235,6 +239,9 @@ struct Paint {
     muted: Hsla,
     destructive: Hsla,
     warn: Hsla,
+    /// The entries' box's edge, and its ring while it has the keyboard.
+    border: Hsla,
+    ring: Hsla,
 }
 
 /// One line of the sheet under `id`, in `color`.
@@ -364,19 +371,37 @@ impl ShownRecord {
         self.list.reset(self.shown.len());
     }
 
-    /// The entries shown, those in view drawn, in a box `height` tall, or less when the dialog
-    /// has less room. The box's height never comes from the entries: the list lays each entry
-    /// out at the box's width only once it has the box, so a height it measured would be of
-    /// entries laid out on one line.
-    fn entries_element(&self, height: Pixels, paint: Paint) -> AnyElement {
+    /// The captions and the entries shown, those in view drawn, in a box `height` tall, or
+    /// less when the dialog has less room, its edge `edge`. The box's height never comes from
+    /// the entries: the list lays each entry out at the box's width only once it has the box,
+    /// so a height it measured would be of entries laid out on one line. The box takes the
+    /// keyboard with `focus`, and `on_key` hears its keys.
+    fn entries_element(
+        &self,
+        height: Pixels,
+        paint: Paint,
+        edge: Hsla,
+        focus: &FocusHandle,
+        on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         let entries = self.entries.clone();
         let shown = self.shown.clone();
-        div()
+        v_flex()
             .id(RECORD_SHEET_ENTRIES_ID)
             .test_support()
+            .role(Role::List)
+            .aria_label(ENTRIES_LABEL)
+            .track_focus(focus)
+            .on_key_down(on_key)
             .w_full()
             .min_w_0()
             .h(height)
+            .p_1()
+            .gap_1()
+            .rounded_md()
+            .border_1()
+            .border_color(edge)
+            .child(captions(&paint))
             .child(
                 list(self.list.clone(), move |n, _, _| {
                     match shown.get(n).and_then(|&place| entries.get(place)) {
@@ -384,9 +409,32 @@ impl ShownRecord {
                         None => div().into_any_element(),
                     }
                 })
-                .size_full(),
+                .w_full()
+                .flex_1()
+                .min_h_0(),
             )
             .into_any_element()
+    }
+
+    /// Scrolls the entries by `keystroke`: a step with Up or Down, a view with Page Up or Page
+    /// Down, to the first or the last with Home or End. Whether it was one of those keys.
+    fn scroll_by_key(&self, keystroke: &Keystroke) -> bool {
+        let held = &keystroke.modifiers;
+        if held.platform || held.control || held.alt {
+            return false;
+        }
+        let view = self.list.viewport_bounds().size.height;
+        let page = (view - px(ENTRIES_STEP)).max(px(ENTRIES_STEP));
+        match keystroke.key.as_str() {
+            "down" => self.list.scroll_by(px(ENTRIES_STEP)),
+            "up" => self.list.scroll_by(px(-ENTRIES_STEP)),
+            "pagedown" => self.list.scroll_by(page),
+            "pageup" => self.list.scroll_by(-page),
+            "home" => self.list.scroll_to(ListOffset::default()),
+            "end" => self.list.scroll_to_end(),
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -406,6 +454,8 @@ struct RecordSheet {
     /// record is the chosen one.
     record: Option<(i64, Result<ShownRecord, Failure>)>,
     denied_only: bool,
+    /// The entries' box's: it takes the keyboard, which scrolls it.
+    entries_focus: FocusHandle,
     close_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -437,6 +487,7 @@ impl RecordSheet {
             record_read: CommandSlot::new(),
             record: None,
             denied_only: false,
+            entries_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -582,6 +633,8 @@ impl RecordSheet {
             muted: token_paint(native, "muted-foreground", cx),
             destructive: token_paint(native, "destructive", cx),
             warn: token_paint(native, "status-warn", cx),
+            border: token_paint(native, "border", cx),
+            ring: token_paint(native, "ring", cx),
         }
     }
 
@@ -608,11 +661,13 @@ impl RecordSheet {
     }
 
     /// The chosen record whole, once its own answer came, its entries' box `entries_height`
-    /// tall at most.
+    /// tall at most. The box takes the keyboard, ringed while it has it, and its keys scroll
+    /// it: an entry out of view, and its `Copy`, are reached that way.
     fn chosen_record(
         &self,
         entries_height: Pixels,
         paint: &Paint,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let (id, answer) = self.record.as_ref()?;
@@ -623,6 +678,23 @@ impl RecordSheet {
             Ok(record) => record,
             Err(failure) => return failure_line(failure, paint),
         };
+        let edge = if self.entries_focus.is_focused(window) {
+            paint.ring
+        } else {
+            paint.border
+        };
+        let entries = record.entries_element(
+            entries_height,
+            *paint,
+            edge,
+            &self.entries_focus,
+            cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if this.scroll_entries(&event.keystroke) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }),
+        );
         Some(
             v_flex()
                 .w_full()
@@ -644,14 +716,27 @@ impl RecordSheet {
                             this.set_denied_only(*checked, cx)
                         })),
                 )
-                .child(captions(paint))
-                .child(record.entries_element(entries_height, *paint))
+                .child(entries)
                 .into_any_element(),
         )
     }
 
+    /// Scrolls the chosen record's entries by `keystroke`; whether it was a key that scrolls.
+    fn scroll_entries(&self, keystroke: &Keystroke) -> bool {
+        match &self.record {
+            Some((id, Ok(shown))) if self.chosen == Some(*id) => shown.scroll_by_key(keystroke),
+            _ => false,
+        }
+    }
+
     /// Under the title: the list's failure, its emptiness, or the rows and the chosen record.
-    fn body(&self, entries_height: Pixels, paint: &Paint, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn body(
+        &self,
+        entries_height: Pixels,
+        paint: &Paint,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         match &self.rows {
             None => Vec::new(),
             Some(Err(failure)) => failure_line(failure, paint).into_iter().collect(),
@@ -660,7 +745,7 @@ impl RecordSheet {
             }
             Some(Ok(rows)) => {
                 let mut body = vec![self.row_list(rows, cx)];
-                body.extend(self.chosen_record(entries_height, paint, cx));
+                body.extend(self.chosen_record(entries_height, paint, window, cx));
                 body
             }
         }
@@ -725,7 +810,7 @@ impl Render for RecordSheet {
                     paint.warn,
                 ))
             })
-            .children(self.body(entries_height, &paint, cx))
+            .children(self.body(entries_height, &paint, window, cx))
             .child(h_flex().w_full().justify_end().child(close))
     }
 }
