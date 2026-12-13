@@ -12,7 +12,7 @@ import {
   type Stats,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   type Effort,
   Git,
@@ -158,6 +158,191 @@ function unheldCount(git: Git, branch: string, head: string): number {
   return n;
 }
 
+const within = (outer: string, inner: string) => inner.startsWith(outer + sep);
+
+/** What the `.git` in a folder names: nothing (not initialized), a git folder, or nothing readable. */
+type GitAt =
+  | { kind: 'none' }
+  | { kind: 'repo'; gitDir: string }
+  | { kind: 'unreadable'; why: string };
+
+function gitDirAt(folder: string): GitAt {
+  const dot = join(folder, '.git');
+  let gitDir = dot;
+  try {
+    if (!lstatSync(dot).isDirectory()) {
+      const named = /^gitdir: (.+)$/m.exec(readFileSync(dot, 'utf8'));
+      if (!named) return { kind: 'unreadable', why: `${dot} names no git folder` };
+      gitDir = resolve(folder, named[1].trim());
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'none' };
+    return { kind: 'unreadable', why: (err as Error).message };
+  }
+  return existsSync(join(gitDir, 'HEAD'))
+    ? { kind: 'repo', gitDir }
+    : { kind: 'unreadable', why: `${dot} names ${gitDir}, which is not a git folder` };
+}
+
+/** The folder a git folder keeps its refs in: its `commondir` when it is a linked worktree's. */
+function commonOf(gitDir: string): string {
+  const file = join(gitDir, 'commondir');
+  return existsSync(file) ? resolve(gitDir, readFileSync(file, 'utf8').trim()) : gitDir;
+}
+
+/** Every git folder under `<gitDir>/modules`, at any depth: where git keeps a checkout's submodules. */
+function moduleRepos(gitDir: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    if (!existsSync(dir)) return;
+    for (const d of readdirSync(dir, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      const p = join(dir, d.name);
+      if (existsSync(join(p, 'HEAD')) && existsSync(join(p, 'objects'))) {
+        found.push(p);
+        walk(join(p, 'modules'));
+      } else walk(p); // a submodule named a/b is kept at modules/a/b
+    }
+  };
+  walk(join(gitDir, 'modules'));
+  return found;
+}
+
+/**
+ * Commits a repository that is about to be deleted holds that none of its remote-tracking
+ * branches hold: on its HEAD or any of its branches, which go with it. The reason, when git cannot
+ * tell.
+ */
+function unpushedIn(git: Git, gitDir: string): number | string {
+  const head =
+    git.tryRun(['--git-dir', gitDir, 'rev-parse', '--verify', '-q', 'HEAD']).code === 0
+      ? ['HEAD']
+      : [];
+  const r = git.tryRun([
+    '--git-dir',
+    gitDir,
+    'rev-list',
+    '--count',
+    ...head,
+    '--branches',
+    '--not',
+    '--remotes',
+  ]);
+  const n = Number(r.out.trim());
+  if (r.code === 0 && r.out.trim() !== '' && Number.isInteger(n)) return n;
+  return r.err.trim().split('\n')[0] || `git rev-list printed "${r.out.trim()}"`;
+}
+
+/**
+ * Refuses submodule work the removal would delete. Git keeps a linked worktree's submodules under
+ * its registration (`modules/`), deinitialized ones included, and a submodule's own `.git` folder
+ * lives in the worktree's folder: either goes with the worktree, its branches and tags with it, so
+ * only what its remote-tracking branches hold is held elsewhere. A submodule kept anywhere else
+ * loses nothing. Uncommitted changes in an initialized submodule are `git status`'s, checked after.
+ */
+function submoduleChecks(s: Scene, e: Listed, admin: string): void {
+  const dying = new Map<string, { gitDir: string; shown: string }>();
+  function cannotTell(shown: string, why: string): never {
+    throw new WorkkitError(
+      'SUBMODULE_UNPUSHED',
+      `workbrokr cannot tell whether the submodule ${shown} of ${e.path} holds commits held nowhere else (${why}); fix or push it, or remove the worktree yourself`,
+      { worktree: e.path, submodule: shown, error: why },
+    );
+  }
+  const goes = (gitDir: string) => {
+    const common = canonical(commonOf(gitDir));
+    return within(canonical(admin), common) || within(canonical(e.path), common);
+  };
+  const walk = (gitDir: string, workTree: string, prefix: string) => {
+    const args = ['--git-dir', gitDir, '--work-tree', workTree, 'ls-files', '--stage', '-z'];
+    let out: string;
+    if (!prefix) out = s.git.run(args);
+    else {
+      const r = s.git.tryRun(args);
+      if (r.code !== 0) cannotTell(prefix, r.err.trim().split('\n')[0]);
+      out = r.out;
+    }
+    const paths = new Set(
+      out
+        .split('\0')
+        .filter((rec) => rec.startsWith('160000 '))
+        .map((rec) => rec.slice(rec.indexOf('\t') + 1)),
+    );
+    for (const p of paths) {
+      const shown = prefix ? `${prefix}/${p}` : p;
+      const folder = join(workTree, p);
+      const at = gitDirAt(folder);
+      if (at.kind === 'unreadable') cannotTell(shown, at.why);
+      if (at.kind === 'none') {
+        const files =
+          existsSync(folder) && lstatSync(folder).isDirectory() ? readdirSync(folder).length : 0;
+        if (files > 0)
+          throw new WorkkitError(
+            'DIRTY_WORKTREE',
+            `${e.path} has files in ${shown}, a submodule folder that is not initialized, which git does not list; move or delete them before retiring it`,
+            { worktree: e.path, files, submodule: shown },
+          );
+        continue;
+      }
+      if (goes(at.gitDir)) dying.set(canonical(at.gitDir), { gitDir: at.gitDir, shown });
+      walk(at.gitDir, folder, shown);
+    }
+  };
+  if (existsSync(e.path)) walk(admin, e.path, '');
+  for (const gitDir of moduleRepos(admin)) {
+    const key = canonical(gitDir);
+    if (dying.has(key)) continue;
+    const shown = relative(join(admin, 'modules'), gitDir)
+      .split(sep)
+      .join('/')
+      .replaceAll('/modules/', '/');
+    dying.set(key, { gitDir, shown });
+  }
+  for (const { gitDir, shown } of dying.values()) {
+    const n = unpushedIn(s.git, gitDir);
+    if (typeof n === 'string') cannotTell(shown, n);
+    else if (n > 0)
+      throw new WorkkitError(
+        'SUBMODULE_UNPUSHED',
+        `the submodule ${shown} of ${e.path} has ${n} commit${n === 1 ? '' : 's'} that none of its remote-tracking branches hold, and its repository goes with the worktree; push ${n === 1 ? 'it' : 'them'} first`,
+        { worktree: e.path, submodule: shown, commits: n },
+      );
+  }
+}
+
+/**
+ * Whether a folder's only changes are files taken away, as a cut-off removal leaves it: deleted
+ * files, and submodules whose own changes are only that, at any depth.
+ */
+function onlyTakenAway(git: Git, gitDir: string, workTree: string, top: boolean): boolean {
+  const r = git.tryRun([
+    '--no-optional-locks',
+    '--git-dir',
+    gitDir,
+    '--work-tree',
+    workTree,
+    'status',
+    '--porcelain=v2',
+    '-z',
+    '--untracked-files=normal',
+    '--ignore-submodules=none',
+  ]);
+  if (r.code !== 0) return false;
+  return r.out
+    .split('\0')
+    .filter((rec) => rec.length > 0)
+    .every((rec) => {
+      if (rec.startsWith('1 .D ') || (top && rec === `? ${MARKER}`)) return true;
+      // a submodule with files changed in it: no new commit, nothing untracked
+      const sub = /^1 \.M S\.M\. (?:\S+ ){5}(.+)$/s.exec(rec);
+      if (!sub) return false;
+      const folder = join(workTree, sub[1]);
+      const at = gitDirAt(folder);
+      return at.kind === 'repo' && onlyTakenAway(git, at.gitDir, folder, false);
+    });
+}
+
 /**
  * Written once every check has passed and before anything is deleted. It names the registration
  * (its name, and a token written into it and into the folder's marker) and the HEAD the checks
@@ -273,9 +458,7 @@ function judge(s: Scene, m: Mark): 'live' | 'blocked' | 'stale' {
   if (found === 'other' || s.entry.head !== m.head) return 'stale';
   if (found === 'gone') return 'live';
   // a cut-off removal only takes files away; anything changed, added or untracked is new work
-  return statusLines(s.git, admin, m.path).every((l) => l.startsWith(' D ') || l === `?? ${MARKER}`)
-    ? 'live'
-    : 'stale';
+  return onlyTakenAway(s.git, admin, m.path, true) ? 'live' : 'stale';
 }
 
 const isOpen = (e: Effort) => e.state === 'starting' || e.state === 'active';
@@ -422,8 +605,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
 
 /** Every refusal that keeps work; returns the registration's name. */
 function checks(s: Scene, e: Listed, keepBranch: boolean): string {
-  const holds = (outer: string, inner: string) => inner.startsWith(outer + sep);
-  const nested = s.entries.find((x) => x.real !== e.real && holds(e.real, x.real));
+  const nested = s.entries.find((x) => x.real !== e.real && within(e.real, x.real));
   if (nested)
     throw new WorkkitError(
       'WORKTREE_INVALID',
@@ -451,6 +633,8 @@ function checks(s: Scene, e: Listed, keepBranch: boolean): string {
       `${e.path} has a detached HEAD: commits on no branch would go with it; \`git switch -c <branch>\` there first`,
       { worktree: e.path, head: e.head },
     );
+  // before `git status`, which fails on a submodule it cannot read; --keep-branch keeps none of it
+  submoduleChecks(s, e, admin);
   if (existsSync(e.path)) {
     // a marker whose mark is gone is this tool's own leftover, never work
     const files = statusLines(s.git, admin, e.path).filter((l) => l !== `?? ${MARKER}`).length;

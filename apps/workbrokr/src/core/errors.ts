@@ -35,6 +35,8 @@ export type ErrorCode =
   | 'OPERATION_IN_PROGRESS'
   /** A folder stands where a cut-off retire was deleting a worktree, without that retire's marker. */
   | 'FOLDER_NOT_MARKED'
+  /** A submodule's repository would go with the worktree holding commits nothing else holds, or could not be read. */
+  | 'SUBMODULE_UNPUSHED'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -68,6 +70,7 @@ const REFUSALS = new Set<ErrorCode>([
   'DETACHED_HEAD',
   'OPERATION_IN_PROGRESS',
   'FOLDER_NOT_MARKED',
+  'SUBMODULE_UNPUSHED',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

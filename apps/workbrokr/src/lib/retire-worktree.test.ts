@@ -532,3 +532,130 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(existsSync(wt)).toBe(false);
   });
 });
+
+describe('retireWorktree: submodules', () => {
+  const fileUrls = ['-c', 'protocol.file.allow=always'];
+  /** wt's submodule, initialized: its repository lives under wt's registration, `modules/lib`. */
+  let lib: string;
+  const registration = () => join(repo.main, '.git', 'worktrees', 'wt-x');
+
+  /** A bare repository beside the fixture's, on main with one commit. */
+  function bareRepo(name: string): string {
+    const dir = dirname(repo.main);
+    const bare = join(dir, `${name}.git`);
+    gitIn(dir, 'init', '-q', '--bare', '-b', 'main', bare);
+    const seed = join(dir, `${name}-seed`);
+    gitIn(dir, 'clone', '-q', bare, seed);
+    commitFile(seed, 'f.txt', name, name);
+    gitIn(seed, 'push', '-q', 'origin', 'HEAD:main');
+    return bare;
+  }
+  /** Record the submodule's HEAD in feat/x and push it: the superproject is clean and pushed. */
+  const recordLib = () => {
+    gitIn(wt, 'add', 'lib');
+    gitIn(wt, 'commit', '-q', '-m', 'bump lib');
+    push();
+    expect(gitIn(wt, 'status', '--porcelain', '--ignore-submodules=none')).toBe('');
+  };
+
+  beforeEach(() => {
+    // wt again, from a develop that has the submodule lib
+    gitIn(repo.main, 'worktree', 'remove', wt);
+    gitIn(repo.main, 'branch', '-q', '-D', 'feat/x');
+    gitIn(repo.main, ...fileUrls, 'submodule', 'add', '-q', bareRepo('lib'), 'lib');
+    gitIn(repo.main, 'commit', '-q', '-m', 'add lib');
+    gitIn(repo.main, 'push', '-q', 'origin', 'develop');
+    wt = addWorktree(join(dirname(repo.main), 'wt-x'), 'feat/x');
+    gitIn(wt, ...fileUrls, 'submodule', 'update', '-q', '--init');
+    lib = join(wt, 'lib');
+    expect(existsSync(join(registration(), 'modules', 'lib', 'HEAD'))).toBe(true);
+  });
+
+  it('retires a worktree whose submodule holds nothing of its own, with its registration and the submodule’s repository', async () => {
+    push();
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(registration())).toBe(false);
+  });
+
+  it('SUBMODULE_UNPUSHED: a submodule commit none of its remote-tracking branches hold, though the superproject is clean and pushed, --keep-branch or not', async () => {
+    commitFile(lib, 'c.txt', 'c', 'lib work');
+    recordLib();
+    await refused(retire(), 'SUBMODULE_UNPUSHED', { worktree: wt, submodule: 'lib', commits: 1 });
+    await refused(retire({ keepBranch: true }), 'SUBMODULE_UNPUSHED');
+  });
+
+  it('SUBMODULE_UNPUSHED: …on a local branch of the submodule too, as its branches go with the worktree', async () => {
+    gitIn(lib, 'checkout', '-q', 'main');
+    commitFile(lib, 'c.txt', 'c', 'lib work on its main');
+    recordLib();
+    await refused(retire(), 'SUBMODULE_UNPUSHED', { submodule: 'lib', commits: 1 });
+  });
+
+  it('SUBMODULE_UNPUSHED: …in a submodule that was deinitialized, whose repository stays under the registration', async () => {
+    commitFile(lib, 'c.txt', 'c', 'lib work');
+    recordLib();
+    gitIn(wt, 'submodule', 'deinit', '-q', '-f', 'lib');
+    expect(readdirSync(lib)).toEqual([]);
+    await refused(retire(), 'SUBMODULE_UNPUSHED', { submodule: 'lib', commits: 1 });
+  });
+
+  it('SUBMODULE_UNPUSHED: …in a submodule of a submodule', async () => {
+    gitIn(lib, ...fileUrls, 'submodule', 'add', '-q', bareRepo('inner'), 'inner');
+    gitIn(lib, 'commit', '-q', '-m', 'add inner');
+    commitFile(join(lib, 'inner'), 'i.txt', 'i', 'inner work');
+    gitIn(lib, 'add', 'inner');
+    gitIn(lib, 'commit', '-q', '-m', 'bump inner');
+    gitIn(lib, 'push', '-q', 'origin', 'HEAD:main');
+    recordLib();
+    await refused(retire(), 'SUBMODULE_UNPUSHED', { submodule: 'lib/inner', commits: 1 });
+  });
+
+  it('SUBMODULE_UNPUSHED: a submodule whose repository cannot be read, as workbrokr cannot tell', async () => {
+    writeFileSync(join(lib, '.git'), `gitdir: ${join(dirname(repo.main), 'nowhere')}\n`);
+    await expect(retire({ keepBranch: true })).rejects.toMatchObject({
+      code: 'SUBMODULE_UNPUSHED',
+      details: { worktree: wt, submodule: 'lib', error: expect.any(String) },
+    });
+    expect(existsSync(lib)).toBe(true);
+    expect(marks()).toEqual([]);
+  });
+
+  it('DIRTY_WORKTREE: files in a submodule folder that is not initialized, which git status does not list', async () => {
+    push();
+    gitIn(wt, 'submodule', 'deinit', '-q', '-f', 'lib');
+    writeFileSync(join(lib, 'notes.txt'), 'mine');
+    expect(gitIn(wt, 'status', '--porcelain', '--ignore-submodules=none')).toBe('');
+    await refused(retire({ keepBranch: true }), 'DIRTY_WORKTREE', {
+      worktree: wt,
+      submodule: 'lib',
+      files: 1,
+    });
+  });
+
+  it('DIRTY_WORKTREE: uncommitted changes in a submodule, which git status lists', async () => {
+    writeFileSync(join(lib, 'new.txt'), 'x');
+    await refused(retire({ keepBranch: true }), 'DIRTY_WORKTREE', { worktree: wt, files: 1 });
+  });
+
+  it('finishes a removal cut off inside a submodule', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, 'lib', 'f.txt'));
+      rmSync(join(folder, 'README.md'));
+    });
+    const r = await retire();
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(registration())).toBe(false);
+  });
+
+  it('checks in full a submodule given new work after the cut-off', async () => {
+    push();
+    await cutOff((folder) => rmSync(join(folder, 'README.md')));
+    writeFileSync(join(lib, 'new.txt'), 'made after the cut-off');
+    await refused(retire(), 'DIRTY_WORKTREE');
+    expect(existsSync(join(lib, 'new.txt'))).toBe(true);
+  });
+});
