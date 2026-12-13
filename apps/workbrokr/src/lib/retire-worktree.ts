@@ -818,24 +818,36 @@ function nestedChecks(
       { worktree: e.path, path, error: why },
     );
   }
-  // a bare-shaped folder whose HEAD its holder tracks is tracked content, judged by git status
+  // a bare-shaped folder whose HEAD its holder tracks is tracked content, judged by git status, as
+  // long as nothing under it is ignored: a status lists no ignored file, and a push into a real
+  // bare repository whose refs and objects are ignored changes nothing it lists
   const tracked = (dir: string): boolean => {
     const h = holderOf(e, admin, own, dir);
     if (typeof h === 'string') return false;
-    const r = s.git.tryRun([
-      '-C',
-      h.holder,
-      '--literal-pathspecs',
-      '--git-dir',
-      h.gitDir,
-      '--work-tree',
-      h.holder,
-      'ls-files',
-      '-z',
+    const ls = (args: string[]) =>
+      s.git.tryRun([
+        '-C',
+        h.holder,
+        '--literal-pathspecs',
+        '--git-dir',
+        h.gitDir,
+        '--work-tree',
+        h.holder,
+        'ls-files',
+        '-z',
+        ...args,
+      ]);
+    const head = ls(['--', relative(h.holder, join(dir, 'HEAD'))]);
+    if (head.code !== 0 || head.out.length === 0) return false;
+    const ignored = ls([
+      '--others',
+      '--ignored',
+      '--exclude-standard',
+      '--directory',
       '--',
-      relative(h.holder, join(dir, 'HEAD')),
+      relative(h.holder, dir),
     ]);
-    return r.code === 0 && r.out.length > 0;
+    return ignored.code === 0 && ignored.out.length === 0;
   };
   const repos = found.filter(({ dir, bare }) => !(bare && tracked(dir)));
   // a worktree of this repository is no dependency checkout: its own status lists its untracked

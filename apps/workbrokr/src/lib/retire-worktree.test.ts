@@ -2371,6 +2371,27 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
+  it('NESTED_REPOSITORY: a bare repository whose HEAD is tracked but whose refs and objects are ignored, given a commit git status cannot see', async () => {
+    const at = join(wt, 'test', 'fixtures', 'repo.git');
+    gitIn(wt, 'init', '-q', '--bare', at);
+    // its HEAD committed, the rest ignored: what a push writes, git status never lists
+    writeFileSync(join(wt, 'test', 'fixtures', '.gitignore'), 'repo.git/*\n!repo.git/HEAD\n');
+    gitIn(wt, 'add', 'test');
+    gitIn(wt, 'commit', '-q', '-m', 'a repository fixture, its HEAD only');
+    push();
+    expect(gitIn(wt, 'ls-files', 'test')).toBe(
+      'test/fixtures/.gitignore\ntest/fixtures/repo.git/HEAD\n',
+    );
+    commitFile(wt, 'only.txt', 'o', 'held only in the fixture, once pushed there');
+    gitIn(wt, 'push', '-q', at, 'HEAD:refs/heads/main');
+    gitIn(wt, 'reset', '-q', '--hard', 'HEAD~1');
+    expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+    await refused(retire(), 'NESTED_REPOSITORY', { worktree: wt, path: at });
+    expect(gitIn(wt, '--git-dir', at, 'log', '-1', '--format=%s', 'main').trim()).toBe(
+      'held only in the fixture, once pushed there',
+    );
+  });
+
   it('DIRTY_WORKTREE: a change in that tracked fixture is judged by git status', async () => {
     const at = fixtureRepo();
     writeFileSync(join(at, 'objects', 'new'), 'x');
