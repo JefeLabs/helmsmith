@@ -42,6 +42,7 @@ use crate::deliver_vm::{
     can_deliver, delivery_vm, DeliveryVm, DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL,
     OPEN_COMPARE_LABEL, UNCOMMITTED_TEXT,
 };
+use crate::model::Connection;
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
 use crate::record_vm::{place_line, record_line, record_notes};
 use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
@@ -169,12 +170,7 @@ impl AgentBar {
                 // What a closed agent delivered is not kept: its id may come back.
                 this.answers
                     .retain(|id, _| agents.read(cx).agent(*id).is_some());
-                // A read that failed is made again once the agents change.
-                for kept in this.records.values_mut() {
-                    kept.failed = false;
-                }
-                this.sync_records(cx);
-                cx.notify();
+                this.retry_records(cx);
             }),
             // A snapshot may hold turns that ended while the link was away.
             cx.subscribe(
@@ -194,17 +190,11 @@ impl AgentBar {
             cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
-                |this, _, event: &ConnectionEvent, cx| {
-                    // A delivery's or a draft's answer may never come: stop waiting and say so.
-                    // A record's read is given up, and what was read is stale: turns may end
-                    // while the link is away. The agents are read again once they change.
-                    if matches!(event, ConnectionEvent::Dropped) {
-                        this.slot.give_up();
-                        this.drafting.give_up();
-                        this.record_read.give_up();
-                        this.records_stale();
-                        cx.notify();
-                    }
+                |this, _, event: &ConnectionEvent, cx| match event {
+                    ConnectionEvent::Dropped => this.link_dropped(cx),
+                    // The link sends its snapshot before it says it is connected, so what
+                    // the snapshot asked for is read now.
+                    ConnectionEvent::Connected => this.retry_records(cx),
                 },
             ),
         ];
@@ -229,6 +219,27 @@ impl AgentBar {
         }
     }
 
+    /// The link went away. A delivery's or a draft's answer may never come: the bar stops
+    /// waiting and says so. A record's read is given up, and what was read is stale: turns may
+    /// end while the link is away. Nothing is read until it returns.
+    fn link_dropped(&mut self, cx: &mut Context<Self>) {
+        self.slot.give_up();
+        self.drafting.give_up();
+        self.record_read.give_up();
+        self.records_stale();
+        cx.notify();
+    }
+
+    /// Makes again each record read that failed, with the rest that are wanted: once the
+    /// agents change, and when the link returns.
+    fn retry_records(&mut self, cx: &mut Context<Self>) {
+        for kept in self.records.values_mut() {
+            kept.failed = false;
+        }
+        self.sync_records(cx);
+        cx.notify();
+    }
+
     /// Marks every record read stale: none is drawn until its agent is read again.
     fn records_stale(&mut self) {
         for kept in self.records.values_mut() {
@@ -240,11 +251,12 @@ impl AgentBar {
     /// last turn ended, or whose record read is stale: the active tab's agent first, then each
     /// group's shown one. An agent whose turn ended is read again: the daemon keeps the turn's
     /// record before it says the turn ended. A read in flight is never replaced; the next is
-    /// chosen when it ends.
+    /// chosen when it ends. Nothing is read while the link is away.
     fn sync_records(&mut self, cx: &mut Context<Self>) {
         let agents = self.services.agents.read(cx);
         self.records.retain(|id, _| agents.has_agent(*id));
-        if self.record_read.is_busy() {
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
+        if self.record_read.is_busy() || !connected {
             return;
         }
         let next = agents

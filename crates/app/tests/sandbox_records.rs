@@ -438,7 +438,7 @@ fn a_read_given_up_when_the_link_goes_away_is_made_again_after(cx: &mut TestAppC
     );
     assert_eq!(fake.calls.borrow().len(), 1, "nothing is read while away");
     fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
-    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    // As the link does: its snapshot, then its word that it is connected.
     dispatch(
         cx,
         &state,
@@ -448,10 +448,76 @@ fn a_read_given_up_when_the_link_goes_away_is_made_again_after(cx: &mut TestAppC
             latest_seq: 2,
         },
     );
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
     assert_eq!(fake.calls.borrow().len(), 2, "the read is made again");
     assert_eq!(
         label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
         Some("Strands Box: 1 allowed, 0 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn nothing_is_read_while_the_link_is_away_and_every_shown_agent_is_read_when_it_returns(
+    cx: &mut TestAppContext,
+) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Working);
+    let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_rows(Ok(vec![box_row(2, 2, 0)]));
+    let options = ShellOptions {
+        sandbox_commands: Some(fake.clone()),
+        ..Default::default()
+    };
+    let shell = open_tabs_shell_with(
+        cx,
+        options,
+        (1200., 800.),
+        &[&mercury, &venus],
+        &[&mercury, &venus],
+    );
+    shell.split(cx, &venus, 0, Placement::Right);
+    assert_eq!(shell.text(cx), "H([Mercury*] | [Venus*])");
+    // Mercury's turn ends, and its read is still running when the link goes away.
+    let _unanswered = fake.hold_rows();
+    agent_event(cx, &shell.state, update_of(&mercury, AgentState::Done), 2);
+    assert_eq!(fake.calls.borrow().len(), 3, "the turn's end is read");
+    shell.dispatch(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    assert_eq!(
+        fake.calls.borrow().len(),
+        3,
+        "nothing is read while the link is away"
+    );
+    fake.queue_rows(Ok(vec![box_row(3, 3, 0)]));
+    fake.queue_rows(Ok(vec![box_row(4, 4, 1)]));
+    // As the link does: its snapshot, then its word that it is connected.
+    shell.dispatch(
+        cx,
+        Action::Snapshot {
+            agents: vec![
+                Agent {
+                    state: AgentState::Done,
+                    ..mercury.clone()
+                },
+                venus.clone(),
+            ],
+            repos: vec![],
+            latest_seq: 3,
+        },
+    );
+    assert_eq!(
+        fake.calls.borrow().len(),
+        3,
+        "nothing is read before the link says it is connected"
+    );
+    shell.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(
+        record_line_in(cx, shell.window, venus.id).as_deref(),
+        Some("Strands Box: 3 allowed, 0 denied.")
+    );
+    assert_eq!(
+        record_line_in(cx, shell.window, mercury.id).as_deref(),
+        Some("Strands Box: 4 allowed, 1 denied.")
     );
 }
 
@@ -593,9 +659,9 @@ fn a_turn_while_the_link_is_away_is_read_when_it_returns(cx: &mut TestAppContext
         None,
         "while the link is away, the last record read may not be the last turn's"
     );
-    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
     fake.queue_rows(Ok(vec![box_row(2, 5, 1)]));
     // The turn began and ended while the link was away: the snapshot says only that it is done.
+    // As the link does, the snapshot comes before the word that it is connected.
     dispatch(
         cx,
         &state,
@@ -608,6 +674,7 @@ fn a_turn_while_the_link_is_away_is_read_when_it_returns(cx: &mut TestAppContext
             latest_seq: 5,
         },
     );
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
     assert_eq!(fake.calls.borrow().len(), 2, "the snapshot's agent is read");
     assert_eq!(
         label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
