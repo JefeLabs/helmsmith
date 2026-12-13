@@ -288,7 +288,9 @@ function foreignGit(root: string, admin: string): string | undefined {
   }
   if (!named) return dot;
   const gitDir = resolve(root, named[1].trim());
-  return canonical(gitDir) === canonical(admin) ? undefined : gitDir;
+  // as the file system spells both: a `.git` written by hand may name the registration in another
+  // case, and two folders never share a real path
+  return spelled(gitDir) === spelled(admin) ? undefined : gitDir;
 }
 
 /**

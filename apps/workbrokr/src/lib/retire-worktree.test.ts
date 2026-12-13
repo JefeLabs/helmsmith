@@ -316,6 +316,29 @@ describe('retireWorktree: refusals change nothing', () => {
     expect(existsSync(join(wt, '.git'))).toBe(true);
   });
 
+  // git writes the registration's path as the file system spells it, so only a hand edit names it
+  // in another case
+  it.for([['a first retire'], ['a rerun after a cut-off']] as const)(
+    'takes a root .git naming its own registration in another case (written by hand, on a case-insensitive file system) as its own: %s',
+    async ([when], ctx) => {
+      push();
+      const own = realpathSync(join(repo.main, '.git', 'worktrees', basename(wt)));
+      const top = basename(dirname(wt));
+      const other = own.replace(`/${top}/`, `/${top.toUpperCase()}/`);
+      if (!existsSync(other)) return ctx.skip();
+      const dot = join(wt, '.git');
+      if (when === 'a rerun after a cut-off') await cutOff(() => {});
+      // its times kept, as the rerun refuses a file changed after the marker
+      const was = lstatSync(dot);
+      writeFileSync(dot, `gitdir: ${other}\n`);
+      utimesSync(dot, was.atime, was.mtime);
+      expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+      expect(existsSync(wt)).toBe(false);
+      expect(existsSync(own)).toBe(false);
+      expect(marks()).toEqual([]);
+    },
+  );
+
   it.each([['--skip-worktree'], ['--assume-unchanged']])(
     'DIRTY_WORKTREE: an edit to a tracked file git was told not to look at (%s), which git status does not list',
     async (bit) => {
