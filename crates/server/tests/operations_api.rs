@@ -1109,6 +1109,33 @@ async fn a_monitor_that_cannot_be_read_is_given_no_operation() {
         .is_none());
 }
 
+#[tokio::test]
+async fn this_daemon_s_automatic_runs_make_no_intent() {
+    // The routes' service is the daemon's own: no automatic intents.
+    let fx = ops_fixture().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let plan = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Plan", "{row.title}")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let no_intents = json!(
+        "an automatic run of this operation will not run: on this daemon it makes no intent by \
+         itself; run it by hand from the alert's row"
+    );
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let body = json!({"operation_id": plan.id, "run_cap": "default"});
+    let (status, set) = fx.route(Method::PUT, &path, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    assert_eq!(set["note"], no_intents);
+    let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+    assert_eq!(status, StatusCode::OK, "{all}");
+    assert_eq!(all[0]["note"], no_intents);
+}
+
 /// The note of `monitor`'s follow-up once it names operation `op`.
 async fn note_of(fx: &operations_support::OpsFx, monitor: &str, op: String) -> Option<String> {
     let on = OnAlert {

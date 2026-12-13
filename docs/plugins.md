@@ -2297,6 +2297,17 @@ one. It is kept apart from the monitor, so changing the monitor keeps it.
   runs in 24 hours over every monitor, and no setting raises that. Both
   count runs still starting and runs that failed, never runs that were not
   run, so the ceiling's "already started 50" counts runs still starting.
+- **No intent by itself.** An automatic run of an `intent` operation is not
+  run: its call is `not_run` with `not run: an automatic run of this
+  operation makes no intent on this daemon; run it by hand from the alert's
+  row`, and the monitor's operation says so as soon as it is set. Its polish
+  passes would run on this computer, in the repository's folder, with nobody
+  present; until a real run shows them kept in that folder, only a call by
+  hand makes an intent, from the alert's row (`{"on": "alert"}`, [a
+  call](#a-call)). What this section
+  says of an automatic `intent` run (the intents of automatic runs polished at
+  once, the program its polish runs) holds once a build makes intents by
+  itself.
 - **Held back where a call by hand is not.** At most 3 automatic runs at once
   (for the `intent` outcome, 3 intents of automatic runs being polished); the
   limit on agents working at once, when one is set; the
@@ -2325,6 +2336,8 @@ from several places):
 
 - `not run: the operation this monitor names no longer exists`
 - `not run: the operation no longer applies to what this monitor watches`
+- `not run: an automatic run of this operation makes no intent on this
+  daemon; run it by hand from the alert's row`
 - `not run: this record already had an automatic run of this operation in the
   last 24 hours`
 - `not run: an automatic run starts an agent only in a container, or in a
@@ -2345,7 +2358,8 @@ from several places):
   working at once` (`{n}` counts the agents working and the automatic `chat`
   runs still starting)
 - `not run: 3 intents made by automatic runs are already being polished on
-  this daemon, the most it polishes at once`
+  this daemon, the most it polishes at once` (once a build makes intents by
+  itself)
 - `not run: this monitor's operation reached its run cap of {n} in the last
   24 hours`
 - `not run: this daemon already started 50 automatic runs in the last 24
@@ -2375,9 +2389,11 @@ monitor unseen for 30 days; its calls stay until they are removed as any
 call is ([a call](#a-call)). The note (`GET
 /v1/monitor-follow-ups` lists every monitor's operation with its `note` and
 `runs_last_day`) is the first of: `the operation this monitor names no longer
-exists`, `the operation no longer applies to what this monitor watches`, `an
-automatic run of this operation will not run: it starts an agent only in a
-container, or in a sandbox as a worktree agent`.
+exists`, `the operation no longer applies to what this monitor watches`, and,
+for a `chat` operation, `an automatic run of this operation will not run: it
+starts an agent only in a container, or in a sandbox as a worktree agent`, or,
+for an `intent` one, `an automatic run of this operation will not run: on this
+daemon it makes no intent by itself; run it by hand from the alert's row`.
 
 ### What an operation's agent can do
 
@@ -2394,7 +2410,8 @@ given nothing of this computer, or a worktree agent in a sandbox. A folder
 agent in a sandbox is not started: its folder is writable, the repository's
 git folder included, and it could leave a hook for whatever git later runs
 there ([sandboxes](sandboxes.md#agents-that-work-in-a-folder)). An automatic
-`intent` run starts no agent: its polish passes read the repository's folder
+run makes no intent ([no intent by itself](#when-a-monitor-alerts)); were it
+to, it would start no agent: its polish passes read the repository's folder
 with read-only tools, and its agent starts only when you accept the intent.
 
 Even in a container or a sandbox, an automatic agent holds the agent

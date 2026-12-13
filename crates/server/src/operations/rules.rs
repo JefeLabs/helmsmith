@@ -244,11 +244,13 @@ pub(crate) fn defaults_refuse_automatic_chat(defaults: &AgentDefaults) -> bool {
         && defaults.isolation.sandbox.default.is_none()
 }
 
-/// Whether an automatic run may make an intent, by default. Its polish
-/// passes run on this computer in the repository's folder, held there by
-/// Claude Code's restricted structured run; false refuses every automatic
-/// `intent` run, in every place.
-pub(crate) const AUTOMATIC_INTENTS: bool = true;
+/// Whether an automatic run may make an intent, by default: false, which
+/// refuses every automatic `intent` run, in every place, with its own
+/// sentence, so only a run by hand makes an intent. Its polish passes would
+/// run on this computer in the repository's folder with nobody present,
+/// held there by Claude Code's restricted structured run; that hold is
+/// documented, and it is to be seen on a real run before this is true.
+pub(crate) const AUTOMATIC_INTENTS: bool = false;
 
 /// A plugin's declared operation as the wire shows it: id `<plugin>:<id>`,
 /// origin `plugin`, the target `Resource { plugin_id, resource }` or
