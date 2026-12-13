@@ -18,17 +18,14 @@ use smithagents_core::prompt_operation::{
     AUTOMATIC_AT_ONCE,
 };
 
-use super::rules::{applies_to_monitor, automatic_place, defaults_refuse_automatic_chat};
+use super::rules::{applies_to_monitor, NO_LONGER_APPLIES, OPERATION_GONE};
 use super::runner::probing_sentence;
-use super::service::OperationService;
+use super::service::{ChatPlace, OperationService};
 use super::OperationError;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
-use crate::service::default_place;
 use crate::store::{AutomaticInFlight, StoreError};
 
-const GONE: &str = "the operation this monitor names no longer exists";
-const NOT_APPLIES: &str = "the operation no longer applies to what this monitor watches";
 const NO_INTENTS: &str = "an automatic run of this operation makes no intent on this daemon; \
                           run it by hand from the alert's row";
 const RAN_TODAY: &str =
@@ -129,7 +126,7 @@ impl AlertFollowUps for AutomaticRuns {
             let op = match self.svc.get(&on_alert.operation_id).await {
                 Err(OperationError::NotFound) => {
                     let called = Called::gone(&on_alert.operation_id);
-                    let refused = Refused::new("operation_gone", GONE);
+                    let refused = Refused::new("operation_gone", OPERATION_GONE);
                     return self
                         .not_run(monitor, alert, called, record, refused, now)
                         .await;
@@ -189,7 +186,10 @@ impl AutomaticRuns {
         let day_ago = now - TimeDelta::hours(24);
         let watched = self.svc.plugins.monitor_inputs().0;
         if applies_to_monitor(op, monitor, &watched).is_err() {
-            return Ok(Some(Refused::new("operation_not_applies", NOT_APPLIES)));
+            return Ok(Some(Refused::new(
+                "operation_not_applies",
+                NO_LONGER_APPLIES,
+            )));
         }
         if op.outcome == OperationOutcome::Intent && !self.svc.automatic_intents() {
             return Ok(Some(Refused::new("automatic_intents_off", NO_INTENTS)));
@@ -236,19 +236,11 @@ impl AutomaticRuns {
         op: &PromptOperation,
         defaults: &AgentDefaults,
     ) -> Result<Option<Refused>, OperationError> {
-        if defaults_refuse_automatic_chat(defaults) {
-            return Ok(Some(Refused::new("automatic_place", PLACE)));
-        }
-        let Some(repo_id) = op.repository else {
-            return Ok(None);
-        };
-        let Some(repo) = self.svc.store.get_repo(repo_id).await? else {
-            return Ok(Some(Refused::of(OperationError::RepositoryGone)));
-        };
-        Ok(match default_place(&repo, defaults) {
-            Ok((isolation, sandbox)) if automatic_place(isolation, sandbox) => None,
-            Ok(_) => Some(Refused::new("automatic_place", PLACE)),
-            Err(refused) => Some(Refused::of(refused)),
+        Ok(match self.svc.chat_place(op, defaults).await? {
+            ChatPlace::Allowed => None,
+            ChatPlace::OnThisComputer => Some(Refused::new("automatic_place", PLACE)),
+            ChatPlace::RepositoryGone => Some(Refused::of(OperationError::RepositoryGone)),
+            ChatPlace::Refused(refused) => Some(Refused::of(refused)),
         })
     }
 
@@ -308,8 +300,16 @@ impl AutomaticRuns {
                 if polishing >= at_once {
                     break;
                 }
-                let intent = self.svc.store.get_intent(*id).await?;
-                if intent.is_some_and(|i| matches!(i.phase, Phase::Polishing { .. })) {
+                let holds = match self.svc.store.get_intent(*id).await {
+                    Ok(intent) => {
+                        intent.is_some_and(|i| matches!(i.phase, Phase::Polishing { .. }))
+                    }
+                    // One that cannot be read holds its place, as a call
+                    // whose intent's id cannot be read does.
+                    Err(StoreError::Corrupt(_)) => true,
+                    Err(e) => return Err(e.into()),
+                };
+                if holds {
                     polishing += 1;
                 }
             }

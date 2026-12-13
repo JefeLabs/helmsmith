@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use super::files::{remove_call_dir, sweep_call_dirs};
 use super::rules::{
     applies_to_monitor, automatic_place, cap_range, check_new, declared,
-    defaults_refuse_automatic_chat, user, AUTOMATIC_INTENTS,
+    defaults_refuse_automatic_chat, user, AUTOMATIC_INTENTS, NO_LONGER_APPLIES, OPERATION_GONE,
 };
 use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
@@ -30,12 +30,10 @@ use crate::intents::IntentService;
 use crate::monitors::{Declared, MonitorError, MonitorService, Watched};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
-use crate::service::{default_place, AgentService};
+use crate::service::{default_place, AgentService, ServiceError};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
-const NOTE_GONE: &str = "the operation this monitor names no longer exists";
-const NOTE_NOT_APPLIES: &str = "the operation no longer applies to what this monitor watches";
 const NOTE_PLACE: &str = "an automatic run of this operation will not run: it starts an agent \
                           only in a container, or in a sandbox as a worktree agent";
 const NOTE_NO_INTENTS: &str = "an automatic run of this operation will not run: on this daemon \
@@ -47,6 +45,22 @@ const UNREADABLE_REPOSITORY: &str = "the repository an operation names cannot be
 /// Whether `id` is a plugin's operation (`<plugin id>:<operation id>`).
 fn is_plugin_s(id: &str) -> bool {
     id.contains(':')
+}
+
+/// Where an automatic `chat` run would start its agent, as far as it is
+/// known without the records ([`OperationService::chat_place`]): what a
+/// follow-up's note and the check of an alert that opens both read.
+pub(super) enum ChatPlace {
+    /// In a container or a sandbox as a worktree agent, or not known until
+    /// the run's repository is.
+    Allowed,
+    /// In a folder of this computer: the defaults alone, or a new agent of
+    /// the operation's repository.
+    OnThisComputer,
+    /// The repository the operation names is no longer added.
+    RepositoryGone,
+    /// A new agent of the operation's repository is refused its place.
+    Refused(ServiceError),
 }
 
 /// What a follow-up's note is read against, read once for a request.
@@ -503,11 +517,11 @@ impl OperationService {
         seen: &Seen,
     ) -> Result<Option<String>, OperationError> {
         let op = match self.get(op_id).await {
-            Err(OperationError::NotFound) => return Ok(Some(NOTE_GONE.to_owned())),
+            Err(OperationError::NotFound) => return Ok(Some(OPERATION_GONE.to_owned())),
             other => other?,
         };
         if applies_to_monitor(&op, monitor, &seen.watched).is_err() {
-            return Ok(Some(NOTE_NOT_APPLIES.to_owned()));
+            return Ok(Some(NO_LONGER_APPLIES.to_owned()));
         }
         let runs = match op.outcome {
             OperationOutcome::Chat => self.chat_runs_unattended(&op, &seen.defaults).await?,
@@ -523,20 +537,39 @@ impl OperationService {
     }
 
     /// Whether an automatic run of `op` would start its agent where one may
-    /// be started unattended: `defaults` put a new agent in a container or a
-    /// sandbox, and, when the operation names its repository, a new agent of
-    /// it is placed so under the same `defaults`, never read again. A
-    /// repository gone has its own refusal at the run.
+    /// be started unattended ([`Self::chat_place`]). A repository gone has
+    /// its own refusal at the run; a place refused is no place an automatic
+    /// run may use.
     async fn chat_runs_unattended(
         &self,
         op: &PromptOperation,
         defaults: &AgentDefaults,
     ) -> Result<bool, OperationError> {
+        Ok(match self.chat_place(op, defaults).await? {
+            ChatPlace::Allowed | ChatPlace::RepositoryGone => true,
+            ChatPlace::OnThisComputer | ChatPlace::Refused(_) => false,
+        })
+    }
+
+    /// Where an automatic `chat` run of `op` would start its agent, as far
+    /// as it is known without the records: `defaults` alone, then, when the
+    /// operation names its repository, a new agent of it under the same
+    /// `defaults`, never read again.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when the repository cannot be read; one whose row
+    /// cannot be read is [`UNREADABLE_REPOSITORY`].
+    pub(super) async fn chat_place(
+        &self,
+        op: &PromptOperation,
+        defaults: &AgentDefaults,
+    ) -> Result<ChatPlace, StoreError> {
         if defaults_refuse_automatic_chat(defaults) {
-            return Ok(false);
+            return Ok(ChatPlace::OnThisComputer);
         }
         let Some(repo_id) = op.repository else {
-            return Ok(true);
+            return Ok(ChatPlace::Allowed);
         };
         let read = self.store.get_repo(repo_id).await.map_err(|e| match e {
             // Told from the operation's own row, by a fixed sentence: the
@@ -545,11 +578,13 @@ impl OperationService {
             other => other,
         });
         let Some(repo) = read? else {
-            return Ok(true);
+            return Ok(ChatPlace::RepositoryGone);
         };
-        // A refusal of the place is no place an automatic run may use.
-        Ok(default_place(&repo, defaults)
-            .is_ok_and(|(isolation, sandbox)| automatic_place(isolation, sandbox)))
+        Ok(match default_place(&repo, defaults) {
+            Ok((isolation, sandbox)) if automatic_place(isolation, sandbox) => ChatPlace::Allowed,
+            Ok(_) => ChatPlace::OnThisComputer,
+            Err(refused) => ChatPlace::Refused(refused),
+        })
     }
 
     /// Who makes a call on `target` by hand: a person, or an alert from its

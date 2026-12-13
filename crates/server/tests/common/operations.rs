@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use smithagents_core::agent::{Agent, AgentProgram, Isolation, Repo, SourceControl};
 use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
-use smithagents_core::ids::{AlertId, OperationCallId, RepoId};
+use smithagents_core::ids::{AlertId, IntentId, OperationCallId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IsolationSettings};
 use smithagents_core::monitor::{AlertLevel, MonitorKind, MonitorTarget, NewMonitor};
 use smithagents_core::plugin::RecordRef;
@@ -314,6 +314,12 @@ pub async fn ops_fixture_with_follow_ups(n: usize) -> OpsFx {
     follow_ups_fixture(n, true, false, false).await
 }
 
+/// The same over a store the test opened (one on a file, for a test that
+/// writes a row of its own through a second pool).
+pub async fn ops_fixture_with_follow_ups_on(store: Store, n: usize) -> OpsFx {
+    build(follow_ups_setup(n, true, false, false), store).await
+}
+
 /// The same, with automatic intents switched off.
 pub async fn ops_fixture_with_follow_ups_no_intents(n: usize) -> OpsFx {
     follow_ups_fixture(n, false, false, false).await
@@ -340,13 +346,23 @@ async fn follow_ups_fixture(
     sandboxed: bool,
     programs: bool,
 ) -> OpsFx {
+    let setup = follow_ups_setup(tickets, automatic_intents, sandboxed, programs);
+    build(setup, memory().await).await
+}
+
+fn follow_ups_setup(
+    tickets: usize,
+    automatic_intents: bool,
+    sandboxed: bool,
+    programs: bool,
+) -> Setup {
     let env = sandboxed.then(|| {
         Ok(AgentEnv::new(vec![(
             "ANTHROPIC_API_KEY".to_owned(),
             Secret::new(SANDBOX_KEY),
         )]))
     });
-    let setup = Setup {
+    Setup {
         programs,
         env,
         follow_ups: Some(FollowUps {
@@ -355,8 +371,7 @@ async fn follow_ups_fixture(
             sandboxed,
         }),
         ..Setup::default()
-    };
-    build(setup, memory().await).await
+    }
 }
 
 /// The fixture over a program service with no holds kept and none to find.
@@ -1176,6 +1191,19 @@ impl OpsFx {
             monitor_id: monitor.to_owned(),
             automatic: true,
         };
+        self.insert_automatic(&call, &[]).await;
+    }
+
+    /// One automatic `intent` call of a made-up operation, monitor and alert,
+    /// `started` with intent `intent`, made at the monitors' now.
+    pub async fn insert_automatic_call_with_intent(&self, intent: IntentId) {
+        let mut call = self.automatic_call(
+            "made-up:op",
+            OperationOutcome::Intent,
+            CallState::Started,
+            0,
+        );
+        call.intent_id = Some(intent);
         self.insert_automatic(&call, &[]).await;
     }
 

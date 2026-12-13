@@ -28,6 +28,13 @@ const NO_RESOURCE: &str = "no such resource";
 const NO_SHAPE: &str = "no such shape";
 const NO_REPOSITORY: &str = "no such repository";
 const NEEDS_PROGRAM: &str = "a model or a thinking level needs a program";
+/// A follow-up's note, and after `not run: ` its automatic call's reason,
+/// when the operation it names is gone.
+pub(super) const OPERATION_GONE: &str = "the operation this monitor names no longer exists";
+/// The same when the operation no longer applies to what the monitor
+/// watches.
+pub(super) const NO_LONGER_APPLIES: &str =
+    "the operation no longer applies to what this monitor watches";
 const EACH_TAKES_A_ROW: &str = "an each monitor runs an operation on one record";
 const COUNT_TAKES_A_VIEW: &str = "a count monitor runs an operation on the records of a view";
 const NOT_WHAT_IT_WATCHES: &str = "this operation does not apply to what this monitor watches";

@@ -914,10 +914,12 @@ impl MonitorService {
             Change::Opened(alert) => {
                 tracing::info!(monitor = %monitor.id, kind = monitor.kind.as_str(), "alert opened");
                 self.raise(alert, mute, now).await?;
-                // A muted alert, or one of a muted monitor, runs nothing.
-                let alert = present(alert.clone(), mute, now);
-                if let Some(follow_ups) = self.follow_ups.as_ref().filter(|_| !alert.muted) {
-                    follow_ups.opened(monitor, &alert, now).await;
+                if let Some(follow_ups) = &self.follow_ups {
+                    // A muted alert, or one of a muted monitor, runs nothing.
+                    let alert = present(alert.clone(), mute, now);
+                    if !alert.muted {
+                        follow_ups.opened(monitor, &alert, now).await;
+                    }
                 }
                 Ok(())
             }

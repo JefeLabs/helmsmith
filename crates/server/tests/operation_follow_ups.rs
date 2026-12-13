@@ -11,18 +11,22 @@ mod operations_support;
 use chrono::{TimeDelta, Utc};
 use operations_support::{
     ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,
-    ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_sandboxed, records_call,
-    row_op, wait_until_settled,
+    ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_on,
+    ops_fixture_with_follow_ups_sandboxed, records_call, row_op, ticket_monitor,
+    wait_until_settled,
 };
 use smithagents_core::agent::AgentProgram;
-use smithagents_core::intent::IntentFilter;
-use smithagents_core::limits::{MemoryReading, GIB};
+use smithagents_core::intent::{CreateIntentRequest, IntentFilter, SeedInput};
+use smithagents_core::limits::{DiskReading, MemoryReading, PlanStatus, PlanWindow, GIB};
+use smithagents_core::monitor::MonitorKind;
 use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
     CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
 };
 use smithagents_server::operations::CallAnswer;
 use smithagents_server::programs::Use;
+use smithagents_server::store::Store;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 use tokio_util::sync::CancellationToken;
 
 fn gib(free: u64, total: u64) -> MemoryReading {
@@ -558,4 +562,235 @@ async fn a_follow_up_s_runs_of_the_day_are_counted_on_the_monitors_clock() {
             .collect::<Vec<_>>(),
         [(monitor.as_str(), 1)]
     );
+}
+
+#[tokio::test]
+async fn a_held_program_is_not_run_with_its_hold_s_own_words() {
+    let fx = ops_fixture_with_follow_ups_and_programs(3).await; // T1, T3 open
+    fx.programs()
+        .set_hold(
+            AgentProgram::ClaudeCode,
+            HoldReason::Limit,
+            Some(Utc::now() + TimeDelta::hours(1)),
+            None,
+        )
+        .await
+        .unwrap();
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    assert!(calls.iter().all(|c| c.state == CallState::NotRun
+        && c.reason.as_deref()
+            == Some("not run: Claude Code's usage limit is reached, so its agents wait. Settings, Agent defaults, says when Claude Code is tried again, and has Try again.")));
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_plan_limit_holds_an_automatic_run() {
+    let fx = ops_fixture_with_follow_ups(3).await; // T1, T3 open
+    fx.set_defaults(|d| d.limits.hold_on_plan_limit = true)
+        .await;
+    fx.state
+        .store
+        .save_plan_window(&PlanWindow {
+            program: AgentProgram::ClaudeCode,
+            window: "five_hour".into(),
+            status: PlanStatus::Rejected,
+            utilization: None,
+            resets_at: Some(Utc::now() + TimeDelta::hours(1)),
+            seen_at: Utc::now(),
+        })
+        .await
+        .unwrap();
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    assert!(calls.iter().all(|c| {
+        c.reason.as_deref()
+            == Some(
+                "not run: this daemon's limits hold new agents now: Claude Code's plan limit is reached"
+            )
+    }));
+    assert!(fx
+        .state
+        .intents
+        .list(IntentFilter::default())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn the_disk_of_the_operation_s_repository_holds_an_automatic_run() {
+    let fx = ops_fixture_with_follow_ups(3).await; // T1, T3 open
+    fx.set_defaults(|d| d.limits.disk_min_free_gb = Some(10))
+        .await;
+    // Every disk has room but the repository's.
+    fx.probe.set_disks(Some(disk(500)));
+    fx.probe.set_disk(&fx.repo.path, Some(disk(1)));
+    fx.limits.sample_now().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            repository: Some(fx.repo.id),
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    assert!(calls.iter().all(|c| c.reason.as_deref()
+        == Some("not run: this daemon's limits hold new agents now: the free disk space of this repository's folder is under the limit")));
+}
+
+#[tokio::test]
+async fn an_operation_that_no_longer_applies_to_its_edited_monitor_is_not_run() {
+    let fx = ops_fixture_with_follow_ups(6).await; // T1, T3, T5 open
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    // Made a count monitor alerting at 3: the edit evaluates it at once, and its alert opens.
+    fx.monitors()
+        .update(&monitor, ticket_monitor(MonitorKind::Count))
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some("not run: the operation no longer applies to what this monitor watches")
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_intent_of_an_automatic_run_counts_as_polishing() {
+    // T1 open. The intent of an automatic run, still in its first pass (its program's starts are
+    // held, so no pass writes it), then made unreadable; two more automatic runs still starting.
+    let (_dir, fx, raw) = follow_ups_on_a_file(2).await;
+    let held = fx.state.service.hold_starts(AgentProgram::ClaudeCode).await;
+    let intent = fx
+        .state
+        .intents
+        .create(CreateIntentRequest {
+            repo_id: Some(fx.repo.id),
+            kind: None,
+            seed: SeedInput::Text("Made-up seed".into()),
+        })
+        .await
+        .unwrap();
+    fx.insert_automatic_call_with_intent(intent.id).await;
+    sqlx::query("UPDATE intents SET phase_json = '{\"kind\":\"marker_7c1d\"}' WHERE id = ?")
+        .bind(intent.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap();
+    fx.insert_automatic_calls(2, OperationOutcome::Intent, CallState::Starting, 0)
+        .await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx
+        .operations()
+        .create(NewPromptOperation {
+            outcome: OperationOutcome::Intent,
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some("not run: 3 intents made by automatic runs are already being polished on this daemon, the most it polishes at once")
+    );
+    drop(held);
+}
+
+fn disk(free_gib: u64) -> DiskReading {
+    DiskReading {
+        available_bytes: free_gib * GIB,
+        total_bytes: 1000 * GIB,
+    }
+}
+
+/// The follow-ups fixture over a store in a file, and a second pool on that file.
+async fn follow_ups_on_a_file(
+    n: usize,
+) -> (tempfile::TempDir, operations_support::OpsFx, SqlitePool) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no folder: {e}"));
+    let db = dir.path().join("smithagents.db");
+    let store = Store::open(&db)
+        .await
+        .unwrap_or_else(|e| panic!("the store did not open: {e}"));
+    let raw = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&db))
+        .await
+        .unwrap_or_else(|e| panic!("the second pool did not open: {e}"));
+    (dir, ops_fixture_with_follow_ups_on(store, n).await, raw)
 }
