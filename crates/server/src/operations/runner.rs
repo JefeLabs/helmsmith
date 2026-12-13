@@ -30,7 +30,7 @@ use super::rules::{automatic_place, check_call_prompt};
 use super::service::OperationService;
 use super::{OperationError, RUN_UNRECORDED};
 use crate::intents::{CreateExtras, IntentError};
-use crate::programs::{ProgramService, Use};
+use crate::programs::{not_shown_to_polish, polishes, ProgramService, Use};
 use crate::repo_identity::source_repo_for;
 use crate::secrets::AgentEnv;
 use crate::service::{refusal_sentence, ServiceError, StartGate};
@@ -294,9 +294,25 @@ pub(crate) async fn admit(
     Ok(Admitted { env, gate })
 }
 
+/// Whether `program` runs polish passes: only a program shown to keep its
+/// reads inside the repository's folder does. Asked whatever program status
+/// is connected, as the polish pass itself asks it.
+///
+/// # Errors
+///
+/// `ProgramUnavailable`, with the program's own sentence.
+pub(crate) fn polishes_under(program: AgentProgram) -> Result<(), OperationError> {
+    if polishes(program) {
+        Ok(())
+    } else {
+        Err(ServiceError::ProgramUnavailable(not_shown_to_polish(program)).into())
+    }
+}
+
 /// An automatic `intent` run's check of the program its polish runs (this
-/// daemon's default program): runnable, then no hold at all, probing
-/// included. With no program status connected nothing is asked.
+/// daemon's default program): one that polishes ([`polishes_under`]), then,
+/// with a program status connected, runnable and with no hold at all,
+/// probing included.
 ///
 /// # Errors
 ///
@@ -305,6 +321,7 @@ pub(crate) async fn admit_polish(
     svc: &OperationService,
     program: AgentProgram,
 ) -> Result<(), OperationError> {
+    polishes_under(program)?;
     let Some(programs) = svc.agents.programs() else {
         return Ok(());
     };

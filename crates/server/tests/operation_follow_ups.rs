@@ -1540,6 +1540,49 @@ async fn an_automatic_intent_run_whose_polish_program_is_not_installed_is_not_ru
         .is_empty());
 }
 
+#[tokio::test]
+async fn an_automatic_intent_run_under_a_program_that_cannot_polish_is_not_run() {
+    // T1, T3 open. agy is this daemon's default program, which would run the polish passes.
+    let fx = ops_fixture_with_follow_ups(4).await;
+    fx.set_defaults(|d| d.program = AgentProgram::Agy).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = NewPromptOperation {
+        outcome: OperationOutcome::Intent,
+        ..row_op("Plan", "{row.title}")
+    };
+    follow_up(&fx, &monitor, op).await;
+    let sentence = "agy is not yet shown to keep its reads inside the repository's folder, so \
+                    polish passes do not run under it. They run under this runtime's default \
+                    program: choose Claude Code in Settings, Agent defaults, to polish.";
+    let read = || async {
+        fx.operations()
+            .follow_up(&monitor)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("no follow-up"))
+    };
+    assert_eq!(read().await.note.as_deref(), Some(sentence));
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    let reason = format!("not run: {sentence}");
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.state == CallState::NotRun && c.reason.as_deref() == Some(reason.as_str())),
+        "{calls:?}"
+    );
+    assert!(fx
+        .state
+        .intents
+        .list(IntentFilter::default())
+        .await
+        .unwrap()
+        .is_empty());
+    // No polish pass ran, and, refused before the claim, nothing counts toward the run cap.
+    assert!(fx.harness.structured_calls().is_empty());
+    assert_eq!(read().await.runs_last_day, 0);
+}
+
 /// Operation `new` made `monitor`'s, with no run cap.
 async fn follow_up(fx: &operations_support::OpsFx, monitor: &str, new: NewPromptOperation) {
     let op = fx

@@ -2328,7 +2328,10 @@ one. It is kept apart from the monitor, so changing the monitor keeps it.
   automatic run too, and any hold of the program at all, one being tried
   again included: an automatic run never tries a held program again. For an
   `intent` run these are asked of the program its polish runs, this daemon's
-  default program.
+  default program, and first whether that program runs polish passes at all
+  (only Claude Code does): under one that does not, the run is not run
+  before it is counted, and the monitor's operation says so as soon as it is
+  set.
 
 Every alert's run is a call, `not_run` with one of these reasons when it was
 not run, in the order they are asked (the last stands apart: it can come
@@ -2343,6 +2346,11 @@ from several places):
 - `not run: an automatic run starts an agent only in a container, or in a
   sandbox as a worktree agent; this daemon's new agents of this repository
   work in a folder of this computer`
+- `not run: {program} is not yet shown to keep its reads inside the
+  repository's folder, so polish passes do not run under it. They run under
+  this runtime's default program: choose Claude Code in Settings, Agent
+  defaults, to polish.` (an `intent` run, `{program}` the default program;
+  once a build makes intents by itself)
 - `not run: {program} is held on this runtime and is being tried again`, or
   `not run: ` followed by the program hold's own sentence
 - `not run: this daemon's limits hold new agents now: ` followed by what
@@ -2393,7 +2401,10 @@ exists`, `the operation no longer applies to what this monitor watches`, and,
 for a `chat` operation, `an automatic run of this operation will not run: it
 starts an agent only in a container, or in a sandbox as a worktree agent`, or,
 for an `intent` one, `an automatic run of this operation will not run: on this
-daemon it makes no intent by itself; run it by hand from the alert's row`.
+daemon it makes no intent by itself; run it by hand from the alert's row`, or,
+once a build makes intents by itself, the sentence of a default program that
+does not run polish passes (`{program} is not yet shown to keep its reads
+inside the repository's folder, ...`).
 
 ### What an operation's agent can do
 

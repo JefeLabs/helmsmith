@@ -193,7 +193,8 @@ impl AutomaticRuns {
     /// The first check that refuses an automatic run of `op` on `monitor`'s
     /// alert, which names `record` when the monitor is an `each` one: the
     /// operation's fit, automatic intents, the record's run of the day, the
-    /// place, the program's hold, the limits, then the slot.
+    /// place, for an intent whether its program polishes, the program's
+    /// hold, the limits, then the slot.
     async fn refusal_before_claim(
         &self,
         monitor: &Monitor,
@@ -233,6 +234,11 @@ impl AutomaticRuns {
             OperationOutcome::Chat => op.program.unwrap_or(defaults.program),
             OperationOutcome::Intent => defaults.program,
         };
+        if op.outcome == OperationOutcome::Intent {
+            if let Err(e) = runner::polishes_under(program) {
+                return Ok(Some(Refused::of(e)));
+            }
+        }
         if let Some(refused) = self.program_refusal(program) {
             return Ok(Some(refused));
         }

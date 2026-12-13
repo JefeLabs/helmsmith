@@ -30,6 +30,7 @@ use crate::intents::IntentService;
 use crate::monitors::{Declared, MonitorError, MonitorService, Watched};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
+use crate::programs::{not_shown_to_polish, polishes};
 use crate::service::{default_place, AgentService, ServiceError};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
@@ -523,17 +524,14 @@ impl OperationService {
         if applies_to_monitor(&op, monitor, &seen.watched).is_err() {
             return Ok(Some(NO_LONGER_APPLIES.to_owned()));
         }
-        let runs = match op.outcome {
-            OperationOutcome::Chat => self.chat_runs_unattended(&op, &seen.defaults).await?,
-            OperationOutcome::Intent => self.automatic_intents,
-        };
-        Ok((!runs).then(|| {
-            match op.outcome {
-                OperationOutcome::Chat => NOTE_PLACE,
-                OperationOutcome::Intent => NOTE_NO_INTENTS,
-            }
-            .to_owned()
-        }))
+        Ok(match op.outcome {
+            OperationOutcome::Chat => (!self.chat_runs_unattended(&op, &seen.defaults).await?)
+                .then(|| NOTE_PLACE.to_owned()),
+            OperationOutcome::Intent if !self.automatic_intents => Some(NOTE_NO_INTENTS.to_owned()),
+            // Its polish passes run under the default program.
+            OperationOutcome::Intent => (!polishes(seen.defaults.program))
+                .then(|| not_shown_to_polish(seen.defaults.program)),
+        })
     }
 
     /// Whether an automatic run of `op` would start its agent where one may
