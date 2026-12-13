@@ -19,6 +19,19 @@ describe('Git', () => {
     expect(scopes.filter((scope) => scope === 'global' || scope === 'system')).toEqual([]);
   });
 
+  it('reads no default global ignore file either: one at ~/.config/git/ignore (here under a temporary HOME) changes nothing', () => {
+    const f = makeRepo();
+    const fakeHome = mkdtempSync(join(tmpdir(), 'wk-fake-home-'));
+    cleanup = () => {
+      f.cleanup();
+      rmSync(fakeHome, { recursive: true, force: true });
+    };
+    mkdirSync(join(fakeHome, '.config', 'git'), { recursive: true });
+    writeFileSync(join(fakeHome, '.config', 'git', 'ignore'), 'vendor/\n');
+    const r = new Git(f.main).tryRun(['check-ignore', '-q', 'vendor/tool'], { HOME: fakeHome });
+    expect(r).toMatchObject({ code: 1, err: '' });
+  });
+
   it('reads all of what git prints, past spawnSync’s default 1 MiB (a large repository’s file list)', () => {
     const f = makeRepo();
     cleanup = f.cleanup;
