@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::agent::AgentProgram;
+use crate::program::ProgramStatus;
 
 /// Where a secret stands, as the last check or use found it. Kept in memory
 /// only.
@@ -345,6 +346,30 @@ impl SignInRules {
             .iter()
             .find(|r| r.assigns(name))
             .map(|r| r.program)
+    }
+
+    /// The rules a programs status carries: one per program that has an
+    /// agent provider (`plugin_id`), its `sign_in_variables` and
+    /// `sign_in_folder`, as a daemon builds its own from the same providers.
+    /// A status from a daemon that does not list them gives rules that own
+    /// no name.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`]: the first name that is in two rows, or the adapter
+    /// word of a program in two rows.
+    pub fn from_programs(programs: &[ProgramStatus]) -> Result<SignInRules, String> {
+        SignInRules::new(
+            programs
+                .iter()
+                .filter(|status| status.plugin_id.is_some())
+                .map(|status| ProgramSignIn {
+                    program: status.program,
+                    variables: status.sign_in_variables.clone(),
+                    folder: status.sign_in_folder.clone(),
+                })
+                .collect(),
+        )
     }
 }
 

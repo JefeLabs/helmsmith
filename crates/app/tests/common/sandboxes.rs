@@ -82,6 +82,23 @@ pub fn with_tools(tools: Vec<SandboxStatus>) -> ProgramsStatus {
     status
 }
 
+/// A status, no tools, whose agy row has an agent provider that declares
+/// `variables` and `folder`; empty and `None` are a status that lists no
+/// rule, as an older daemon's.
+pub fn with_agy_rule(variables: &[&str], folder: Option<&str>) -> ProgramsStatus {
+    let mut status = with_tools(Vec::new());
+    let row = serde_json::json!({
+        "program": "agy", "plugin_id": "agy", "name": "agy", "command": "agy",
+        "state": "unsupported", "path": null, "version": null, "minimum": null,
+        "installable": false, "install_url": null, "message": null, "checked_at": null,
+        "sign_in_variables": variables, "sign_in_folder": folder,
+    });
+    status
+        .programs
+        .push(serde_json::from_value(row).unwrap_or_else(|e| panic!("a program's row: {e}")));
+    status
+}
+
 /// The agent defaults with this default sandbox and Strands Box's tools `git`, and nothing
 /// else set.
 pub fn sandbox_default(default: Option<SandboxKind>) -> AgentDefaults {

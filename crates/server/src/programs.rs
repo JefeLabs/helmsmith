@@ -1083,6 +1083,8 @@ impl ProgramService {
                 .find(|(n, _)| n == name)
                 .map(|(_, state)| state.clone())
         };
+        // The rule its provider declares, as `Self::new` builds the rules from.
+        let sign_in = provider.and_then(AgentProvider::sign_in);
         let mut status = ProgramStatus {
             program,
             plugin_id: provider.map(|p| p.plugin_id.clone()),
@@ -1101,6 +1103,11 @@ impl ProgramService {
             checked_at: held.as_ref().map(|h| h.checked_at),
             hold: None,
             modes: self.modes_of(program),
+            sign_in_variables: sign_in
+                .as_ref()
+                .map(|rule| rule.variables.clone())
+                .unwrap_or_default(),
+            sign_in_folder: sign_in.and_then(|rule| rule.folder),
         };
         if let Some(decl) = &decl {
             let finder = self.plugins.finder();
@@ -1595,6 +1602,7 @@ mod tests {
     use crate::events::EventBus;
     use crate::plugins::{embedded_plugins, ManagerConfig};
     use crate::store::Store;
+    use smithagents_core::secrets::ProgramSignIn;
     use smithagents_plugin_host::{CommandFinder, StaticSecrets};
 
     /// A plugin turned off between the check's two reads ends the first read
@@ -1629,6 +1637,70 @@ mod tests {
             programs.derive_checked(AgentProgram::ClaudeCode).await,
             Derived::Refused(Unusable::TurnedOff { .. })
         ));
+    }
+
+    /// The rules a client builds from the published status are the daemon's
+    /// own: for every variable and folder a loaded agent provider declares,
+    /// and for a name none declares, both give the same program. The finder
+    /// looks only in an empty folder, and the status runs nothing.
+    #[tokio::test]
+    async fn the_rules_built_from_the_published_status_are_the_daemon_s() {
+        let bin = tempfile::TempDir::new().unwrap_or_else(|e| panic!("a temporary folder: {e}"));
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("the store opens: {e}"));
+        let manager = PluginManager::start(
+            store,
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![bin.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the manager starts: {e}"));
+        let programs = ProgramService::new(manager.clone());
+        let wire = serde_json::to_string(&programs.status().await)
+            .unwrap_or_else(|e| panic!("the status writes: {e}"));
+        let published: ProgramsStatus =
+            serde_json::from_str(&wire).unwrap_or_else(|e| panic!("the status reads: {e}"));
+        let built = SignInRules::from_programs(&published.programs)
+            .unwrap_or_else(|e| panic!("no name is in two rows: {e}"));
+
+        let declared: Vec<ProgramSignIn> = manager
+            .agent_providers()
+            .iter()
+            .filter_map(AgentProvider::sign_in)
+            .collect();
+        assert!(declared.len() >= 2, "more than one program declares a rule");
+        assert!(
+            declared.iter().any(|rule| rule.folder.is_some()),
+            "a provider declares a folder"
+        );
+        let names: Vec<&str> = declared
+            .iter()
+            .flat_map(|rule| rule.variables.iter().chain(&rule.folder))
+            .map(String::as_str)
+            .collect();
+        let none_owns = "SA_NO_PROGRAM_S_NAME";
+        assert!(!names.contains(&none_owns));
+        for name in names.iter().copied().chain([none_owns]) {
+            assert_eq!(
+                built.program_of(name),
+                programs.rules.program_of(name),
+                "{name}"
+            );
+        }
+        assert_eq!(built.program_of(none_owns), None);
+        for program in AgentProgram::ALL {
+            assert_eq!(
+                built.rule(program),
+                programs.rules.rule(program),
+                "{program:?}"
+            );
+        }
     }
 
     #[tokio::test]

@@ -23,8 +23,9 @@ pub enum ProgramState {
 }
 
 /// One agent program's status. `Debug` prints `command`, `path`,
-/// `install_url` and `message` as `Some(..)` or `None` (a file, a link or a
-/// sentence a program printed); the other members as they are.
+/// `install_url`, `message` and `sign_in_folder` as `Some(..)` or `None` (a
+/// file, a link, a sentence a program printed or a variable's name), and of
+/// `sign_in_variables` only how many; the other members as they are.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ProgramStatus {
@@ -55,6 +56,14 @@ pub struct ProgramStatus {
     /// does not list modes.
     #[serde(default)]
     pub modes: Vec<TurnMode>,
+    /// The sign-in variables its agent provider declares; empty with no
+    /// provider, and from a daemon that does not list them.
+    #[serde(default)]
+    pub sign_in_variables: Vec<String>,
+    /// The folder variable its agent provider declares; `None` with none, and
+    /// from a daemon that does not list it.
+    #[serde(default)]
+    pub sign_in_folder: Option<String>,
 }
 
 /// Whether `text` is there, which is all a `Debug` line says of it.
@@ -83,6 +92,11 @@ impl std::fmt::Debug for ProgramStatus {
             .field("checked_at", &self.checked_at)
             .field("hold", &self.hold)
             .field("modes", &self.modes)
+            .field("sign_in_variables", &self.sign_in_variables.len())
+            .field(
+                "sign_in_folder",
+                &format_args!("{}", shown(&self.sign_in_folder)),
+            )
             .finish()
     }
 }
@@ -347,17 +361,27 @@ mod tests {
        "state": "ok", "path": "/path/to/claude", "version": "2.1.332", "minimum": "2.1.331",
        "installable": true, "install_url": "https://example.invalid/setup",
        "message": null, "checked_at": "2026-11-29T10:00:00Z", "hold": null,
-       "modes": ["ask", "plan", "agent"]},
+       "modes": ["ask", "plan", "agent"],
+       "sign_in_variables": ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+         "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+         "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+         "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+         "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+         "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+         "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"],
+       "sign_in_folder": "CLAUDE_CONFIG_DIR"},
       {"program": "agy", "plugin_id": "agy", "name": "agy", "command": "agy",
        "state": "unsupported", "path": "/path/to/agy", "version": "1.5.18", "minimum": "1.5.18",
        "installable": true, "install_url": null,
        "message": "This daemon cannot run agy yet.", "checked_at": "2026-11-29T10:00:00Z",
-       "hold": null, "modes": ["agent"]},
+       "hold": null, "modes": ["agent"],
+       "sign_in_variables": ["AGY_ADC_AUTH", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+       "sign_in_folder": null},
       {"program": "codex", "plugin_id": null, "name": "Codex", "command": null,
        "state": "unsupported", "path": null, "version": null, "minimum": null,
        "installable": false, "install_url": null,
        "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null,
-       "modes": ["agent"]}],
+       "modes": ["agent"], "sign_in_variables": [], "sign_in_folder": null}],
      "git": {"state": "ok", "path": "/path/to/git", "version": "2.47.1", "message": null,
              "checked_at": "2026-11-29T10:00:00Z"},
      "container_engine": {"state": "ready", "version": "27.3.1", "sentence": null,
@@ -378,7 +402,9 @@ mod tests {
      "checked_at": "2026-11-29T10:00:00Z",
      "hold": {"reason": "failing", "since": "2026-11-29T14:10:00Z",
               "until": "2026-11-29T14:25:00Z", "probing": false},
-     "modes": ["agent"]}"#;
+     "modes": ["agent"],
+     "sign_in_variables": ["CODEX_API_KEY", "OPENAI_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"],
+     "sign_in_folder": "CODEX_HOME"}"#;
 
     fn time(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text).unwrap().to_utc()
@@ -468,6 +494,79 @@ mod tests {
         let status: ProgramsStatus = serde_json::from_value(example).unwrap();
         assert_eq!(status.programs[0].program, AgentProgram::ClaudeCode);
         assert_eq!(status.programs[0].hold, None);
+    }
+
+    fn example() -> ProgramsStatus {
+        serde_json::from_str(EXAMPLE).unwrap_or_else(|e| panic!("the example reads: {e}"))
+    }
+
+    #[test]
+    fn the_rules_built_from_a_status_are_its_rows_with_a_provider() {
+        let status = example();
+        let rules = crate::secrets::SignInRules::from_programs(&status.programs)
+            .unwrap_or_else(|e| panic!("no name is in two rows: {e}"));
+        let mut owned = 0;
+        for row in &status.programs {
+            let names = row.sign_in_variables.iter().chain(&row.sign_in_folder);
+            for name in names {
+                assert_eq!(rules.program_of(name), Some(row.program), "{name}");
+                owned += 1;
+            }
+            assert_eq!(
+                rules.rule(row.program).is_some(),
+                row.plugin_id.is_some(),
+                "{:?}",
+                row.program
+            );
+        }
+        assert!(owned > 2, "the example declares names");
+        assert_eq!(rules.program_of("SA_NO_PROGRAM_S_NAME"), None);
+        // A name in two rows (no daemon sends one) is an error, not a panic.
+        let mut twice = status.programs.clone();
+        twice[1].sign_in_variables = twice[0].sign_in_variables.clone();
+        assert!(crate::secrets::SignInRules::from_programs(&twice).is_err());
+    }
+
+    #[test]
+    fn a_status_without_the_sign_in_rules_reads_none_and_owns_no_name() {
+        let mut old: serde_json::Value =
+            serde_json::from_str(EXAMPLE).unwrap_or_else(|e| panic!("the example reads: {e}"));
+        let Some(rows) = old["programs"].as_array_mut() else {
+            panic!("the example lists programs");
+        };
+        for row in rows {
+            let Some(row) = row.as_object_mut() else {
+                panic!("a row is an object");
+            };
+            row.remove("sign_in_variables");
+            row.remove("sign_in_folder");
+        }
+        let status: ProgramsStatus =
+            serde_json::from_value(old).unwrap_or_else(|e| panic!("an older status reads: {e}"));
+        assert!(status
+            .programs
+            .iter()
+            .all(|row| row.sign_in_variables.is_empty() && row.sign_in_folder.is_none()));
+        let rules = crate::secrets::SignInRules::from_programs(&status.programs)
+            .unwrap_or_else(|e| panic!("no name is in two rows: {e}"));
+        for row in &example().programs {
+            for name in row.sign_in_variables.iter().chain(&row.sign_in_folder) {
+                assert_eq!(rules.program_of(name), None, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_s_debug_counts_its_sign_in_variables_and_never_names_one() {
+        let Some(mut row) = example().programs.into_iter().next() else {
+            panic!("the example lists programs");
+        };
+        row.sign_in_variables = vec!["SA_OCTO_SIGN_IN".into(), "SA_OCTO_BASE".into()];
+        row.sign_in_folder = Some("SA_OCTO_FOLDER".into());
+        let text = format!("{row:?}");
+        assert!(text.contains("sign_in_variables: 2"), "{text}");
+        assert!(text.contains("sign_in_folder: Some(..)"), "{text}");
+        assert!(!text.contains("SA_OCTO"), "{text}");
     }
 
     #[test]

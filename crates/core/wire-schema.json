@@ -17335,7 +17335,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed); the other members as they are.",
+      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url`, `message` and `sign_in_folder` as `Some(..)` or `None` (a\nfile, a link, a sentence a program printed or a variable's name), and of\n`sign_in_variables` only how many; the other members as they are.",
       "properties": {
         "checked_at": {
           "format": "date-time",
@@ -17411,6 +17411,22 @@
         },
         "program": {
           "$ref": "#/$defs/AgentProgram"
+        },
+        "sign_in_folder": {
+          "default": null,
+          "description": "The folder variable its agent provider declares; `None` with none, and\nfrom a daemon that does not list it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sign_in_variables": {
+          "default": [],
+          "description": "The sign-in variables its agent provider declares; empty with no\nprovider, and from a daemon that does not list them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "state": {
           "$ref": "#/$defs/ProgramState"
@@ -17676,7 +17692,7 @@
           "type": "string"
         },
         "ProgramStatus": {
-          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed); the other members as they are.",
+          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url`, `message` and `sign_in_folder` as `Some(..)` or `None` (a\nfile, a link, a sentence a program printed or a variable's name), and of\n`sign_in_variables` only how many; the other members as they are.",
           "properties": {
             "checked_at": {
               "format": "date-time",
@@ -17752,6 +17768,22 @@
             },
             "program": {
               "$ref": "#/$defs/AgentProgram"
+            },
+            "sign_in_folder": {
+              "default": null,
+              "description": "The folder variable its agent provider declares; `None` with none, and\nfrom a daemon that does not list it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sign_in_variables": {
+              "default": [],
+              "description": "The sign-in variables its agent provider declares; empty with no\nprovider, and from a daemon that does not list them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "state": {
               "$ref": "#/$defs/ProgramState"

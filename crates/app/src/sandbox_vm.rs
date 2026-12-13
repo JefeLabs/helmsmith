@@ -19,7 +19,7 @@ use smithagents_core::sandbox::{
     unplaced_reason, unplaced_sentences, BoxPolicy, RouteHeader, RouteKind, SandboxKind,
     SandboxState, SecretRoute, UnplacedRoute,
 };
-use smithagents_core::secrets::{assigns_sign_in, AgentVariable, CLAUDE_CODE_SIGN_IN};
+use smithagents_core::secrets::{assigns_sign_in, AgentVariable, SignInRules, CLAUDE_CODE_SIGN_IN};
 use smithagents_core::sign_ins::SignInsOverview;
 
 use crate::isolation_vm::EngineMark;
@@ -447,19 +447,41 @@ pub fn header_label(header: HeaderChoice) -> &'static str {
     }
 }
 
-/// The sign-in variables of programs other than Claude Code that the
-/// sign-ins overview's agents rows name: none reaches a sandboxed agent.
-pub fn other_sign_ins(overview: Option<&SignInsOverview>) -> Vec<String> {
-    let mut names: Vec<String> = overview
-        .into_iter()
-        .flat_map(|overview| &overview.sign_ins)
-        .filter(|row| row.program != Some(AgentProgram::ClaudeCode))
-        .filter_map(|row| row.agents.as_ref())
-        .flat_map(|agents| agents.variables.iter().cloned())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+/// The names that are a program's sign-in variable or folder, which no
+/// sandboxed agent is given: those the programs status's rules own
+/// ([`SignInRules::from_programs`], the rules the daemon itself goes by), and
+/// the sign-in variables the agents rows of programs other than Claude Code
+/// name, which are all an older daemon's status tells.
+#[derive(Default)]
+pub struct SignInNames {
+    rules: SignInRules,
+    named: Vec<String>,
+}
+
+impl SignInNames {
+    /// From the programs status and the sign-ins overview the app holds. A
+    /// status whose rows share a name, which no daemon sends, gives no rules.
+    pub fn new(
+        programs: Option<&ProgramsStatus>,
+        overview: Option<&SignInsOverview>,
+    ) -> SignInNames {
+        let rules = programs
+            .and_then(|status| SignInRules::from_programs(&status.programs).ok())
+            .unwrap_or_default();
+        let named = overview
+            .into_iter()
+            .flat_map(|overview| &overview.sign_ins)
+            .filter(|row| row.program != Some(AgentProgram::ClaudeCode))
+            .filter_map(|row| row.agents.as_ref())
+            .flat_map(|agents| agents.variables.iter().cloned())
+            .collect();
+        SignInNames { rules, named }
+    }
+
+    /// Whether `name` is a program's sign-in variable or folder.
+    pub fn owns(&self, name: &str) -> bool {
+        self.rules.program_of(name).is_some() || self.named.iter().any(|named| named == name)
+    }
 }
 
 /// The key a tool gives in place of every other sign-in it carries.
@@ -498,12 +520,13 @@ impl std::fmt::Debug for SecretWayVm {
 ///
 /// A sign-in of Claude Code's is carried by the tools that carry it, the key
 /// alone when it is listed (the daemon then gives a sandbox nothing else);
-/// a sign-in no tool carries, or another program's, is not given. None of
-/// those has a route. Any other variable goes as its route says.
+/// a sign-in no tool carries, or any other name `sign_ins` owns, is not
+/// given. None of those has a route. Any other variable goes as its route
+/// says.
 pub fn secret_ways(
     names: &[AgentVariable],
     routes: &[SecretRoute],
-    other_sign_ins: &[String],
+    sign_ins: &SignInNames,
 ) -> Vec<SecretWayVm> {
     let key_listed = names.iter().any(|variable| variable.name == API_KEY);
     names
@@ -533,7 +556,7 @@ pub fn secret_ways(
                     _ => fixed(WAY_SIGN_IN.to_owned(), Some(NOT_TRIED_KEY_TEXT)),
                 };
             }
-            if other_sign_ins.iter().any(|other| other == name) {
+            if sign_ins.owns(name) {
                 return fixed(WAY_NOT_CARRIED.to_owned(), None);
             }
             let (way, note) = match routes.iter().find(|route| route.variable == name) {
@@ -556,16 +579,17 @@ pub fn secret_ways(
 
 /// What each tool cannot place of `names` under the stored `routes`, as the
 /// record says it: for each tool in turn, its sentences
-/// ([`unplaced_sentences`]) for the names that are no program's sign-in.
+/// ([`unplaced_sentences`]) for the names that are no program's sign-in
+/// (Claude Code's, or one `sign_ins` owns).
 pub fn unplaced_lines(
     names: &[AgentVariable],
     routes: &[SecretRoute],
-    other_sign_ins: &[String],
+    sign_ins: &SignInNames,
 ) -> Vec<String> {
     let routed: Vec<&str> = names
         .iter()
         .map(|variable| variable.name.as_str())
-        .filter(|name| !claude_sign_in(name) && !other_sign_ins.iter().any(|other| other == name))
+        .filter(|name| !claude_sign_in(name) && !sign_ins.owns(name))
         .collect();
     SandboxKind::ALL
         .into_iter()

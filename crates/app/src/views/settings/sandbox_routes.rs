@@ -22,10 +22,10 @@ use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use crate::sandbox_vm::{
-    header_label, other_sign_ins, route_form, route_of, secret_ways, unplaced_lines, way_label,
-    with_sandbox_change, HeaderChoice, RouteForm, SandboxChange, SecretWayVm, WayChoice,
-    EDIT_ROUTE_LABEL, HEADER_CAPTION, HEADER_CHOICES, HEADER_NAME_CAPTION, HOSTS_CAPTION,
-    HOSTS_HELP, PLAIN_NOTE, SECRETS_CAPTION, WAY_IN_CAPTION,
+    header_label, route_form, route_of, secret_ways, unplaced_lines, way_label,
+    with_sandbox_change, HeaderChoice, RouteForm, SandboxChange, SecretWayVm, SignInNames,
+    WayChoice, EDIT_ROUTE_LABEL, HEADER_CAPTION, HEADER_CHOICES, HEADER_NAME_CAPTION,
+    HOSTS_CAPTION, HOSTS_HELP, PLAIN_NOTE, SECRETS_CAPTION, WAY_IN_CAPTION,
 };
 use crate::secrets_vm::{CANCEL_LABEL, SAVE_LABEL};
 use crate::shell_state::{
@@ -338,8 +338,9 @@ impl SandboxRoutes {
 impl Render for SandboxRoutes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
-        let others = other_sign_ins(self.sign_ins.read(cx).sign_ins());
-        let defaults = self.intents.read(cx).agent_defaults();
+        let intents = self.intents.read(cx);
+        let sign_ins = SignInNames::new(intents.programs(), self.sign_ins.read(cx).sign_ins());
+        let defaults = intents.agent_defaults();
         let available = defaults.is_some();
         let routes = defaults.map_or(&[][..], |d| d.isolation.sandbox.routes.as_slice());
         let names = self
@@ -347,8 +348,8 @@ impl Render for SandboxRoutes {
             .read(cx)
             .secrets()
             .map_or(&[][..], |overview| overview.agent_env.as_slice());
-        let ways = secret_ways(names, routes, &others);
-        let lines = unplaced_lines(names, routes, &others);
+        let ways = secret_ways(names, routes, &sign_ins);
+        let lines = unplaced_lines(names, routes, &sign_ins);
         let rows: Vec<Div> = ways
             .iter()
             .enumerate()

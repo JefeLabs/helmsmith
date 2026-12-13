@@ -114,17 +114,27 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
       "state": "ok", "path": "/path/to/claude", "version": "2.1.332", "minimum": "2.1.331",
       "installable": true, "install_url": "https://example.invalid/setup",
       "message": null, "checked_at": "2026-11-29T10:00:00Z", "hold": null,
-      "modes": ["ask", "plan", "agent"] },
+      "modes": ["ask", "plan", "agent"],
+      "sign_in_variables": ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+        "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+        "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+        "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"],
+      "sign_in_folder": "CLAUDE_CONFIG_DIR" },
     { "program": "agy", "plugin_id": "agy", "name": "agy", "command": "agy",
       "state": "unsupported", "path": "/path/to/agy", "version": "1.5.18", "minimum": "1.5.18",
       "installable": true, "install_url": null,
       "message": "This daemon cannot run agy yet.", "checked_at": "2026-11-29T10:00:00Z",
-      "hold": null, "modes": ["agent"] },
+      "hold": null, "modes": ["agent"],
+      "sign_in_variables": ["AGY_ADC_AUTH", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+      "sign_in_folder": null },
     { "program": "codex", "plugin_id": null, "name": "Codex", "command": null,
       "state": "unsupported", "path": null, "version": null, "minimum": null,
       "installable": false, "install_url": null,
       "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null,
-      "modes": ["agent"] }
+      "modes": ["agent"], "sign_in_variables": [], "sign_in_folder": null }
   ],
   "git": { "state": "ok", "path": "/path/to/git", "version": "2.47.1", "message": null,
            "checked_at": "2026-11-29T10:00:00Z" }
@@ -137,6 +147,7 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
 - **`checked_at`** is when the last check of the program's plugin ended. It is `null` while the program is `unchecked`, and for a program the guard denies the look-up of (nothing was checked).
 - **`hold`** is `null` while the program is not held on this runtime, and its hold while it is ([when a program keeps refusing](#when-a-program-keeps-refusing)). A reader that does not know the member ignores it, and a reading without it is not held.
 - **`modes`** are the modes the program's turns can run in: the modes its agent provider's manifest names (`modes` in [agent providers](plugins.md#agent-providers)), in the order `ask`, `plan`, `agent`, whatever its state: all three for Claude Code, and `agent` alone for agy, Codex and a program with no agent provider. A reading without it, from an older daemon, lists none.
+- **`sign_in_variables` and `sign_in_folder`** are the sign-in variables and the folder variable its agent provider's manifest declares (`sign_in_variables` and `sign_in_folder` in [agent providers](plugins.md#agent-providers)), whatever its state: the rule the daemon itself goes by when it decides whose sign-in a variable of `[agent_env]` is. They are `[]` and `null` for a program with no agent provider. A reading without them, from an older daemon, lists none; the app then knows only the sign-in variables the sign-ins overview's agents rows name. Settings' Sandbox part reads them so that a name the daemon never gives a sandboxed agent, because a loaded provider declares it, never offers a route.
 
 **The states, and when each is set.** One derivation gives them, and it is the one a message, New agent and an intent's start ask, so the status never says `ok` for a program they refuse. It reads these in order, and the first that applies is the state:
 

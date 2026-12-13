@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::sandboxes::{inject, plain_route, sandbox_default, tool_status, with_tools};
+use common::sandboxes::{
+    inject, plain_route, sandbox_default, tool_status, with_agy_rule, with_tools,
+};
 use common::secrets::{env, variable};
 use common::sign_ins::claude_row;
 use common::ui::agent;
@@ -426,7 +428,7 @@ fn each_variable_s_way_in() {
         ),
         plain_route("LOG_LEVEL"),
     ];
-    let ways = secret_ways(&names, &routes, &["GEMINI_API_KEY".to_owned()]);
+    let ways = secret_ways(&names, &routes, &agents_rows_naming(&["GEMINI_API_KEY"]));
     let seen: Vec<(&str, &str, Option<&str>, bool)> = ways
         .iter()
         .map(|w| (w.name.as_str(), w.way.as_str(), w.note, w.editable))
@@ -474,7 +476,7 @@ fn each_variable_s_way_in() {
         "CLAUDE_CODE_OAUTH_TOKEN",
         env("CLAUDE_CODE_OAUTH_TOKEN"),
     )];
-    let ways = secret_ways(&token, &[], &[]);
+    let ways = secret_ways(&token, &[], &SignInNames::default());
     assert_eq!(
         (ways[0].way.as_str(), ways[0].note),
         (
@@ -493,23 +495,89 @@ fn each_variable_s_way_in() {
     );
 }
 
-#[test]
-fn the_other_programs_sign_ins_come_from_their_agents_rows() {
+/// The sign-ins overview with Claude Code's agents row naming the key and
+/// agy's naming `names`.
+fn agents_rows(names: &[&str]) -> SignInsOverview {
     let agy = SignIn {
         id: "agents:agy".into(),
         program: Some(AgentProgram::Agy),
         name: "agy".into(),
-        ..claude_row(SignInChoice::Secrets, &["GEMINI_API_KEY"])
+        ..claude_row(SignInChoice::Secrets, names)
     };
-    let overview = SignInsOverview {
+    SignInsOverview {
         interval_mins: None,
         sign_ins: vec![
             claude_row(SignInChoice::Secrets, &["ANTHROPIC_API_KEY"]),
             agy,
         ],
-    };
-    assert_eq!(other_sign_ins(Some(&overview)), ["GEMINI_API_KEY"]);
-    assert!(other_sign_ins(None).is_empty());
+    }
+}
+
+/// What the agents rows naming `names` say, with no programs status.
+fn agents_rows_naming(names: &[&str]) -> SignInNames {
+    SignInNames::new(None, Some(&agents_rows(names)))
+}
+
+/// An older daemon's status lists no rule: the agents rows of programs
+/// other than Claude Code still say which names are a sign-in.
+#[test]
+fn with_an_older_status_the_other_programs_sign_ins_come_from_their_agents_rows() {
+    let older = with_agy_rule(&[], None);
+    let names = SignInNames::new(Some(&older), Some(&agents_rows(&["SA_OCTO_AGENT_KEY"])));
+    assert!(names.owns("SA_OCTO_AGENT_KEY"));
+    assert!(
+        !names.owns("ANTHROPIC_API_KEY"),
+        "Claude Code's row is not another's"
+    );
+    assert!(!names.owns("NPM_TOKEN"));
+    let none = SignInNames::new(Some(&older), None);
+    assert!(!none.owns("SA_OCTO_AGENT_KEY"));
+    assert!(!SignInNames::default().owns("SA_OCTO_AGENT_KEY"));
+}
+
+/// The status's rules own a loaded program's variables and folder though no
+/// agents row names them, and both the ways and the unplaced lines go by
+/// them.
+#[test]
+fn a_loaded_program_s_declared_sign_ins_are_owned_by_the_status_s_rules() {
+    let status = with_agy_rule(&["SA_OCTO_AGENT_KEY"], Some("SA_OCTO_AGENT_HOME"));
+    let sign_ins = SignInNames::new(Some(&status), None);
+    let names: Vec<AgentVariable> = ["SA_OCTO_AGENT_KEY", "SA_OCTO_AGENT_HOME", "NPM_TOKEN"]
+        .into_iter()
+        .map(|name| variable(name, env(name)))
+        .collect();
+    // Basic auth is a header neither tool can place: a route on a name the
+    // rules own would be unplaced if the name were routed at all.
+    let routes = [
+        inject(
+            "SA_OCTO_AGENT_KEY",
+            &["octo.example"],
+            RouteHeader::BasicAuth,
+        ),
+        inject(
+            "SA_OCTO_AGENT_HOME",
+            &["octo.example"],
+            RouteHeader::BasicAuth,
+        ),
+    ];
+    let ways = secret_ways(&names, &routes, &sign_ins);
+    let ways: Vec<(&str, bool)> = ways
+        .iter()
+        .map(|way| (way.way.as_str(), way.editable))
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            (WAY_NOT_CARRIED, false),
+            (WAY_NOT_CARRIED, false),
+            (WAY_HELD_BACK, true)
+        ]
+    );
+    assert!(unplaced_lines(&names, &routes, &sign_ins).is_empty());
+    assert!(
+        !unplaced_lines(&names, &routes, &SignInNames::default()).is_empty(),
+        "the same routes on names no rule owns are unplaced"
+    );
 }
 
 #[test]
@@ -524,7 +592,7 @@ fn the_unplaced_lines_are_each_tool_s_sentences_for_what_is_stored() {
         plain_route("LANG"),
         inject("GH_TOKEN", &["api.github.com"], RouteHeader::Bearer),
     ];
-    assert_eq!(unplaced_lines(&names, &routes, &[]), [
+    assert_eq!(unplaced_lines(&names, &routes, &SignInNames::default()), [
         "Strands Box cannot place the header of NPM_TOKEN: change each route's header to bearer or a named header.",
         "Strands Box sets LANG itself, so a route of that name is not given: rename the variable.",
         "Docker Sandboxes sets LANG itself, so a route of that name is not given: rename the variable.",

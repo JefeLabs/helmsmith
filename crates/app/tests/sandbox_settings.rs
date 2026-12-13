@@ -18,7 +18,9 @@ use common::programs::ProgramCall;
 use common::sandbox_part::{
     click, dispatch, frame, open_with, secrets_of, type_into, with_window, Opened, Setup,
 };
-use common::sandboxes::{inject, plain_route, sandbox_default, tool_status, with_tools};
+use common::sandboxes::{
+    inject, plain_route, sandbox_default, tool_status, with_agy_rule, with_tools,
+};
 use common::secrets::design_overview;
 use common::sign_ins::claude_row;
 use gpui_kit::base::Root;
@@ -621,6 +623,56 @@ fn another_program_s_sign_in_is_not_given_and_has_no_route(cx: &mut TestAppConte
         Some(WAY_NOT_CARRIED)
     );
     assert!(!is_shown(cx, opened.window, edit_route_id(0)));
+}
+
+/// No agent uses agy, so no agents row names its variables; the programs
+/// status says what its provider declares, and the list follows it when it
+/// arrives.
+#[gpui_kit::test]
+fn a_loaded_program_s_sign_ins_are_not_given_though_no_agent_uses_it(cx: &mut TestAppContext) {
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(None)),
+            secrets: Some(secrets_of(&[
+                "NPM_TOKEN",
+                "SA_OCTO_AGENT_HOME",
+                "SA_OCTO_AGENT_KEY",
+            ])),
+            programs: Some(with_agy_rule(&[], None)),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    for row in 0..3 {
+        assert_eq!(
+            label_of(cx, window, secret_way_id(row)).as_deref(),
+            Some(WAY_HELD_BACK),
+            "a status with no rule leaves row {row} as it was"
+        );
+        assert!(is_shown(cx, window, edit_route_id(row)), "row {row}");
+    }
+    dispatch(
+        cx,
+        &opened,
+        Action::ProgramsLoaded(with_agy_rule(
+            &["SA_OCTO_AGENT_KEY"],
+            Some("SA_OCTO_AGENT_HOME"),
+        )),
+    );
+    for row in [1, 2] {
+        assert_eq!(
+            label_of(cx, window, secret_way_id(row)).as_deref(),
+            Some(WAY_NOT_CARRIED),
+            "row {row} is agy's"
+        );
+        assert!(!is_shown(cx, window, edit_route_id(row)), "row {row}");
+    }
+    assert_eq!(
+        label_of(cx, window, secret_way_id(0)).as_deref(),
+        Some(WAY_HELD_BACK)
+    );
+    assert!(is_shown(cx, window, edit_route_id(0)));
 }
 
 #[gpui_kit::test]
