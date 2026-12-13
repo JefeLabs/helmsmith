@@ -16,7 +16,9 @@ impl Client {
 
     /// Checks every program and git on the daemon's machine, then reads
     /// agy's plan through its plan run, then answers the status. Each check
-    /// takes at most 10 seconds, and agy's plan run at most 15 more.
+    /// takes at most 10 seconds, and agy's plan run at most 15 more, or up to
+    /// twice that (30) while a turn's plan run is in progress: the daemon
+    /// waits for that run to end, then makes its own.
     pub async fn check_programs(&self) -> Result<ProgramsStatus, ClientError> {
         self.fetch_mutation(
             self.http

@@ -2212,11 +2212,12 @@ async fn a_pinned_unknown_puts_a_note_and_a_reading_takes_it_away() {
 /// is forgotten too, so Check again runs agy once more and the note goes.
 #[tokio::test]
 async fn check_again_during_a_turns_plan_run_forgets_the_pin_it_leaves() {
-    let fx = PlanFx::with_limit(&[], Some(Duration::from_secs(2))).await;
+    // A limit long enough for the runs that read, under load too.
+    let fx = PlanFx::with_limit(&[], Some(Duration::from_secs(5))).await;
     fx.check().await;
     assert_eq!(fx.runs(), 1);
     fx.later(61);
-    // The turn's plan run sleeps past the limit (2 s), so it ends pinned.
+    // The turn's plan run sleeps past the limit (5 s), so it ends pinned.
     fx.control("sleep", "30");
     fx.service
         .record_run(AgentProgram::Agy, RunEnd::Answered, None)

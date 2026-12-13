@@ -67,7 +67,8 @@ pub(super) struct LimitsSection {
     coordinator: Entity<DefaultsCoordinator>,
     /// A plan note's Check again, while its call is in flight.
     slot: CommandSlot<()>,
-    /// Why the last Check again failed, under each plan note's line.
+    /// Why the last Check again failed, under each plan note's line, until
+    /// the status has no note left.
     check_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -82,7 +83,15 @@ impl LimitsSection {
     ) -> Self {
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe(&intents, |_, _, cx| cx.notify()),
+            cx.observe(&intents, |this, intents, cx| {
+                // A Check again's failure is said under the notes it was
+                // pressed beside: once none is in the status, it goes, so a
+                // note that comes back has no stale failure under it.
+                if !has_plan_note(intents.read(cx)) {
+                    this.check_error = None;
+                }
+                cx.notify();
+            }),
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
             cx.subscribe(&connection, |this, _, event: &ConnectionEvent, cx| {
@@ -133,7 +142,9 @@ impl LimitsSection {
             window,
             cx,
             |this, (), outcome, _, cx| {
-                this.check_error = check_failure(&outcome);
+                // A failure that ends after its note left is not kept.
+                let noted = has_plan_note(this.intents.read(cx));
+                this.check_error = check_failure(&outcome).filter(|_| noted);
                 cx.notify();
             },
         );
@@ -206,6 +217,13 @@ impl LimitsSection {
             )
             .children(error)
     }
+}
+
+/// Whether the limits status `intents` has holds a plan note.
+fn has_plan_note(intents: &IntentsState) -> bool {
+    intents
+        .limits()
+        .is_some_and(|status| !status.plan_notes.is_empty())
 }
 
 /// What a plan note's Check again keeps of its end: nothing once it

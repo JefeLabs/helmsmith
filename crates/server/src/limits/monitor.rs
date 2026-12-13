@@ -400,7 +400,9 @@ impl LimitsMonitor {
     }
 
     /// Sets (`Some`) or clears `program`'s note, kept in memory only (a restart clears
-    /// it) and shared by every clone, then publishes the status when it changed.
+    /// it) and shared by every clone, then publishes the status when a note it shows
+    /// changed: a withheld note ([`Self::plan_notes`]) changes with no event, and
+    /// shows at the next sample once key use turns false.
     pub async fn set_plan_note(&self, program: AgentProgram, message: Option<String>) {
         let changed = {
             let mut notes = lock(&self.inner.plan_notes);
@@ -411,7 +413,12 @@ impl LimitsMonitor {
                 None => notes.remove(&program).is_some(),
             }
         };
-        if changed {
+        if !changed {
+            return;
+        }
+        if withheld(program, self.agy_key.on_key() == Some(true)) {
+            debug!(program = program.name(), "a withheld plan note changed");
+        } else {
             debug!(program = program.name(), "a plan note changed");
             self.publish(true).await;
         }
@@ -424,7 +431,7 @@ impl LimitsMonitor {
     fn plan_notes(&self, agy_on_key: bool) -> Vec<PlanNote> {
         lock(&self.inner.plan_notes)
             .iter()
-            .filter(|(&program, _)| !(agy_on_key && program == AgentProgram::Agy))
+            .filter(|(&program, _)| !withheld(program, agy_on_key))
             .map(|(&program, message)| PlanNote {
                 program,
                 message: message.clone(),
@@ -1008,6 +1015,12 @@ fn changed(old: &LimitsStatus, status: &LimitsStatus) -> bool {
         || old.usage != status.usage
         || old.plan_notes != status.plan_notes
         || !same_holds(&old.holds, &status.holds)
+}
+
+/// Whether `program`'s plan note is left out of the status: agy's while it
+/// runs on a key (`agy_on_key`).
+fn withheld(program: AgentProgram, agy_on_key: bool) -> bool {
+    agy_on_key && program == AgentProgram::Agy
 }
 
 /// The same holds, whatever the machine's numbers in them.

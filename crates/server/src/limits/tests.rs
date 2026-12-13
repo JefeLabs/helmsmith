@@ -1286,12 +1286,11 @@ async fn a_plan_note_is_listed_until_cleared() {
         program: agy,
         message: "agy's plan limits could not be read. Check again to try again.".into(),
     };
-    let last_notes = || f.published().last().map(|status| status.plan_notes.clone());
     let before = f.published().len();
     service.set_plan_note(agy, Some(plan_unread(agy))).await;
     assert_eq!(f.m.status().await.unwrap().plan_notes, vec![note.clone()]);
     assert_eq!(f.published().len(), before + 1, "one limits_updated");
-    assert_eq!(last_notes(), Some(vec![note.clone()]));
+    assert_eq!(last_notes(&f), Some(vec![note.clone()]));
 
     service.set_plan_note(agy, Some(plan_unread(agy))).await;
     assert_eq!(f.published().len(), before + 1, "the same note again");
@@ -1299,7 +1298,7 @@ async fn a_plan_note_is_listed_until_cleared() {
     service.set_plan_note(agy, None).await;
     assert_eq!(f.m.status().await.unwrap().plan_notes, []);
     assert_eq!(f.published().len(), before + 2, "cleared: published again");
-    assert_eq!(last_notes(), Some(vec![]));
+    assert_eq!(last_notes(&f), Some(vec![]));
 
     // Every start and Check again clears the notes of programs with no plan
     // run: clearing a note that is not there publishes nothing.
@@ -1360,12 +1359,37 @@ async fn the_plan_note_shows_again_when_agy_leaves_its_key() {
     assert_eq!(last_notes(&f), Some(vec![agy_note()]));
 }
 
-/// Pins present behaviour (decision 342): not known counts as no key.
+/// Pins present behaviour: not known counts as no key.
 #[tokio::test]
 async fn with_key_use_not_known_the_plan_note_shows() {
     let f = fx().await;
     let (m, key) = noted(&f).await;
     assert_eq!(key.on_key(), None);
     assert_eq!(m.status().await.unwrap().plan_notes, [agy_note()]);
+    assert_eq!(last_notes(&f), Some(vec![agy_note()]));
+}
+
+/// While agy runs on a key its note is not shown, so setting or clearing it
+/// changes nothing a client sees and publishes nothing; it shows at the
+/// sample after key use turns false.
+#[tokio::test]
+async fn a_withheld_note_set_or_cleared_publishes_nothing() {
+    let f = fx().await;
+    let key = AgyKeyUse::default();
+    let m = f.m.clone().with_agy_key_use(key.clone());
+    key.record(true);
+    m.recheck_holds().await;
+    let before = f.published().len();
+    let agy = AgentProgram::Agy;
+    m.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(f.published().len(), before, "a withheld note set");
+    m.set_plan_note(agy, None).await;
+    assert_eq!(f.published().len(), before, "a withheld note cleared");
+    m.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(m.status().await.unwrap().plan_notes, [], "withheld");
+
+    key.record(false);
+    m.sample_now().await;
+    assert_eq!(f.published().len(), before + 1, "shown at the next sample");
     assert_eq!(last_notes(&f), Some(vec![agy_note()]));
 }

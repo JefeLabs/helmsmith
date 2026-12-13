@@ -1058,7 +1058,7 @@ fn the_plan_notes_check_again_asks_the_daemon(cx: &mut TestAppContext) {
         }],
         ..example()
     };
-    let (opened, programs) = open_with_programs(cx, Some(queue_limit(None)), Some(noted));
+    let (opened, programs) = open_with_programs(cx, Some(queue_limit(None)), Some(noted.clone()));
     let window = opened.window;
     let (line, button, error) = (
         "limits-now-plan-note-agy",
@@ -1113,6 +1113,64 @@ fn the_plan_notes_check_again_asks_the_daemon(cx: &mut TestAppContext) {
     assert!(!is_shown(cx, window, line));
     assert!(!is_shown(cx, window, button));
     assert!(!is_shown(cx, window, error));
+
+    // The note comes back (the daemon withholds it while agy runs on a key,
+    // and shows it again once agy leaves its key): the failure went with
+    // the note it was under, so none is shown under it now.
+    dispatch(cx, &opened, Action::LimitsLoaded(noted));
+    assert_eq!(label_of(cx, window, line).as_deref(), Some(unread));
+    assert!(!is_shown(cx, window, error), "no stale failure");
+}
+
+/// A Check again that fails after its note left the status keeps no failure
+/// for a note that comes back later.
+#[gpui_kit::test]
+fn a_check_again_failure_that_ends_after_its_note_went_is_not_kept(cx: &mut TestAppContext) {
+    let unread = "agy's plan limits could not be read. Check again to try again.";
+    let noted = LimitsStatus {
+        plan_notes: vec![PlanNote {
+            program: AgentProgram::Agy,
+            message: unread.to_owned(),
+        }],
+        ..example()
+    };
+    let (opened, programs) = open_with_programs(cx, Some(queue_limit(None)), Some(noted.clone()));
+    let window = opened.window;
+    let (line, button, error) = (
+        "limits-now-plan-note-agy",
+        "limits-now-plan-note-agy-check",
+        "limits-now-plan-note-agy-error",
+    );
+    programs.queue(Err(FakeIntents::api_error(
+        503,
+        "programs_unavailable",
+        "the programs' status cannot be read on this runtime",
+    )));
+    with_window(cx, window, |window, cx| {
+        window.scroll(
+            "settings-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-2000.))),
+            cx,
+        );
+    });
+    frame(cx, window);
+    with_window(cx, window, |window, cx| window.click(button, cx));
+    assert!(disabled(cx, window, button), "in flight");
+    // The note leaves the status while the call is in flight; then the call
+    // fails.
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::LimitsLoaded(example()), cx)
+    });
+    frame(cx, window);
+    assert_eq!(*programs.calls.borrow(), [ProgramCall::Check]);
+    assert!(!is_shown(cx, window, line));
+
+    dispatch(cx, &opened, Action::LimitsLoaded(noted));
+    assert_eq!(label_of(cx, window, line).as_deref(), Some(unread));
+    assert!(
+        !is_shown(cx, window, error),
+        "no failure kept for a note that went"
+    );
 }
 
 /// The defaults with `isolation` the default and nothing else changed.

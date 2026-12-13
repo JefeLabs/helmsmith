@@ -109,7 +109,7 @@ An agent's process is given, in this order, the later winning: the daemon's envi
 A runtime's daemon says what each program is and whether it runs there, in two routes (both need the daemon's token, as every route does; they are part of `PROTOCOL` 9):
 
 - **`GET /v1/programs`** answers from the answers the daemon already holds. It runs nothing and waits for nothing, so it answers at once.
-- **`POST /v1/programs/check`** (the client sends `{}`, which the daemon ignores) is "Check again". It checks every program whose plugin may run and that is looked up (agy and Codex too, as listing the plugins does), and git ([git](#git)), all at once. A program whose plugin already has a check running joins that check; else it starts one that takes no held answer. It answers after all of them, each check at most 10 seconds, and after agy's plan run, which reads agy's plan when agy runs here and takes at most 15 seconds more, with the same body as the `GET`. A client that gives up does not end the checks: their answers are kept.
+- **`POST /v1/programs/check`** (the client sends `{}`, which the daemon ignores) is "Check again". It checks every program whose plugin may run and that is looked up (agy and Codex too, as listing the plugins does), and git ([git](#git)), all at once. A program whose plugin already has a check running joins that check; else it starts one that takes no held answer. It answers after all of them, each check at most 10 seconds, and after agy's plan run, which reads agy's plan when agy runs here and takes at most 15 seconds more, or up to twice that (30 seconds) while a turn's plan run is in progress (the daemon waits for that run to end, then makes its own), with the same body as the `GET`. A client that gives up does not end the checks: their answers are kept.
 
 Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Codex, and `git`:
 
@@ -299,7 +299,7 @@ It never says `not installed`. The daemon logs once at its start that the variab
 The `smithagents-client` crate's `Client` has five calls for this:
 
 - `programs()` is `GET /v1/programs`: the status as held; it runs nothing.
-- `check_programs()` is `POST /v1/programs/check`: every program and git are checked, each at most 10 seconds, then agy's plan run reads agy's plan when agy runs here, at most 15 seconds more, then the status is answered.
+- `check_programs()` is `POST /v1/programs/check`: every program and git are checked, each at most 10 seconds, then agy's plan run reads agy's plan when agy runs here, at most 15 seconds more (up to 30 while a turn's plan run is in progress, which it waits for), then the status is answered.
 - `create_agent_with_program(repo_id, program)` is `POST /v1/agents` with a `program`. It fails with code `program_unavailable` (409, the program's own sentence as the message) when that program cannot run, and nothing is made then.
 - `set_intent_program(id, program)` is `PUT /v1/intents/{id}/program` (`None` is the default program). It fails with `invalid_state` (409) once the intent is Sent or Resolved.
 - `try_again(program)` is `POST /v1/programs/{program}/try-again`: the program's hold ends and it is probing, then the status is answered ([when a program keeps refusing](#when-a-program-keeps-refusing)). A program that is not held, or whose hold Try again does not lift, is no error: the status comes back unchanged. A message to an agent of a held program fails with code `program_held` (409), and the hold's sentence as the message.

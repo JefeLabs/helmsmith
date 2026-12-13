@@ -76,14 +76,13 @@ async fn ensure_without_keys(
     ensure_daemon_with(home, bin, version, &options).await
 }
 
-/// `ensure_daemon` for this crate's version, panicking with the daemon log:
-/// `ensure_daemon_with` given no options but [`without_shell_keys`]'s, so
-/// the start's events a test counts do not depend on the shell.
+/// [`ensure_without_keys`] for this crate's version, panicking with the
+/// daemon log, so the start's events a test counts do not depend on the
+/// shell.
 async fn ensure(home: &TestHome) -> Client {
-    let options = without_shell_keys(&SpawnOptions::default());
     within(
         "ensure_daemon",
-        ensure_daemon_with(home.path(), daemon_bin(), VERSION, &options),
+        ensure_without_keys(home.path(), daemon_bin(), VERSION),
     )
     .await
     .unwrap_or_else(|e| panic!("ensure_daemon failed: {e}; daemon log:\n{}", home.log()))
