@@ -318,14 +318,20 @@ function hiddenChanged(
   paths: string[],
   pre: string[] = [],
 ): number | string {
-  const present = paths.filter((p) => {
+  const exists = (p: string) => {
     try {
       lstatSync(join(workTree, p));
       return true;
     } catch {
       return false;
     }
-  });
+  };
+  // a name that is not valid UTF-8 reads with U+FFFD in it, a path no file has: never taken for
+  // one a sparse checkout left out. A real name holding U+FFFD that is absent is refused too
+  const garbled = paths.find((p) => p.includes('�') && !exists(p));
+  if (garbled !== undefined)
+    return `${garbled} is not valid UTF-8 as git lists it, so workbrokr cannot look at it`;
+  const present = paths.filter(exists);
   if (present.length === 0) return 0;
   const why = (r: { out: string; err: string }) =>
     r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;

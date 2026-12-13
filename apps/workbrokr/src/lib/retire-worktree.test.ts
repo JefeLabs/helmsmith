@@ -388,6 +388,56 @@ describe('retireWorktree: refusals change nothing', () => {
     }
   });
 
+  // a file system that takes such a name (not APFS) gives git's own record; elsewhere, ls-files is
+  // made to print one, as workbrokr reads it: the byte decoded as U+FFFD
+  it.for([['git’s own record'], ['a record ls-files is made to print']] as const)(
+    'DIRTY_WORKTREE: a hidden path that is not valid UTF-8 is "cannot tell", never skipped: %s',
+    async ([how], ctx) => {
+      push();
+      const tryRun = Git.prototype.tryRun;
+      let restore = () => {};
+      if (how === 'git’s own record') {
+        const name = Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')]);
+        try {
+          writeFileSync(Buffer.concat([Buffer.from(`${wt}/`), name]), 'x');
+        } catch {
+          return ctx.skip(); // the file system refuses the name
+        }
+        gitIn(wt, 'add', '.');
+        gitIn(wt, 'commit', '-q', '-m', 'a name that is not valid UTF-8');
+        push();
+        // the name's bytes as they are, which an argument cannot carry
+        const r = spawnSync('git', ['update-index', '--skip-worktree', '-z', '--stdin'], {
+          cwd: wt,
+          input: Buffer.concat([name, Buffer.from([0])]),
+        });
+        expect(r.status).toBe(0);
+      } else {
+        gitIn(wt, 'update-index', '--skip-worktree', 'README.md');
+        const spy = vi.spyOn(Git.prototype, 'tryRun').mockImplementation(function (
+          this: Git,
+          args,
+          env,
+          input,
+        ) {
+          const r = tryRun.call(this, args, env, input);
+          if (!args.includes('ls-files') || !args.includes('--stage')) return r;
+          const record = r.out.split('\0').find((rec) => rec.endsWith('\tREADME.md')) ?? '';
+          return { ...r, out: `${r.out}${record.replace('\tREADME.md', '\tbad-�.txt')}\0` };
+        });
+        restore = () => spy.mockRestore();
+      }
+      try {
+        await refused(retire(), 'DIRTY_WORKTREE', {
+          worktree: wt,
+          error: expect.stringMatching(/not valid UTF-8/),
+        });
+      } finally {
+        restore();
+      }
+    },
+  );
+
   it('DIRTY_WORKTREE: counts the hidden edits only, beside an ordinary one', async () => {
     commitFile(wt, 'other.txt', 'o', 'another file');
     push();
