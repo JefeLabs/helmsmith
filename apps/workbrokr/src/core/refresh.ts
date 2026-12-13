@@ -133,7 +133,13 @@ export function runRefresh(
 ): void {
   for (const cmd of runs) {
     log(`$ ${cmd}`);
-    const r = spawnSync('sh', ['-c', cmd], { cwd, env, encoding: 'utf8' });
+    // unbounded, as an install can print more than spawnSync's 1 MiB, which would kill it
+    const r = spawnSync('sh', ['-c', cmd], {
+      cwd,
+      env,
+      encoding: 'utf8',
+      maxBuffer: Number.POSITIVE_INFINITY,
+    });
     if (r.stdout) log(r.stdout.trimEnd());
     if (r.stderr) log(r.stderr.trimEnd());
     if (r.status !== 0) {

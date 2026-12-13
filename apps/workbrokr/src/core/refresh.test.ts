@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -29,6 +29,19 @@ describe('refresh', () => {
     runRefresh(['touch refreshed.marker'], cwd, (l) => log.push(l));
     expect(existsSync(join(cwd, 'refreshed.marker'))).toBe(true);
     expect(() => runRefresh(['exit 3'], cwd, () => {})).toThrow(/exit 3/);
+  });
+  it('logs all of what a command prints, past spawnSync’s 1 MiB, and does not read it as a failure', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'wk-ref-'));
+    try {
+      const log: string[] = [];
+      const size = 2 * 1024 * 1024;
+      runRefresh([`head -c ${size} /dev/zero | tr '\\0' a`], cwd, (l) => log.push(l));
+      expect(log).toHaveLength(2);
+      expect(log[1]?.length).toBe(size);
+      expect(/^a+$/.test(log[1] ?? '')).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
   it('triggers when-entries on cold worktree via content hash stamp, skips when unchanged, and restores dirtied clean lockfiles', () => {
     const f = makeRepo();
