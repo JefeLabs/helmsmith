@@ -1511,6 +1511,19 @@ impl OpsFx {
         self.seed(TICKETS, "ticket", vec![item]).await;
     }
 
+    /// Writes ticket `id` again, as the plugin gave it, with its field `key`
+    /// set to `value` (a field an override declares, for instance).
+    pub async fn set_ticket_field(&self, id: &str, key: &str, value: Value) {
+        let item = tickets(&self.repo_identity())
+            .into_iter()
+            .find(|item| item.id == id)
+            .unwrap_or_else(|| panic!("no ticket {id}"));
+        let mut fields = item.fields.clone();
+        fields[key] = value;
+        self.seed(TICKETS, "ticket", vec![item.with_fields(fields)])
+            .await;
+    }
+
     /// This daemon's overrides of the `tickets` plugin: with `assignee`, the
     /// tickets' `body` field given the role `assignee`, so `{row.assignee}`
     /// names it; without, none.
