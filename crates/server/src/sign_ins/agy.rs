@@ -146,6 +146,14 @@ mod tests {
         assert_eq!(before_run(false, None, at()), None);
     }
 
+    #[test]
+    fn gone_reads_signed_out_with_nothing_known_of_the_names() {
+        assert_eq!(
+            said(&before_run(true, None, at()).unwrap()),
+            (SignInState::SignedOut, Some(GONE))
+        );
+    }
+
     /// A run of `answer` that ended a minute before `at()`.
     fn ran(answer: PlanRunAnswer) -> PlanRun {
         PlanRun {
@@ -193,26 +201,35 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_check_is_as_old_as_the_run_it_read() {
-        let kept = ran(PlanRunAnswer::Read(vec![]));
-        assert_eq!(
-            run_outcome(Some(&kept), false, at()).at,
-            at() - chrono::TimeDelta::minutes(1)
-        );
-        assert_eq!(run_outcome(None, false, at()).at, at());
-    }
-
-    #[test]
-    fn no_answer_reads_signed_out_or_refused_or_names_an_account() {
-        let answers = [
+    /// One plan run's answer of each kind.
+    fn answers() -> [PlanRunAnswer; 5] {
+        [
             PlanRunAnswer::Read(vec![]),
             PlanRunAnswer::Refused(Refusal::NotSignedIn),
             PlanRunAnswer::RefusesOwnFolder,
             PlanRunAnswer::Unknown { pinned: true },
             PlanRunAnswer::Unknown { pinned: false },
-        ];
-        let runs: Vec<PlanRun> = answers.into_iter().map(ran).collect();
+        ]
+    }
+
+    #[test]
+    fn a_check_is_as_old_as_the_run_it_read() {
+        for answer in answers() {
+            let kept = ran(answer);
+            for named in [false, true] {
+                assert_eq!(
+                    run_outcome(Some(&kept), named, at()).at,
+                    at() - chrono::TimeDelta::minutes(1),
+                    "{kept:?}"
+                );
+            }
+        }
+        assert_eq!(run_outcome(None, false, at()).at, at());
+    }
+
+    #[test]
+    fn no_answer_reads_signed_out_or_refused_or_names_an_account() {
+        let runs: Vec<PlanRun> = answers().into_iter().map(ran).collect();
         for run in runs.iter().map(Some).chain([None]) {
             for named in [false, true] {
                 let checked = run_outcome(run, named, at());
