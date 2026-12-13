@@ -554,7 +554,8 @@ fn window_text(window: &PlanWindow, now: DateTime<Utc>, zone: &dyn LocalZone) ->
 pub struct RuntimeInfoVm {
     /// While an intent is Queued and a hold on every intent other than
     /// `spacing` exists: the first such hold ("Queue held: CPU use is at
-    /// 91%"), drawn in `status-warn`.
+    /// 91%"), drawn in `status-warn`. A plan hold counts only while an
+    /// intent of its program is Queued.
     pub held: Option<String>,
     /// The machine's numbers that are known, in this order: "CPU 91%",
     /// "Memory 6.1 GB free", "Disk 80 GB free". A number that is not
@@ -585,9 +586,11 @@ pub const NO_READINGS_TEXT: &str = "No readings yet.";
 /// The hold is, while an intent is Queued, first a program's sign-in hold
 /// (the first program of [`AgentProgram::ALL`] that is held for its sign-in
 /// and has a Queued intent), then the first limits hold on every intent
-/// other than `spacing`; the readings are the machine's numbers that are
-/// known (none without the limits' status), read against the model's limits
-/// as the `Now` block reads them.
+/// other than `spacing` (a plan hold only while an intent of its program is
+/// Queued, an intent with no program being the defaults' program's); the
+/// readings are the machine's numbers that are known (none without the
+/// limits' status), read against the model's limits as the `Now` block
+/// reads them.
 pub fn runtime_info(
     model: &ShellModel,
     now: DateTime<Utc>,
@@ -599,17 +602,16 @@ pub fn runtime_info(
     if model.limits().is_none() && model.sign_ins().is_none() {
         return None;
     }
-    let queued = model
-        .intents()
-        .iter()
-        .any(|intent| intent.state == IntentState::Queued);
-    let held = queued
+    let queued = queued_programs(model);
+    let held = (!queued.is_empty())
         .then(|| {
             sign_in_queue_hold(model).or_else(|| {
                 model.limits()?.holds.iter().find_map(|hold| {
-                    hold.on_every_intent()
-                        .then(|| queue_held_text(hold, now, zone))
-                        .flatten()
+                    let shown = match hold {
+                        Hold::Plan { program, .. } => queued.contains(program),
+                        _ => hold.on_every_intent(),
+                    };
+                    shown.then(|| queue_held_text(hold, now, zone)).flatten()
                 })
             })
         })
@@ -637,6 +639,18 @@ pub fn runtime_info(
     .flatten()
     .collect();
     Some(RuntimeInfoVm { held, readings })
+}
+
+/// The program of each Queued intent of `model` (an intent with no program
+/// uses the defaults' program).
+fn queued_programs(model: &ShellModel) -> Vec<AgentProgram> {
+    let default = model.default_program();
+    model
+        .intents()
+        .iter()
+        .filter(|intent| intent.state == IntentState::Queued)
+        .map(|intent| intent.program.unwrap_or(default))
+        .collect()
 }
 
 /// The popover's sentence for the first program, in [`AgentProgram::ALL`]
@@ -683,14 +697,18 @@ fn queue_held_text(hold: &Hold, now: DateTime<Utc>, zone: &dyn LocalZone) -> Opt
 
 // ---- A queued intent ---------------------------------------------------------
 
-/// The first hold of `status` that applies to an intent of `repo`, with
-/// `spacing` after every other: one on every intent, or a `disk` hold of
+/// The first hold of `status` that applies to an intent of `repo` whose
+/// program is `program`, with `spacing` after every other: one on every
+/// intent (a plan hold only when it is `program`'s), or a `disk` hold of
 /// `repo`. The daemon lists `spacing` before the repositories' disks, and a
 /// minute's wait is the least of the reasons.
-pub fn hold_for(status: &LimitsStatus, repo: RepoId) -> Option<&Hold> {
-    let applies = |hold: &&Hold| {
-        hold.on_every_intent()
-            || matches!(hold, Hold::Disk { repo_id: Some(id), .. } if *id == repo)
+pub fn hold_for(status: &LimitsStatus, repo: RepoId, program: AgentProgram) -> Option<&Hold> {
+    let applies = |hold: &&Hold| match hold {
+        Hold::Plan { program: held, .. } => *held == program,
+        _ => {
+            hold.on_every_intent()
+                || matches!(hold, Hold::Disk { repo_id: Some(id), .. } if *id == repo)
+        }
     };
     let mut holds = status.holds.iter().filter(applies);
     holds

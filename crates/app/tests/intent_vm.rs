@@ -965,6 +965,44 @@ fn a_queued_intent_names_the_first_hold_that_applies_to_it() {
 }
 
 #[test]
+fn a_claude_code_intent_does_not_wait_for_agys_plan() {
+    const AGY_PLAN_TEXT: &str = "Waiting: the plan's usage limit is reached. It resets at 1:10 PM.";
+    let (now, zone) = local(NOW);
+    let status = holding(vec![Hold::Plan {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".to_owned(),
+        resets_at: Some(utc("2026-11-28T18:10:00Z")),
+        until: utc("2026-11-28T18:10:00Z"),
+    }]);
+    let claude_code = Holds {
+        limits: Some(&status),
+        sign_ins: None,
+        default_program: AgentProgram::ClaudeCode,
+    };
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mut agy = me.clone();
+    agy.program = Some(AgentProgram::Agy);
+    let reason = |holds: Holds<'_>, intent: &Intent| {
+        queued_reason_for(&[intent], &[], &[], holds, intent, now, &zone)
+    };
+
+    // An intent of no program is the defaults' program's, Claude Code's:
+    // agy's plan does not hold it.
+    assert_eq!(reason(claude_code, &me), SLOT_TEXT);
+    // agy's own intent waits for its plan.
+    assert_eq!(reason(claude_code, &agy), AGY_PLAN_TEXT);
+    // Where the defaults' program is agy, an intent of no program is agy's.
+    let agy_default = Holds {
+        default_program: AgentProgram::Agy,
+        ..claude_code
+    };
+    assert_eq!(reason(agy_default, &me), AGY_PLAN_TEXT);
+    let mut claude = me.clone();
+    claude.program = Some(AgentProgram::ClaudeCode);
+    assert_eq!(reason(agy_default, &claude), SLOT_TEXT);
+}
+
+#[test]
 fn a_queued_intent_keeps_the_last_reason_known_while_not_connected() {
     let me = intent("me", IntentState::Queued, Phase::Review);
     let day = Hold::TokensDay {
