@@ -40,8 +40,8 @@ export type ErrorCode =
   /** A submodule's repository would go with the worktree holding commits nothing else holds, or could not be read. */
   | 'SUBMODULE_UNPUSHED'
   /**
-   * A git repository below a worktree's root that is neither the worktree nor one of its
-   * submodules: outside an ignored folder, or in one holding work of its own, or unreadable.
+   * A git repository below a worktree's root, bare or not, that is neither the worktree nor one of
+   * its submodules: outside an ignored folder, or in one holding work of its own, or unreadable.
    */
   | 'NESTED_REPOSITORY'
   /** A folder in the worktree that retire's walks cannot read, so what it holds cannot be judged. */

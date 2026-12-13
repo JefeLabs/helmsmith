@@ -400,7 +400,10 @@ describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot re
 });
 
 describe('retireWorktree: a dependency checkout in an ignored folder is judged like a submodule', () => {
-  /** Beside the fixture's repository: main with one commit tagged 1.0.0, and 2.0.0-rc on no branch. */
+  /**
+   * Beside the fixture's repository: main with a commit tagged 1.0.0 and one more after it, as a
+   * real upstream has, and 2.0.0-rc on no branch.
+   */
   let upstream: string;
   beforeEach(() => {
     const dir = dirname(repo.main);
@@ -415,6 +418,9 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     commitFile(seed, 'Package.swift', '// 2', 'dep 2, on no branch');
     gitIn(seed, 'tag', '2.0.0-rc');
     gitIn(seed, 'push', '-q', 'origin', '2.0.0-rc');
+    gitIn(seed, 'checkout', '-q', 'main');
+    commitFile(seed, 'Package.swift', '// 1.1', 'dep 1.1, not tagged yet');
+    gitIn(seed, 'push', '-q', 'origin', 'HEAD:main');
   });
 
   // made with git as each tool lays them out; none of the tools is run
@@ -541,6 +547,59 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     expect(err.details).toEqual({ path: at });
     expect(existsSync(join(at, 'Package.swift'))).toBe(true);
     expect(marks()).toEqual([]);
+  });
+
+  describe('a bare repository: a folder holding HEAD, objects and refs', () => {
+    const mirrorOf = () => join(wt, '.build', 'repositories', 'dep-1a2b3c4d');
+
+    it('a mirror, as SwiftPM keeps under .build/repositories, counts its branches as its remote’s', async () => {
+      ignoring('.build/\n');
+      swiftpm();
+      const mirror = mirrorOf();
+      expect(gitIn(mirror, 'config', 'remote.origin.mirror').trim()).toBe('true');
+      // its main holds a commit no tag holds, and it has no remote-tracking branch
+      expect(gitIn(mirror, 'rev-list', '--count', 'main', '--not', '--tags').trim()).toBe('1');
+      expect(gitIn(mirror, 'for-each-ref', 'refs/remotes')).toBe('');
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    it.each([
+      ['a bare clone, whose branches no fetch writes', false],
+      ['a push mirror (remote.<name>.mirror with no fetch refspec)', true],
+    ])(
+      'NESTED_REPOSITORY: one in an ignored folder holding a commit no remote-tracking branch, fetched ref or tag holds: %s',
+      async (_shape, pushMirror) => {
+        ignoring('.build/\n');
+        const bare = join(wt, '.build', 'repositories', 'copy');
+        gitIn(wt, 'clone', '-q', '--bare', upstream, bare);
+        if (pushMirror) gitIn(bare, 'remote', 'add', '--mirror=push', 'backup', upstream);
+        expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+        await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+          path: bare,
+          commits: 1,
+        });
+      },
+    );
+
+    it('NESTED_REPOSITORY: one in an ignored folder that git cannot read', async () => {
+      ignoring('.build/\n');
+      const broken = join(wt, '.build', 'repositories', 'broken');
+      mkdirSync(join(broken, 'objects'), { recursive: true });
+      mkdirSync(join(broken, 'refs'));
+      writeFileSync(join(broken, 'HEAD'), 'not a ref\n');
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+        path: broken,
+        error: expect.any(String),
+      });
+    });
+
+    it('NESTED_REPOSITORY: one outside any ignored folder, refused outright', async () => {
+      push();
+      const bare = join(wt, 'fixtures', 'repo.git');
+      gitIn(wt, 'init', '-q', '--bare', bare);
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare });
+    });
   });
 });
 

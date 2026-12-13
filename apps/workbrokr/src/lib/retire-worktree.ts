@@ -384,22 +384,30 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
 interface Survey {
   /**
    * The folder of every git repository that is neither the worktree itself nor one of its
-   * initialized submodules: a `.git` file or folder anywhere, as `git status` lists no ignored
-   * folder and only an untracked one's top. The walk goes on into each, as a dependency checkout
-   * may hold repositories of its own.
+   * initialized submodules, as `git status` lists no ignored folder and only an untracked one's
+   * top: one with a `.git` file or folder, which the walk goes on into, as a dependency checkout
+   * may hold repositories of its own; and a bare one (`bare`), a folder holding `HEAD`, `objects`
+   * and `refs`, which it never enters, as it never enters a `.git`.
    */
-  repos: string[];
-  /** Every `.gitignore` file (never one inside a `.git`). */
+  repos: { dir: string; bare: boolean }[];
+  /** Every `.gitignore` file (never one inside a repository's git folder). */
   ignoreFiles: string[];
 }
 
 function survey(root: string, own: Set<string>): Survey {
   const found: Survey = { repos: [], ignoreFiles: [] };
   const walk = (dir: string) => {
-    for (const d of entriesOf(dir)) {
+    const entries = entriesOf(dir);
+    const has = (name: string, folder: boolean) =>
+      entries.some((d) => d.name === name && d.isDirectory() === folder);
+    if (dir !== root && has('HEAD', false) && has('objects', true) && has('refs', true)) {
+      found.repos.push({ dir, bare: true });
+      return;
+    }
+    for (const d of entries) {
       const p = join(dir, d.name);
       if (d.name === '.git') {
-        if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.repos.push(dir);
+        if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.repos.push({ dir, bare: false });
       } else if (d.isDirectory()) walk(p);
       else if (d.name === '.gitignore' && d.isFile()) found.ignoreFiles.push(p);
     }
@@ -492,14 +500,23 @@ function removeAllBut(folder: string, keep: string[], removeEntry: (path: string
 
 /**
  * Refuses a repository inside the worktree whose work the removal would delete. One in an ignored
- * folder (a dependency checkout: SwiftPM's `.build/checkouts`, Terraform's `.terraform/modules`,
- * Mix's `deps`) is judged like a submodule: refused only for a change to its tracked files, a
- * stash, or a commit on its HEAD or a local branch that none of its remote-tracking branches or
- * tags hold (dependency managers check out fetched tags); its untracked files are not work, as the
- * folder is ignored. Any other is refused outright, and so is one that cannot be read. `own`: the
- * `.git` of the worktree and of each initialized submodule.
+ * folder (a dependency checkout: SwiftPM's `.build/checkouts` and its bare mirrors in
+ * `.build/repositories`, Terraform's `.terraform/modules`, Mix's `deps`) is judged like a
+ * submodule: refused only for a change to its tracked files (a bare one has none), a stash, or a
+ * commit on its HEAD or a local branch that none of its remote-tracking branches or tags hold
+ * (dependency managers check out fetched tags); its untracked files are not work, as the folder is
+ * ignored. Remote-tracking means what a fetch writes: `refs/remotes`, and every ref a configured
+ * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. Any
+ * other is refused outright, and so is one that cannot be read. `own`: the `.git` of the worktree
+ * and of each initialized submodule.
  */
-function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>, found: string[]): void {
+function nestedChecks(
+  s: Scene,
+  e: Listed,
+  admin: string,
+  own: Set<string>,
+  found: Survey['repos'],
+): void {
   if (found.length === 0) return;
   const firstLine = (r: { out: string; err: string }) =>
     r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;
@@ -533,7 +550,7 @@ function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>, foun
     ]);
     return r.code === 0 ? true : r.code === 1 ? false : firstLine(r);
   };
-  const judged = found.map((dir) => ({ dir, ignored: ignored(dir) }));
+  const judged = found.map(({ dir, bare }) => ({ dir, bare, ignored: ignored(dir) }));
   for (const { dir, ignored } of judged) {
     if (typeof ignored === 'string') cannotTell(dir, ignored);
     if (!ignored)
@@ -543,29 +560,35 @@ function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>, foun
         { path: dir },
       );
   }
-  for (const { dir } of judged) {
-    const at = gitDirAt(dir);
+  for (const { dir, bare } of judged) {
+    const at: GitAt = bare ? { kind: 'repo', gitDir: dir } : gitDirAt(dir);
     if (at.kind !== 'repo') cannotTell(dir, at.kind === 'unreadable' ? at.why : 'its .git is gone');
     const g = (args: string[]) => s.git.tryRun(['--git-dir', at.gitDir, ...args]);
-    const status = s.git.tryRun([
-      '--no-optional-locks',
-      '--git-dir',
-      at.gitDir,
-      '--work-tree',
-      dir,
-      'status',
-      '--porcelain',
-      '--untracked-files=no',
-    ]);
-    if (status.code !== 0) cannotTell(dir, firstLine(status));
-    const files = status.out.split('\n').filter((l) => l.length > 0).length;
-    if (files > 0)
-      refuse(
+    if (bare) {
+      // no work tree, so no change to compare; but git must be able to read it
+      const r = g(['rev-parse', '--git-dir']);
+      if (r.code !== 0) cannotTell(dir, firstLine(r));
+    } else {
+      const status = s.git.tryRun([
+        '--no-optional-locks',
+        '--git-dir',
+        at.gitDir,
+        '--work-tree',
         dir,
-        `${files} uncommitted change${files === 1 ? '' : 's'} to its tracked files`,
-        'commit and push them',
-        { files },
-      );
+        'status',
+        '--porcelain',
+        '--untracked-files=no',
+      ]);
+      if (status.code !== 0) cannotTell(dir, firstLine(status));
+      const files = status.out.split('\n').filter((l) => l.length > 0).length;
+      if (files > 0)
+        refuse(
+          dir,
+          `${files} uncommitted change${files === 1 ? '' : 's'} to its tracked files`,
+          'commit and push them',
+          { files },
+        );
+    }
     if (g(['rev-parse', '--verify', '-q', 'refs/stash']).code === 0)
       refuse(dir, 'a stash', 'apply or drop it', { stash: true });
     const tips: string[] = [];
@@ -575,13 +598,24 @@ function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>, foun
     if (branches.code !== 0) cannotTell(dir, firstLine(branches));
     tips.push(...branches.out.split('\n').filter((t) => t.trim()));
     if (tips.length === 0) continue; // no commit at all: nothing to lose
-    const r = g(['rev-list', '--count', ...tips, '--not', '--remotes', '--tags']);
+    // what a fetch writes: `+refs/*:refs/*` (a mirror) gives `--glob=refs/*`; a destination with no
+    // `*` names one ref, under refs/remotes as a rule, and is left out, which can only refuse more
+    const refspecs = g(['config', '--get-regexp', '^remote\\..*\\.fetch$']);
+    if (refspecs.code > 1) cannotTell(dir, firstLine(refspecs)); // 1: none configured
+    const fetched = refspecs.out
+      .split('\n')
+      .map((l) => l.slice(l.indexOf(' ') + 1).replace(/^\+/, ''))
+      .filter((v) => !v.startsWith('^') && v.includes(':'))
+      .map((v) => v.slice(v.indexOf(':') + 1))
+      .filter((dst) => dst.includes('*'))
+      .map((dst) => `--glob=${dst}`);
+    const r = g(['rev-list', '--count', ...tips, '--not', '--remotes', '--tags', ...fetched]);
     const n = Number(r.out.trim());
     if (r.code !== 0 || r.out.trim() === '' || !Number.isInteger(n)) cannotTell(dir, firstLine(r));
     if (n > 0)
       refuse(
         dir,
-        `${n} commit${n === 1 ? '' : 's'} on its HEAD or local branches that none of its remote-tracking branches or tags hold`,
+        `${n} commit${n === 1 ? '' : 's'} on its HEAD or local branches that none of its remote-tracking branches, fetched refs or tags hold`,
         `push ${n === 1 ? 'it' : 'them'}`,
         { commits: n },
       );
