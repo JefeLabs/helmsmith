@@ -35,7 +35,7 @@ export type ErrorCode =
   | 'OPERATION_IN_PROGRESS'
   /** A folder stands where a cut-off retire was deleting a worktree, without that retire's marker. */
   | 'FOLDER_NOT_MARKED'
-  /** A pruned worktree's marked folder holds a file changed after a cut-off retire marked it. */
+  /** A cut-off retire's marked folder holds a file changed after the retire marked it. */
   | 'FOLDER_CHANGED'
   /** A submodule's repository would go with the worktree holding commits nothing else holds, or could not be read. */
   | 'SUBMODULE_UNPUSHED'

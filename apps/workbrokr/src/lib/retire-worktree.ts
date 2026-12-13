@@ -476,12 +476,21 @@ function changedAfterMarker(folder: string): string | undefined {
   return walk(folder);
 }
 
-const changedSince = (folder: string, file: string) =>
-  new WorkkitError(
+/**
+ * A marked folder a rerun is about to finish: refused when a file in it changed after the marker,
+ * which `git status` may not see (an ignored file, one in a submodule folder whose `.git` the
+ * cut-off took, or any after a prune). Retire writes nothing in the folder after the mark but the
+ * marker.
+ */
+function unchangedSinceMarker(folder: string): 'live' | WorkkitError {
+  const file = changedAfterMarker(folder);
+  if (!file) return 'live';
+  return new WorkkitError(
     'FOLDER_CHANGED',
-    `${folder} holds ${file}, changed after a cut-off \`work retire\` marked the folder for deletion, so it is kept: with its registration pruned, git can no longer tell new work there. Move it away or delete it yourself, then retire again to finish the removal`,
+    `${folder} holds ${file}, changed after a cut-off \`work retire\` marked the folder for deletion, so it is kept: git status cannot see every new file there. Move it away or delete it yourself, then retire again to finish the removal`,
     { folder },
   );
+}
 
 const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
@@ -536,8 +545,7 @@ function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     if (found !== 'marked') return notMarked(m.path);
     if (existsSync(join(m.path, '.git'))) return 'stale';
     // `git status` cannot run without the registration: a file's time is what is left to judge
-    const changed = changedAfterMarker(m.path);
-    return changed ? changedSince(m.path, changed) : 'live';
+    return unchangedSinceMarker(m.path);
   }
   const admin = join(s.common, 'worktrees', m.name);
   // a new worktree made at the path has a registration of another name, or without the token
@@ -548,7 +556,9 @@ function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   // an empty folder is what the removal leaves between its marker and the folder
   if (found === 'gone' || found === 'empty') return 'live';
   // a cut-off removal only takes files away; anything changed, added or untracked is new work
-  return onlyTakenAway(s.git, admin, m.path, true) ? 'live' : 'stale';
+  if (!onlyTakenAway(s.git, admin, m.path, true)) return 'stale';
+  // and what git status does not list is judged by its time
+  return unchangedSinceMarker(m.path);
 }
 
 const isOpen = (e: Effort) => e.state === 'starting' || e.state === 'active';

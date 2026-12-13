@@ -39,6 +39,15 @@ const markToken = () =>
   (JSON.parse(readFileSync(join(marksDir(), marks()[0]), 'utf8')) as { token: string }).token;
 /** What a retire writes at the root of the folder it is deleting. */
 const MARKER = '.workbrokr-retiring';
+/**
+ * Waits until a file written now is dated after `folder`'s marker: a file clock can be coarse
+ * (Linux stamps files by its tick), so work made at once after a cut-off could share the
+ * marker's time.
+ */
+async function pastMarker(folder: string) {
+  const at = lstatSync(join(folder, MARKER)).mtimeMs + 20;
+  while (Date.now() < at) await new Promise((r) => setTimeout(r, 5));
+}
 const branchExists = (b: string) => gitIn(repo.main, 'branch', '--list', b).trim() !== '';
 const tip = (b: string) => gitIn(repo.main, 'rev-parse', b).trim();
 const push = () => gitIn(wt, 'push', '-q', 'origin', 'feat/x');
@@ -425,6 +434,7 @@ describe('retireWorktree: a removal that was cut off', () => {
         rmSync(join(folder, 'README.md'));
       });
       gitIn(repo.main, 'worktree', 'prune');
+      await pastMarker(wt);
       change(wt);
       await expect(retire()).rejects.toMatchObject({
         code: 'FOLDER_CHANGED',
@@ -439,6 +449,22 @@ describe('retireWorktree: a removal that was cut off', () => {
       expect(existsSync(`${wt}-kept`)).toBe(true);
     },
   );
+
+  it('FOLDER_CHANGED: before a prune too, an ignored file written after the mark, which git status does not list', async () => {
+    commitFile(wt, '.gitignore', 'build/\n', 'ignore build');
+    push();
+    await cutOff((folder) => rmSync(join(folder, 'README.md')));
+    await pastMarker(wt);
+    mkdirSync(join(wt, 'build'));
+    writeFileSync(join(wt, 'build', 'out.txt'), 'written after the cut-off');
+    expect(listed()).toContain(wt);
+    await expect(retire()).rejects.toMatchObject({
+      code: 'FOLDER_CHANGED',
+      details: { folder: wt },
+    });
+    expect(existsSync(join(wt, 'build', 'out.txt'))).toBe(true);
+    expect(marks()).toHaveLength(1);
+  });
 
   it('…but compares no folder’s time, which its own deletions change', async () => {
     commitFile(wt, 'sub/x.txt', 'x', 'x');
@@ -882,6 +908,26 @@ describe('retireWorktree: submodules', () => {
     expect(r.message).toMatch(/finished a removal that was cut off/);
     expect(existsSync(wt)).toBe(false);
     expect(existsSync(registration())).toBe(false);
+  });
+
+  it('FOLDER_CHANGED: new work in a submodule folder whose `.git` the cut-off took, which git status cannot see', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, 'lib', '.git'));
+      rmSync(join(folder, 'README.md'));
+    });
+    await pastMarker(wt);
+    writeFileSync(join(lib, 'new.txt'), 'made after the cut-off');
+    // lib is not listed at all
+    expect(gitIn(wt, 'status', '--porcelain', '--ignore-submodules=none')).toBe(
+      ` D README.md\n?? ${MARKER}\n`,
+    );
+    await expect(retire()).rejects.toMatchObject({
+      code: 'FOLDER_CHANGED',
+      details: { folder: wt },
+    });
+    expect(existsSync(join(lib, 'new.txt'))).toBe(true);
+    expect(marks()).toHaveLength(1);
   });
 
   it('checks in full a submodule given new work after the cut-off', async () => {
