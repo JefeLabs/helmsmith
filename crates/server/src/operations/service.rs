@@ -30,7 +30,7 @@ use crate::intents::IntentService;
 use crate::monitors::{Declared, MonitorError, MonitorService, Watched};
 use crate::paths::Paths;
 use crate::plugins::PluginManager;
-use crate::service::{AgentService, ServiceError};
+use crate::service::{default_place, AgentService};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
 
@@ -439,11 +439,18 @@ impl OperationService {
             self.store.remove_follow_up(monitor_id).await?;
         }
         // The follow-up is gone either way; a monitor not read again is only
-        // not sent, and said by its error's class.
+        // not sent, and said by its error's class. One deleted meanwhile is
+        // no fault.
         match monitors.get(monitor_id).await {
             Ok(monitor) => {
                 self.bus.publish(EventKind::MonitorUpdated(monitor));
             }
+            Err(e @ MonitorError::NotFound) => tracing::debug!(
+                monitor = %monitor_id,
+                reason = e.reason(),
+                "a monitor whose operation was taken off could not be read again, so no update \
+                 of it was sent"
+            ),
             Err(e) => tracing::warn!(
                 monitor = %monitor_id,
                 reason = e.reason(),
@@ -504,10 +511,10 @@ impl OperationService {
     }
 
     /// Whether an automatic run of `op` would start its agent where one may
-    /// be started unattended: this daemon's defaults put a new agent in a
-    /// container or a sandbox, and, when the operation names its repository,
-    /// a new agent of it is placed so. A repository gone has its own refusal
-    /// at the run.
+    /// be started unattended: `defaults` put a new agent in a container or a
+    /// sandbox, and, when the operation names its repository, a new agent of
+    /// it is placed so under the same `defaults`, never read again. A
+    /// repository gone has its own refusal at the run.
     async fn chat_runs_unattended(
         &self,
         op: &PromptOperation,
@@ -528,11 +535,9 @@ impl OperationService {
         let Some(repo) = read? else {
             return Ok(true);
         };
-        match self.agents.new_agent_place(&repo).await {
-            Ok((isolation, sandbox)) => Ok(automatic_place(isolation, sandbox)),
-            Err(ServiceError::Store(e)) => Err(e.into()),
-            Err(_) => Ok(false),
-        }
+        // A refusal of the place is no place an automatic run may use.
+        Ok(default_place(&repo, defaults)
+            .is_ok_and(|(isolation, sandbox)| automatic_place(isolation, sandbox)))
     }
 
     /// Who makes a call on `target` by hand: a person, or an alert from its

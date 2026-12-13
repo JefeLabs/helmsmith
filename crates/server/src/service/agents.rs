@@ -156,7 +156,7 @@ impl AgentService {
         repo: &Repo,
     ) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
         let defaults = self.inner.store.agent_defaults().await?;
-        agent_place(repo, false, (None, None), &defaults)
+        default_place(repo, &defaults)
     }
 
     /// [`Self::create_agent_with`]; with `commit` (a commit id: what a
@@ -612,6 +612,20 @@ pub(super) fn new_agent_isolation(
     }
 }
 
+/// The isolation and the sandbox a new agent of `repo` gets with none asked
+/// for under `defaults`, read already: what
+/// [`AgentService::new_agent_place`] answers with this daemon's.
+///
+/// # Errors
+///
+/// As `create_agent_with_sandbox`'s isolation and sandbox refusals.
+pub(crate) fn default_place(
+    repo: &Repo,
+    defaults: &smithagents_core::intent::AgentDefaults,
+) -> Result<(Isolation, Option<SandboxKind>), ServiceError> {
+    agent_place(repo, false, (None, None), defaults)
+}
+
 /// The isolation and the sandbox of a new agent of `repo`: those `asked`
 /// for, else `defaults`' (the isolation first, then the sandbox, which a
 /// container agent never has).
@@ -728,6 +742,31 @@ mod tests {
         assert_eq!(
             boxed_branch(None, "Alpha Centauri", id),
             format!("agent/{h}/alpha-centauri")
+        );
+    }
+
+    #[test]
+    fn a_new_agent_s_place_follows_the_defaults_it_is_given() {
+        use smithagents_core::intent::AgentDefaults;
+        let repo = Repo {
+            id: smithagents_core::ids::RepoId::new(),
+            path: "/path/to/alpha".into(),
+            source_control: Some(smithagents_core::agent::SourceControl::Git {
+                default_branch: "main".into(),
+            }),
+            created_at: chrono::Utc::now(),
+        };
+        let mut defaults = AgentDefaults::default();
+        defaults.isolation.default = Container;
+        assert_eq!(
+            default_place(&repo, &defaults).ok(),
+            Some((Container, None))
+        );
+        defaults.isolation.default = Worktree;
+        defaults.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+        assert_eq!(
+            default_place(&repo, &defaults).ok(),
+            Some((Worktree, Some(SandboxKind::StrandsBox)))
         );
     }
 

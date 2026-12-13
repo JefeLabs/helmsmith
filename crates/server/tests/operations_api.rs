@@ -1071,6 +1071,8 @@ async fn a_monitor_not_read_again_once_its_operation_is_taken_off_is_logged_by_c
     let said = logs.lines_with(&["could not be read again", &monitor]);
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("monitor_not_found"), "{said:?}");
+    // A monitor deleted in between is no fault: said at debug, not warned.
+    assert!(said[0].contains("DEBUG"), "{said:?}");
 }
 
 #[tokio::test]
