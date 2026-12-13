@@ -1315,3 +1315,26 @@ fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut Tes
         ["None", "Triage sum"]
     );
 }
+
+#[gpui_kit::test]
+fn enter_on_a_focused_save_sends_nothing(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    open_sheet(cx, &opened, "m1", None);
+    choose(cx, window, ON_ALERT_OPERATION_ID, 1);
+    assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
+    assert!(tab_to(cx, window, ON_ALERT_SAVE_ID), "Save takes no focus");
+    press(cx, window, "enter");
+    assert!(writes(&opened.fake).is_empty(), "Enter saved");
+    assert!(
+        drawn(cx, window, ON_ALERT_SHEET_ID),
+        "Enter closed the sheet"
+    );
+    // Space on it saves.
+    opened
+        .fake
+        .answer_set_on_alert(Ok(follow_up("m1", "triage")));
+    assert!(focused(cx, window, ON_ALERT_SAVE_ID));
+    press(cx, window, "space");
+    assert_eq!(writes(&opened.fake).len(), 1);
+}
