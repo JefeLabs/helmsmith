@@ -229,8 +229,10 @@ enum NoticeFrom {
     Send,
     /// A send refused for a turn in progress while the agent was not seen
     /// working, said in the daemon's own words once this many reads had
-    /// started: kept until the next send, unless a read started after it
-    /// brings rows of a turn (not tool rows), which another client ran.
+    /// started: kept until the next send, unless a later turn is seen: a row
+    /// of a turn (not a tool row) that an event or a read started after it
+    /// brings, which another client's turn wrote, or the agent seen working
+    /// and then not.
     Refused(u64),
     Stream,
     Read,
@@ -264,7 +266,8 @@ struct Session {
     /// before then.
     go_ahead: bool,
     /// The agents domain showed the agent working since the last send: a
-    /// refusal for a turn in progress is then that turn's.
+    /// refusal for a turn in progress is then that turn's, and a refused
+    /// turn's notice goes once it shows the agent not working.
     saw_working: bool,
     read: Option<Task<()>>,
     stream: Option<Task<()>>,
@@ -298,15 +301,39 @@ impl Session {
     }
 
     /// The read numbered `number` took `seqs`, of which `turns` are rows of
-    /// a turn: when it started after a refused turn's notice and took one of
-    /// them, another client's turn ran, and the notice goes.
+    /// a turn: when it started after a refused turn's notice, it is
+    /// [`Session::rows_taken`].
     fn rows_read(&mut self, number: u64, seqs: &[u64], turns: &[u64]) {
-        let Some((_, NoticeFrom::Refused(before))) = &self.notice else {
-            return;
-        };
-        if number > *before && seqs.iter().any(|seq| turns.contains(seq)) {
+        if matches!(self.notice, Some((_, NoticeFrom::Refused(before))) if number > before) {
+            self.rows_taken(seqs, turns);
+        }
+    }
+
+    /// The transcript took `seqs` new, of which `turns` are rows of a turn:
+    /// one of them means another client's turn ran, and a refused turn's
+    /// notice goes.
+    fn rows_taken(&mut self, seqs: &[u64], turns: &[u64]) {
+        let refused = matches!(self.notice, Some((_, NoticeFrom::Refused(_))));
+        if refused && seqs.iter().any(|seq| turns.contains(seq)) {
             self.notice = None;
         }
+    }
+
+    /// The agents domain shows the agent `working` or not. A refused turn's
+    /// notice goes once the agent was seen working since the send and is no
+    /// longer: since it shows only when the agent was not seen working at
+    /// the refusal, that turn came after it. Whether the notice went.
+    fn see_state(&mut self, working: bool) -> bool {
+        if working {
+            self.saw_working = true;
+            return false;
+        }
+        let refused = matches!(self.notice, Some((_, NoticeFrom::Refused(_))));
+        if refused && self.saw_working {
+            self.notice = None;
+            return true;
+        }
+        false
     }
 
     /// A choice's answer settled the members on in `settled`: they are taken
@@ -780,16 +807,20 @@ impl ChatsState {
         })
     }
 
-    /// Notes each chat whose agent the agents domain shows working.
-    fn see_working(&mut self, cx: &App) {
+    /// Shows each chat whether the agents domain shows its agent working
+    /// ([`Session::see_state`]), and redraws when a notice went.
+    fn see_working(&mut self, cx: &mut Context<Self>) {
         let Some(agents) = self.agents.upgrade() else {
             return;
         };
         let agents = agents.read(cx);
+        let mut went = false;
         for (agent, session) in &mut self.sessions {
-            if agents.agent(*agent).is_some_and(|held| working(held.state)) {
-                session.saw_working = true;
-            }
+            let working = agents.agent(*agent).is_some_and(|held| working(held.state));
+            went |= session.see_state(working);
+        }
+        if went {
+            cx.notify();
         }
     }
 
@@ -855,7 +886,9 @@ impl ChatsState {
             return;
         };
         let before = session.transcript.claimed();
+        let turns = rows_of_turns(std::slice::from_ref(&message));
         let seqs = session.transcript.take(vec![message]);
+        session.rows_taken(&seqs, &turns);
         let claimed = session.transcript.claimed().filter(|_| before.is_none());
         if seqs.is_empty() && claimed.is_none() {
             return;

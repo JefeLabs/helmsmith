@@ -1202,6 +1202,65 @@ fn a_turn_refused_with_no_sentence_says_it_is_still_working(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn the_rows_of_another_clients_turn_clear_the_refusals_sentence_with_no_read(
+    cx: &mut TestAppContext,
+) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    // Another client's turn began, and its refusal came before the event that shows it working.
+    h.fake.refuse(turn_refused("busy"));
+    assert!(h.send(cx, earth.id, "mine"), "not sent");
+    let sentence = Some(ChatNotice::Daemon("busy".to_owned()));
+    h.set_state(cx, &earth, AgentState::Working);
+    assert_eq!(h.notice(cx, earth.id), sentence, "while it works");
+    h.append(cx, message(earth.id, 1, Role::Tool, "a tool ran"));
+    assert_eq!(h.notice(cx, earth.id), sentence, "a tool row");
+    h.append(cx, message(earth.id, 2, Role::User, "other client"));
+    let cleared = h.notice(cx, earth.id);
+    assert_eq!(cleared, None, "the other turn's row clears it");
+    assert_eq!(h.reads_of(earth.id), [0], "a read cleared it");
+    assert_eq!(h.box_text(cx, earth.id), "mine", "the draft is kept");
+}
+
+#[gpui_kit::test]
+fn a_turn_seen_working_then_not_clears_the_refusals_sentence(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    h.fake.refuse(turn_refused("busy"));
+    assert!(h.send(cx, earth.id, "mine"), "not sent");
+    h.set_state(cx, &earth, AgentState::Working);
+    let sentence = Some(ChatNotice::Daemon("busy".to_owned()));
+    assert_eq!(h.notice(cx, earth.id), sentence, "while it works");
+    let redrawn = Rc::new(Cell::new(0_u32));
+    let count = redrawn.clone();
+    let chats = h.chats(cx);
+    let _observed = cx.update(|cx| cx.observe(&chats, move |_, _| count.set(count.get() + 1)));
+    h.set_state(cx, &earth, AgentState::Idle);
+    assert_eq!(h.notice(cx, earth.id), None, "the turn ended");
+    assert_eq!(redrawn.get(), 1, "the chats domain did not notify once");
+    assert_eq!(h.reads_of(earth.id), [0], "a read cleared it");
+    assert_eq!(h.box_text(cx, earth.id), "mine", "the draft is kept");
+}
+
+#[gpui_kit::test]
+fn a_sandboxs_clearing_up_keeps_the_refusals_sentence(cx: &mut TestAppContext) {
+    let earth = Agent {
+        state: AgentState::Done,
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth, vec![]);
+    h.fake.refuse(turn_refused(CLEARING_UP));
+    assert!(h.send(cx, earth.id, "mine"), "not sent");
+    // The clearing up adds no row of a turn and never shows the agent working.
+    h.append(cx, message(earth.id, 1, Role::Tool, "cleared up"));
+    h.set_state(cx, &earth, AgentState::Idle);
+    assert_eq!(
+        h.notice(cx, earth.id),
+        Some(ChatNotice::Daemon(CLEARING_UP.to_owned()))
+    );
+}
+
+#[gpui_kit::test]
 fn a_claimed_message_is_announced(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);

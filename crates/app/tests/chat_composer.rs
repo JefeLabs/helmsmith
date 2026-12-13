@@ -561,6 +561,29 @@ fn a_refused_message_is_added_to_new_typing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_refusals_sentence_goes_once_a_turn_is_seen_working_and_then_not(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.fake.refuse(turn_in_progress());
+    type_text(cx, h.window, "hello");
+    press(cx, h.window, "enter");
+    let sentence = "a turn is already in progress for this agent";
+    h.set_state(cx, &earth, AgentState::Working, 2);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(sentence),
+        "while it works"
+    );
+    h.set_state(cx, &earth, AgentState::Idle, 3);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID),
+        None,
+        "the turn ended"
+    );
+    assert_eq!(box_text(cx, h.window), "hello", "the draft is kept");
+}
+
+#[gpui_kit::test]
 fn each_tab_keeps_its_own_draft(cx: &mut TestAppContext) {
     let (earth, mercury) = (agent("Earth"), agent("Mercury"));
     let h = open(cx, &[earth.clone(), mercury.clone()], FakeChat::new());
