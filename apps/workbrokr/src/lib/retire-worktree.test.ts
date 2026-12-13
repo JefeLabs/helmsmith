@@ -986,8 +986,10 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       expect(existsSync(wt)).toBe(false);
     });
 
+    // the walk, which enters a bare repository to check its devices, refuses it first; `isCache`
+    // still refuses one it cannot read, which no test reaches now
     it.skipIf(process.getuid?.() === 0)(
-      'NESTED_REPOSITORY: one whose `worktrees` folder cannot be read, as workbrokr cannot tell whether it has linked worktrees',
+      'FOLDER_UNREADABLE: one whose `worktrees` folder cannot be read, as workbrokr cannot tell whether it has linked worktrees',
       async () => {
         ignoring('.build/\n');
         const bare = bareCopy('copy', network);
@@ -995,10 +997,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
         mkdirSync(worktrees);
         chmodSync(worktrees, 0o000);
         try {
-          await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
-            path: bare,
-            error: expect.stringContaining('EACCES'),
-          });
+          await refused(retire({ keepBranch: true }), 'FOLDER_UNREADABLE', { path: worktrees });
         } finally {
           chmodSync(worktrees, 0o755);
         }
@@ -2545,6 +2544,26 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     });
     expect(existsSync(join(mount, 'f.txt'))).toBe(true);
   });
+
+  // the walk judges neither by what it holds, as git judges them, but still checks their devices
+  it.for([
+    ['a nested clone’s .git folder', '.git/objects/pack', []],
+    ['a bare repository', 'objects/pack', ['--bare']],
+  ] as const)(
+    'MOUNT_POINT: a mount inside %s is refused on a first retire, as on a rerun',
+    async ([, below, how]) => {
+      commitFile(wt, '.gitignore', 'deps/\n', 'ignore dependencies');
+      push();
+      const at = join(wt, 'deps', 'dep');
+      gitIn(wt, 'init', '-q', ...how, at);
+      const mount = join(at, below);
+      expect(existsSync(mount)).toBe(true);
+      await refused(retire({ deviceOf: (p) => (p === mount ? 2n : 1n) }), 'MOUNT_POINT', {
+        worktree: wt,
+        path: mount,
+      });
+    },
+  );
 
   it('MOUNT_POINT: a rerun refuses a mount made in the marked folder since the cut-off, whose files keep their older times, and keeps the mark', async () => {
     commitFile(wt, '.gitignore', 'mnt/\n', 'ignore mounts');

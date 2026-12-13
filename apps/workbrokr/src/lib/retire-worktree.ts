@@ -549,7 +549,7 @@ interface Survey {
    * initialized submodules, as `git status` lists no ignored folder and only an untracked one's
    * top: one with a `.git` file or folder, which the walk goes on into, as a dependency checkout
    * may hold repositories of its own; and a bare one (`bare`), a folder holding `HEAD`, `objects`
-   * and `refs`, which it never enters, as it never enters a `.git`.
+   * and `refs`, which it never searches for more, as it never searches a `.git`.
    */
   repos: { dir: string; bare: boolean }[];
   /** Every `.gitignore` file (never one inside a repository's git folder). */
@@ -560,31 +560,50 @@ interface Survey {
  * Also refuses a folder that holds entries this user cannot delete (an empty one goes by its
  * parent), the root's parent included; it never enters a `.git` or a bare repository to check. And
  * a mount point (a folder on another device than the root: sshfs, NFS, a bind mount from another
- * file system), as the removal would cross into it and delete what is there.
+ * file system), as the removal would cross into it and delete what is there: inside a `.git`
+ * folder or a bare repository too, which it enters for that alone, so a folder there it cannot
+ * list is refused as well (`FOLDER_UNREADABLE`).
  */
 function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigint): Survey {
   const found: Survey = { repos: [], ignoreFiles: [] };
   deletableIn(dirname(root));
   const device = deviceOf(root);
-  const walk = (dir: string) => {
+  const sameDevice = (dir: string) => {
     if (dir !== root && deviceOf(dir) !== device)
       throw new WorkkitError(
         'MOUNT_POINT',
         `${dir} is a mount point inside ${root} (another file system), and retiring the worktree would delete what it holds there; unmount it, then retire again`,
         { worktree: root, path: dir },
       );
+  };
+  // below a `.git` folder or a bare repository, devices only: git judges what they hold
+  const devicesBelow = (dir: string) => {
+    for (const d of entriesOf(dir))
+      if (d.isDirectory()) {
+        const p = join(dir, d.name);
+        sameDevice(p);
+        devicesBelow(p);
+      }
+  };
+  const walk = (dir: string) => {
+    sameDevice(dir);
     const entries = entriesOf(dir);
     if (entries.length > 0) deletableIn(dir);
     const has = (name: string, folder: boolean) =>
       entries.some((d) => d.name === name && d.isDirectory() === folder);
     if (dir !== root && has('HEAD', false) && has('objects', true) && has('refs', true)) {
       found.repos.push({ dir, bare: true });
+      devicesBelow(dir);
       return;
     }
     for (const d of entries) {
       const p = join(dir, d.name);
       if (d.name === '.git') {
         if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.repos.push({ dir, bare: false });
+        if (d.isDirectory()) {
+          sameDevice(p);
+          devicesBelow(p);
+        }
       } else if (d.isDirectory()) walk(p);
       else if (d.name === '.gitignore' && d.isFile()) found.ignoreFiles.push(p);
     }
