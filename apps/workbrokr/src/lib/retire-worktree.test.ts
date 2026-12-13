@@ -247,6 +247,28 @@ describe('retireWorktree: refusals change nothing', () => {
     expect(existsSync(join(wt, '.git'))).toBe(true);
   });
 
+  it.each([['--skip-worktree'], ['--assume-unchanged']])(
+    'DIRTY_WORKTREE: an edit to a tracked file git was told not to look at (%s), which git status does not list',
+    async (bit) => {
+      push();
+      gitIn(wt, 'update-index', bit, 'README.md');
+      writeFileSync(join(wt, 'README.md'), 'a local edit');
+      expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+      await refused(retire(), 'DIRTY_WORKTREE', { worktree: wt, files: 1, hidden: true });
+      expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('a local edit');
+    },
+  );
+
+  it('…and retires one whose hidden files hold what the index does, or are absent, as a sparse checkout leaves them', async () => {
+    commitFile(wt, 'gone.txt', 'g', 'a file the sparse checkout leaves out');
+    push();
+    gitIn(wt, 'update-index', '--skip-worktree', 'README.md', 'gone.txt');
+    writeFileSync(join(wt, 'README.md'), 'hello'); // rewritten, same content
+    rmSync(join(wt, 'gone.txt'));
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
   it('UNPUSHED: commits no other branch, tag or remote-tracking branch holds', async () => {
     commitFile(wt, 'a.txt', 'a', 'unpushed work');
     commitFile(wt, 'b.txt', 'b', 'more');
@@ -721,6 +743,19 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       const bare = join(wt, 'fixtures', 'repo.git');
       gitIn(wt, 'clone', '-q', '--bare', upstream, bare);
       await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare });
+    });
+  });
+
+  it('NESTED_REPOSITORY: an edit in a checkout to a file git was told not to look at (skip-worktree)', async () => {
+    ignoring('/deps/\n');
+    const at = mix();
+    gitIn(at, 'update-index', '--skip-worktree', 'Package.swift');
+    writeFileSync(join(at, 'Package.swift'), '// a local edit');
+    expect(gitIn(at, 'status', '--porcelain')).toBe('');
+    await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+      path: at,
+      files: 1,
+      hidden: true,
     });
   });
 
@@ -1420,6 +1455,19 @@ describe('retireWorktree: submodules', () => {
     expect(gitIn(lib, 'status', '--porcelain')).toBe('');
     await retire();
     expect(existsSync(wt)).toBe(false);
+  });
+
+  it('DIRTY_WORKTREE: an edit in the submodule to a file git was told not to look at (skip-worktree)', async () => {
+    push();
+    gitIn(lib, 'update-index', '--skip-worktree', 'f.txt');
+    writeFileSync(join(lib, 'f.txt'), 'a local edit');
+    expect(gitIn(wt, 'status', '--porcelain', '--ignore-submodules=none')).toBe('');
+    await refused(retire(), 'DIRTY_WORKTREE', {
+      worktree: wt,
+      submodule: 'lib',
+      files: 1,
+      hidden: true,
+    });
   });
 
   it('SUBMODULE_UNPUSHED: a submodule commit none of its remote-tracking branches hold, though the superproject is clean and pushed, --keep-branch or not', async () => {

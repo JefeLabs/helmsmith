@@ -25,8 +25,13 @@ export interface SyncResult {
 export class Git {
   constructor(readonly cwd: string) {}
 
-  tryRun(args: string[]): { code: number; out: string; err: string } {
-    const r = spawnSync('git', args, { cwd: this.cwd, encoding: 'utf8' });
+  /** `env`: variables to add to the inherited environment, as GIT_INDEX_FILE. */
+  tryRun(args: string[], env?: NodeJS.ProcessEnv): { code: number; out: string; err: string } {
+    const r = spawnSync('git', args, {
+      cwd: this.cwd,
+      encoding: 'utf8',
+      env: env ? { ...process.env, ...env } : undefined,
+    });
     return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
   }
 

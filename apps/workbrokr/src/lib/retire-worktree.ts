@@ -3,10 +3,12 @@ import {
   accessSync,
   type BigIntStats,
   constants,
+  copyFileSync,
   type Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -16,6 +18,7 @@ import {
   type Stats,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
   type Effort,
@@ -263,6 +266,73 @@ function foreignGit(root: string, admin: string): string | undefined {
   return canonical(gitDir) === canonical(admin) ? undefined : gitDir;
 }
 
+/**
+ * The paths of `ls-files -v --stage -z` records git was told not to look at: skip-worktree (`S`,
+ * `s`) or assume-unchanged (a lowercase tag), submodule entries aside. `git status` skips them.
+ */
+function hiddenEntries(records: string[]): string[] {
+  return records
+    .filter((rec) => (rec[0] === 'S' || /[a-z]/.test(rec[0])) && !rec.startsWith('160000 ', 2))
+    .map((rec) => rec.slice(rec.indexOf('\t') + 1));
+}
+
+/**
+ * How many of `paths` (hidden entries of the repository at `gitDir`, relative to `workTree`)
+ * differ from the index, as `git status` would judge them without their bits: through a copy of
+ * the index with the bits cleared, so git applies its own filters, modes and links. Paths absent
+ * from disk are not compared (a sparse checkout leaves them out). The reason, when git cannot tell.
+ */
+function hiddenChanged(
+  git: Git,
+  gitDir: string,
+  workTree: string,
+  paths: string[],
+  pre: string[] = [],
+): number | string {
+  const present = paths.filter((p) => {
+    try {
+      lstatSync(join(workTree, p));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (present.length === 0) return 0;
+  const why = (r: { out: string; err: string }) =>
+    r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;
+  const dir = mkdtempSync(join(tmpdir(), 'workbrokr-index-'));
+  try {
+    const env = { GIT_INDEX_FILE: join(dir, 'index') };
+    copyFileSync(join(gitDir, 'index'), env.GIT_INDEX_FILE);
+    // run at the work tree's top, so the paths read as they are listed
+    const base = [
+      '-C',
+      workTree,
+      ...pre,
+      '--literal-pathspecs',
+      '--git-dir',
+      gitDir,
+      '--work-tree',
+      workTree,
+    ];
+    // one bit a call: when both flags are given, update-index applies only the last
+    for (const flag of ['--no-skip-worktree', '--no-assume-unchanged']) {
+      const clear = git.tryRun([...base, 'update-index', flag, '--', ...present], env);
+      if (clear.code !== 0) return why(clear);
+    }
+    const diff = git.tryRun(
+      [...base, 'diff', '--no-ext-diff', '--name-only', '-z', '--', ...present],
+      env,
+    );
+    if (diff.code !== 0) return why(diff);
+    return diff.out.split('\0').filter((p) => p.length > 0).length;
+  } catch (err) {
+    return (err as Error).message;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** The folder a git folder keeps its refs in: its `commondir` when it is a linked worktree's. */
 function commonOf(gitDir: string): string {
   const file = join(gitDir, 'commondir');
@@ -359,7 +429,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
     return within(canonical(admin), common) || within(canonical(e.path), common);
   };
   const walk = (gitDir: string, workTree: string, prefix: string) => {
-    const args = ['--git-dir', gitDir, '--work-tree', workTree, 'ls-files', '--stage', '-z'];
+    const args = ['--git-dir', gitDir, '--work-tree', workTree, 'ls-files', '-v', '--stage', '-z'];
     let out: string;
     if (!prefix) out = s.git.run(args);
     else {
@@ -367,10 +437,26 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
       if (r.code !== 0) cannotTell(prefix, r.err.trim().split('\n')[0]);
       out = r.out;
     }
+    // each record: its tag, a space, then `<mode> <object> <stage>\t<path>`
+    const records = out.split('\0').filter((rec) => rec.length > 0);
+    const where = prefix ? { submodule: prefix } : {};
+    const shownIn = prefix ? `the submodule ${prefix} of ${e.path}` : e.path;
+    const hidden = hiddenChanged(s.git, gitDir, workTree, hiddenEntries(records));
+    if (typeof hidden === 'string')
+      throw new WorkkitError(
+        'DIRTY_WORKTREE',
+        `workbrokr cannot tell whether files git was told not to look at (skip-worktree or assume-unchanged) in ${shownIn} were edited (${hidden}); check them with \`git ls-files -v\`, then retire again`,
+        { worktree: e.path, ...where, error: hidden },
+      );
+    if (hidden > 0)
+      throw new WorkkitError(
+        'DIRTY_WORKTREE',
+        `${shownIn} has ${hidden} edited file${hidden === 1 ? '' : 's'} that git was told not to look at (skip-worktree or assume-unchanged, listed by \`git ls-files -v\` with an S or a lowercase tag), which git status does not show; commit them, or undo the edits, before retiring it`,
+        { worktree: e.path, ...where, files: hidden, hidden: true },
+      );
     const paths = new Set(
-      out
-        .split('\0')
-        .filter((rec) => rec.startsWith('160000 '))
+      records
+        .filter((rec) => rec.startsWith('160000 ', 2))
         .map((rec) => rec.slice(rec.indexOf('\t') + 1)),
     );
     for (const p of paths) {
@@ -642,6 +728,19 @@ function nestedChecks(
           `${files} uncommitted change${files === 1 ? '' : 's'} to its tracked files`,
           'commit and push them',
           { files },
+        );
+      // and the edits git status does not show: files it was told not to look at
+      const listed = g(['ls-files', '-v', '--stage', '-z']);
+      if (listed.code !== 0) cannotTell(dir, firstLine(listed));
+      const records = listed.out.split('\0').filter((rec) => rec.length > 0);
+      const hidden = hiddenChanged(s.git, at.gitDir, dir, hiddenEntries(records));
+      if (typeof hidden === 'string') cannotTell(dir, hidden);
+      if (hidden > 0)
+        refuse(
+          dir,
+          `${hidden} edited file${hidden === 1 ? '' : 's'} git was told not to look at (skip-worktree or assume-unchanged), which git status does not show`,
+          'commit and push them, or undo the edits',
+          { files: hidden, hidden: true },
         );
     }
     if (g(['rev-parse', '--verify', '-q', 'refs/stash']).code === 0)
