@@ -388,55 +388,54 @@ describe('retireWorktree: refusals change nothing', () => {
     }
   });
 
-  // a file system that takes such a name (not APFS) gives git's own record; elsewhere, ls-files is
-  // made to print one, as workbrokr reads it: the byte decoded as U+FFFD
-  it.for([['git’s own record'], ['a record ls-files is made to print']] as const)(
-    'DIRTY_WORKTREE: a hidden path that is not valid UTF-8 is "cannot tell", never skipped: %s',
-    async ([how], ctx) => {
-      push();
-      const tryRun = Git.prototype.tryRun;
-      let restore = () => {};
-      if (how === 'git’s own record') {
-        const name = Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')]);
-        try {
-          writeFileSync(Buffer.concat([Buffer.from(`${wt}/`), name]), 'x');
-        } catch {
-          return ctx.skip(); // the file system refuses the name
-        }
-        gitIn(wt, 'add', '.');
-        gitIn(wt, 'commit', '-q', '-m', 'a name that is not valid UTF-8');
-        push();
-        // the name's bytes as they are, which an argument cannot carry
-        const r = spawnSync('git', ['update-index', '--skip-worktree', '-z', '--stdin'], {
-          cwd: wt,
-          input: Buffer.concat([name, Buffer.from([0])]),
-        });
-        expect(r.status).toBe(0);
-      } else {
-        gitIn(wt, 'update-index', '--skip-worktree', 'README.md');
-        const spy = vi.spyOn(Git.prototype, 'tryRun').mockImplementation(function (
-          this: Git,
-          args,
-          env,
-          input,
-        ) {
-          const r = tryRun.call(this, args, env, input);
-          if (!args.includes('ls-files') || !args.includes('--stage')) return r;
-          const record = r.out.split('\0').find((rec) => rec.endsWith('\tREADME.md')) ?? '';
-          return { ...r, out: `${r.out}${record.replace('\tREADME.md', '\tbad-�.txt')}\0` };
-        });
-        restore = () => spy.mockRestore();
-      }
-      try {
-        await refused(retire(), 'DIRTY_WORKTREE', {
-          worktree: wt,
-          error: expect.stringMatching(/not valid UTF-8/),
-        });
-      } finally {
-        restore();
-      }
-    },
-  );
+  // a name that is not valid UTF-8, which reads, as workbrokr reads git's paths, with U+FFFD
+  const badName = Buffer.concat([Buffer.from('bad-'), Buffer.from([0xff]), Buffer.from('.txt')]);
+  const nul = Buffer.from([0]);
+  /** Runs git in the worktree with `input` as bytes on stdin, which an argument cannot carry. */
+  const gitBytes = (args: string[], input: Buffer) => {
+    const r = spawnSync('git', args, { cwd: wt, input });
+    expect(r.status, r.stderr.toString()).toBe(0);
+    return r.stdout.toString().trim();
+  };
+
+  it('a hidden entry whose name is not valid UTF-8 and that stands nowhere, as a sparse checkout leaves it, is judged by its bit: nothing on disk to lose, so the retire finishes', async () => {
+    // committed, and only ever in the index, marked skip-worktree
+    const blob = gitBytes(['hash-object', '-w', '--stdin'], Buffer.from('x'));
+    gitBytes(
+      ['update-index', '-z', '--index-info'],
+      Buffer.concat([Buffer.from(`100644 ${blob}\t`), badName, nul]),
+    );
+    gitBytes(['update-index', '--skip-worktree', '-z', '--stdin'], Buffer.concat([badName, nul]));
+    gitIn(wt, 'commit', '-q', '-m', 'a name that is not valid UTF-8, left out');
+    push();
+    expect(gitIn(wt, 'ls-files', '-v')).toMatch(/^S "bad-\\377\.txt"$/m);
+    expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  // the retire after is not run: the walks read such a name as a raw error (before point 51)
+  it('DIRTY_WORKTREE: a hidden file on disk whose name is not valid UTF-8 cannot be told from another: the refusal says how to clear its bit (on a file system that takes such a name)', async (ctx) => {
+    try {
+      writeFileSync(Buffer.concat([Buffer.from(`${wt}/`), badName]), 'x');
+    } catch {
+      return ctx.skip(); // the file system refuses the name, as APFS does
+    }
+    gitIn(wt, 'add', '.');
+    gitIn(wt, 'commit', '-q', '-m', 'a name that is not valid UTF-8');
+    push();
+    gitBytes(['update-index', '--skip-worktree', '-z', '--stdin'], Buffer.concat([badName, nul]));
+    const err = retire().catch((e: unknown) => e);
+    await refused(
+      err.then((e) => Promise.reject(e)),
+      'DIRTY_WORKTREE',
+      { worktree: wt, path: join(wt, Buffer.from(badName).toString()) },
+    );
+    const { message } = (await err) as Error;
+    expect(message).toMatch(/--no-skip-worktree/);
+    expect(message).toMatch(/sparse-checkout disable/);
+    expect(message).not.toMatch(/retire again/);
+  });
 
   it('DIRTY_WORKTREE: counts the hidden edits only, beside an ordinary one', async () => {
     commitFile(wt, 'other.txt', 'o', 'another file');

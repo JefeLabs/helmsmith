@@ -304,12 +304,41 @@ function hiddenEntries(records: string[]): string[] {
 }
 
 /**
+ * Whether a name on disk below `top` reads as `rel` does, as workbrokr reads git's paths (UTF-8,
+ * a byte that is not valid UTF-8 becoming U+FFFD), so a file git lists that way may stand there.
+ * A folder it cannot read may hold one.
+ */
+function mayStand(top: string, rel: string): boolean {
+  let at: Buffer[] = [Buffer.from(top)];
+  for (const part of rel.split('/')) {
+    const next: Buffer[] = [];
+    for (const dir of at) {
+      let names: Buffer[];
+      try {
+        names = readdirSync(dir, { encoding: 'buffer' });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+        return true;
+      }
+      for (const name of names)
+        if (name.toString('utf8') === part) next.push(Buffer.concat([dir, Buffer.from(sep), name]));
+    }
+    if (next.length === 0) return false;
+    at = next;
+  }
+  return true;
+}
+
+/**
  * How many of `paths` (hidden entries of the repository at `gitDir`, relative to `workTree`)
  * differ from the index, as `git status` would judge them without their bits: through a copy of
  * the index with the bits cleared, so git applies its own filters, modes and links. Paths absent
  * from disk are not compared (a sparse checkout leaves them out). The paths go on stdin, and the
  * diff takes none, keeping only their names: they may be more than one argument list holds
- * (`core.ignoreStat` marks every file git adds assume-unchanged). The reason, when git cannot tell.
+ * (`core.ignoreStat` marks every file git adds assume-unchanged). The reason, when git cannot tell;
+ * `unnamed`, a path whose name is not valid UTF-8 and which stands on disk, when workbrokr cannot
+ * tell which file it is.
  */
 function hiddenChanged(
   git: Git,
@@ -317,7 +346,7 @@ function hiddenChanged(
   workTree: string,
   paths: string[],
   pre: string[] = [],
-): number | string {
+): number | string | { unnamed: string } {
   const exists = (p: string) => {
     try {
       lstatSync(join(workTree, p));
@@ -326,11 +355,13 @@ function hiddenChanged(
       return false;
     }
   };
-  // a name that is not valid UTF-8 reads with U+FFFD in it, a path no file has: never taken for
-  // one a sparse checkout left out. A real name holding U+FFFD that is absent is refused too
-  const garbled = paths.find((p) => p.includes('�') && !exists(p));
-  if (garbled !== undefined)
-    return `${garbled} is not valid UTF-8 as git lists it, so workbrokr cannot look at it`;
+  // a name that is not valid UTF-8 reads with U+FFFD in it, a path no file has. Absent from disk,
+  // as a sparse checkout leaves an entry, it is judged as any absent path, by its bit: nothing on
+  // disk to lose. But when a name on disk reads the same, which file it is cannot be told, as its
+  // bytes are lost. A name that really holds U+FFFD is found by `lstat`, and compared as any other:
+  // git refuses to clear the bit of a path its index does not hold, which is then "cannot tell"
+  const unnamed = paths.find((p) => p.includes('�') && !exists(p) && mayStand(workTree, p));
+  if (unnamed !== undefined) return { unnamed: join(workTree, unnamed) };
   const present = paths.filter(exists);
   if (present.length === 0) return 0;
   const why = (r: { out: string; err: string }) =>
@@ -481,6 +512,12 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
     const where = prefix ? { submodule: prefix } : {};
     const shownIn = prefix ? `the submodule ${prefix} of ${e.path}` : e.path;
     const hidden = hiddenChanged(s.git, gitDir, workTree, hiddenEntries(records));
+    if (typeof hidden === 'object')
+      throw new WorkkitError(
+        'DIRTY_WORKTREE',
+        `${hidden.unnamed}, a file in ${shownIn} that git was told not to look at (skip-worktree or assume-unchanged), has a name that is not valid UTF-8 as git lists it, so workbrokr cannot tell which file on disk it is, nor whether it was edited. Clear its bit so \`git status\` judges it (\`git update-index --no-skip-worktree -z --stdin\`, or \`--no-assume-unchanged\`, given the name's bytes; for a sparse checkout, \`git sparse-checkout disable\`), or rename it to a valid name, which \`git status\` then lists, or remove the worktree yourself`,
+        { worktree: e.path, ...where, path: hidden.unnamed },
+      );
     if (typeof hidden === 'string')
       throw new WorkkitError(
         'DIRTY_WORKTREE',
@@ -975,6 +1012,8 @@ function nestedChecks(
       if (listed.code !== 0) cannotTell(dir, firstLine(listed));
       const records = listed.out.split('\0').filter((rec) => rec.length > 0);
       const hidden = hiddenChanged(s.git, at.gitDir, dir, hiddenEntries(records), NESTED);
+      if (typeof hidden === 'object')
+        cannotTell(dir, `${hidden.unnamed}, a hidden file, has a name that is not valid UTF-8`);
       if (typeof hidden === 'string') cannotTell(dir, hidden);
       if (hidden > 0)
         refuse(
