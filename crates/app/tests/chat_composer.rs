@@ -2,10 +2,12 @@
 //! headless shell, with [`FakeChat`] standing in for the daemon's chat: Enter
 //! sends and empties the box, Shift+Enter breaks the line, the send button
 //! follows the chat and the agent, a text the daemon did not take comes back,
-//! typed text outlives its tab, and the mode dropdown offers the agent's
-//! modes and sends the one it shows. Tabs open as `tests/chat_ui.rs` opens
-//! them, on a recording host with a fake connection seam, on a model seeded
-//! connected. No daemon, no real window.
+//! typed text outlives its tab, the mode dropdown offers the agent's modes
+//! and sends the one it shows, and the model and thinking dropdowns send a
+//! choice, one at a time for each agent, and follow its answer, with Send off
+//! until it is answered. Tabs open as `tests/chat_ui.rs` opens them, on a
+//! recording host with a fake connection seam, on a model seeded connected.
+//! No daemon, no real window.
 //!
 //! The kit's `Textarea` takes no element id of its own, so the composer's
 //! frame carries [`COMPOSER_INPUT_ID`] and the box is the one multi-line text
@@ -21,9 +23,10 @@ use std::rc::Rc;
 use chrono::Utc;
 use common::chat::{message, turn_in_progress, FakeChat};
 use common::page::choose_in_menu;
-use common::programs::programs_with_modes;
-use common::steps::{click, disabled, frame, label_of, name_of, type_into, with_window};
+use common::programs::{programs_with_models, programs_with_modes};
+use common::steps::{click, disabled, drawn, frame, label_of, name_of, type_into, with_window};
 use common::ui::{agent, fake_connection, open_shell_options};
+use futures::channel::oneshot;
 use gpui_kit::base::Root;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
@@ -32,21 +35,24 @@ use gpui_kit::{
     Pixels, Point, Render, Role, Styled as _, Subscription, TestAppContext, Window, WindowBounds,
     WindowHandle, WindowOptions,
 };
-use smithagents_app::chat_vm::STILL_WORKING;
+use smithagents_app::chat_vm::{status_sentence, LOST, STILL_WORKING};
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::tabs::SharedHost;
 use smithagents_app::views::chat::{
-    CHAT_NOTICE_LINE_ID, COMPOSER_INPUT_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
+    CHAT_DETAIL_ID, CHAT_NOTICE_LINE_ID, CHAT_STATUS_ID, COMPOSER_EFFORT_ID, COMPOSER_INPUT_ID,
+    COMPOSER_MODEL_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID,
 };
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::{ClientError, ReplyChunk};
 use smithagents_core::agent::{
-    Agent, AgentProgram, AgentState, Role as MessageRole, TurnMode, MODE_UNAVAILABLE,
+    Agent, AgentPatch, AgentProgram, AgentState, Effort, Role as MessageRole, TurnMode,
+    INVALID_MODEL, MODE_UNAVAILABLE,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 
 /// A shell with the fake chat.
@@ -140,6 +146,33 @@ impl Chat {
     /// lists every mode, agy Agent alone.
     fn load_programs(&self, cx: &mut TestAppContext) {
         self.act(cx, Action::ProgramsLoaded(programs_with_modes()));
+    }
+
+    /// The daemon's programs status with Claude Code's models and thinking
+    /// levels, and the runtime's defaults: Claude Code on `opus`, with no
+    /// thinking level.
+    fn load_models(&self, cx: &mut TestAppContext) {
+        self.act(cx, Action::ProgramsLoaded(programs_with_models()));
+        let mut defaults = AgentDefaults::default();
+        defaults.programs.claude_code = ProgramDefaults {
+            model: Some("opus".to_owned()),
+            effort: None,
+        };
+        self.act(cx, Action::AgentDefaultsLoaded(defaults));
+    }
+
+    /// Chooses `item` in the dropdown `id`.
+    fn pick(&self, cx: &mut TestAppContext, id: &'static str, item: &str) {
+        click(cx, self.window, id);
+        choose_in_menu(cx, self.window, item);
+    }
+
+    /// What the row's model dropdown and the header's detail say.
+    fn model_and_header(&self, cx: &mut TestAppContext) -> (Option<String>, Option<String>) {
+        (
+            label_of(cx, self.window, COMPOSER_MODEL_ID),
+            label_of(cx, self.window, CHAT_DETAIL_ID),
+        )
     }
 
     /// Gives `agent`'s box the focus as the kit does, without a click that
@@ -253,6 +286,42 @@ fn mode_shown(cx: &mut TestAppContext, window: WindowHandle<Root>) -> (Option<St
         label_of(cx, window, COMPOSER_MODE_ID),
         disabled(cx, window, COMPOSER_MODE_ID),
     )
+}
+
+/// A choice of the model `id`; `None` is the runtime's.
+fn model(id: Option<&str>) -> AgentPatch {
+    AgentPatch {
+        model: Some(id.map(str::to_owned)),
+        effort: None,
+    }
+}
+
+/// A choice of the thinking level `effort`.
+fn thinking(effort: Effort) -> AgentPatch {
+    AgentPatch {
+        model: None,
+        effort: Some(Some(effort)),
+    }
+}
+
+/// Sends a late choice's answer, and draws a frame.
+fn release(cx: &mut TestAppContext, window: WindowHandle<Root>, answer: oneshot::Sender<()>) {
+    assert!(answer.send(()).is_ok(), "the choice no longer waits");
+    frame(cx, window);
+}
+
+/// Both texts as `Some`, for comparing with what is drawn.
+fn both(first: &str, second: &str) -> (Option<String>, Option<String>) {
+    (Some(first.to_owned()), Some(second.to_owned()))
+}
+
+/// What the daemon answers a model it does not take, with its own sentence.
+fn invalid_model() -> LinkError {
+    LinkError::Client(ClientError::Api {
+        status: 400,
+        code: "invalid_model".to_owned(),
+        message: INVALID_MODEL.to_owned(),
+    })
 }
 
 /// What the daemon answers a message in a mode its agent's sandbox cannot
@@ -724,4 +793,493 @@ fn a_refused_mode_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
         Some(MODE_UNAVAILABLE)
     );
     assert_eq!(box_text(cx, h.window), "hello");
+}
+
+#[gpui_kit::test]
+fn choosing_a_model_sends_the_patch_and_the_row_follows_the_answer(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Default (Claude Opus)", "Claude Code · opus")
+    );
+    h.fake.hold(earth.clone());
+    let answer = h.fake.later_choice();
+    click(cx, h.window, COMPOSER_MODEL_ID);
+    assert_eq!(
+        menu_checks(cx, h.window),
+        [Some(true), None, None, None, None, None],
+        "the runtime's model is checked"
+    );
+    choose_in_menu(cx, h.window, "Claude Sonnet");
+    assert_eq!(h.fake.chosen(), [(earth.id, model(Some("sonnet")))]);
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · opus"),
+        "the row shows the choice from the click, and the header waits for the answer"
+    );
+
+    release(cx, h.window, answer);
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · sonnet"),
+        "the answer, with no event"
+    );
+
+    h.pick(cx, COMPOSER_MODEL_ID, "Default (Claude Opus)");
+    assert_eq!(h.fake.chosen().last(), Some(&(earth.id, model(None))));
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Default (Claude Opus)", "Claude Code · opus"),
+        "back to the runtime's model"
+    );
+}
+
+/// What the row's model and thinking dropdowns say.
+fn row(cx: &mut TestAppContext, window: WindowHandle<Root>) -> (Option<String>, Option<String>) {
+    (
+        label_of(cx, window, COMPOSER_MODEL_ID),
+        label_of(cx, window, COMPOSER_EFFORT_ID),
+    )
+}
+
+/// An agent on Sonnet: chooses Haiku, then, before its answer comes, Sonnet,
+/// High thinking and the runtime's model; the daemon takes Haiku or refuses
+/// it (`haiku_refused`). Only Haiku is sent until it answers; then the three
+/// made meanwhile go as one patch, the runtime's model over Sonnet, and the
+/// row and the header end on them.
+fn choices_made_while_one_is_in_flight(cx: &mut TestAppContext, haiku_refused: bool) {
+    let earth = Agent {
+        model: Some("sonnet".to_owned()),
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    if haiku_refused {
+        h.fake.refuse_choice(invalid_model());
+    }
+    let (haiku, merged) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    h.pick(cx, COMPOSER_MODEL_ID, "Default (Claude Opus)");
+    assert_eq!(
+        h.fake.chosen(),
+        [(earth.id, model(Some("haiku")))],
+        "the picks made while Haiku is in flight send nothing"
+    );
+    assert_eq!(
+        row(cx, h.window),
+        both("Default (Claude Opus)", "High thinking"),
+        "the row shows the last choices from the click"
+    );
+
+    release(cx, h.window, haiku);
+    let runtime_s_and_high = AgentPatch {
+        model: Some(None),
+        effort: Some(Some(Effort::High)),
+    };
+    assert_eq!(
+        h.fake.chosen(),
+        [
+            (earth.id, model(Some("haiku"))),
+            (earth.id, runtime_s_and_high)
+        ],
+        "Haiku's answer sends the choices made meanwhile as one patch, Haiku refused: \
+         {haiku_refused}"
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Default (Claude Opus)", "Claude Code · sonnet"),
+        "Haiku's answer, which a later model choice superseded, is not taken"
+    );
+
+    release(cx, h.window, merged);
+    assert_eq!(
+        row(cx, h.window),
+        both("Default (Claude Opus)", "High thinking")
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · opus · thinking high"),
+        "the header ends on the last choices, Haiku refused: {haiku_refused}"
+    );
+    assert!(
+        !drawn(cx, h.window, CHAT_NOTICE_LINE_ID),
+        "a refusal a later choice superseded is not said"
+    );
+}
+
+#[gpui_kit::test]
+fn choices_made_while_one_is_in_flight_wait_and_go_as_one_patch(cx: &mut TestAppContext) {
+    choices_made_while_one_is_in_flight(cx, false);
+}
+
+#[gpui_kit::test]
+fn choices_made_while_a_refused_one_is_in_flight_are_still_sent(cx: &mut TestAppContext) {
+    choices_made_while_one_is_in_flight(cx, true);
+}
+
+#[gpui_kit::test]
+fn a_model_choice_and_a_thinking_choice_made_meanwhile_both_stay(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let (sonnet, high) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    assert_eq!(h.fake.chosen(), [(earth.id, model(Some("sonnet")))]);
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Sonnet", "High thinking"),
+        "chosen"
+    );
+
+    release(cx, h.window, sonnet);
+    assert_eq!(
+        h.fake.chosen(),
+        [
+            (earth.id, model(Some("sonnet"))),
+            (earth.id, thinking(Effort::High))
+        ]
+    );
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Sonnet", "High thinking"),
+        "after the model's answer"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · sonnet"),
+        "the model's answer is taken while the thinking level is in flight"
+    );
+
+    release(cx, h.window, high);
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Sonnet", "High thinking"),
+        "after both answers"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · sonnet · thinking high")
+    );
+}
+
+/// A model choice the daemon refuses, then a thinking choice made before
+/// its answer, which the daemon takes: the refusal is said and the model
+/// goes back to the stored one, and the level taken stays.
+#[gpui_kit::test]
+fn a_refused_model_is_said_when_a_thinking_choice_made_meanwhile_is_taken(cx: &mut TestAppContext) {
+    let earth = Agent {
+        model: Some("haiku".to_owned()),
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    h.fake.refuse_choice(invalid_model());
+    let (refused, taken) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    release(cx, h.window, refused);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL),
+        "the model's refusal is said"
+    );
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Haiku", "High thinking"),
+        "the stored model, and the level still in flight"
+    );
+
+    release(cx, h.window, taken);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL),
+        "the level's answer leaves the model's refusal"
+    );
+    assert_eq!(
+        row(cx, h.window),
+        both("Claude Haiku", "High thinking"),
+        "the stored model, and the level taken"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · haiku · thinking high")
+    );
+}
+
+/// Sonnet in flight, then Haiku and High thinking merged and refused whole:
+/// the refusal is said for both members, a taken model choice leaves it
+/// (the level is still the refused one), and a taken level choice then
+/// clears it.
+#[gpui_kit::test]
+fn a_merged_refusal_is_cleared_member_by_member(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let sonnet = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.fake.refuse_choice(invalid_model());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    release(cx, h.window, sonnet);
+    assert_eq!(h.fake.chosen().len(), 2, "the merged patch was sent");
+    let notice = |cx: &mut TestAppContext| label_of(cx, h.window, CHAT_NOTICE_LINE_ID);
+    assert_eq!(
+        notice(cx).as_deref(),
+        Some(INVALID_MODEL),
+        "the merged refusal is said"
+    );
+
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    assert_eq!(
+        notice(cx).as_deref(),
+        Some(INVALID_MODEL),
+        "a taken model leaves the refusal of the level"
+    );
+
+    h.pick(cx, COMPOSER_EFFORT_ID, "Low thinking");
+    assert_eq!(notice(cx), None, "a taken level clears what was left");
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · haiku · thinking low")
+    );
+}
+
+/// Send is off while a choice is in flight or waits, so a turn runs on the
+/// choice the row shows: off after two picks, still off once the first
+/// answers and the second is in flight, on once both are answered.
+#[gpui_kit::test]
+fn sending_is_off_while_a_choice_is_in_flight_or_waits(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let _reply = h.fake.reply();
+    type_text(cx, h.window, "hello");
+    assert!(!disabled(cx, h.window, SEND_ID), "on before a choice");
+    let (sonnet, high) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    assert!(disabled(cx, h.window, SEND_ID), "while Sonnet is in flight");
+    assert!(!h.send(cx, earth.id, "hello"), "the domain sends nothing");
+
+    release(cx, h.window, sonnet);
+    assert!(disabled(cx, h.window, SEND_ID), "while High is in flight");
+    assert!(!h.send(cx, earth.id, "hello"), "the domain sends nothing");
+    assert_eq!(h.sent(), Vec::new());
+
+    release(cx, h.window, high);
+    assert!(!disabled(cx, h.window, SEND_ID), "once both are answered");
+    h.focus_box(cx, earth.id);
+    press(cx, h.window, "enter");
+    assert_eq!(h.sent(), sent(earth.id, "hello"));
+}
+
+/// Earth's tab with the models loaded and "hello" typed: Send is on.
+fn hello_typed(cx: &mut TestAppContext) -> (Chat, Agent) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    type_text(cx, h.window, "hello");
+    assert!(!disabled(cx, h.window, SEND_ID), "on before a choice");
+    (h, earth)
+}
+
+#[gpui_kit::test]
+fn enter_while_a_choice_settles_sends_nothing_and_keeps_the_text(cx: &mut TestAppContext) {
+    let (h, earth) = hello_typed(cx);
+    let _reply = h.fake.reply();
+    let sonnet = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.focus_box(cx, earth.id);
+    press(cx, h.window, "enter");
+    assert_eq!(h.sent(), Vec::new(), "Enter while the choice is in flight");
+    assert_eq!(box_text(cx, h.window), "hello", "the box keeps its text");
+
+    release(cx, h.window, sonnet);
+    assert!(
+        !disabled(cx, h.window, SEND_ID),
+        "Send is back on once the choice is answered, with no further input"
+    );
+    press(cx, h.window, "enter");
+    assert_eq!(h.sent(), sent(earth.id, "hello"));
+}
+
+#[gpui_kit::test]
+fn sending_comes_back_after_a_refused_choice(cx: &mut TestAppContext) {
+    let (h, _) = hello_typed(cx);
+    h.fake.refuse_choice(invalid_model());
+    let refused = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert!(
+        disabled(cx, h.window, SEND_ID),
+        "while the choice is in flight"
+    );
+
+    release(cx, h.window, refused);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL)
+    );
+    assert!(
+        !disabled(cx, h.window, SEND_ID),
+        "on once the refusal is answered"
+    );
+}
+
+#[gpui_kit::test]
+fn sending_comes_back_after_the_link_is_lost_with_a_choice_in_flight(cx: &mut TestAppContext) {
+    let (h, _) = hello_typed(cx);
+    let gone = LinkError::Client(ClientError::Transport("the connection went".to_owned()));
+    h.fake.refuse_choice(gone);
+    let lost = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert!(
+        disabled(cx, h.window, SEND_ID),
+        "while the choice is in flight"
+    );
+    h.act(cx, Action::ConnectionChanged(Connection::Reconnecting));
+    release(cx, h.window, lost);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(LOST),
+        "the choice in flight ends with the link"
+    );
+
+    h.act(cx, Action::ConnectionChanged(Connection::Connected));
+    assert!(!disabled(cx, h.window, SEND_ID), "on once the link is back");
+}
+
+#[gpui_kit::test]
+fn sending_comes_back_after_a_waiting_choice_falls_due_with_no_connection(cx: &mut TestAppContext) {
+    let (h, earth) = hello_typed(cx);
+    let sonnet = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.fake.refuse_choice(LinkError::NotConnected);
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    assert!(
+        disabled(cx, h.window, SEND_ID),
+        "while Sonnet is in flight and High waits"
+    );
+
+    release(cx, h.window, sonnet);
+    assert_eq!(
+        h.fake.chosen(),
+        [
+            (earth.id, model(Some("sonnet"))),
+            (earth.id, thinking(Effort::High))
+        ],
+        "High fell due and was sent"
+    );
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(LOST),
+        "and answered that there is no connection"
+    );
+    assert!(
+        !disabled(cx, h.window, SEND_ID),
+        "on once the waiting choice is answered"
+    );
+}
+
+#[gpui_kit::test]
+fn an_answer_never_undoes_a_newer_event(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let answer = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.set_state(cx, &earth, AgentState::Working, 2);
+    let working = status_sentence(AgentState::Working);
+    assert_eq!(label_of(cx, h.window, CHAT_STATUS_ID).as_deref(), working);
+
+    release(cx, h.window, answer);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_STATUS_ID).as_deref(),
+        working,
+        "the answer's older state is not put back"
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · sonnet"),
+        "the answer's model is taken"
+    );
+}
+
+#[gpui_kit::test]
+fn an_agy_agent_has_no_thinking_dropdown(cx: &mut TestAppContext) {
+    let mercury = Agent {
+        program: AgentProgram::Agy,
+        ..agent("Mercury")
+    };
+    let earth = agent("Earth");
+    let h = open(cx, &[mercury.clone(), earth.clone()], FakeChat::new());
+    h.load_models(cx);
+    h.open_tab(cx, mercury.id);
+    assert!(
+        !drawn(cx, h.window, COMPOSER_EFFORT_ID),
+        "agy lists no thinking level"
+    );
+    assert_eq!(
+        label_of(cx, h.window, COMPOSER_MODEL_ID).as_deref(),
+        Some("Default"),
+        "agy lists a model, and the runtime names none for it"
+    );
+    h.open_tab(cx, earth.id);
+    assert_eq!(
+        label_of(cx, h.window, COMPOSER_EFFORT_ID).as_deref(),
+        Some("Default thinking"),
+        "Claude Code lists its levels"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_choice_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
+    let earth = Agent {
+        model: Some("haiku".to_owned()),
+        ..agent("Earth")
+    };
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.refuse_choice(invalid_model());
+    let answer = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert_eq!(h.fake.chosen(), [(earth.id, model(Some("sonnet")))]);
+    assert_eq!(
+        label_of(cx, h.window, COMPOSER_MODEL_ID).as_deref(),
+        Some("Claude Sonnet"),
+        "the choice, until the answer"
+    );
+
+    release(cx, h.window, answer);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(INVALID_MODEL)
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Haiku", "Claude Code · haiku"),
+        "the row puts back the agent's stored choice"
+    );
+
+    h.fake.hold(earth.clone());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    assert!(
+        !drawn(cx, h.window, CHAT_NOTICE_LINE_ID),
+        "a choice the daemon takes clears the refusal's notice"
+    );
+    assert_eq!(
+        h.model_and_header(cx),
+        both("Claude Sonnet", "Claude Code · sonnet")
+    );
 }

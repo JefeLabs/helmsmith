@@ -1,6 +1,7 @@
 //! The chats domain ([`ChatsState`]) on a headless shell, with [`FakeChat`]
 //! standing in for the daemon's chat: one chat per open tab, the reads it owes
-//! and makes, a message sent and its reply streamed, and the drafts it keeps.
+//! and makes, a message sent and its reply streamed, the drafts it keeps, and
+//! a choice's notice.
 //! Tabs open as `tests/tabs_ui.rs` opens them, on a recording host with a fake
 //! connection seam, on a model seeded connected. A reconnect is the link's own
 //! order: `Reconnecting`, a snapshot, then `Connected`. No daemon, no real
@@ -34,8 +35,8 @@ use smithagents_app::views::chat::COMPOSER_INPUT_ID;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::{ClientError, ReplyChunk};
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentState, ChatMessage, DeliverAnswer, Isolation, Repo, Role,
-    TurnMode,
+    AddSourceControl, Agent, AgentPatch, AgentState, ChatMessage, DeliverAnswer, Isolation, Repo,
+    Role, TurnMode, INVALID_MODEL,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -49,6 +50,7 @@ enum Row {
     Mine(Option<u64>, String),
     Reply(u64, String),
     Live(String),
+    Notice(u64, String),
 }
 
 fn row(item: &ChatItem<'_>) -> Row {
@@ -56,6 +58,7 @@ fn row(item: &ChatItem<'_>) -> Row {
         ChatItem::Mine { seq, text } => Row::Mine(*seq, (*text).to_owned()),
         ChatItem::Reply { seq, text } => Row::Reply(*seq, (*text).to_owned()),
         ChatItem::Live { text } => Row::Live((*text).to_owned()),
+        ChatItem::Notice { seq, title, .. } => Row::Notice(*seq, (*title).to_owned()),
     }
 }
 
@@ -78,7 +81,7 @@ fn seqs(rows: &[Row]) -> Vec<u64> {
     rows.iter()
         .filter_map(|row| match row {
             Row::Mine(seq, _) => *seq,
-            Row::Reply(seq, _) => Some(*seq),
+            Row::Reply(seq, _) | Row::Notice(seq, _) => Some(*seq),
             Row::Live(_) => None,
         })
         .collect()
@@ -163,6 +166,18 @@ fn open_with_tabs(
     tabs: &[AgentId],
     fake: Rc<FakeChat>,
 ) -> Chats {
+    open_as(cx, agents, tabs, fake, true)
+}
+
+/// As [`open_with_tabs`]; the fake is the shell's chat commands only when
+/// `with_commands`, else the shell has none (it has no daemon link either).
+fn open_as(
+    cx: &mut TestAppContext,
+    agents: &[Agent],
+    tabs: &[AgentId],
+    fake: Rc<FakeChat>,
+    with_commands: bool,
+) -> Chats {
     let mut model = ShellModel::new();
     model.apply(Action::Snapshot {
         agents: agents.to_vec(),
@@ -181,7 +196,11 @@ fn open_with_tabs(
             Box::new(host) as Box<dyn CenterTabHost>
         })),
         connection_info: Some(fake_connection()),
-        chat_commands: Some(fake.clone()),
+        chat_commands: if with_commands {
+            Some(fake.clone())
+        } else {
+            None
+        },
         commands: Some(closes.clone()),
         ..Default::default()
     };
@@ -358,6 +377,19 @@ impl Chats {
 
     fn notice(&self, cx: &mut TestAppContext, agent: AgentId) -> Option<ChatNotice> {
         self.read(cx, |chats| chats.notice(agent).cloned())
+    }
+
+    /// Chooses `patch` for `agent`; the flag given back turns on when an
+    /// answer is given on to the agents domain.
+    fn choose(&self, cx: &mut TestAppContext, agent: AgentId, patch: AgentPatch) -> Rc<Cell<bool>> {
+        let answered = Rc::new(Cell::new(false));
+        let seen = answered.clone();
+        let chats = self.chats(cx);
+        chats.update(cx, |chats, cx| {
+            chats.choose(agent, patch, move |_, _| seen.set(true), cx);
+        });
+        frame(cx, self.window);
+        answered
     }
 
     fn keep_draft(&self, cx: &mut TestAppContext, agent: AgentId, text: &str) {
@@ -1624,5 +1656,71 @@ fn a_dropped_go_ahead_leaves_no_sent_text_in_the_chat_view(cx: &mut TestAppConte
     assert!(
         !h.has_pending(cx, earth.id),
         "the dropped go-ahead's text is still held"
+    );
+}
+
+/// A choice of the model `id`.
+fn model_choice(id: &str) -> AgentPatch {
+    AgentPatch {
+        model: Some(Some(id.to_owned())),
+        effort: None,
+    }
+}
+
+#[gpui_kit::test]
+fn a_read_s_answer_leaves_a_choice_s_refusal(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, stored(earth.id, 1..=1));
+    h.fake.refuse_choice(LinkError::Client(ClientError::Api {
+        status: 400,
+        code: "invalid_model".to_owned(),
+        message: INVALID_MODEL.to_owned(),
+    }));
+    let answered = h.choose(cx, earth.id, model_choice("sonnet"));
+    let refusal = Some(ChatNotice::Daemon(INVALID_MODEL.to_owned()));
+    assert_eq!(h.notice(cx, earth.id), refusal);
+    assert!(!answered.get(), "a refusal is given on");
+
+    h.reconnect(cx);
+    assert_eq!(
+        h.reads_of(earth.id).len(),
+        2,
+        "the reconnect read the messages again"
+    );
+    assert_eq!(
+        h.notice(cx, earth.id),
+        refusal,
+        "a read's answer clears only a read's notice"
+    );
+}
+
+#[gpui_kit::test]
+fn a_choice_with_no_chat_commands_sends_nothing(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = open_as(
+        cx,
+        std::slice::from_ref(&earth),
+        &[],
+        FakeChat::new(),
+        false,
+    );
+    h.open_tab(cx, earth.id);
+    assert_eq!(
+        h.notice(cx, earth.id),
+        None,
+        "the tab's read, with no commands to read with, says nothing"
+    );
+    let answered = h.choose(cx, earth.id, model_choice("sonnet"));
+    assert_eq!(h.fake.chosen(), Vec::new(), "nothing reached the fake");
+    assert!(!answered.get(), "nothing is given on");
+    assert_eq!(
+        h.read(cx, |chats| chats.shown_agent(&earth)),
+        earth,
+        "the row shows no choice"
+    );
+    assert_eq!(
+        h.notice(cx, earth.id),
+        Some(ChatNotice::Lost),
+        "the choice says it was not sent"
     );
 }

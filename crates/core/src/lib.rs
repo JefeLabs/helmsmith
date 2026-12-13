@@ -65,7 +65,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat
 /// stream's reasoning, data-part and data-thinking chunks, and each text's id
 /// its message's.
-pub const PROTOCOL: u32 = 20;
+/// 21: a program's models and thinking levels in its status; an agent's model
+/// and effort; `PATCH /v1/agents/{id}`.
+pub const PROTOCOL: u32 = 21;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

@@ -424,9 +424,9 @@ impl AgentService {
     }
 
     /// The daemon's own sentence, masked already, as a `notice` row: a
-    /// [`Notice`] of `sentence`, `info`, from the `sandbox`, bounded and
-    /// never open. Published as `MessageAppended`, and on the stream of the
-    /// turn fenced by `fence`.
+    /// [`Notice`] of `sentence`, of `severity`, from `source` (`sandbox` or
+    /// `sign_in`), bounded and never open. Published as `MessageAppended`,
+    /// and on the stream of the turn fenced by `fence`.
     ///
     /// # Errors
     /// A store error.
@@ -435,12 +435,14 @@ impl AgentService {
         agent: AgentId,
         fence: MessageId,
         sentence: &str,
+        severity: NoticeSeverity,
+        source: &str,
     ) -> Result<ChatMessage, ServiceError> {
         let notice = bound_notice(Notice {
             title: sentence.to_owned(),
-            severity: NoticeSeverity::Info,
+            severity,
             meta: NoticeMeta {
-                source: "sandbox".to_owned(),
+                source: source.to_owned(),
                 more: false,
             },
         });

@@ -4,9 +4,11 @@
 //! [`Transcript`], the reads it owes and makes, the reply it streams, and the
 //! sentence it shows under the chat. It takes the stored messages the agents
 //! domain's events bring. It also keeps, by agent and for the app's run, the
-//! text a closed tab leaves behind, for that agent's next tab, and the mode
-//! the person chose in the agent's composer; both are dropped with an agent
-//! the agents domain no longer holds.
+//! text a closed tab leaves behind, for that agent's next tab, the mode the
+//! person chose in the agent's composer, and the model and thinking choices
+//! made in it (how many of each, those not yet answered, and those waiting
+//! for the one in flight); all three are dropped with an agent the agents
+//! domain no longer holds.
 //!
 //! **One rule for reads.**
 //! - A read is owed when the session is made, at each `Connected`, when the
@@ -30,7 +32,7 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
 use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{Agent, ChatMessage, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Effort, TurnMode};
 use smithagents_core::ids::AgentId;
 
 use super::domains::{
@@ -49,7 +51,7 @@ use crate::view_models::command_error_text;
 const TAIL_KEEP: usize = 1000;
 
 /// The chats of the open agent tabs, the drafts closed tabs left, and the
-/// modes the person chose.
+/// modes, models and thinking levels the person chose.
 pub struct ChatsState {
     connection: WeakEntity<ConnectionState>,
     agents: WeakEntity<WorkspaceAgentsState>,
@@ -57,6 +59,8 @@ pub struct ChatsState {
     drafts: HashMap<AgentId, String>,
     /// The mode the person chose in each agent's composer.
     modes: HashMap<AgentId, TurnMode>,
+    /// The model and thinking choices made for each agent.
+    choices: HashMap<AgentId, Choices>,
     /// The tab the agents domain showed when it was last seen.
     shown: Option<AgentId>,
     _subscriptions: Vec<Subscription>,
@@ -80,6 +84,114 @@ pub enum ChatsEvent {
     /// The daemon did not take a text the person did not type (a go-ahead):
     /// the turn leaves no trace, and the box is left as it is.
     Dropped { agent: AgentId },
+}
+
+/// One value for each member of an agent a choice may name: its model and
+/// its thinking level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Members<T> {
+    model: T,
+    effort: T,
+}
+
+impl Members<bool> {
+    /// Whether one of the members is on.
+    fn any(self) -> bool {
+        self.model || self.effort
+    }
+
+    /// The members on here and not in `other`.
+    fn without(self, other: Self) -> Self {
+        Self {
+            model: self.model && !other.model,
+            effort: self.effort && !other.effort,
+        }
+    }
+}
+
+/// The choices made for one member of one agent.
+#[derive(Default)]
+struct Member<T> {
+    /// How many named it: an answer settles it only for the last.
+    made: u64,
+    /// The last one's value until it is answered: what the composer's row
+    /// shows for the member over the agent.
+    shown: Option<T>,
+}
+
+impl<T> Member<T> {
+    /// A choice that names the member as `value`, or not (`None`): its
+    /// number for the member, when it names it.
+    fn number(&mut self, value: Option<T>) -> Option<u64> {
+        let value = value?;
+        self.made += 1;
+        self.shown = Some(value);
+        Some(self.made)
+    }
+
+    /// The answer to the choice numbered `number` for the member: whether it
+    /// settles the member (it was the last to name it). The row then shows
+    /// the agent's own again.
+    fn settle(&mut self, number: Option<u64>) -> bool {
+        let last = number == Some(self.made);
+        if last {
+            self.shown = None;
+        }
+        last
+    }
+}
+
+/// What a taken choice's agent is given to.
+type Answered = Box<dyn FnOnce(Agent, &mut App)>;
+
+/// A choice of one agent's model or thinking level, or both: its patch, its
+/// number for each member it names, and what its taken agent is given to.
+struct Choice {
+    patch: AgentPatch,
+    numbers: Members<Option<u64>>,
+    answered: Answered,
+}
+
+impl Choice {
+    /// `later` laid over this one, member by member: a member `later` names
+    /// takes its value and its number, and one it does not name keeps this
+    /// one's. `later`'s `answered` is kept (a composer gives each choice the
+    /// same).
+    fn merged(self, later: Choice) -> Choice {
+        Choice {
+            patch: AgentPatch {
+                model: later.patch.model.or(self.patch.model),
+                effort: later.patch.effort.or(self.patch.effort),
+            },
+            numbers: Members {
+                model: later.numbers.model.or(self.numbers.model),
+                effort: later.numbers.effort.or(self.numbers.effort),
+            },
+            answered: later.answered,
+        }
+    }
+}
+
+/// The model and thinking choices made for one agent, counted per member:
+/// a choice of the thinking level never supersedes one of the model. One at
+/// a time is in flight, so the daemon writes them in the order made: those
+/// made meanwhile wait, merged into one, and go when it answers.
+#[derive(Default)]
+struct Choices {
+    model: Member<Option<String>>,
+    effort: Member<Option<Effort>>,
+    /// A choice was sent and is not yet answered.
+    in_flight: bool,
+    /// The choices made while one was in flight, merged.
+    waiting: Option<Choice>,
+}
+
+impl Choices {
+    /// Whether a choice is in flight or waits: the agent's row shows a
+    /// choice the daemon has not yet answered.
+    fn settling(&self) -> bool {
+        self.in_flight || self.waiting.is_some()
+    }
 }
 
 /// The sentence under a chat.
@@ -108,12 +220,17 @@ impl ChatNotice {
 }
 
 /// Where the shown notice came from: a read's failure gives way to the
-/// send's and the stream's, and a read's answer clears only its own.
+/// send's, the stream's and a choice's, a read's answer clears only its own,
+/// and a choice's answer takes the members it settles out of a choice's
+/// refusal, which is cleared when none is left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoticeFrom {
     Send,
     Stream,
     Read,
+    /// A choice of the agent's model or thinking level, refused for the
+    /// members on that no later choice has settled.
+    Choice(Members<bool>),
 }
 
 /// One open tab's chat.
@@ -156,12 +273,28 @@ impl Session {
         self.notice = Some((notice, from));
     }
 
-    /// Whether the shown notice is the send's or the stream's.
-    fn says_send_or_stream(&self) -> bool {
+    /// Whether the shown notice is one a read's failure gives way to: the
+    /// send's, the stream's or a choice's.
+    fn says_over_reads(&self) -> bool {
         matches!(
             self.notice,
-            Some((_, NoticeFrom::Send | NoticeFrom::Stream))
+            Some((
+                _,
+                NoticeFrom::Send | NoticeFrom::Stream | NoticeFrom::Choice(_)
+            ))
         )
+    }
+
+    /// A choice's answer settled the members on in `settled`: they are taken
+    /// out of a choice's refusal, which is cleared when none is left.
+    fn clear_choice_notice(&mut self, settled: Members<bool>) {
+        let Some((_, NoticeFrom::Choice(refused))) = &mut self.notice else {
+            return;
+        };
+        *refused = refused.without(settled);
+        if !refused.any() {
+            self.notice = None;
+        }
     }
 
     /// One wake's items of the reply: their text joined, and how the reply
@@ -257,6 +390,7 @@ impl ChatsState {
             sessions: tabs.into_iter().map(|id| (id, Session::new())).collect(),
             drafts: HashMap::new(),
             modes: HashMap::new(),
+            choices: HashMap::new(),
             shown,
             _subscriptions: subscriptions,
         }
@@ -292,8 +426,8 @@ impl ChatsState {
         self.send_as(agent, text, TurnMode::Agent, cx)
     }
 
-    /// Sends `text`, its turn in `mode`, when `ready`, no turn runs, and `send_allowed`; false (nothing sent)
-    /// otherwise.
+    /// Sends `text`, its turn in `mode`, when `ready`, no turn runs, no choice is in flight or waits, and
+    /// `send_allowed`; false (nothing sent) otherwise.
     pub fn send_as(
         &mut self,
         agent: AgentId,
@@ -368,6 +502,169 @@ impl ChatsState {
         cx.notify();
     }
 
+    /// Sends the patch and gives the answered agent to `answered`, so the row follows even when the event is
+    /// late; a refusal is said as the chat's notice (`ChatNotice::Daemon`).
+    ///
+    /// From the call until its answer the row shows the choice ([`Self::shown_agent`]). One choice of an agent
+    /// is in flight at a time: one made meanwhile waits, merged member by member with any other waiting (a later
+    /// value of a member wins, and a member it does not name keeps the waiting value), and is sent when the one
+    /// in flight answers, taken or refused. Choices are counted per agent and per member (the model, the
+    /// thinking level): an answer settles only the members its patch named and for which it is still the last
+    /// choice, and is dropped when it settles none. The agent given to `answered` is the one held with only the
+    /// settled members taken from the answer. A refusal puts back only the members it settles, and is said.
+    /// With no connection the chat says so and nothing is sent.
+    pub fn choose(
+        &mut self,
+        agent: AgentId,
+        patch: AgentPatch,
+        answered: impl FnOnce(Agent, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if with_commands(&self.connection, cx, |_| ()).is_none() {
+            let named = Members {
+                model: patch.model.is_some(),
+                effort: patch.effort.is_some(),
+            };
+            self.choice_refused(agent, &LinkError::NotConnected, named, cx);
+            return;
+        }
+        let choices = self.choices.entry(agent).or_default();
+        let numbers = Members {
+            model: choices.model.number(patch.model.clone()),
+            effort: choices.effort.number(patch.effort),
+        };
+        let choice = Choice {
+            patch,
+            numbers,
+            answered: Box::new(answered),
+        };
+        cx.notify();
+        if choices.in_flight {
+            choices.waiting = Some(match choices.waiting.take() {
+                Some(waiting) => waiting.merged(choice),
+                None => choice,
+            });
+            tracing::debug!(agent = %agent, kind = "waits", "a chat's choice");
+            return;
+        }
+        self.send_choice(agent, choice, cx);
+    }
+
+    /// Sends `choice` for `agent`. Its answer settles it, then the choice waiting, if one does, is sent; with no
+    /// connection now, it is answered as refused for that.
+    fn send_choice(&mut self, agent: AgentId, choice: Choice, cx: &mut Context<Self>) {
+        let Choice {
+            patch,
+            numbers,
+            answered,
+        } = choice;
+        let Some(answer) = with_commands(&self.connection, cx, |c| c.choose(agent, patch)) else {
+            self.choice_answered(agent, numbers, Err(LinkError::NotConnected), cx);
+            return;
+        };
+        if let Some(choices) = self.choices.get_mut(&agent) {
+            choices.in_flight = true;
+        }
+        tracing::debug!(agent = %agent, kind = "chose", "a chat's choice");
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let taken = this.update(cx, |this, cx| {
+                let taken = this.choice_answered(agent, numbers, answer, cx);
+                this.send_waiting(agent, cx);
+                taken
+            });
+            if let Ok(Some(taken)) = taken {
+                cx.update(|cx| answered(taken, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// `agent`'s choice in flight answered: the choice waiting, if one does, is sent; else the agent may be sent
+    /// to again ([`Self::may_send`]).
+    fn send_waiting(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        let Some(choices) = self.choices.get_mut(&agent) else {
+            return;
+        };
+        choices.in_flight = false;
+        match choices.waiting.take() {
+            Some(waiting) => self.send_choice(agent, waiting, cx),
+            None => cx.notify(),
+        }
+    }
+
+    /// `agent` as its composer's row shows it: the choices sent for it and
+    /// not yet answered laid over what it holds, member by member.
+    pub fn shown_agent(&self, agent: &Agent) -> Agent {
+        let mut shown = agent.clone();
+        if let Some(choices) = self.choices.get(&agent.id) {
+            if let Some(model) = &choices.model.shown {
+                shown.model.clone_from(model);
+            }
+            if let Some(effort) = choices.effort.shown {
+                shown.effort = effort;
+            }
+        }
+        shown
+    }
+
+    /// The answer to `agent`'s choice, numbered for each member it named (`numbers`). It settles the members it
+    /// is still the last choice of, and is dropped, refusal or agent, when it settles none. Taken, it clears a
+    /// choice's refusal of those members, and gives back for `answered` the agent held with those members taken
+    /// from the answer; refused, it is said for them.
+    fn choice_answered(
+        &mut self,
+        agent: AgentId,
+        numbers: Members<Option<u64>>,
+        answer: Result<Agent, LinkError>,
+        cx: &mut Context<Self>,
+    ) -> Option<Agent> {
+        let choices = self.choices.get_mut(&agent)?;
+        let settled = Members {
+            model: choices.model.settle(numbers.model),
+            effort: choices.effort.settle(numbers.effort),
+        };
+        if !settled.any() {
+            tracing::debug!(agent = %agent, kind = "superseded", "a chat's choice");
+            return None;
+        }
+        cx.notify();
+        let taken = match answer {
+            Ok(taken) => taken,
+            Err(error) => {
+                self.choice_refused(agent, &error, settled, cx);
+                return None;
+            }
+        };
+        tracing::debug!(agent = %agent, kind = "answered", "a chat's choice");
+        if let Some(session) = self.sessions.get_mut(&agent) {
+            session.clear_choice_notice(settled);
+        }
+        let mut given = self.agents.upgrade()?.read(cx).agent(agent)?.clone();
+        if settled.model {
+            given.model = taken.model;
+        }
+        if settled.effort {
+            given.effort = taken.effort;
+        }
+        Some(given)
+    }
+
+    /// The daemon did not take a choice of `refused` members for `agent`: the chat says why.
+    fn choice_refused(
+        &mut self,
+        agent: AgentId,
+        error: &LinkError,
+        refused: Members<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(agent = %agent, kind = "refused", error = %error.logged(), "a chat's choice");
+        if let Some(session) = self.sessions.get_mut(&agent) {
+            session.say(failure_notice(error), NoticeFrom::Choice(refused));
+            cx.notify();
+        }
+    }
+
     /// The mode `agent`'s composer shows: the person's choice when it is
     /// one of `offered`, else [`opening_mode`] over the chat's transcript.
     pub fn mode(&self, agent: &Agent, offered: &[TurnMode]) -> TurnMode {
@@ -415,11 +712,16 @@ impl ChatsState {
     }
 
     /// Whether `text` may be sent to `agent` now: the one rule both
-    /// [`Self::send`] and the send button follow.
+    /// [`Self::send`] and the send button follow. Not while a choice of the
+    /// agent's model or thinking level is in flight or waits, so a turn runs
+    /// on the choice the row shows.
     pub fn may_send(&self, agent: AgentId, text: &str, cx: &App) -> bool {
         let Some(session) = self.sessions.get(&agent) else {
             return false;
         };
+        if self.choices.get(&agent).is_some_and(Choices::settling) {
+            return false;
+        }
         let state = self
             .agents
             .upgrade()
@@ -451,6 +753,7 @@ impl ChatsState {
             let agents = agents.read(cx);
             self.drafts.retain(|id, _| agents.has_agent(*id));
             self.modes.retain(|id, _| agents.has_agent(*id));
+            self.choices.retain(|id, _| agents.has_agent(*id));
             (agents.tabs().to_vec(), agents.active_agent())
         };
         let closed: Vec<AgentId> = self
@@ -665,7 +968,7 @@ impl ChatsState {
         session.reading = false;
         session.owed = true;
         session.gave_up |= give_up;
-        if !session.says_send_or_stream() {
+        if !session.says_over_reads() {
             session.say(failure_notice(error), NoticeFrom::Read);
         }
         let again = std::mem::take(&mut session.read_again) && !session.gave_up;

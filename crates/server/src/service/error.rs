@@ -1,4 +1,6 @@
-use smithagents_core::agent::{MODE_UNAVAILABLE, MODE_UNSUPPORTED};
+use smithagents_core::agent::{
+    EFFORT_UNSUPPORTED, INVALID_MODEL, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+};
 use smithagents_core::program::HoldReason;
 
 use super::containers::ContainerRefusal;
@@ -130,6 +132,16 @@ pub enum ServiceError {
     /// A fixed sentence, logged by its code only ([`ServiceError::logged`]).
     #[error("{MODE_UNAVAILABLE}")]
     ModeUnavailable,
+    /// An agent's own model that is not a model name (HTTP 400): nothing is
+    /// kept. A fixed sentence, logged by its code only
+    /// ([`ServiceError::logged`]).
+    #[error("{INVALID_MODEL}")]
+    InvalidModel,
+    /// A thinking level for an agent whose program lists none (HTTP 400):
+    /// nothing is kept. A fixed sentence, logged by its code only
+    /// ([`ServiceError::logged`]).
+    #[error("{EFFORT_UNSUPPORTED}")]
+    EffortUnsupported,
 }
 
 /// What the log says of a refusal for a program that is not usable: never
@@ -158,7 +170,8 @@ impl ServiceError {
     /// not be put together`, which names no variable; and for a git error
     /// `git failed: ` and its code, since git's words quote a branch or a
     /// folder named after an intent's slug, which a model's title made; and
-    /// for a mode's refusal `refused: ` and its code.
+    /// for a mode's, a model's or a thinking level's refusal `refused: ` and
+    /// its code.
     pub(crate) fn logged(&self) -> Cow<'_, str> {
         match self {
             Self::AgentEnvUnresolved(_) => Cow::Borrowed(AGENT_ENV_CLASS),
@@ -169,7 +182,10 @@ impl ServiceError {
             Self::Host(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::Clone(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::AgentFiles(r) => Cow::Owned(format!("refused: {}", r.code())),
-            Self::ModeUnsupported | Self::ModeUnavailable => {
+            Self::ModeUnsupported
+            | Self::ModeUnavailable
+            | Self::InvalidModel
+            | Self::EffortUnsupported => {
                 Cow::Owned(format!("refused: {}", self.status_and_code().1))
             }
             Self::PushCredentialUnresolved(_) => Cow::Borrowed(PUSH_CREDENTIAL_COULD_NOT),
@@ -249,6 +265,8 @@ impl ServiceError {
             Self::InvalidIsolation => (S::BAD_REQUEST, "invalid_isolation"),
             Self::ModeUnsupported => (S::BAD_REQUEST, "mode_unsupported"),
             Self::ModeUnavailable => (S::CONFLICT, "mode_unavailable"),
+            Self::InvalidModel => (S::BAD_REQUEST, "invalid_model"),
+            Self::EffortUnsupported => (S::BAD_REQUEST, "effort_unsupported"),
         }
     }
 }

@@ -1,5 +1,5 @@
-use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE};
-use smithagents_core::parts::PartKind;
+use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
+use smithagents_core::parts::{NoticeSeverity, PartKind};
 
 use super::containers::is_container;
 use super::key_source::KeyTurn;
@@ -489,7 +489,8 @@ impl AgentService {
                 let run_end = self.run_end_of(&end, watch, mode);
                 let signal = self.signal_of(&end, watch, mode);
                 // After the turn's reply or its failure, before its end.
-                self.tell_key_source(id, key_turn, watch, masker).await;
+                self.tell_key_source(id, fence, key_turn, watch, masker)
+                    .await;
                 (end, run_end, signal)
             }
             Ok(Err(e)) => {
@@ -567,16 +568,20 @@ impl AgentService {
 
     /// Keeps what the turn read of its key (`watch`), and after an Ask or
     /// Plan turn that read another source than the agent's Agent turns,
-    /// keeps the notice as an assistant message of the daemon's own
-    /// ([`KEY_SOURCE_NOTICE`]; [`super::key_source`]). An Ask or Plan turn
-    /// that found no sign-in ([`signed_in_apart`]) read no source: it did not
-    /// sign in at all, so it never says it signed in another way. Nothing
-    /// for a turn with no [`KeyTurn`] (in a container or a sandbox), nor
-    /// while the daemon stops. A notice that cannot be kept is logged and
-    /// the turn ends as it would have.
+    /// keeps the notice ([`KEY_SOURCE_NOTICE`]; [`super::key_source`]). An
+    /// Ask or Plan turn that found no sign-in ([`signed_in_apart`]) read no
+    /// source: it did not sign in at all, so it never says it signed in
+    /// another way; once for the agent, whether or not its Agent turns read
+    /// one, it says the reason alone ([`SETTINGS_KEY_NOTICE`]). Either line
+    /// is a `notice` part of the daemon's own, a warning from the `sign_in`,
+    /// on the stream of the turn fenced by `fence`. Nothing for a turn with
+    /// no [`KeyTurn`] (in a container or a sandbox), nor while the daemon
+    /// stops. A line that cannot be kept is logged and the turn ends as it
+    /// would have.
     async fn tell_key_source(
         &self,
         id: AgentId,
+        fence: MessageId,
         turn: Option<&KeyTurn>,
         watch: &RunWatch,
         masker: &Masker,
@@ -587,21 +592,31 @@ impl AgentService {
         if self.inner.tasks.token().is_cancelled() {
             return;
         }
-        let source = watch
-            .key_source()
-            .filter(|_| !signed_in_apart(turn.mode, watch));
-        if !self.inner.key_sources().turn_ended(id, turn, source) {
+        let line = if signed_in_apart(turn.mode, watch) {
+            self.inner
+                .key_sources()
+                .found_no_sign_in(id, turn)
+                .then_some((SETTINGS_KEY_NOTICE, "a turn found no sign-in"))
+        } else {
+            self.inner
+                .key_sources()
+                .turn_ended(id, turn, watch.key_source())
+                .then_some((
+                    KEY_SOURCE_NOTICE,
+                    "a turn signed in another way than the agent's Agent turns",
+                ))
+        };
+        let Some((line, said)) = line else {
             return;
-        }
-        tracing::debug!(
-            agent_id = %id,
-            mode = turn.mode.word(),
-            "a turn signed in another way than the agent's Agent turns"
-        );
-        if let Err(e) = self.append(id, Role::Assistant, KEY_SOURCE_NOTICE).await {
+        };
+        tracing::debug!(agent_id = %id, mode = turn.mode.word(), "{said}");
+        let kept = self
+            .append_notice(id, fence, line, NoticeSeverity::Warning, "sign_in")
+            .await;
+        if let Err(e) = kept {
             tracing::error!(
                 agent_id = %id,
-                "could not record the key-source notice: {}",
+                "could not record the key-source line: {}",
                 masker.mask_for_log(&e.logged())
             );
         }
@@ -645,22 +660,23 @@ impl AgentService {
             intent_id: agent.intent_id,
             usage_reported: false,
         };
-        // Its program's model and effort, as they are now: a change of the
-        // agent defaults reaches the next turn. A stored model that is not
-        // a model name is no model, and is logged by its kind alone.
+        // The agent's own model and effort, else its program's, as they are
+        // now: a change of either reaches the next turn. A stored model that
+        // is not a model name is no model, and is logged by its kind alone:
+        // an own one gives way to the program's.
         let defaults = self.inner.store.agent_defaults().await?;
         let settings = defaults.programs.of(agent.program);
+        let own = self.inner.store.agent_turn_settings(id).await?;
+        let notes = &self.inner.model_notes;
         let request = TurnRequest {
             program: agent.program,
             prompt,
             cwd: agent.worktree_path,
             resume_session_id: agent.harness_session_id,
-            model: crate::harness::programs::read_model(
-                settings.model.clone(),
-                "a turn",
-                &self.inner.model_notes,
-            ),
-            effort: settings.effort,
+            model: crate::harness::programs::read_model(own.model, "a turn", notes).or_else(|| {
+                crate::harness::programs::read_model(settings.model.clone(), "a turn", notes)
+            }),
+            effort: own.effort.or(settings.effort),
             system_prompt_append: self.inner.store.agent_system_prompt_append(id).await?,
             env,
             place,
@@ -981,8 +997,9 @@ async fn sleep_until_due(due: Option<tokio::time::Instant>) {
 /// Plan leave out the person's own Claude Code settings, so a key or key
 /// helper set there reaches Agent turns only: such a turn says nothing of
 /// the sign-in the Agent turns use. It is not counted toward the program's
-/// hold and tells the agents' source nothing; the turn's own failure, in the
-/// program's words, is what the chat shows.
+/// hold and tells the agents' source nothing; the chat shows the turn's own
+/// failure, in the program's words, and after it, once for the agent, the
+/// reason ([`SETTINGS_KEY_NOTICE`]).
 fn signed_in_apart(mode: TurnMode, watch: &RunWatch) -> bool {
     mode != TurnMode::Agent && watch.not_signed_in()
 }

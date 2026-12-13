@@ -1473,6 +1473,17 @@ impl WorkspaceAgentsState {
                     }
                 }
             }
+            // Only the answer's model and thinking are taken: the rest may be older than an event that came first.
+            Action::AgentAnswered(answered) => {
+                if let Some(held) = self.agent(answered.id) {
+                    let agent = Agent {
+                        model: answered.model,
+                        effort: answered.effort,
+                        ..held.clone()
+                    };
+                    changed = self.agent_updated(agent, &mut effects);
+                }
+            }
             Action::Event(event) => match event.kind {
                 EventKind::AgentCreated(agent) => {
                     if agent.closed_at.is_some() {
@@ -1483,31 +1494,7 @@ impl WorkspaceAgentsState {
                     }
                 }
                 EventKind::AgentUpdated(agent) => {
-                    if agent.closed_at.is_some() {
-                        changed = self.remove_agent(agent.id, &mut effects);
-                    } else {
-                        let tab_event = TabEvent::AgentUpdated(agent.clone());
-                        let id = agent.id;
-                        self.tabs.push_event(id, &tab_event);
-                        if let Some(before) = self.agent(id).map(|a| a.state) {
-                            self.count_turn(id, before, agent.state);
-                        }
-                        match self.agents.iter_mut().find(|a| a.id == id) {
-                            Some(existing) if *existing == agent => {}
-                            Some(existing) => {
-                                let recolored = existing.color != agent.color;
-                                *existing = agent;
-                                if recolored && self.tabs_list.contains(&id) {
-                                    effects.push(Effect::UpdateTabAccent(id));
-                                }
-                                changed = true;
-                            }
-                            None => {
-                                self.agents.push(agent);
-                                changed = true;
-                            }
-                        }
-                    }
+                    changed = self.agent_updated(agent, &mut effects);
                 }
                 EventKind::MessageAppended(msg) => {
                     let agent_id = msg.agent_id;
@@ -1526,6 +1513,35 @@ impl WorkspaceAgentsState {
         self.run_effects(cx);
         self.opening = None;
         changed
+    }
+
+    /// An agent as the daemon sent it: a closed one leaves, and an open one is told to its tab and replaces the
+    /// copy held (or is added). Whether what is held changed.
+    fn agent_updated(&mut self, agent: Agent, effects: &mut Vec<Effect>) -> bool {
+        if agent.closed_at.is_some() {
+            return self.remove_agent(agent.id, effects);
+        }
+        let tab_event = TabEvent::AgentUpdated(agent.clone());
+        let id = agent.id;
+        self.tabs.push_event(id, &tab_event);
+        if let Some(before) = self.agent(id).map(|a| a.state) {
+            self.count_turn(id, before, agent.state);
+        }
+        match self.agents.iter_mut().find(|a| a.id == id) {
+            Some(existing) if *existing == agent => false,
+            Some(existing) => {
+                let recolored = existing.color != agent.color;
+                *existing = agent;
+                if recolored && self.tabs_list.contains(&id) {
+                    effects.push(Effect::UpdateTabAccent(id));
+                }
+                true
+            }
+            None => {
+                self.agents.push(agent);
+                true
+            }
+        }
     }
 
     fn run_effects(&mut self, cx: &mut Context<Self>) {
@@ -2902,6 +2918,7 @@ impl ShellDispatcher {
                     }
                 }
                 Action::Snapshot { .. }
+                | Action::AgentAnswered(_)
                 | Action::SelectAgent(_)
                 | Action::OpenTab(_)
                 | Action::CloseTab(_)

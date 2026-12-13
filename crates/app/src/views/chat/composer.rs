@@ -1,5 +1,6 @@
 //! The chat's composer: a card around the box the person types in, the mode
-//! the message is sent in, and the round button that sends what it holds.
+//! the message is sent in, the agent's own model and thinking level, and the
+//! round button that sends what it holds.
 //!
 //! Enter sends and ⌘Enter too; Shift+Enter breaks the line. With
 //! `submit_on_enter` the kit inserts no line on Enter, breaks the line on
@@ -13,15 +14,19 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, App, AppContext as _, ClickEvent, ElementId, Entity, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window,
 };
-use smithagents_core::agent::TurnMode;
+use smithagents_core::agent::{AgentPatch, Effort, TurnMode};
 
-use super::{COMPOSER_ID, COMPOSER_INPUT_ID, COMPOSER_MODE_ID, COMPOSER_PROGRAM_ID, SEND_ID};
-use crate::chat_vm::{mode_label, mode_meaning, SEND_LABEL};
+use super::{
+    COMPOSER_EFFORT_ID, COMPOSER_ID, COMPOSER_INPUT_ID, COMPOSER_MODEL_ID, COMPOSER_MODE_ID,
+    COMPOSER_PROGRAM_ID, SEND_ID,
+};
+use crate::chat_vm::{mode_label, mode_meaning, Menu, SEND_LABEL};
 use crate::views::overlay::dropdown_menu;
 
 /// The box grows from one row to this many, then scrolls.
@@ -69,19 +74,27 @@ pub(super) fn sends(event: &InputEvent) -> bool {
 
 /// What the card's bottom row shows at its left: the mode dropdown, on the
 /// `mode` the composer shows and offering `modes`, then the agent's
-/// `program`.
+/// `program`, then the `model` and `effort` dropdowns, each left out when
+/// it is `None`.
 pub(super) struct BottomRow {
     pub program: &'static str,
     pub mode: TurnMode,
     pub modes: Vec<TurnMode>,
+    pub model: Option<Menu<String>>,
+    pub effort: Option<Menu<Effort>>,
 }
 
 /// What choosing a mode in the dropdown does.
 pub(super) type OnMode = Rc<dyn Fn(TurnMode, &mut Window, &mut App)>;
 
-/// The card: the box, then a row with the mode dropdown and the agent's
-/// program at its left (`row`) and the send button, on only while
-/// `can_send`, at its right. A mode chosen goes to `on_mode`.
+/// What choosing a model or a thinking level does: the patch names the one
+/// chosen.
+pub(super) type OnPatch = Rc<dyn Fn(AgentPatch, &mut Window, &mut App)>;
+
+/// The card: the box, then a row with the mode dropdown, the agent's
+/// program and the model and thinking dropdowns at its left (`row`) and the
+/// send button, on only while `can_send`, at its right. A mode chosen goes
+/// to `on_mode`, and a model or a thinking level to `on_patch`.
 pub(super) fn card(
     state: &Entity<TextareaState>,
     row: BottomRow,
@@ -89,6 +102,7 @@ pub(super) fn card(
     paint: CardPaint,
     on_send: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_mode: OnMode,
+    on_patch: OnPatch,
 ) -> impl IntoElement {
     v_flex()
         .id(COMPOSER_ID)
@@ -125,7 +139,29 @@ pub(super) fn card(
                                 .id(COMPOSER_PROGRAM_ID)
                                 .text_sm()
                                 .text_color(paint.muted_foreground),
-                        ),
+                        )
+                        .when_some(row.model, |this, menu| {
+                            this.child(choice_dropdown(
+                                COMPOSER_MODEL_ID,
+                                menu,
+                                |model| AgentPatch {
+                                    model: Some(model),
+                                    effort: None,
+                                },
+                                on_patch.clone(),
+                            ))
+                        })
+                        .when_some(row.effort, |this, menu| {
+                            this.child(choice_dropdown(
+                                COMPOSER_EFFORT_ID,
+                                menu,
+                                |effort| AgentPatch {
+                                    model: None,
+                                    effort: Some(effort),
+                                },
+                                on_patch,
+                            ))
+                        }),
                 )
                 .child(
                     Button::new(SEND_ID)
@@ -158,6 +194,35 @@ fn mode_dropdown(row: &BottomRow, muted_foreground: Hsla, on_mode: OnMode) -> im
                 mode_item(mode, muted_foreground)
                     .checked(mode == shown)
                     .on_click(move |_, window, cx| on_mode(mode, window, cx)),
+            );
+        }
+        menu
+    })
+}
+
+/// A dropdown of the agent's own choice (`id`, the model's or the thinking
+/// level's): the chosen item on its button, and an item for each of the
+/// menu's, the chosen one checked. An item chosen goes to `on_patch` as the
+/// patch `patch` makes of its value.
+fn choice_dropdown<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    menu: Menu<T>,
+    patch: fn(Option<T>) -> AgentPatch,
+    on_patch: OnPatch,
+) -> impl IntoElement {
+    let trigger = Button::new(id)
+        .label(menu.shown)
+        .ghost()
+        .small()
+        .dropdown_caret(true);
+    let (items, chosen) = (menu.items, menu.chosen);
+    dropdown_menu(trigger, move |mut menu, _, _| {
+        for (value, text) in &items {
+            let (on_patch, value) = (on_patch.clone(), value.clone());
+            menu = menu.item(
+                PopupMenuItem::new(text.clone())
+                    .checked(value == chosen)
+                    .on_click(move |_, window, cx| on_patch(patch(value.clone()), window, cx)),
             );
         }
         menu

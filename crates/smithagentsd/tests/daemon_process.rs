@@ -1533,6 +1533,8 @@ fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     (repo, agent)
 }
@@ -1692,6 +1694,8 @@ fn idle_agent(
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox,
+        model: None,
+        effort: None,
     }
 }
 
@@ -2179,6 +2183,8 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     let sent = ChatMessage {
         id: MessageId::new(),

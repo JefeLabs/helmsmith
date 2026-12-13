@@ -1,5 +1,5 @@
 {
-  "protocol": 20,
+  "protocol": 21,
   "routes": [
     {
       "method": "POST",
@@ -35,6 +35,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/agents/{id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/v1/agents/{id}"
     },
     {
@@ -1499,6 +1503,17 @@
           ],
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "IntentId": {
           "description": "Identifies an intent.",
           "type": "string"
@@ -1578,6 +1593,18 @@
           "default": null,
           "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
         },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+        },
         "harness_session_id": {
           "type": [
             "string",
@@ -1603,6 +1630,14 @@
           "$ref": "#/$defs/Isolation",
           "default": "worktree",
           "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+        },
+        "model": {
+          "default": null,
+          "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
@@ -2139,6 +2174,43 @@
         }
       },
       "title": "AgentDefaults",
+      "type": "object"
+    },
+    "AgentPatch": {
+      "$defs": {
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Body of `PATCH /v1/agents/{id}`: the agent's own model and thinking\nlevel, which its turns use over the runtime's. A member left out keeps\nwhat is stored, `null` returns the agent to the runtime's, and a value\nsets it.",
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "AgentPatch",
       "type": "object"
     },
     "AgentProgram": {
@@ -4449,6 +4521,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -4474,6 +4558,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -4637,6 +4729,17 @@
             "at"
           ],
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "IntentId": {
           "description": "Identifies an intent.",
@@ -5072,6 +5175,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -5097,6 +5212,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -5660,6 +5783,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
@@ -8462,6 +8596,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -8487,6 +8633,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -9050,6 +9204,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
@@ -17225,6 +17390,17 @@
           ],
           "type": "string"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "HoldReason": {
           "description": "Why a program is held.",
           "oneOf": [
@@ -17267,6 +17443,29 @@
               "type": "string"
             }
           ]
+        },
+        "ModelOption": {
+          "description": "One model a person may choose: the name the program is given, and what\nthe person reads, a label and an optional note (`Claude Opus`, `1M\ncontext`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "label"
+          ],
+          "type": "object"
         },
         "ProgramHold": {
           "description": "A program held on this runtime: new turns of it are refused and its\nqueued intents wait.",
@@ -17335,7 +17534,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed); the other members as they are.",
+      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed), `models` as their count and `efforts` as\ntheir words; the other members as they are.",
       "properties": {
         "checked_at": {
           "format": "date-time",
@@ -17349,6 +17548,14 @@
             "string",
             "null"
           ]
+        },
+        "efforts": {
+          "default": [],
+          "description": "The thinking levels the program takes, from least to most; empty for\na program that has none, and from a daemon that does not list them.",
+          "items": {
+            "$ref": "#/$defs/Effort"
+          },
+          "type": "array"
         },
         "hold": {
           "anyOf": [
@@ -17383,6 +17590,14 @@
             "string",
             "null"
           ]
+        },
+        "models": {
+          "default": [],
+          "description": "The models a person may choose for the program's agents, in its agent\nprovider's order; empty from a daemon that does not list them.",
+          "items": {
+            "$ref": "#/$defs/ModelOption"
+          },
+          "type": "array"
         },
         "modes": {
           "default": [],
@@ -17486,6 +17701,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EngineState": {
           "description": "Whether the container engine (`docker`) runs on a runtime, and if not,\nwhy.",
@@ -17630,6 +17856,29 @@
           ],
           "type": "object"
         },
+        "ModelOption": {
+          "description": "One model a person may choose: the name the program is given, and what\nthe person reads, a label and an optional note (`Claude Opus`, `1M\ncontext`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "label"
+          ],
+          "type": "object"
+        },
         "ProgramHold": {
           "description": "A program held on this runtime: new turns of it are refused and its\nqueued intents wait.",
           "properties": {
@@ -17676,7 +17925,7 @@
           "type": "string"
         },
         "ProgramStatus": {
-          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed); the other members as they are.",
+          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed), `models` as their count and `efforts` as\ntheir words; the other members as they are.",
           "properties": {
             "checked_at": {
               "format": "date-time",
@@ -17690,6 +17939,14 @@
                 "string",
                 "null"
               ]
+            },
+            "efforts": {
+              "default": [],
+              "description": "The thinking levels the program takes, from least to most; empty for\na program that has none, and from a daemon that does not list them.",
+              "items": {
+                "$ref": "#/$defs/Effort"
+              },
+              "type": "array"
             },
             "hold": {
               "anyOf": [
@@ -17724,6 +17981,14 @@
                 "string",
                 "null"
               ]
+            },
+            "models": {
+              "default": [],
+              "description": "The models a person may choose for the program's agents, in its agent\nprovider's order; empty from a daemon that does not list them.",
+              "items": {
+                "$ref": "#/$defs/ModelOption"
+              },
+              "type": "array"
             },
             "modes": {
               "default": [],

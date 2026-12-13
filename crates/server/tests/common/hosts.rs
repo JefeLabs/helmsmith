@@ -439,6 +439,8 @@ pub async fn agent_with(
         },
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     change(&mut agent);
     store

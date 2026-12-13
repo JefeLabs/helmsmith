@@ -7,7 +7,10 @@
 //! - A stored row's text state is made by the scroller's row renderer the
 //!   first time it lays the row out, into a cache the view shares with it.
 //! - A held reply's state is made when it is taken, so it parses while the
-//!   turn runs; a tool message, which is no row, gets none.
+//!   turn runs; a tool message gets none. Of those, only a notice of the
+//!   daemon's own is a row, its sentence drawn as a label: a warning's or an
+//!   error's in the center's text, as the replies are, after a mark in its
+//!   tone, any other's muted.
 //! - The person's sent text gets its state when the turn begins; when its
 //!   stored message takes its place, the same state moves into the cache.
 //! - The live reply's state is made with the turn's first text and fed the
@@ -21,6 +24,13 @@
 //!   the daemon's programs status lists for the agent's program, but none of
 //!   them for an agent in a Strands Box. A message is sent in the mode it
 //!   shows, and the person's messages sent in Ask or Plan are marked.
+//! - The composer's model and thinking dropdowns show the agent's own
+//!   choice, else the runtime's as "Default (…)", from the lists the
+//!   daemon's programs status gives for the agent's program; the thinking
+//!   dropdown is left out for a program with no levels. A choice shows from
+//!   the click until the daemon answers it, and the header follows the
+//!   agent the daemon answers with. Send is off until every choice is
+//!   answered, so a message runs on the choice the row shows.
 
 mod composer;
 mod header;
@@ -42,17 +52,18 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Task, TestSupportExt as _, Window,
 };
-use smithagents_core::agent::{Agent, AgentState, TurnMode};
+use smithagents_core::agent::{Agent, AgentState, Effort, TurnMode};
 use smithagents_core::ids::AgentId;
 use smithagents_theme::regions::Part;
 
-use self::composer::{BottomRow, OnMode};
+use self::composer::{BottomRow, OnMode, OnPatch};
 use self::transcript::{kept_state, new_state, replies_after, row_text, rows, Row, RowParts};
 use crate::chat_vm::{
-    given_back, header_detail, mine_markdown, offered_modes, placeholder, status_sentence,
-    Transcript,
+    effort_menu, given_back, header_detail, mine_markdown, model_menu, offered_modes, placeholder,
+    status_sentence, Menu, Transcript,
 };
-use crate::shell_state::{ChatNotice, ChatsEvent, ShellServices};
+use crate::model::Action;
+use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices};
 use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
@@ -96,6 +107,10 @@ pub const SEND_ID: &str = "chat-send";
 pub const COMPOSER_PROGRAM_ID: &str = "chat-composer-program";
 /// Element id of the composer's mode dropdown.
 pub const COMPOSER_MODE_ID: &str = "chat-composer-mode";
+/// Element id of the composer's model dropdown.
+pub const COMPOSER_MODEL_ID: &str = "chat-composer-model";
+/// Element id of the composer's thinking dropdown.
+pub const COMPOSER_EFFORT_ID: &str = "chat-composer-effort";
 
 /// Element id of the stored message `seq`'s row.
 pub fn message_row_id(seq: u64) -> ElementId {
@@ -106,6 +121,17 @@ pub fn message_row_id(seq: u64) -> ElementId {
 /// Ask or Plan.
 pub fn mode_mark_id(seq: u64) -> ElementId {
     ("chat-mode-mark", seq).into()
+}
+
+/// Element id of the sentence of the stored notice `seq`.
+pub fn notice_text_id(seq: u64) -> ElementId {
+    ("chat-notice-text", seq).into()
+}
+
+/// Element id of the mark before the sentence of the stored notice `seq`, a
+/// warning or an error.
+pub fn notice_mark_id(seq: u64) -> ElementId {
+    ("chat-notice-mark", seq).into()
 }
 
 /// How long at most the live reply stands in for the replies of the turn
@@ -139,6 +165,8 @@ pub struct ChatView {
     detail: String,
     /// The modes the agent's turns may run in.
     offered: Vec<TurnMode>,
+    /// The composer's model and thinking dropdowns.
+    menus: Menus,
     /// The composer's box.
     composer: Entity<TextareaState>,
     _subscriptions: Vec<Subscription>,
@@ -154,15 +182,20 @@ struct Swap {
 }
 
 /// The colours one frame of the chat paints with: the center's, the muted
-/// tier's (the composer's card), the error tone, the agent's hue, its
-/// state's dot, and the person's bubbles (the Your messages parts).
+/// tier's (the composer's card), the error and warning tones, the agent's
+/// hue, its state's dot, and the person's bubbles (the Your messages parts).
 #[derive(Clone, Copy)]
 struct Paint {
     surface: Hsla,
+    /// The center's text (the Chat text part), which the replies inherit; the
+    /// labels drawn in it are given it, as a kit `Label` would paint the
+    /// toolkit's own foreground.
+    chat_text: Hsla,
     muted: Hsla,
     foreground: Hsla,
     muted_foreground: Hsla,
     error: Hsla,
+    warning: Hsla,
     accent: Hsla,
     dot: Hsla,
     bubble: Hsla,
@@ -172,15 +205,17 @@ struct Paint {
 impl Paint {
     fn new(services: &ShellServices, agent: &Agent, cx: &App) -> Self {
         let native = services.appearance.read(cx).native_theme();
-        let (surface, foreground) = region_paint(native, Region::Center, cx);
+        let (surface, chat_text) = region_paint(native, Region::Center, cx);
         let token = |name: &str| region_token_paint(native, Region::Center, name, cx);
         Self {
             surface,
+            chat_text,
             muted: token("muted"),
             foreground: token("foreground"),
             muted_foreground: token("muted-foreground"),
             error: token("destructive"),
-            accent: native.map_or(foreground, |native| {
+            warning: token("status-warn"),
+            accent: native.map_or(chat_text, |native| {
                 srgb_to_hsla(agent_accent(native, agent.color.h))
             }),
             dot: token(state_dot(state_kind(agent.state)).token),
@@ -213,6 +248,36 @@ fn detail_of(services: &ShellServices, agent: AgentId, cx: &App) -> String {
         .agent(agent)
         .map(|agent| header_detail(agent, defaults))
         .unwrap_or_default()
+}
+
+/// The composer's model and thinking dropdowns; `None` is one left out.
+#[derive(Default, PartialEq)]
+struct Menus {
+    model: Option<Menu<String>>,
+    effort: Option<Menu<Effort>>,
+}
+
+/// The model and thinking dropdowns of `agent`'s composer ([`model_menu`],
+/// [`effort_menu`]), on the agent with its choices not yet answered laid
+/// over it, under the daemon's programs status and the runtime's defaults;
+/// none for an agent the agents domain does not hold.
+fn menus_of(services: &ShellServices, agent: AgentId, cx: &App) -> Menus {
+    let Some(held) = services.agents.read(cx).agent(agent) else {
+        return Menus::default();
+    };
+    let shown = services.chats.read(cx).shown_agent(held);
+    let intents = services.intents.read(cx);
+    let status = intents.programs().and_then(|programs| {
+        programs
+            .programs
+            .iter()
+            .find(|status| status.program == held.program)
+    });
+    let defaults = intents.agent_defaults();
+    Menus {
+        model: model_menu(&shown, status, defaults),
+        effort: effort_menu(&shown, status, defaults),
+    }
 }
 
 /// The modes `agent`'s turns may run in, by the daemon's programs status
@@ -274,21 +339,26 @@ impl ChatView {
             ),
             cx.observe(&services.chats, |this, _, cx| {
                 this.sync_rows(cx);
+                this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
             cx.observe(&services.agents, |this, _, cx| {
                 this.detail = detail_of(&this.services, this.agent, cx);
                 this.offered = offered_of(&this.services, this.agent, cx);
+                this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
-            // The agent defaults change the header; the programs status, the
-            // modes offered.
+            // The agent defaults change the header and the dropdowns' first
+            // items; the programs status, the modes, models and thinking
+            // levels offered.
             cx.observe(&services.intents, |this, _, cx| {
                 let detail = detail_of(&this.services, this.agent, cx);
                 let offered = offered_of(&this.services, this.agent, cx);
-                if detail != this.detail || offered != this.offered {
+                let menus = menus_of(&this.services, this.agent, cx);
+                if detail != this.detail || offered != this.offered || menus != this.menus {
                     this.detail = detail;
                     this.offered = offered;
+                    this.menus = menus;
                     cx.notify();
                 }
             }),
@@ -301,6 +371,7 @@ impl ChatView {
         let scroller = cx.new(|cx| MessageScrollerState::new(count, cx));
         let detail = detail_of(&services, agent, cx);
         let offered = offered_of(&services, agent, cx);
+        let menus = menus_of(&services, agent, cx);
         Self {
             agent,
             services,
@@ -313,6 +384,7 @@ impl ChatView {
             swap: None,
             detail,
             offered,
+            menus,
             composer,
             _subscriptions: subscriptions,
         }
@@ -360,6 +432,29 @@ impl ChatView {
         let (chats, agent) = (self.services.chats.downgrade(), self.agent);
         Rc::new(move |mode, _, cx| {
             let _ = chats.update(cx, |chats, cx| chats.set_mode(agent, mode, cx));
+        })
+    }
+
+    /// What choosing a model or a thinking level does: the chats domain sends
+    /// it, and the agent the daemon answers with goes to the agents domain.
+    fn on_patch(&self) -> OnPatch {
+        let (services, agent) = (self.services.clone(), self.agent);
+        Rc::new(move |patch, _, cx| {
+            let answered_to = services.clone();
+            services.chats.update(cx, |chats, cx| {
+                chats.choose(
+                    agent,
+                    patch,
+                    move |answered, cx| {
+                        ShellDispatcher::dispatch(
+                            &answered_to,
+                            Action::AgentAnswered(answered),
+                            cx,
+                        );
+                    },
+                    cx,
+                );
+            });
         })
     }
 
@@ -569,14 +664,17 @@ impl ChatView {
                 live: self.live.clone(),
                 chats: self.services.chats.downgrade(),
                 agent: self.agent,
+                chat_text: paint.chat_text,
                 muted: paint.muted,
                 muted_foreground: paint.muted_foreground,
                 bubble: paint.bubble,
                 bubble_text: paint.bubble_text,
+                warning: paint.warning,
+                error: paint.error,
             };
             transcript::list(&self.scroller, parts, paint.surface).into_any_element()
         } else if ready {
-            transcript::empty(agent, paint.muted_foreground).into_any_element()
+            transcript::empty(agent, paint.chat_text, paint.muted_foreground).into_any_element()
         } else {
             div().flex_1().min_h_0().into_any_element()
         }
@@ -602,6 +700,8 @@ impl Render for ChatView {
             program: agent.program.name(),
             mode: self.mode(agent, cx),
             modes: self.offered.clone(),
+            model: self.menus.model.clone(),
+            effort: self.menus.effort.clone(),
         };
         v_flex()
             .id(CHAT_ID)
@@ -645,6 +745,7 @@ impl Render for ChatView {
                 },
                 cx.listener(|this, _: &ClickEvent, window, cx| this.send(window, cx)),
                 self.on_mode(),
+                self.on_patch(),
             ))
             .into_any_element()
     }

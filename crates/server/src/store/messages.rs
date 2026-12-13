@@ -1142,9 +1142,24 @@ mod tests {
             .is_empty());
     }
 
+    /// The agent's messages from `from` on, read one at a time by their seq.
+    async fn one_by_one(
+        store: &Store,
+        a: AgentId,
+        from: u64,
+    ) -> Result<Vec<ChatMessage>, StoreError> {
+        let mut messages = Vec::new();
+        let mut seq = from;
+        while let Some(message) = store.get_message(a, seq).await? {
+            messages.push(message);
+            seq += 1;
+        }
+        Ok(messages)
+    }
+
     /// Each read of an agent's messages, with the first seq it gives: every
-    /// message, the page after a seq, and the range from `from` on, with and
-    /// without a role filter.
+    /// message, the page after a seq, the range from `from` on, with and
+    /// without a role filter, and each message from `from` on by its seq.
     async fn every_read(
         store: &Store,
         a: AgentId,
@@ -1153,6 +1168,11 @@ mod tests {
         let by_role = [Role::User, Role::Assistant];
         vec![
             ("every message", 1, store.list_messages(a, 0, 10).await),
+            (
+                "one by one from a seq on",
+                from,
+                one_by_one(store, a, from).await,
+            ),
             (
                 "after a seq",
                 from,

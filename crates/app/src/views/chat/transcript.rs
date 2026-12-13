@@ -3,8 +3,9 @@
 //!
 //! A stored row's text state comes from the cache the view shares with the
 //! renderer; the renderer makes it the first time it lays the row out, so a
-//! long transcript parses only the rows on screen. The renderer updates no
-//! entity and notifies nothing.
+//! long transcript parses only the rows on screen. A notice's row is its
+//! sentence as a label, with no text state. The renderer updates no entity
+//! and notifies nothing.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +15,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::message::MessageAlignment;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, AnyElement, App, AppContext as _, ElementId, Entity, Hsla, InteractiveElement as _,
@@ -22,10 +23,12 @@ use gpui_kit::{
 };
 use smithagents_core::agent::{Agent, TurnMode};
 use smithagents_core::ids::AgentId;
+use smithagents_core::parts::NoticeSeverity;
 
 use super::{
-    message_row_id, mode_mark_id, parsed, States, CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_ID,
-    CHAT_EMPTY_SECOND_ID, CHAT_LIST_ID, CHAT_LIVE_ID, CHAT_PENDING_ID, CHAT_WORKING_ID,
+    message_row_id, mode_mark_id, notice_mark_id, notice_text_id, parsed, States,
+    CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_ID, CHAT_EMPTY_SECOND_ID, CHAT_LIST_ID, CHAT_LIVE_ID,
+    CHAT_PENDING_ID, CHAT_WORKING_ID,
 };
 use crate::chat_vm::{empty_lines, mine_markdown, mode_label, ChatItem, Transcript, WORKING};
 use crate::shell_state::ChatsState;
@@ -46,6 +49,8 @@ pub(super) enum Row {
     /// The live reply: while the turn streams, and in place of the turn's
     /// replies until their text has parsed.
     Live,
+    /// A stored notice of the daemon's own.
+    Notice(u64),
 }
 
 /// The rows of `transcript` in order, with the live reply drawn in place of
@@ -68,6 +73,7 @@ pub(super) fn rows(transcript: Option<&Transcript>, standing_in: &[u64]) -> Vec<
             }
             ChatItem::Reply { seq, .. } => Row::Reply(seq),
             ChatItem::Live { .. } => Row::Live,
+            ChatItem::Notice { seq, .. } => Row::Notice(seq),
         };
         rows.push(row);
     }
@@ -136,11 +142,18 @@ pub(super) struct RowParts {
     pub(super) live: Option<Entity<TextViewState>>,
     pub(super) chats: WeakEntity<ChatsState>,
     pub(super) agent: AgentId,
+    /// The center's text, which the replies inherit: a marked notice's
+    /// sentence takes it (a kit `Label` would paint the toolkit's own
+    /// foreground).
+    pub(super) chat_text: Hsla,
     pub(super) muted: Hsla,
     pub(super) muted_foreground: Hsla,
     /// The person's bubbles: the Your messages background and text.
     pub(super) bubble: Hsla,
     pub(super) bubble_text: Hsla,
+    /// The marks of a warning notice and of an error one.
+    pub(super) warning: Hsla,
+    pub(super) error: Hsla,
 }
 
 impl RowParts {
@@ -153,8 +166,57 @@ impl RowParts {
             Some(Row::Pending) => self.mine(CHAT_PENDING_ID.into(), self.pending.clone(), None),
             Some(Row::Reply(seq)) => reply(*seq, self.stored(*seq, false, cx)),
             Some(Row::Live) => live(self.live.as_ref(), self.muted_foreground, cx),
+            Some(Row::Notice(seq)) => self.notice(*seq, cx),
             None => div().into_any_element(),
         }
+    }
+
+    /// The stored notice `seq`: its sentence, a warning's and an error's in
+    /// the chat's text after a mark in its tone, any other's muted. An empty
+    /// row for a notice the transcript does not hold.
+    fn notice(&self, seq: u64, cx: &App) -> AnyElement {
+        let held = self.chats.upgrade().and_then(|chats| {
+            let transcript = chats.read(cx).transcript(self.agent)?;
+            transcript
+                .notice(seq)
+                .map(|(title, severity)| (title.to_owned(), severity))
+        });
+        let Some((title, severity)) = held else {
+            return div().into_any_element();
+        };
+        let mark = match severity {
+            NoticeSeverity::Warning => Some(self.warning),
+            NoticeSeverity::Error => Some(self.error),
+            NoticeSeverity::Info | NoticeSeverity::Other => None,
+        };
+        h_flex()
+            .id(message_row_id(seq))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap_2()
+            .when_some(mark, |this, tone| {
+                this.child(
+                    div()
+                        .id(notice_mark_id(seq))
+                        .test_support()
+                        .flex_none()
+                        .child(Icon::new(IconName::TriangleAlert).text_color(tone).small()),
+                )
+            })
+            .child(
+                div().flex_1().min_w_0().child(
+                    Label::new(title)
+                        .id(notice_text_id(seq))
+                        .text_color(if mark.is_some() {
+                            self.chat_text
+                        } else {
+                            self.muted_foreground
+                        }),
+                ),
+            )
+            .into_any_element()
     }
 
     fn stored(&self, seq: u64, mine: bool, cx: &mut App) -> Option<Entity<TextViewState>> {
@@ -272,8 +334,9 @@ pub(super) fn list(
         )
 }
 
-/// An empty chat: whom to say something to, and the session it resumes.
-pub(super) fn empty(agent: &Agent, muted_foreground: Hsla) -> impl IntoElement {
+/// An empty chat: whom to say something to, in the center's text
+/// (`chat_text`), and the session it resumes, muted.
+pub(super) fn empty(agent: &Agent, chat_text: Hsla, muted_foreground: Hsla) -> impl IntoElement {
     let (first, second) = empty_lines(agent);
     v_flex()
         .id(CHAT_EMPTY_ID)
@@ -284,7 +347,12 @@ pub(super) fn empty(agent: &Agent, muted_foreground: Hsla) -> impl IntoElement {
         .items_center()
         .justify_center()
         .gap_1()
-        .child(Label::new(first).id(CHAT_EMPTY_FIRST_ID).text_sm())
+        .child(
+            Label::new(first)
+                .id(CHAT_EMPTY_FIRST_ID)
+                .text_sm()
+                .text_color(chat_text),
+        )
         .child(
             Label::new(second)
                 .id(CHAT_EMPTY_SECOND_ID)
