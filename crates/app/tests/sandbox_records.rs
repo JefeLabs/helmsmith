@@ -973,7 +973,7 @@ fn a_record_the_bar_holds_but_draws_no_line_for_still_opens_the_sheet(cx: &mut T
             agent: mercury.id,
             record: 1
         }),
-        "the sheet reads the bar's own agent's records"
+        "the sheet reads Mercury's records"
     );
 }
 
@@ -1508,6 +1508,14 @@ fn a_sheet_opened_again_draws_only_its_own_answers(cx: &mut TestAppContext) {
 /// Mercury's and Venus's tabs side by side, Venus's group used last and each bar's record line
 /// drawn; the reads of a sheet of Mercury's are queued.
 fn side_by_side(cx: &mut TestAppContext) -> (TabsShell, Rc<FakeSandboxes>, AgentId, AgentId) {
+    let (shell, fake, mercury, venus) = side_by_side_agents(cx);
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_record(Ok(record_of(box_row(1, 1, 0), vec![])));
+    (shell, fake, mercury.id, venus.id)
+}
+
+/// [`side_by_side`]'s two agents, nothing queued for a sheet.
+fn side_by_side_agents(cx: &mut TestAppContext) -> (TabsShell, Rc<FakeSandboxes>, Agent, Agent) {
     let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
     let venus = in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle);
     let fake = Rc::new(FakeSandboxes::default());
@@ -1532,9 +1540,7 @@ fn side_by_side(cx: &mut TestAppContext) -> (TabsShell, Rc<FakeSandboxes>, Agent
         "Venus's group was used last"
     );
     assert!(record_line_in(cx, shell.window, mercury.id).is_some());
-    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
-    fake.queue_record(Ok(record_of(box_row(1, 1, 0), vec![])));
-    (shell, fake, mercury.id, venus.id)
+    (shell, fake, mercury, venus)
 }
 
 /// The reads of a sheet of `agent`'s, after the bars' own two.
@@ -1562,17 +1568,59 @@ fn the_line_opens_the_sheet_of_its_own_bar_s_agent(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_line_pressed_from_the_keyboard_opens_the_sheet_of_its_own_bar_s_agent(
+fn the_sheet_s_title_in_the_line_s_place_opens_the_sheet_of_its_own_bar_s_agent(
     cx: &mut TestAppContext,
 ) {
-    let (shell, fake, mercury, venus) = side_by_side(cx);
-    let mut focused = false;
+    let (shell, fake, mercury, venus) = side_by_side_agents(cx);
+    // Mercury's turn kept no record of its own: the newest is still the turn before's.
+    let state = &shell.state;
+    agent_event(cx, state, update_of(&mercury, AgentState::Working), 2);
+    assert_eq!(fake.calls.borrow().len(), 2, "a turn's start reads nothing");
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    agent_event(cx, state, update_of(&mercury, AgentState::Done), 3);
+    assert_eq!(fake.calls.borrow().len(), 3, "Mercury's turn's end is read");
+    assert_eq!(record_line_in(cx, shell.window, mercury.id), None);
+    assert_eq!(
+        shell.active(cx),
+        Some(venus.id),
+        "Venus's group is still the one used last"
+    );
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    fake.queue_record(Ok(record_of(box_row(1, 1, 0), vec![])));
+    // From the keyboard: a pointer press in Mercury's group makes Mercury the active agent
+    // before the click, so only the keyboard can tell the bar's own agent from the active one.
+    assert!(
+        tab_to_in_panel(cx, shell.window, mercury.id, AGENT_BAR_RECORDS_ID),
+        "Mercury's button takes the keyboard"
+    );
+    assert_eq!(
+        shell.active(cx),
+        Some(venus.id),
+        "the keyboard alone leaves Venus the active agent"
+    );
+    with_window(cx, shell.window, |window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow()[3..],
+        sheet_reads_of(mercury.id),
+        "the sheet is of the agent whose bar was pressed, not the active one"
+    );
+}
+
+/// Presses Tab until `id` within `agent`'s chat panel has the keyboard, at most 64 times;
+/// whether it has it.
+fn tab_to_in_panel(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    agent: AgentId,
+    id: &'static str,
+) -> bool {
     for _ in 0..64 {
-        focused = with_window(cx, shell.window, |window, cx| {
+        let focused = with_window(cx, window, |window, cx| {
             let focused = window
-                .within(chat_panel_id(mercury))
-                .try_find(AGENT_BAR_RECORD_LINE_ID)
-                .and_then(|line| line.focused())
+                .within(chat_panel_id(agent))
+                .try_find(id)
+                .and_then(|element| element.focused())
                 == Some(true);
             if !focused {
                 window.press("tab", cx);
@@ -1580,10 +1628,21 @@ fn the_line_pressed_from_the_keyboard_opens_the_sheet_of_its_own_bar_s_agent(
             focused
         });
         if focused {
-            break;
+            return true;
         }
     }
-    assert!(focused, "Mercury's record line takes the keyboard");
+    false
+}
+
+#[gpui_kit::test]
+fn the_line_pressed_from_the_keyboard_opens_the_sheet_of_its_own_bar_s_agent(
+    cx: &mut TestAppContext,
+) {
+    let (shell, fake, mercury, venus) = side_by_side(cx);
+    assert!(
+        tab_to_in_panel(cx, shell.window, mercury, AGENT_BAR_RECORD_LINE_ID),
+        "Mercury's record line takes the keyboard"
+    );
     assert_eq!(
         shell.active(cx),
         Some(venus),
