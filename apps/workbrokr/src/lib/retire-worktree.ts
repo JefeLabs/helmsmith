@@ -838,11 +838,13 @@ function nestedChecks(
   };
   const repos = found.filter(({ dir, bare }) => !(bare && tracked(dir)));
   // a worktree of this repository is no dependency checkout: its own status lists its untracked
-  // files, and its registration holds its HEAD and its index
+  // files, and its registration holds its HEAD and its index. Its git folder is a registration
+  // itself; one deeper is a worktree's submodule (`worktrees/<name>/modules/<sub>`), whose folder
+  // a checkout of a branch without it leaves behind, judged below
   const registrations = canonical(join(s.common, 'worktrees'));
   for (const { dir, bare } of repos) {
     const at = bare ? undefined : gitDirAt(dir);
-    if (at?.kind === 'repo' && within(registrations, canonical(at.gitDir)))
+    if (at?.kind === 'repo' && dirname(canonical(at.gitDir)) === registrations)
       throw new WorkkitError(
         'WORKTREE_INVALID',
         `${e.path} holds ${dir}, a worktree of this repository that git lists at another path (moved in without \`git worktree repair\`, or spelled otherwise); move it out, or repair it and retire it first`,

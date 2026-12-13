@@ -1727,6 +1727,22 @@ describe('retireWorktree: submodules', () => {
     expect(existsSync(registration())).toBe(false);
   });
 
+  it('NESTED_REPOSITORY: a submodule folder a checkout left behind is no moved worktree, though its git folder is under the registration', async () => {
+    gitIn(wt, 'rm', '-q', 'lib');
+    gitIn(wt, 'commit', '-q', '-m', 'drop lib');
+    push();
+    // on a branch that has it, then back: git leaves the filled folder in place
+    gitIn(wt, 'checkout', '-q', '-b', 'with-lib', 'develop');
+    gitIn(wt, ...fileUrls, 'submodule', 'update', '-q', '--init');
+    gitIn(wt, 'checkout', '-q', 'feat/x');
+    // its .git names its repository under the registration, as git keeps a worktree's submodules
+    expect(readFileSync(join(lib, '.git'), 'utf8').trim()).toMatch(
+      /^gitdir: .*\/\.git\/worktrees\/wt-x\/modules\/lib$/,
+    );
+    expect(gitIn(wt, 'status', '--porcelain')).toBe('?? lib/\n');
+    await refused(retire(), 'NESTED_REPOSITORY', { worktree: wt, path: lib });
+  });
+
   it('judges a clean checkout in a folder the submodule ignores by the submodule’s own rules, and retires', async () => {
     push();
     const exclude = join(registration(), 'modules', 'lib', 'info', 'exclude');
