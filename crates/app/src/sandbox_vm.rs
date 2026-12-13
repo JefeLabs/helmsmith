@@ -475,23 +475,15 @@ impl std::fmt::Debug for SignInNames {
 
 impl SignInNames {
     /// From the programs status and the sign-ins overview the app holds. A
-    /// status whose rows share a name, which no daemon sends, gives no rules;
-    /// the log says so without the name.
+    /// status whose sign-in rules overlap, which no daemon sends, gives no
+    /// rules ([`rules_overlap`]).
     pub fn new(
         programs: Option<&ProgramsStatus>,
         overview: Option<&SignInsOverview>,
     ) -> SignInNames {
-        let rules = match programs.map(|status| SignInRules::from_programs(&status.programs)) {
-            Some(Ok(rules)) => rules,
-            // The error is the shared name: it stays out of the log.
-            Some(Err(_)) => {
-                tracing::debug!(
-                    "the programs status names a sign-in twice: its rules are not used"
-                );
-                SignInRules::default()
-            }
-            None => SignInRules::default(),
-        };
+        let rules = programs
+            .and_then(|status| SignInRules::from_programs(&status.programs).ok())
+            .unwrap_or_default();
         let named = overview
             .into_iter()
             .flat_map(|overview| &overview.sign_ins)
@@ -506,6 +498,13 @@ impl SignInNames {
     pub fn owns(&self, name: &str) -> bool {
         self.rules.program_of(name).is_some() || self.named.iter().any(|named| named == name)
     }
+}
+
+/// Whether `programs`' sign-in rules overlap (two rows name one variable or
+/// folder, or one program has two rows), so [`SignInNames::new`] uses none
+/// of them.
+pub fn rules_overlap(programs: &ProgramsStatus) -> bool {
+    SignInRules::from_programs(&programs.programs).is_err()
 }
 
 /// The key a tool gives in place of every other sign-in it carries.

@@ -816,7 +816,8 @@ pub fn new_agent_entries_with(
     entries
 }
 
-/// How long New agent waits for a create with no sandbox chosen ([`create_wait_placed`]).
+/// How long New agent waits for a create with no sandbox chosen (the runtime's default
+/// applies): [`create_wait_placed`].
 pub fn create_wait(
     isolation: Option<Isolation>,
     has_source_control: bool,

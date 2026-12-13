@@ -2311,6 +2311,17 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
         CONTAINER_COMMAND_TIMEOUT
     );
     assert_eq!(SANDBOX_CREATE_TIMEOUT, Duration::from_secs(600));
+    assert_eq!(
+        create_wait_placed(
+            None,
+            Some(SandboxChoice::DockerSandboxes),
+            true,
+            None,
+            Duration::from_secs(900)
+        ),
+        Duration::from_secs(900),
+        "never less than the command's own timeout"
+    );
 }
 
 #[test]

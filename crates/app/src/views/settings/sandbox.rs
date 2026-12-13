@@ -158,6 +158,17 @@ struct CheckFailure {
     status: Option<ProgramsStatus>,
 }
 
+/// The sentence is the daemon's and the status holds paths: only the tool
+/// and whether a status is held are printed.
+impl std::fmt::Debug for CheckFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckFailure")
+            .field("kind", &self.kind)
+            .field("has_status", &self.status.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The Sandbox part.
 pub struct SandboxGroup {
     appearance: Entity<AppearanceState>,
@@ -657,5 +668,27 @@ impl SandboxGroup {
                     .children(boxes),
             )
             .children(tools_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use smithagents_core::sandbox::SandboxKind;
+
+    use super::CheckFailure;
+
+    #[test]
+    fn a_failure_s_debug_says_its_tool_and_never_its_sentence() {
+        let failure = CheckFailure {
+            kind: SandboxKind::DockerSandboxes,
+            text: "A refusal of the test's.".to_owned(),
+            status: None,
+        };
+        let shown = format!("{failure:?}");
+        assert!(!shown.contains("refusal"), "the Debug prints the sentence");
+        assert_eq!(
+            shown,
+            "CheckFailure { kind: DockerSandboxes, has_status: false, .. }"
+        );
     }
 }

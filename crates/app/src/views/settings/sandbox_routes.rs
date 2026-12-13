@@ -15,6 +15,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
+use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sandbox::SecretRoute;
 
 use super::agent_defaults::{DefaultsControl, DefaultsCoordinator};
@@ -22,7 +23,7 @@ use super::radio_group::{
     caption, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
 };
 use crate::sandbox_vm::{
-    header_label, route_form, route_of, secret_ways, unplaced_lines, way_label,
+    header_label, route_form, route_of, rules_overlap, secret_ways, unplaced_lines, way_label,
     with_sandbox_change, HeaderChoice, RouteForm, SandboxChange, SecretWayVm, SignInNames,
     WayChoice, EDIT_ROUTE_LABEL, HEADER_CAPTION, HEADER_CHOICES, HEADER_NAME_CAPTION,
     HOSTS_CAPTION, HOSTS_HELP, PLAIN_NOTE, SECRETS_CAPTION, WAY_IN_CAPTION,
@@ -136,6 +137,9 @@ pub struct SandboxRoutes {
     /// The Tab stops of the header radio, one per header it offers.
     header_handles: Vec<FocusHandle>,
     editor: Option<RouteEditor>,
+    /// The programs status last looked at, so that one whose sign-in rules
+    /// overlap is logged once, not at every draw of the list.
+    programs_seen: Option<ProgramsStatus>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,6 +159,7 @@ impl SandboxRoutes {
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.intents, |this, _, cx| {
+                this.look_at_the_programs_status(cx);
                 this.forget_a_gone_editor(cx);
                 cx.notify();
             }),
@@ -172,7 +177,7 @@ impl SandboxRoutes {
                 cx.notify();
             }),
         ];
-        Self {
+        let mut routes = Self {
             appearance: services.appearance.clone(),
             intents: services.intents.clone(),
             secrets: services.secrets.clone(),
@@ -183,7 +188,25 @@ impl SandboxRoutes {
             way_handles,
             header_handles,
             editor: None,
+            programs_seen: None,
             _subscriptions: subscriptions,
+        };
+        routes.look_at_the_programs_status(cx);
+        routes
+    }
+
+    /// Logs that the programs status's sign-in rules overlap, once per
+    /// status: such a status gives no rules ([`SignInNames::new`]).
+    fn look_at_the_programs_status(&mut self, cx: &App) {
+        let programs = self.intents.read(cx).programs();
+        if programs == self.programs_seen.as_ref() {
+            return;
+        }
+        self.programs_seen = programs.cloned();
+        if programs.is_some_and(rules_overlap) {
+            // What overlaps is a variable's or a folder's name: it stays out
+            // of the log.
+            tracing::debug!("the programs status's sign-in rules overlap: they are not used");
         }
     }
 

@@ -2360,6 +2360,47 @@ fn a_container_agent_s_row_shows_its_mark(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_sandboxed_agent_s_row_shows_its_tool_s_mark(cx: &mut TestAppContext) {
+    let mercury = Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        }),
+        ..agent_with("Mercury", 0, 200.0, AgentState::Idle)
+    };
+    let venus = agent_with("Venus", 5, 260.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _state) = open_with_commands(
+        cx,
+        connected(vec![mercury.clone(), venus.clone()], vec![]),
+        &fake,
+        None,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let mark: ElementId = agent_mark_id(mercury.id, AgentMark::DockerSandboxes);
+        let texts: Vec<String> = texts_within(window, &mark)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(texts, ["Docker Sandboxes"]);
+        assert!(
+            window
+                .try_find(agent_mark_id(mercury.id, AgentMark::Container))
+                .is_none(),
+            "a sandboxed agent is not in a container"
+        );
+        for mark in [AgentMark::StrandsBox, AgentMark::DockerSandboxes] {
+            assert!(
+                window.try_find(agent_mark_id(venus.id, mark)).is_none(),
+                "an agent with no sandbox has no tool's mark"
+            );
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
 fn a_refused_container_create_shows_the_daemon_s_sentence(cx: &mut TestAppContext) {
     let alpha = repo("/path/to/alpha", 0);
     let fake = Rc::new(FakeCommands::default());

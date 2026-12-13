@@ -2,9 +2,6 @@
 
 mod common;
 
-use std::io;
-use std::sync::{Arc, Mutex, PoisonError};
-
 use common::sandboxes::{
     inject, plain_route, sandbox_default, tool_status, with_agy_rule, with_tools,
 };
@@ -596,56 +593,21 @@ fn the_sign_in_names_debug_counts_and_names_none() {
     assert_eq!(shown, "SignInNames { rules: 1, named: 1, .. }");
 }
 
-/// A log writer that keeps everything written to it.
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
-
-impl Captured {
-    fn text(&self) -> String {
-        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-}
-
-impl io::Write for Captured {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 /// A status whose rows share a name, which no daemon sends, gives no rules,
-/// and one line of the log says so without the name.
+/// and says that its rules overlap (Settings logs that once per status:
+/// `sandbox_settings.rs`).
 #[test]
-fn a_status_whose_rules_share_a_name_gives_none_and_says_so_without_it() {
-    let mut status = with_agy_rule(&["SA_OCTO_SHARED_KEY"], None);
+fn a_status_whose_rules_share_a_name_gives_none() {
+    let single = with_agy_rule(&["SA_OCTO_SHARED_KEY"], None);
+    let mut status = single.clone();
     let mut twin = status.programs[0].clone();
     twin.program = AgentProgram::Codex;
     status.programs.push(twin);
-    let captured = Captured::default();
-    let writer = captured.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_writer(move || writer.clone())
-        .finish();
-    let names =
-        tracing::subscriber::with_default(subscriber, || SignInNames::new(Some(&status), None));
+    let names = SignInNames::new(Some(&status), None);
     assert!(!names.owns("SA_OCTO_SHARED_KEY"), "no rule is kept");
-    let log = captured.text();
-    let lines: Vec<&str> = log.lines().collect();
-    assert_eq!(lines.len(), 1, "one line says the rules were left out");
-    assert!(lines[0].contains("DEBUG"), "at debug");
-    assert!(
-        !log.contains("SA_OCTO_SHARED_KEY"),
-        "the line names a variable"
-    );
+    assert!(rules_overlap(&status));
+    assert!(!rules_overlap(&single));
+    assert!(SignInNames::new(Some(&single), None).owns("SA_OCTO_SHARED_KEY"));
 }
 
 #[test]

@@ -11,6 +11,8 @@
 
 mod common;
 
+use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use common::intents::{intent, FakeIntents, IntentCall};
@@ -44,6 +46,7 @@ use smithagents_app::views::settings::{
 };
 use smithagents_core::agent::{AgentProgram, Isolation};
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
+use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sandbox::{not_installed, BoxPolicy, RouteHeader, SandboxKind, SandboxState};
 use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInsOverview};
 
@@ -673,6 +676,96 @@ fn a_loaded_program_s_sign_ins_are_not_given_though_no_agent_uses_it(cx: &mut Te
         Some(WAY_HELD_BACK)
     );
     assert!(is_shown(cx, window, edit_route_id(0)));
+}
+
+/// A log writer that keeps everything written to it.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Captured {
+    fn text(&self) -> String {
+        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// How many lines say that a status's sign-in rules are not used.
+    fn rules_left_out(&self) -> usize {
+        self.text()
+            .lines()
+            .filter(|line| line.contains("are not used"))
+            .count()
+    }
+}
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A status whose sign-in rules overlap, which no daemon sends: agy's row
+/// names `name`, and a twin row of another program names it too.
+fn overlapping(name: &str) -> ProgramsStatus {
+    let mut status = with_agy_rule(&[name], None);
+    let mut twin = status.programs[0].clone();
+    twin.program = AgentProgram::Codex;
+    status.programs.push(twin);
+    status
+}
+
+/// A status whose sign-in rules overlap is logged once, when it arrives,
+/// however often the list is drawn, and never with the name the rows share;
+/// another such status is logged again.
+#[gpui_kit::test]
+fn an_overlapping_status_is_logged_once_and_never_its_name(cx: &mut TestAppContext) {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    // This thread's: the shell draws on the test's thread.
+    let _log = tracing::subscriber::set_default(subscriber);
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(None)),
+            programs: Some(overlapping("SA_OCTO_SHARED_KEY")),
+            secrets: Some(secrets_of(&["NPM_TOKEN"])),
+            ..Setup::default()
+        },
+    );
+    frame(cx, opened.window);
+    // A change of the defaults draws the list again with the same status.
+    dispatch(
+        cx,
+        &opened,
+        Action::AgentDefaultsLoaded(sandbox_default(Some(SandboxKind::StrandsBox))),
+    );
+    assert_eq!(captured.rules_left_out(), 1, "one line for one status");
+    assert!(captured
+        .text()
+        .contains("the programs status's sign-in rules overlap: they are not used"));
+    dispatch(
+        cx,
+        &opened,
+        Action::ProgramsLoaded(overlapping("SA_OCTO_OTHER_KEY")),
+    );
+    frame(cx, opened.window);
+    assert_eq!(captured.rules_left_out(), 2, "another status is said again");
+    let log = captured.text();
+    assert!(
+        !log.contains("SA_OCTO_SHARED_KEY") && !log.contains("SA_OCTO_OTHER_KEY"),
+        "the log names a variable"
+    );
 }
 
 #[gpui_kit::test]

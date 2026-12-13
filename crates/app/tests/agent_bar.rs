@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use common::hosts::{pull_request_draft, ready_host, FakeHosts, HostCall};
 use common::intents::intent;
+use common::sandboxes::in_sandbox;
 use common::steps::drawn;
 use common::ui::{agent, fake_connection, open_shell_options};
 use futures::future::LocalBoxFuture;
@@ -50,7 +51,7 @@ use smithagents_core::agent::{
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
-use smithagents_core::sandbox::SandboxChoice;
+use smithagents_core::sandbox::{SandboxChoice, SandboxKind};
 
 /// Agent commands for the bar: each Deliver is recorded and answered with the next queued
 /// result, else waits for ever; every other command panics (the bar sends none).
@@ -283,16 +284,17 @@ fn center_top(
 }
 
 #[gpui_kit::test]
-fn the_bar_shows_for_a_container_agent_only(cx: &mut TestAppContext) {
+fn the_bar_shows_for_an_agent_with_a_mark_only(cx: &mut TestAppContext) {
     let venus = agent("Venus");
     let mercury = container_agent("Mercury", AgentState::Idle);
+    let earth = in_sandbox("Earth", SandboxKind::StrandsBox, AgentState::Idle);
     let fake = Rc::new(FakeDeliveries::default());
     let (window, state) = open_bar(
         cx,
-        with_commands(vec![venus.clone(), mercury.clone()], &fake),
+        with_commands(vec![venus.clone(), mercury.clone(), earth.clone()], &fake),
     );
     // This shell has no host commands: no host is known and no agent is offered a pull request,
-    // so only a container agent's mark draws the bar.
+    // so only an agent's mark draws the bar: a container agent's, or a sandboxed agent's tool's.
     assert!(state.read_with(cx, |state, cx| state
         .services()
         .hosts
@@ -331,6 +333,11 @@ fn the_bar_shows_for_a_container_agent_only(cx: &mut TestAppContext) {
         disabled(cx, window, DELIVER_ID),
         Some(true),
         "disabled while Working"
+    );
+    open_tab(cx, &state, earth.id);
+    assert_eq!(
+        label_of(cx, window, agent_bar_mark_id(AgentMark::StrandsBox)).as_deref(),
+        Some("Strands Box")
     );
 }
 
