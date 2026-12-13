@@ -346,24 +346,124 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
 }
 
 /**
- * The folder of the first git repository below the worktree's root that is neither the worktree
- * itself nor one of its initialized submodules: a `.git` file or folder anywhere, ignored folders
- * included, as `git status` lists no ignored folder and only an untracked one's top.
+ * The folder of every git repository below the worktree's root that is neither the worktree itself
+ * nor one of its initialized submodules: a `.git` file or folder anywhere, ignored folders
+ * included, as `git status` lists no ignored folder and only an untracked one's top. The walk goes
+ * on into each, as a dependency checkout may hold repositories of its own.
  */
-function nestedRepository(root: string, own: Set<string>): string | undefined {
-  const walk = (dir: string): string | undefined => {
+function nestedRepositories(root: string, own: Set<string>): string[] {
+  const found: string[] = [];
+  const walk = (dir: string) => {
     for (const d of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, d.name);
       if (d.name === '.git') {
-        if ((d.isFile() || d.isDirectory()) && !own.has(p)) return dir;
-      } else if (d.isDirectory()) {
-        const found = walk(p);
-        if (found) return found;
-      }
+        if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.push(dir);
+      } else if (d.isDirectory()) walk(p);
     }
-    return undefined;
   };
-  return walk(root);
+  walk(root);
+  return found;
+}
+
+/**
+ * Refuses a repository inside the worktree whose work the removal would delete. One in an ignored
+ * folder (a dependency checkout: SwiftPM's `.build/checkouts`, Terraform's `.terraform/modules`,
+ * Mix's `deps`) is judged like a submodule: refused only for a change to its tracked files, a
+ * stash, or a commit on its HEAD or a local branch that none of its remote-tracking branches or
+ * tags hold (dependency managers check out fetched tags); its untracked files are not work, as the
+ * folder is ignored. Any other is refused outright, and so is one that cannot be read. `own`: the
+ * `.git` of the worktree and of each initialized submodule.
+ */
+function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>): void {
+  const found = nestedRepositories(e.path, own);
+  if (found.length === 0) return;
+  const firstLine = (r: { out: string; err: string }) =>
+    r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;
+  function refuse(path: string, held: string, fix: string, more: Record<string, unknown>): never {
+    throw new WorkkitError(
+      'NESTED_REPOSITORY',
+      `${path} is a git repository in an ignored folder of ${e.path} with ${held}, which would be deleted with it; ${fix}, or move it out or delete it yourself, before retiring the worktree`,
+      { path, ...more },
+    );
+  }
+  function cannotTell(path: string, why: string): never {
+    throw new WorkkitError(
+      'NESTED_REPOSITORY',
+      `workbrokr cannot tell whether ${path}, a git repository inside ${e.path}, holds work of its own (${why}); fix it, or move it out or delete it yourself, before retiring the worktree`,
+      { path, error: why },
+    );
+  }
+  // judged by the ignore rules of the innermost repository holding it: the worktree, or a submodule
+  const holders = [...own].map(dirname);
+  const ignored = (dir: string): boolean | string => {
+    const holder = holders.filter((h) => within(h, dir)).sort((a, b) => b.length - a.length)[0];
+    const at: GitAt = holder === e.path ? { kind: 'repo', gitDir: admin } : gitDirAt(holder);
+    if (at.kind !== 'repo') return at.kind === 'unreadable' ? at.why : `${holder} has no .git`;
+    const r = s.git.tryRun([
+      '--git-dir',
+      at.gitDir,
+      '--work-tree',
+      holder,
+      'check-ignore',
+      '-q',
+      '--',
+      dir,
+    ]);
+    return r.code === 0 ? true : r.code === 1 ? false : firstLine(r);
+  };
+  const judged = found.map((dir) => ({ dir, ignored: ignored(dir) }));
+  for (const { dir, ignored } of judged) {
+    if (typeof ignored === 'string') cannotTell(dir, ignored);
+    if (!ignored)
+      throw new WorkkitError(
+        'NESTED_REPOSITORY',
+        `${dir} is a git repository inside ${e.path}, outside any ignored folder, that is neither the worktree nor one of its submodules, so its work may be held nowhere else; move it out, or delete it yourself, before retiring the worktree`,
+        { path: dir },
+      );
+  }
+  for (const { dir } of judged) {
+    const at = gitDirAt(dir);
+    if (at.kind !== 'repo') cannotTell(dir, at.kind === 'unreadable' ? at.why : 'its .git is gone');
+    const g = (args: string[]) => s.git.tryRun(['--git-dir', at.gitDir, ...args]);
+    const status = s.git.tryRun([
+      '--no-optional-locks',
+      '--git-dir',
+      at.gitDir,
+      '--work-tree',
+      dir,
+      'status',
+      '--porcelain',
+      '--untracked-files=no',
+    ]);
+    if (status.code !== 0) cannotTell(dir, firstLine(status));
+    const files = status.out.split('\n').filter((l) => l.length > 0).length;
+    if (files > 0)
+      refuse(
+        dir,
+        `${files} uncommitted change${files === 1 ? '' : 's'} to its tracked files`,
+        'commit and push them',
+        { files },
+      );
+    if (g(['rev-parse', '--verify', '-q', 'refs/stash']).code === 0)
+      refuse(dir, 'a stash', 'apply or drop it', { stash: true });
+    const tips: string[] = [];
+    const head = g(['rev-parse', '--verify', '-q', 'HEAD']);
+    if (head.code === 0) tips.push(head.out.trim());
+    const branches = g(['for-each-ref', '--format=%(objectname)', 'refs/heads']);
+    if (branches.code !== 0) cannotTell(dir, firstLine(branches));
+    tips.push(...branches.out.split('\n').filter((t) => t.trim()));
+    if (tips.length === 0) continue; // no commit at all: nothing to lose
+    const r = g(['rev-list', '--count', ...tips, '--not', '--remotes', '--tags']);
+    const n = Number(r.out.trim());
+    if (r.code !== 0 || r.out.trim() === '' || !Number.isInteger(n)) cannotTell(dir, firstLine(r));
+    if (n > 0)
+      refuse(
+        dir,
+        `${n} commit${n === 1 ? '' : 's'} on its HEAD or local branches that none of its remote-tracking branches or tags hold`,
+        `push ${n === 1 ? 'it' : 'them'}`,
+        { commits: n },
+      );
+  }
 }
 
 /**
@@ -775,13 +875,7 @@ function checks(s: Scene, e: Listed, branchStays: boolean): string {
   const own = submoduleChecks(s, e, admin);
   if (existsSync(e.path)) {
     own.add(join(e.path, '.git'));
-    const nested = nestedRepository(e.path, own);
-    if (nested)
-      throw new WorkkitError(
-        'NESTED_REPOSITORY',
-        `${nested} is a git repository inside ${e.path} that is neither the worktree nor one of its submodules, so its commits may be held nowhere else; move it out, or delete it yourself, before retiring the worktree`,
-        { path: nested },
-      );
+    nestedChecks(s, e, admin, own);
     // a marker whose mark is gone is this tool's own leftover, never work
     const files = statusLines(s.git, admin, e.path).filter((l) => l !== `?? ${MARKER}`).length;
     if (files > 0)

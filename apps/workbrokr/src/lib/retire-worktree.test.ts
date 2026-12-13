@@ -316,11 +316,11 @@ describe('retireWorktree: refusals change nothing', () => {
       return at;
     };
 
-    it('an ignored one, which git status does not list', async () => {
+    it('an ignored one, which git status does not list, whose HEAD holds a commit no remote-tracking branch or tag holds', async () => {
       ignoreVendor();
       const at = nestedRepo();
       expect(gitIn(wt, 'status', '--porcelain')).toBe('');
-      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at });
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at, commits: 1 });
       expect(existsSync(join(at, 't.txt'))).toBe(true);
     });
 
@@ -329,18 +329,166 @@ describe('retireWorktree: refusals change nothing', () => {
       await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at });
     });
 
-    it('a `.git` file in an ignored folder, as a repository kept elsewhere leaves', async () => {
+    it('a `.git` file in an ignored folder naming no git folder: it cannot be read', async () => {
       ignoreVendor();
       const at = join(wt, 'vendor', 'linked');
       mkdirSync(at, { recursive: true });
       writeFileSync(join(at, '.git'), `gitdir: ${join(dirname(repo.main), 'elsewhere.git')}\n`);
-      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at });
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+        path: at,
+        error: expect.stringContaining('elsewhere.git'),
+      });
     });
   });
 
   it('EFFORT_OPEN: an open effort works in it, when there is a manifest', async () => {
     Registry.open(home).addEffort(effortAt(wt, 'active'));
     await refused(retire({ manifest: withArchive() }), 'EFFORT_OPEN', { owner: 's1' });
+  });
+});
+
+describe('retireWorktree: a dependency checkout in an ignored folder is judged like a submodule', () => {
+  /** Beside the fixture's repository: main with one commit tagged 1.0.0, and 2.0.0-rc on no branch. */
+  let upstream: string;
+  beforeEach(() => {
+    const dir = dirname(repo.main);
+    upstream = join(dir, 'dep.git');
+    gitIn(dir, 'init', '-q', '--bare', '-b', 'main', upstream);
+    const seed = join(dir, 'dep-seed');
+    gitIn(dir, 'clone', '-q', upstream, seed);
+    commitFile(seed, 'Package.swift', '// 1', 'dep 1');
+    gitIn(seed, 'tag', '1.0.0');
+    gitIn(seed, 'push', '-q', 'origin', 'HEAD:main', '1.0.0');
+    gitIn(seed, 'checkout', '-q', '--detach');
+    commitFile(seed, 'Package.swift', '// 2', 'dep 2, on no branch');
+    gitIn(seed, 'tag', '2.0.0-rc');
+    gitIn(seed, 'push', '-q', 'origin', '2.0.0-rc');
+  });
+
+  // made with git as each tool lays them out; none of the tools is run
+  /** SwiftPM: a bare mirror under `.build/repositories`, cloned to `.build/checkouts`, at a tag. */
+  const swiftpm = () => {
+    const mirror = join(wt, '.build', 'repositories', 'dep-1a2b3c4d');
+    gitIn(wt, 'clone', '-q', '--mirror', upstream, mirror);
+    const at = join(wt, '.build', 'checkouts', 'dep');
+    gitIn(wt, 'clone', '-q', '--no-checkout', mirror, at);
+    gitIn(at, 'checkout', '-q', '--detach', '1.0.0');
+    return at;
+  };
+  /** Terraform: a shallow clone of one tag under `.terraform/modules`. */
+  const terraform = () => {
+    const at = join(wt, '.terraform', 'modules', 'vpc');
+    gitIn(wt, 'clone', '-q', '--depth', '1', '--branch', '1.0.0', `file://${upstream}`, at);
+    writeFileSync(join(wt, '.terraform', 'modules', 'modules.json'), '{"Modules":[]}\n');
+    return at;
+  };
+  /** Mix: a repository made in `deps`, fetched from its origin, at a commit. */
+  const mix = () => {
+    const at = join(wt, 'deps', 'jason');
+    mkdirSync(at, { recursive: true });
+    gitIn(at, 'init', '-q');
+    gitIn(at, 'remote', 'add', 'origin', upstream);
+    gitIn(at, 'fetch', '-q', 'origin');
+    gitIn(at, 'checkout', '-q', '--detach', 'origin/main');
+    return at;
+  };
+  const ignoring = (patterns: string) => {
+    commitFile(wt, '.gitignore', patterns, 'ignore dependencies');
+    push();
+  };
+
+  it.each([
+    ['SwiftPM', '.build/\n', swiftpm],
+    ['Terraform', '**/.terraform/*\n', terraform],
+    ['Mix', '/deps/\n', mix],
+  ])(
+    'retires a worktree holding a clean %s checkout, which goes with it',
+    async (_tool, patterns, checkout) => {
+      ignoring(patterns);
+      const at = checkout();
+      expect(existsSync(join(at, '.git', 'HEAD'))).toBe(true);
+      expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    },
+  );
+
+  it('counts a tag as holding its HEAD, as dependency managers check out fetched tags', async () => {
+    ignoring('.build/\n');
+    const at = swiftpm();
+    gitIn(at, 'checkout', '-q', '--detach', '2.0.0-rc');
+    expect(gitIn(at, 'branch', '-a', '--contains', 'HEAD')).toMatch(/HEAD detached/);
+    expect(
+      gitIn(at, 'branch', '-a', '--contains', 'HEAD').split('\n').filter(Boolean),
+    ).toHaveLength(1);
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('does not count untracked files inside it, as the folder is ignored', async () => {
+    ignoring('.build/\n');
+    const at = swiftpm();
+    writeFileSync(join(at, 'Package.resolved'), '{}\n');
+    expect(gitIn(at, 'status', '--porcelain')).toBe('?? Package.resolved\n');
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it.each([
+    [
+      'a commit on its HEAD',
+      (at: string) => commitFile(at, 'Fix.swift', 'x', 'local fix'),
+      { commits: 1 },
+    ],
+    [
+      'a commit on a local branch',
+      (at: string) => {
+        gitIn(at, 'checkout', '-q', '-b', 'patch');
+        commitFile(at, 'Fix.swift', 'x', 'local fix');
+        gitIn(at, 'checkout', '-q', '--detach', '1.0.0');
+      },
+      { commits: 1 },
+    ],
+    [
+      'a change to a tracked file',
+      (at: string) => writeFileSync(join(at, 'Package.swift'), '// patched'),
+      { files: 1 },
+    ],
+    [
+      'a stash',
+      (at: string) => {
+        writeFileSync(join(at, 'Package.swift'), '// patched');
+        gitIn(at, 'stash', '-q');
+      },
+      { stash: true },
+    ],
+  ])('NESTED_REPOSITORY: %s, which would go with it', async (_name, change, details) => {
+    ignoring('.build/\n');
+    const at = swiftpm();
+    change(at);
+    await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: at, ...details });
+  });
+
+  it('NESTED_REPOSITORY: walks on into a clean checkout, and judges a repository inside it too', async () => {
+    ignoring('.build/\n');
+    const at = swiftpm();
+    const inner = join(at, 'Vendor', 'inner');
+    gitIn(wt, 'clone', '-q', upstream, inner);
+    commitFile(inner, 'x.txt', 'x', 'held only here');
+    await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: inner, commits: 1 });
+  });
+
+  it('NESTED_REPOSITORY: the same clean checkout outside any ignored folder is refused outright', async () => {
+    push();
+    const at = swiftpm();
+    const err = (await retire({ keepBranch: true }).catch((e: unknown) => e)) as {
+      code: string;
+      details: unknown;
+    };
+    expect(err.code).toBe('NESTED_REPOSITORY');
+    expect(err.details).toEqual({ path: at });
+    expect(existsSync(join(at, 'Package.swift'))).toBe(true);
+    expect(marks()).toEqual([]);
   });
 });
 
@@ -793,6 +941,18 @@ describe('retireWorktree: submodules', () => {
     expect(r).toMatchObject({ removed: wt, branchDeleted: true });
     expect(existsSync(wt)).toBe(false);
     expect(existsSync(registration())).toBe(false);
+  });
+
+  it('judges a clean checkout in a folder the submodule ignores by the submodule’s own rules, and retires', async () => {
+    push();
+    const exclude = join(registration(), 'modules', 'lib', 'info', 'exclude');
+    mkdirSync(dirname(exclude), { recursive: true });
+    writeFileSync(exclude, '.build/\n');
+    const dep = join(lib, '.build', 'checkouts', 'dep');
+    gitIn(wt, 'clone', '-q', bareRepo('dep'), dep);
+    expect(gitIn(lib, 'status', '--porcelain')).toBe('');
+    await retire();
+    expect(existsSync(wt)).toBe(false);
   });
 
   it('SUBMODULE_UNPUSHED: a submodule commit none of its remote-tracking branches hold, though the superproject is clean and pushed, --keep-branch or not', async () => {

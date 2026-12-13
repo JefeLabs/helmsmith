@@ -39,7 +39,10 @@ export type ErrorCode =
   | 'FOLDER_CHANGED'
   /** A submodule's repository would go with the worktree holding commits nothing else holds, or could not be read. */
   | 'SUBMODULE_UNPUSHED'
-  /** A git repository below a worktree's root that is neither the worktree nor one of its submodules. */
+  /**
+   * A git repository below a worktree's root that is neither the worktree nor one of its
+   * submodules: outside an ignored folder, or in one holding work of its own, or unreadable.
+   */
   | 'NESTED_REPOSITORY'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
