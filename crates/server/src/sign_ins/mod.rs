@@ -6,6 +6,7 @@
 //! ([`record`]), under one key of the `settings` table. The rows themselves
 //! are derived from what the daemon already reads ([`rows`]).
 
+pub mod agy;
 pub mod assignment;
 pub mod claude;
 pub mod declared;
