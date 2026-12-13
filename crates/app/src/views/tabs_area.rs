@@ -242,7 +242,7 @@ impl TabsArea {
         for agent in tabs.into_iter().chain(first_shown(node)) {
             ShellDispatcher::dispatch(&self.services, Action::OpenTab(agent), cx);
         }
-        self.arranged = self.arrangement(cx);
+        self.keep_arrangement(cx);
     }
 
     /// Saves the arrangement after the shell's delay, unless another change comes first; only
@@ -308,7 +308,7 @@ impl TabsArea {
         let wanted = left.and_then(|node| self.successor(node, cx));
         if let Some(wanted) = wanted.filter(|wanted| Some(*wanted) != active) {
             self.owes_focus = ours;
-            self.arranged = self.arrangement(cx);
+            self.keep_arrangement(cx);
             ShellDispatcher::dispatch(&self.services, Action::OpenTab(wanted), cx);
             return;
         }
@@ -325,7 +325,7 @@ impl TabsArea {
             self.hand_focus(active, window, cx);
         }
         self.followed = active;
-        self.arranged = self.arrangement(cx);
+        self.keep_arrangement(cx);
         self.area.update(cx, |_, cx| cx.notify());
         for panel in self.panels.values() {
             panel.update(cx, |_, cx| cx.notify());
@@ -356,6 +356,18 @@ impl TabsArea {
             .into_iter()
             .flat_map(|group| group.tabs)
             .collect()
+    }
+
+    /// Keeps the area's groups as they are now as the app's own, and tells the bar the agent
+    /// each group shows, so each is read.
+    fn keep_arrangement(&mut self, cx: &mut Context<CenterPanel>) {
+        self.arranged = self.arrangement(cx);
+        let shown: Vec<AgentId> = self
+            .arranged
+            .iter()
+            .filter_map(|group| group.shown)
+            .collect();
+        self.bar.update(cx, |bar, cx| bar.set_shown(shown, cx));
     }
 
     /// The area's groups as they are now, each tab named by its agent.
@@ -472,7 +484,7 @@ impl TabsArea {
                 .collect();
             self.show_before(source, agent, &still, window, cx);
         }
-        self.arranged = self.arrangement(cx);
+        self.keep_arrangement(cx);
         self.make_active(agent, ours, window, cx);
     }
 
@@ -495,7 +507,7 @@ impl TabsArea {
             }
             self.make_active(settled.active, ours, window, cx);
         }
-        self.arranged = self.arrangement(cx);
+        self.keep_arrangement(cx);
     }
 
     /// Makes `agent` the active agent, unless it is already. When the keyboard was in the tabs'

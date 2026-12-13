@@ -98,8 +98,8 @@ pub const RUN_SHEET_CANCEL_RUN_ID: &str = "run-sheet-cancel-run";
 pub const RUN_SHEET_CLOSE_ID: &str = "run-sheet-close";
 const RUN_SHEET_SCROLL_ID: &str = "run-sheet-scroll";
 
-/// How wide the sheet is.
-const SHEET_WIDTH: f32 = 720.;
+/// How wide the sheet is; the record sheet is as wide.
+pub(crate) const SHEET_WIDTH: f32 = 720.;
 
 fn named(what: &str, run: ActionRunId) -> ElementId {
     ElementId::Name(format!("run-sheet-{what}-{run}").into())

@@ -235,7 +235,9 @@ fn the_secrets_section_logs_no_name_no_reference_and_no_sentence(cx: &mut TestAp
             command_timeout: Some(TIMEOUT),
             ..Default::default()
         },
-        (1200., 3800.),
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups of Agent defaults take.
+        (1200., 5400.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

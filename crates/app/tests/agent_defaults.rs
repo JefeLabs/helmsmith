@@ -162,9 +162,9 @@ fn open_given(
             ..Default::default()
         },
         // Tall enough for every section, so each limit, in the last, can be
-        // clicked (the theme gallery and the Isolation group above them need
-        // the room they take).
-        (1200., 2700.),
+        // clicked (the theme gallery and the Isolation and Sandbox groups
+        // above them need the room they take).
+        (1200., 4300.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -1232,7 +1232,9 @@ fn open_isolation_with(
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        (1200., 2600.),
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups take.
+        (1200., 4200.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -1394,6 +1396,43 @@ fn check_asks_the_daemon_and_its_error_shows_under_the_line(cx: &mut TestAppCont
         Some("smithagents-agent:1 is built.")
     );
     assert!(!is_shown(cx, window, BUILD_IMAGE_ID));
+    assert!(
+        is_shown(cx, window, ENGINE_CHECK_ID),
+        "the line offers Check"
+    );
+    assert!(
+        !is_shown(cx, window, ENGINE_ERROR_ID),
+        "a new status clears the failed Check's line"
+    );
+}
+
+/// The Check failed, then nothing wants the engine and no status arrives: its
+/// line offers no Check, so the failure goes with it.
+#[gpui_kit::test]
+fn a_failed_check_s_line_goes_with_its_check(cx: &mut TestAppContext) {
+    let (opened, programs) = open_isolation(
+        cx,
+        isolated(Isolation::Container),
+        Some(programs_status(EngineState::Unknown)),
+    );
+    let window = opened.window;
+    programs.queue(Err(FakeIntents::api_error(
+        503,
+        "programs_unavailable",
+        "the programs' status cannot be read on this runtime",
+    )));
+    click(cx, window, ENGINE_CHECK_ID);
+    assert!(is_shown(cx, window, ENGINE_ERROR_ID), "the failure shows");
+    dispatch(
+        cx,
+        &opened,
+        Action::AgentDefaultsLoaded(isolated(Isolation::Worktree)),
+    );
+    assert!(!is_shown(cx, window, ENGINE_CHECK_ID), "no Check");
+    assert!(
+        !is_shown(cx, window, ENGINE_ERROR_ID),
+        "the failure goes with its Check"
+    );
 }
 
 #[gpui_kit::test]
@@ -1612,6 +1651,61 @@ fn a_refused_build_says_why_under_the_image_row(cx: &mut TestAppContext) {
     assert!(
         !is_shown(cx, window, ENGINE_ERROR_ID),
         "the Check's line stays empty"
+    );
+}
+
+/// Opens the group with the engine ready and the image not built, presses
+/// Build image and confirms; the daemon refuses the build.
+fn refuse_build(cx: &mut TestAppContext) -> Opened {
+    let (opened, programs) = open_isolation(
+        cx,
+        isolated(Isolation::Container),
+        Some(engine(EngineState::Ready, None, Some(ImageState::Missing))),
+    );
+    let window = opened.window;
+    programs.queue(Err(FakeIntents::api_error(
+        409,
+        "image_building",
+        "the agent image is being built already",
+    )));
+    click(cx, window, BUILD_IMAGE_ID);
+    click(cx, window, CONFIRM_BUILD_ID);
+    assert!(is_shown(cx, window, IMAGE_ERROR_ID), "the refusal shows");
+    opened
+}
+
+/// A new status that still offers Build says more than the refusal.
+#[gpui_kit::test]
+fn a_new_status_clears_a_refused_build_s_line(cx: &mut TestAppContext) {
+    let opened = refuse_build(cx);
+    let window = opened.window;
+    dispatch(
+        cx,
+        &opened,
+        Action::ProgramsLoaded(engine(EngineState::Ready, None, Some(ImageState::Failed))),
+    );
+    assert!(is_shown(cx, window, BUILD_IMAGE_ID), "the row offers Build");
+    assert!(
+        !is_shown(cx, window, IMAGE_ERROR_ID),
+        "a new status clears the refused Build's line"
+    );
+}
+
+/// Nothing wants the engine and no status arrives: the image row and its
+/// Build go, and the refusal with them.
+#[gpui_kit::test]
+fn a_refused_build_s_line_goes_with_its_row(cx: &mut TestAppContext) {
+    let opened = refuse_build(cx);
+    let window = opened.window;
+    dispatch(
+        cx,
+        &opened,
+        Action::AgentDefaultsLoaded(isolated(Isolation::Worktree)),
+    );
+    assert!(!is_shown(cx, window, IMAGE_ROW_ID), "no image row");
+    assert!(
+        !is_shown(cx, window, IMAGE_ERROR_ID),
+        "the refusal goes with its row"
     );
 }
 

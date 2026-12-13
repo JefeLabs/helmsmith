@@ -66,6 +66,167 @@ impl SandboxKind {
             .into_iter()
             .find(|kind| kind.word() == word)
     }
+
+    /// Whether the tool sets a variable of this name itself, so a route on it is
+    /// never given and a person's variable cannot move the tool's home or turn
+    /// its telemetry on.
+    ///
+    /// Strands Box: every `BOX_*`, the variables of [`BOX_ENV_ALLOWLIST`],
+    /// `HOME`, `DO_NOT_TRACK`, `NO_COLOR`, `RUSTUP_HOME` and `CARGO_HOME`.
+    /// Docker Sandboxes: what its client needs or sets itself: either of
+    /// [`SBX_ENV_ALLOWLIST`] and [`SBX_LINUX_ENV`], `SSH_AUTH_SOCK`, or any
+    /// name beginning `SBX_` or `DOCKER_`. A plain route there is `-e NAME`,
+    /// copied from the client's own environment, so a route on one of these
+    /// would replace the client's own `HOME` or `PATH` value inside the
+    /// sandbox.
+    pub fn sets_itself(self, name: &str) -> bool {
+        match self {
+            SandboxKind::StrandsBox => {
+                name.starts_with("BOX_")
+                    || BOX_ENV_ALLOWLIST.contains(&name)
+                    || matches!(
+                        name,
+                        "HOME" | "DO_NOT_TRACK" | "NO_COLOR" | "RUSTUP_HOME" | "CARGO_HOME"
+                    )
+            }
+            SandboxKind::DockerSandboxes => {
+                SBX_ENV_ALLOWLIST.contains(&name)
+                    || SBX_LINUX_ENV.contains(&name)
+                    || name == "SSH_AUTH_SOCK"
+                    || name.starts_with("SBX_")
+                    || name.starts_with("DOCKER_")
+            }
+        }
+    }
+
+    /// The sign-in variables of the program that the tool carries into a
+    /// sandbox; any other the program reads goes nowhere.
+    pub fn carried_sign_in(self) -> &'static [&'static str] {
+        match self {
+            SandboxKind::StrandsBox => &["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
+            SandboxKind::DockerSandboxes => &["ANTHROPIC_API_KEY"],
+        }
+    }
+}
+
+/// The variables of the daemon's own environment that box is given, each when
+/// set.
+pub const BOX_ENV_ALLOWLIST: [&str; 6] = [
+    "PATH",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "LANG",
+    "HOMEBREW_PREFIX",
+];
+
+/// The variables of the daemon's own environment that sbx is given, each when
+/// set.
+pub const SBX_ENV_ALLOWLIST: [&str; 6] = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG"];
+
+/// The variables sbx is also given on Linux, each when set.
+pub const SBX_LINUX_ENV: [&str; 3] = [
+    "XDG_CONFIG_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+];
+
+/// Why a tool cannot place a variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Unplaced {
+    /// The tool has no way to put the route's value in its header.
+    Header,
+    /// The tool sets a variable of this name itself.
+    ToolsOwnName,
+}
+
+/// A variable a tool could not place, with the reason.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnplacedRoute {
+    /// The variable's name.
+    pub variable: String,
+    /// Why the tool could not place it.
+    pub reason: Unplaced,
+}
+
+// `Debug` prints the reason only: never the variable's name.
+impl std::fmt::Debug for UnplacedRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnplacedRoute")
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why `kind` cannot place the variable `name`, given its `route` if it has
+/// one: its name is one the tool sets itself (with a route or with none), or
+/// its route's value goes in a header the tool has no way to write. Checked
+/// in that order. A Strands Box inject route cannot write `token` or
+/// `basic_auth`; a Docker Sandboxes inject route cannot write `basic_auth`
+/// (the agent would encode it itself, so the proxy could not find the
+/// placeholder).
+pub fn unplaced_reason(
+    kind: SandboxKind,
+    name: &str,
+    route: Option<&SecretRoute>,
+) -> Option<Unplaced> {
+    if kind.sets_itself(name) {
+        return Some(Unplaced::ToolsOwnName);
+    }
+    let route = route?;
+    if route.kind != RouteKind::Inject {
+        return None;
+    }
+    let cannot_write = match kind {
+        SandboxKind::StrandsBox => matches!(
+            route.header,
+            Some(RouteHeader::Token | RouteHeader::BasicAuth)
+        ),
+        SandboxKind::DockerSandboxes => matches!(route.header, Some(RouteHeader::BasicAuth)),
+    };
+    cannot_write.then_some(Unplaced::Header)
+}
+
+/// What a tool could not place, as sentences: the one for the headers it could
+/// not write (when a name has that reason), then the one for the names it sets
+/// itself. Each names its variables in the order given, joined by `, `.
+pub fn unplaced_sentences(kind: SandboxKind, unplaced: &[UnplacedRoute]) -> Vec<String> {
+    let label = kind.label();
+    let named = |reason: Unplaced| {
+        unplaced
+            .iter()
+            .filter(|route| route.reason == reason)
+            .map(|route| route.variable.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut sentences = Vec::new();
+    if unplaced
+        .iter()
+        .any(|route| route.reason == Unplaced::Header)
+    {
+        let headers = match kind {
+            SandboxKind::StrandsBox => "bearer or a named header",
+            SandboxKind::DockerSandboxes => "bearer, token or a named header",
+        };
+        sentences.push(format!(
+            "{label} cannot place the header of {}: change each route's header to {headers}.",
+            named(Unplaced::Header)
+        ));
+    }
+    if unplaced
+        .iter()
+        .any(|route| route.reason == Unplaced::ToolsOwnName)
+    {
+        sentences.push(format!(
+            "{label} sets {} itself, so a route of that name is not given: rename the variable.",
+            named(Unplaced::ToolsOwnName)
+        ));
+    }
+    sentences
 }
 
 /// How far a Strands Box agent may reach beyond its folder.
@@ -379,16 +540,26 @@ pub struct RecordSummary {
     /// The unreadable record's sentence.
     #[serde(default)]
     pub sentence: Option<String>,
+    /// The variables the tool could not place, each with its reason.
+    #[serde(default)]
+    pub unplaced: Vec<UnplacedRoute>,
+    /// What followed the turn that the tool said (for example where the work's
+    /// branch is now).
+    #[serde(default)]
+    pub said: Option<String>,
 }
 
 // `Debug` prints how many kinds were counted, how many names were held back
-// and `truncated`: never a host or a variable's name (which `counts` and
-// `held_back` hold), the note or the sentence.
+// or unplaced, whether something was said, and `truncated`: never a host or a
+// variable's name (which `counts`, `held_back` and `unplaced` hold), the note,
+// the sentence or what was said.
 impl std::fmt::Debug for RecordSummary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RecordSummary")
             .field("kinds", &self.counts.len())
             .field("held_back", &self.held_back.len())
+            .field("unplaced", &self.unplaced.len())
+            .field("said", &self.said.is_some())
             .field("truncated", &self.truncated)
             .finish()
     }
@@ -615,6 +786,8 @@ mod tests {
             truncated: true,
             note: Some("reset".to_owned()),
             sentence: Some(record_unreadable(SandboxKind::StrandsBox)),
+            unplaced: vec![],
+            said: None,
         };
         SandboxRecord {
             id: 41,
@@ -700,5 +873,159 @@ mod tests {
         let row = serde_json::to_value(a_record()).unwrap();
         assert_eq!(row["entries"].as_array().map(Vec::len), Some(3));
         assert_eq!(row["provider"], "strands_box");
+    }
+
+    #[test]
+    fn a_summary_without_unplaced_or_said_reads_with_none() {
+        let summary: RecordSummary = serde_json::from_value(json!({
+            "counts": {"result": {"permit": 3}}, "held_back": ["NPM_TOKEN"], "truncated": false
+        }))
+        .unwrap();
+        assert!(summary.unplaced.is_empty());
+        assert_eq!(summary.said, None);
+    }
+
+    #[test]
+    fn unplaced_routes_are_written_snake_case() {
+        let route = UnplacedRoute {
+            variable: "NPM_TOKEN".into(),
+            reason: Unplaced::ToolsOwnName,
+        };
+        assert_eq!(
+            serde_json::to_value(&route).unwrap(),
+            json!({"variable": "NPM_TOKEN", "reason": "tools_own_name"})
+        );
+        assert_eq!(
+            serde_json::to_value(Unplaced::Header).unwrap(),
+            json!("header")
+        );
+    }
+
+    #[test]
+    fn a_summary_s_debug_names_no_variable_and_no_sentence() {
+        let summary = RecordSummary {
+            unplaced: vec![UnplacedRoute {
+                variable: "NPM_TOKEN".into(),
+                reason: Unplaced::Header,
+            }],
+            said: Some("Its branch agent/mercury-1a2b3c4d is on this computer.".into()),
+            ..RecordSummary::default()
+        };
+        let text = format!("{summary:?}");
+        assert!(
+            text.contains("unplaced: 1") && text.contains("said: true"),
+            "the Debug text does not count the routes or mark the sentence"
+        );
+        assert!(
+            !text.contains("NPM_TOKEN") && !text.contains("mercury"),
+            "the Debug text names a variable or quotes the sentence"
+        );
+        assert!(!format!("{:?}", summary.unplaced[0]).contains("NPM_TOKEN"));
+    }
+
+    #[test]
+    fn each_tool_s_own_names() {
+        for name in [
+            "BOX_HOME",
+            "PATH",
+            "HOME",
+            "DO_NOT_TRACK",
+            "NO_COLOR",
+            "RUSTUP_HOME",
+            "CARGO_HOME",
+            "HOMEBREW_PREFIX",
+        ] {
+            assert!(SandboxKind::StrandsBox.sets_itself(name), "{name}");
+        }
+        for name in [
+            "PATH",
+            "HOME",
+            "XDG_RUNTIME_DIR",
+            "SSH_AUTH_SOCK",
+            "SBX_NO_TELEMETRY",
+            "DOCKER_HOST",
+        ] {
+            assert!(SandboxKind::DockerSandboxes.sets_itself(name), "{name}");
+        }
+        assert!(!SandboxKind::StrandsBox.sets_itself("DOCKER_HOST"));
+        assert!(!SandboxKind::DockerSandboxes.sets_itself("CARGO_HOME"));
+        assert_eq!(
+            SandboxKind::StrandsBox.carried_sign_in(),
+            ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+        );
+        assert_eq!(
+            SandboxKind::DockerSandboxes.carried_sign_in(),
+            ["ANTHROPIC_API_KEY"]
+        );
+    }
+
+    #[test]
+    fn why_a_tool_cannot_place_a_name() {
+        let inject = |header| SecretRoute {
+            variable: "NPM_TOKEN".into(),
+            kind: RouteKind::Inject,
+            hosts: vec!["registry.npmjs.org".into()],
+            header: Some(header),
+        };
+        let box_ = SandboxKind::StrandsBox;
+        let sbx = SandboxKind::DockerSandboxes;
+        assert_eq!(
+            unplaced_reason(box_, "NPM_TOKEN", Some(&inject(RouteHeader::Token))),
+            Some(Unplaced::Header)
+        );
+        assert_eq!(
+            unplaced_reason(box_, "NPM_TOKEN", Some(&inject(RouteHeader::BasicAuth))),
+            Some(Unplaced::Header)
+        );
+        assert_eq!(
+            unplaced_reason(box_, "NPM_TOKEN", Some(&inject(RouteHeader::Bearer))),
+            None
+        );
+        assert_eq!(
+            unplaced_reason(sbx, "NPM_TOKEN", Some(&inject(RouteHeader::Token))),
+            None
+        );
+        assert_eq!(
+            unplaced_reason(sbx, "NPM_TOKEN", Some(&inject(RouteHeader::BasicAuth))),
+            Some(Unplaced::Header)
+        );
+        // A tool's own name, with a route or with none.
+        assert_eq!(
+            unplaced_reason(box_, "CARGO_HOME", None),
+            Some(Unplaced::ToolsOwnName)
+        );
+        assert_eq!(
+            unplaced_reason(sbx, "HOME", Some(&inject(RouteHeader::BasicAuth))),
+            Some(Unplaced::ToolsOwnName)
+        );
+        assert_eq!(unplaced_reason(box_, "NPM_TOKEN", None), None);
+    }
+
+    #[test]
+    fn the_unplaced_sentences() {
+        let of = |variable: &str, reason| UnplacedRoute {
+            variable: variable.into(),
+            reason,
+        };
+        let unplaced = [
+            of("GH_TOKEN", Unplaced::Header),
+            of("NPM_TOKEN", Unplaced::Header),
+            of("HOME", Unplaced::ToolsOwnName),
+        ];
+        assert_eq!(
+            unplaced_sentences(SandboxKind::StrandsBox, &unplaced),
+            [
+                "Strands Box cannot place the header of GH_TOKEN, NPM_TOKEN: change each route's header to bearer or a named header.",
+                "Strands Box sets HOME itself, so a route of that name is not given: rename the variable.",
+            ]
+        );
+        assert_eq!(
+            unplaced_sentences(SandboxKind::DockerSandboxes, &unplaced),
+            [
+                "Docker Sandboxes cannot place the header of GH_TOKEN, NPM_TOKEN: change each route's header to bearer, token or a named header.",
+                "Docker Sandboxes sets HOME itself, so a route of that name is not given: rename the variable.",
+            ]
+        );
+        assert!(unplaced_sentences(SandboxKind::StrandsBox, &[]).is_empty());
     }
 }

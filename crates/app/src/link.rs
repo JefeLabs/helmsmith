@@ -43,6 +43,7 @@ use smithagents_core::intent::{
     AgentDefaults, AnswerInput, CreateIntentRequest, Intent, IntentFilter, Patch, ReviewAction,
 };
 use smithagents_core::limits::LimitsStatus;
+use smithagents_core::sandbox::SandboxChoice;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::{Instant, MissedTickBehavior};
@@ -55,6 +56,7 @@ mod chat;
 mod hosts;
 mod monitors;
 mod programs;
+mod sandboxes;
 mod secrets;
 mod sign_ins;
 mod tools;
@@ -65,6 +67,7 @@ pub use chat::{ChatCommands, ReplyChunks};
 pub use hosts::HostCommands;
 pub use monitors::MonitorCommands;
 pub use programs::{ProgramAnswer, ProgramCommands};
+pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands};
 pub use secrets::{SecretAnswer, SecretCommands};
 pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands};
 use tools::Reread;
@@ -684,13 +687,24 @@ impl DaemonLink {
         repo_id: RepoId,
         isolation: Option<Isolation>,
     ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
+        self.create_agent_placed(repo_id, isolation, None)
+    }
+
+    /// [`DaemonLink::create_agent_isolated`] with the sandbox the agent is to
+    /// be made in; `None` leaves it to the daemon's default.
+    pub fn create_agent_placed(
+        &self,
+        repo_id: RepoId,
+        isolation: Option<Isolation>,
+        sandbox: Option<SandboxChoice>,
+    ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
         self.cmd.clone().run(move |c, _| async move {
             Ok(c.create_agent_with(&CreateAgentRequest {
                 repo_id,
                 base: None,
                 program: None,
                 isolation,
-                sandbox: None,
+                sandbox,
             })
             .await?)
         })
@@ -966,12 +980,13 @@ impl DaemonLink {
 /// implementation) and need not be `Send`: the shell awaits them on GPUI's
 /// foreground executor.
 pub trait AgentCommands {
-    /// Creates an agent in `repo_id` with `isolation`; `None` leaves it to the
-    /// daemon's default.
+    /// Creates an agent in `repo_id` with `isolation` and in `sandbox`; `None`
+    /// leaves each to the daemon's default.
     fn create_agent(
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
+        sandbox: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
     fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>>;
     /// Closes `id`, discarding a container agent's work that was not delivered.
@@ -1006,8 +1021,9 @@ impl AgentCommands for DaemonLink {
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
+        sandbox: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
-        DaemonLink::create_agent_isolated(self, repo_id, isolation).boxed_local()
+        DaemonLink::create_agent_placed(self, repo_id, isolation, sandbox).boxed_local()
     }
 
     fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {

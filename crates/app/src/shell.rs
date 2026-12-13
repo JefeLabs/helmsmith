@@ -89,8 +89,8 @@ use crate::layout_store::{
 };
 use crate::link::{
     AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
-    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
-    ToolCommands, VocabularyCommands,
+    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands,
+    SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
@@ -438,6 +438,9 @@ pub struct ShellOptions {
     /// Replaces the daemon link for the commands of a repository's host (the hosts read, a
     /// clone, and a pull request's draft and start); `None` sends them through the link.
     pub host_commands: Option<Rc<dyn HostCommands>>,
+    /// Replaces the daemon link for the reads of an agent's sandbox records (the bar's line
+    /// and the record sheet); `None` sends them through the link.
+    pub sandbox_commands: Option<Rc<dyn SandboxCommands>>,
     /// Where a raised alert is also told outside the app; `None` tells no
     /// one (the status bar still says it). Only the production notifier of
     /// the shell factory reaches the operating system; tests bring a fake.
@@ -579,6 +582,7 @@ impl Shell {
             chat_commands,
             agent_tool_commands,
             host_commands,
+            sandbox_commands,
             notifier,
             clock,
             feedback,
@@ -659,6 +663,7 @@ impl Shell {
         let monitor_compat = monitor_commands.clone();
         let vocabulary_compat = vocabulary_commands.clone();
         let host_compat = host_commands.clone();
+        let sandbox_compat = sandbox_commands.clone();
         services.connection.update(cx, |conn, cx| {
             if let Some(timeout) = command_timeout {
                 conn.set_command_timeout(timeout);
@@ -702,6 +707,9 @@ impl Shell {
             if let Some(commands) = host_commands {
                 conn.set_host_commands(commands);
             }
+            if let Some(commands) = sandbox_commands {
+                conn.set_sandbox_commands(commands);
+            }
             if let Some(hook) = isolation_chosen {
                 conn.set_isolation_chosen(hook);
             }
@@ -739,6 +747,9 @@ impl Shell {
             }
             if let Some(commands) = host_compat {
                 compat.set_host_commands(commands);
+            }
+            if let Some(commands) = sandbox_compat {
+                compat.set_sandbox_commands(commands);
             }
             if let Some(clock) = clock_compat {
                 compat.set_clock(clock);

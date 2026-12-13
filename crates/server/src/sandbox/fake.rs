@@ -439,6 +439,7 @@ impl SandboxAdapter for FakeSandbox {
             record: state.record.clone(),
             clean_again_after: state.clean_again_after,
             said: state.said.clone(),
+            brought: None,
         }
     }
 

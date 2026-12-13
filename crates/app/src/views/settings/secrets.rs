@@ -1,6 +1,8 @@
 //! The Secrets section, between Agent defaults and Source repositories.
 //!
-//! [`SecretsSection`] is the **only** GPUI view observing [`SecretsState`].
+//! [`SecretsSection`] observes [`SecretsState`], as do Sign-ins'
+//! `SignInsSection` and its `AssignForm`, and the Sandbox part's secrets list
+//! (`SandboxRoutes`).
 
 use futures::FutureExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

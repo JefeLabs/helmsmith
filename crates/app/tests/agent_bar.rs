@@ -12,15 +12,17 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::bar::{agent_event, label_of, open_tab};
 use common::hosts::{pull_request_draft, ready_host, FakeHosts, HostCall};
 use common::intents::intent;
-use common::steps::drawn;
+use common::sandboxes::in_sandbox;
+use common::steps::{click, drawn};
 use common::ui::{agent, fake_connection, open_shell_options};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use gpui_kit::base::{test_support, Root};
+use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
+use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use smithagents_app::deliver_vm::{
     DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL, UNCOMMITTED_TEXT,
 };
@@ -50,6 +52,7 @@ use smithagents_core::agent::{
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
+use smithagents_core::sandbox::{SandboxChoice, SandboxKind};
 
 /// Agent commands for the bar: each Deliver is recorded and answered with the next queued
 /// result, else waits for ever; every other command panics (the bar sends none).
@@ -81,6 +84,7 @@ impl AgentCommands for FakeDeliveries {
         &self,
         repo_id: RepoId,
         _: Option<Isolation>,
+        _: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("the agent bar created an agent in {repo_id}")
     }
@@ -169,66 +173,6 @@ fn open_bar(
     (window, state)
 }
 
-fn open_tab(cx: &mut TestAppContext, state: &Entity<ShellState>, id: AgentId) {
-    state.update(cx, |state, cx| state.dispatch(Action::OpenTab(id), cx));
-    cx.run_until_parked();
-}
-
-/// Sends the daemon's event `kind` as number `seq`.
-fn agent_event(cx: &mut TestAppContext, state: &Entity<ShellState>, kind: EventKind, seq: u64) {
-    let at = "2026-11-24T10:00:00Z"
-        .parse()
-        .unwrap_or_else(|e| panic!("a time: {e}"));
-    state.update(cx, |state, cx| {
-        state.dispatch(Action::Event(Event { seq, at, kind }), cx)
-    });
-    cx.run_until_parked();
-}
-
-fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
-    let id = id.into();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(id, cx);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
-    cx.run_until_parked();
-}
-
-/// The text painted in the last frame inside the element `id`.
-fn texts_within(window: &gpui_kit::Window, id: &ElementId) -> Vec<(String, Bounds<Pixels>)> {
-    test_support::texts(window)
-        .into_iter()
-        .filter(|text| text.path().contains(id))
-        .map(|text| (text.text().to_owned(), text.bounds()))
-        .collect()
-}
-
-/// The first text drawn inside `id` in a fresh frame, else (a button's text is not drawn
-/// under its id) the element's accessible name; `None` when `id` is not drawn.
-fn label_of(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    id: impl Into<ElementId>,
-) -> Option<String> {
-    let id = id.into();
-    let mut text = None;
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        text = texts_within(window, &id)
-            .into_iter()
-            .next()
-            .map(|(text, _)| text)
-            .or_else(|| {
-                window
-                    .try_find(id.clone())
-                    .and_then(|element| element.label().map(str::to_owned))
-            });
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
-    text
-}
-
 fn disabled(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,
@@ -281,16 +225,17 @@ fn center_top(
 }
 
 #[gpui_kit::test]
-fn the_bar_shows_for_a_container_agent_only(cx: &mut TestAppContext) {
+fn the_bar_shows_for_an_agent_with_a_mark_only(cx: &mut TestAppContext) {
     let venus = agent("Venus");
     let mercury = container_agent("Mercury", AgentState::Idle);
+    let earth = in_sandbox("Earth", SandboxKind::StrandsBox, AgentState::Idle);
     let fake = Rc::new(FakeDeliveries::default());
     let (window, state) = open_bar(
         cx,
-        with_commands(vec![venus.clone(), mercury.clone()], &fake),
+        with_commands(vec![venus.clone(), mercury.clone(), earth.clone()], &fake),
     );
     // This shell has no host commands: no host is known and no agent is offered a pull request,
-    // so only a container agent's mark draws the bar.
+    // so only an agent's mark draws the bar: a container agent's, or a sandboxed agent's tool's.
     assert!(state.read_with(cx, |state, cx| state
         .services()
         .hosts
@@ -329,6 +274,11 @@ fn the_bar_shows_for_a_container_agent_only(cx: &mut TestAppContext) {
         disabled(cx, window, DELIVER_ID),
         Some(true),
         "disabled while Working"
+    );
+    open_tab(cx, &state, earth.id);
+    assert_eq!(
+        label_of(cx, window, agent_bar_mark_id(AgentMark::StrandsBox)).as_deref(),
+        Some("Strands Box")
     );
 }
 

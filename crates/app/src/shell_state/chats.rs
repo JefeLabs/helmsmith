@@ -32,7 +32,7 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Context, Entity, EventEmitter, Subscription, Task, WeakEntity};
 use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Effort, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, AgentState, ChatMessage, Effort, Role, TurnMode};
 use smithagents_core::ids::AgentId;
 
 use super::domains::{
@@ -220,12 +220,20 @@ impl ChatNotice {
 }
 
 /// Where the shown notice came from: a read's failure gives way to the
-/// send's, the stream's and a choice's, a read's answer clears only its own,
-/// and a choice's answer takes the members it settles out of a choice's
-/// refusal, which is cleared when none is left.
+/// send's, a refused turn's, the stream's and a choice's, a read's answer
+/// clears only its own and a refused turn's that it brings another turn's
+/// rows to, and a choice's answer takes the members it settles out of a
+/// choice's refusal, which is cleared when none is left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoticeFrom {
     Send,
+    /// A send refused for a turn in progress while the agent was not seen
+    /// working, said in the daemon's own words once this many reads had
+    /// started: kept until the next send, unless a later turn is seen: a row
+    /// of a turn (not a tool row) that an event or a read started after it
+    /// brings, which another client's turn wrote, or the agent seen working
+    /// and then not.
+    Refused(u64),
     Stream,
     Read,
     /// A choice of the agent's model or thinking level, refused for the
@@ -257,6 +265,10 @@ struct Session {
     /// it, and stays as it was otherwise, or when the person chooses a mode
     /// before then.
     go_ahead: bool,
+    /// The agents domain showed the agent working since the last send: a
+    /// refusal for a turn in progress is then that turn's, and a refused
+    /// turn's notice goes once it shows the agent not working.
+    saw_working: bool,
     read: Option<Task<()>>,
     stream: Option<Task<()>>,
 }
@@ -274,15 +286,54 @@ impl Session {
     }
 
     /// Whether the shown notice is one a read's failure gives way to: the
-    /// send's, the stream's or a choice's.
+    /// send's, a refused turn's, the stream's or a choice's.
     fn says_over_reads(&self) -> bool {
         matches!(
             self.notice,
             Some((
                 _,
-                NoticeFrom::Send | NoticeFrom::Stream | NoticeFrom::Choice(_)
+                NoticeFrom::Send
+                    | NoticeFrom::Refused(_)
+                    | NoticeFrom::Stream
+                    | NoticeFrom::Choice(_)
             ))
         )
+    }
+
+    /// The read numbered `number` took `seqs`, of which `turns` are rows of
+    /// a turn: when it started after a refused turn's notice, it is
+    /// [`Session::rows_taken`].
+    fn rows_read(&mut self, number: u64, seqs: &[u64], turns: &[u64]) {
+        if matches!(self.notice, Some((_, NoticeFrom::Refused(before))) if number > before) {
+            self.rows_taken(seqs, turns);
+        }
+    }
+
+    /// The transcript took `seqs` new, of which `turns` are rows of a turn:
+    /// one of them means another client's turn ran, and a refused turn's
+    /// notice goes.
+    fn rows_taken(&mut self, seqs: &[u64], turns: &[u64]) {
+        let refused = matches!(self.notice, Some((_, NoticeFrom::Refused(_))));
+        if refused && seqs.iter().any(|seq| turns.contains(seq)) {
+            self.notice = None;
+        }
+    }
+
+    /// The agents domain shows the agent `working` or not. A refused turn's
+    /// notice goes once the agent was seen working since the send and is no
+    /// longer: since it shows only when the agent was not seen working at
+    /// the refusal, that turn came after it. Whether the notice went.
+    fn see_state(&mut self, working: bool) -> bool {
+        if working {
+            self.saw_working = true;
+            return false;
+        }
+        let refused = matches!(self.notice, Some((_, NoticeFrom::Refused(_))));
+        if refused && self.saw_working {
+            self.notice = None;
+            return true;
+        }
+        false
     }
 
     /// A choice's answer settled the members on in `settled`: they are taken
@@ -362,7 +413,10 @@ impl ChatsState {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
-            cx.observe(agents, |this, _, cx| this.follow_tabs(cx)),
+            cx.observe(agents, |this, _, cx| {
+                this.see_working(cx);
+                this.follow_tabs(cx);
+            }),
             cx.subscribe(agents, |this, _, event: &WorkspaceAgentsEvent, cx| {
                 if let WorkspaceAgentsEvent::MessageAppended(message) = event {
                     this.take_event(message.clone(), cx);
@@ -462,6 +516,7 @@ impl ChatsState {
         }
         session.go_ahead = !typed;
         session.notice = None;
+        session.saw_working = false;
         cx.emit(ChatsEvent::TurnBegan { agent });
         session.stream = Some(stream_reply(agent, opening, cx));
         tracing::debug!(agent = %agent, kind = "sent", "a chat's message");
@@ -742,6 +797,33 @@ impl ChatsState {
             .is_some_and(|connection| connection.read(cx).connection() == Connection::Connected)
     }
 
+    /// Whether the agents domain shows `agent` working.
+    fn agent_working(&self, agent: AgentId, cx: &App) -> bool {
+        self.agents.upgrade().is_some_and(|agents| {
+            agents
+                .read(cx)
+                .agent(agent)
+                .is_some_and(|held| working(held.state))
+        })
+    }
+
+    /// Shows each chat whether the agents domain shows its agent working
+    /// ([`Session::see_state`]), and redraws when a notice went.
+    fn see_working(&mut self, cx: &mut Context<Self>) {
+        let Some(agents) = self.agents.upgrade() else {
+            return;
+        };
+        let agents = agents.read(cx);
+        let mut went = false;
+        for (agent, session) in &mut self.sessions {
+            let working = agents.agent(*agent).is_some_and(|held| working(held.state));
+            went |= session.see_state(working);
+        }
+        if went {
+            cx.notify();
+        }
+    }
+
     /// Keeps one session for each open tab, drops the drafts and the chosen
     /// modes of agents the agents domain no longer holds, and tries a read
     /// when a tab is shown.
@@ -804,7 +886,9 @@ impl ChatsState {
             return;
         };
         let before = session.transcript.claimed();
+        let turns = rows_of_turns(std::slice::from_ref(&message));
         let seqs = session.transcript.take(vec![message]);
+        session.rows_taken(&seqs, &turns);
         let claimed = session.transcript.claimed().filter(|_| before.is_none());
         if seqs.is_empty() && claimed.is_none() {
             return;
@@ -907,10 +991,12 @@ impl ChatsState {
             return;
         };
         let before = session.transcript.claimed();
+        let turns = rows_of_turns(&messages);
         let seqs = match after {
             Some(after) => session.transcript.take_read(after, messages),
             None => session.transcript.take_tail(messages),
         };
+        session.rows_read(number, &seqs, &turns);
         let claimed = session.transcript.claimed().filter(|_| before.is_none());
         session.ready = true;
         session.reading = false;
@@ -990,13 +1076,16 @@ impl ChatsState {
     /// The send did not open a stream: a refusal gives the text back; any
     /// other failure leaves the turn for a read to settle.
     fn send_failed(&mut self, agent: AgentId, error: &LinkError, cx: &mut Context<Self>) {
+        let working_now = self.agent_working(agent, cx);
         let Some(session) = self.sessions.get_mut(&agent) else {
             return;
         };
         if refused(error) {
             tracing::debug!(agent = %agent, kind = "refused", error = %error.logged(), "a chat's message");
             session.go_ahead = false;
-            session.say(refusal_notice(error), NoticeFrom::Send);
+            let working = working_now || session.saw_working;
+            let (notice, from) = refusal_notice(error, working, session.reads_started);
+            session.say(notice, from);
             if let Some(not_taken) = session.transcript.refuse_turn() {
                 not_taken_back(agent, not_taken, cx);
             }
@@ -1147,14 +1236,44 @@ fn refused(error: &LinkError) -> bool {
     )
 }
 
-fn refusal_notice(error: &LinkError) -> ChatNotice {
+/// A refused send's notice, and where it came from. A refusal for a turn in
+/// progress says the agent is still working while it is seen working
+/// (`working`), or when the daemon gave no sentence; else it is the daemon's
+/// own sentence, said once `reads` reads had started.
+fn refusal_notice(error: &LinkError, working: bool, reads: u64) -> (ChatNotice, NoticeFrom) {
     match error {
         LinkError::Client(ClientError::Api {
-            status: 409, code, ..
-        }) if code == "turn_in_progress" => ChatNotice::StillWorking,
-        LinkError::NotConnected => ChatNotice::Lost,
-        _ => ChatNotice::Daemon(command_error_text(error)),
+            status: 409,
+            code,
+            message,
+        }) if code == "turn_in_progress" => {
+            if working || message.trim().is_empty() {
+                (ChatNotice::StillWorking, NoticeFrom::Send)
+            } else {
+                let said = ChatNotice::Daemon(command_error_text(error));
+                (said, NoticeFrom::Refused(reads))
+            }
+        }
+        LinkError::NotConnected => (ChatNotice::Lost, NoticeFrom::Send),
+        _ => (
+            ChatNotice::Daemon(command_error_text(error)),
+            NoticeFrom::Send,
+        ),
     }
+}
+
+/// Whether an agent in `state` is working.
+fn working(state: AgentState) -> bool {
+    matches!(state, AgentState::Working | AgentState::Quiet)
+}
+
+/// The `seq`s of `messages` that are rows of a turn: every row but a tool's.
+fn rows_of_turns(messages: &[ChatMessage]) -> Vec<u64> {
+    messages
+        .iter()
+        .filter(|message| message.role != Role::Tool)
+        .map(|message| message.seq)
+        .collect()
 }
 
 /// A failed read's or stream's notice: a lost connection is said as one;

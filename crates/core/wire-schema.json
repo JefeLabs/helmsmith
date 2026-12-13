@@ -1,5 +1,5 @@
 {
-  "protocol": 22,
+  "protocol": 23,
   "routes": [
     {
       "method": "POST",
@@ -19885,7 +19885,7 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed), `models` as their count and `efforts` as\ntheir words; the other members as they are.",
+      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url`, `message` and `sign_in_folder` as `Some(..)` or `None` (a\nfile, a link, a sentence a program printed or a variable's name), `models`\nas their count, `efforts` as their words, and of `sign_in_variables` only\nhow many; the other members as they are.",
       "properties": {
         "checked_at": {
           "format": "date-time",
@@ -19977,6 +19977,22 @@
         },
         "program": {
           "$ref": "#/$defs/AgentProgram"
+        },
+        "sign_in_folder": {
+          "default": null,
+          "description": "The folder variable its agent provider declares; `None` with none, and\nfrom a daemon that does not list it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sign_in_variables": {
+          "default": [],
+          "description": "The sign-in variables its agent provider declares; empty with no\nprovider, and from a daemon that does not list them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "state": {
           "$ref": "#/$defs/ProgramState"
@@ -20276,7 +20292,7 @@
           "type": "string"
         },
         "ProgramStatus": {
-          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed), `models` as their count and `efforts` as\ntheir words; the other members as they are.",
+          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url`, `message` and `sign_in_folder` as `Some(..)` or `None` (a\nfile, a link, a sentence a program printed or a variable's name), `models`\nas their count, `efforts` as their words, and of `sign_in_variables` only\nhow many; the other members as they are.",
           "properties": {
             "checked_at": {
               "format": "date-time",
@@ -20368,6 +20384,22 @@
             },
             "program": {
               "$ref": "#/$defs/AgentProgram"
+            },
+            "sign_in_folder": {
+              "default": null,
+              "description": "The folder variable its agent provider declares; `None` with none, and\nfrom a daemon that does not list it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sign_in_variables": {
+              "default": [],
+              "description": "The sign-in variables its agent provider declares; empty with no\nprovider, and from a daemon that does not list them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "state": {
               "$ref": "#/$defs/ProgramState"
@@ -21064,6 +21096,41 @@
       "title": "RecordState"
     },
     "RecordSummary": {
+      "$defs": {
+        "Unplaced": {
+          "description": "Why a tool cannot place a variable.",
+          "oneOf": [
+            {
+              "const": "header",
+              "description": "The tool has no way to put the route's value in its header.",
+              "type": "string"
+            },
+            {
+              "const": "tools_own_name",
+              "description": "The tool sets a variable of this name itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "UnplacedRoute": {
+          "description": "A variable a tool could not place, with the reason.",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Unplaced",
+              "description": "Why the tool could not place it."
+            },
+            "variable": {
+              "description": "The variable's name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "variable",
+            "reason"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "What a record holds, counted: for each kind of entry, how many of each\noutcome, and the names a turn was not given.",
       "properties": {
@@ -21096,6 +21163,14 @@
             "null"
           ]
         },
+        "said": {
+          "default": null,
+          "description": "What followed the turn that the tool said (for example where the work's\nbranch is now).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sentence": {
           "default": null,
           "description": "The unreadable record's sentence.",
@@ -21108,6 +21183,14 @@
           "default": false,
           "description": "Whether the entries were cut at the most a record keeps.",
           "type": "boolean"
+        },
+        "unplaced": {
+          "default": [],
+          "description": "The variables the tool could not place, each with its reason.",
+          "items": {
+            "$ref": "#/$defs/UnplacedRoute"
+          },
+          "type": "array"
         }
       },
       "title": "RecordSummary",
@@ -21706,6 +21789,14 @@
                 "null"
               ]
             },
+            "said": {
+              "default": null,
+              "description": "What followed the turn that the tool said (for example where the work's\nbranch is now).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "sentence": {
               "default": null,
               "description": "The unreadable record's sentence.",
@@ -21718,6 +21809,14 @@
               "default": false,
               "description": "Whether the entries were cut at the most a record keeps.",
               "type": "boolean"
+            },
+            "unplaced": {
+              "default": [],
+              "description": "The variables the tool could not place, each with its reason.",
+              "items": {
+                "$ref": "#/$defs/UnplacedRoute"
+              },
+              "type": "array"
             }
           },
           "type": "object"
@@ -21736,6 +21835,39 @@
               "type": "string"
             }
           ]
+        },
+        "Unplaced": {
+          "description": "Why a tool cannot place a variable.",
+          "oneOf": [
+            {
+              "const": "header",
+              "description": "The tool has no way to put the route's value in its header.",
+              "type": "string"
+            },
+            {
+              "const": "tools_own_name",
+              "description": "The tool sets a variable of this name itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "UnplacedRoute": {
+          "description": "A variable a tool could not place, with the reason.",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Unplaced",
+              "description": "Why the tool could not place it."
+            },
+            "variable": {
+              "description": "The variable's name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "variable",
+            "reason"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -21844,6 +21976,14 @@
                 "null"
               ]
             },
+            "said": {
+              "default": null,
+              "description": "What followed the turn that the tool said (for example where the work's\nbranch is now).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "sentence": {
               "default": null,
               "description": "The unreadable record's sentence.",
@@ -21856,6 +21996,14 @@
               "default": false,
               "description": "Whether the entries were cut at the most a record keeps.",
               "type": "boolean"
+            },
+            "unplaced": {
+              "default": [],
+              "description": "The variables the tool could not place, each with its reason.",
+              "items": {
+                "$ref": "#/$defs/UnplacedRoute"
+              },
+              "type": "array"
             }
           },
           "type": "object"
@@ -21874,6 +22022,39 @@
               "type": "string"
             }
           ]
+        },
+        "Unplaced": {
+          "description": "Why a tool cannot place a variable.",
+          "oneOf": [
+            {
+              "const": "header",
+              "description": "The tool has no way to put the route's value in its header.",
+              "type": "string"
+            },
+            {
+              "const": "tools_own_name",
+              "description": "The tool sets a variable of this name itself.",
+              "type": "string"
+            }
+          ]
+        },
+        "UnplacedRoute": {
+          "description": "A variable a tool could not place, with the reason.",
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/Unplaced",
+              "description": "Why the tool could not place it."
+            },
+            "variable": {
+              "description": "The variable's name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "variable",
+            "reason"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -24282,6 +24463,60 @@
         "state"
       ],
       "title": "ToolInfo",
+      "type": "object"
+    },
+    "Unplaced": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Why a tool cannot place a variable.",
+      "oneOf": [
+        {
+          "const": "header",
+          "description": "The tool has no way to put the route's value in its header.",
+          "type": "string"
+        },
+        {
+          "const": "tools_own_name",
+          "description": "The tool sets a variable of this name itself.",
+          "type": "string"
+        }
+      ],
+      "title": "Unplaced"
+    },
+    "UnplacedRoute": {
+      "$defs": {
+        "Unplaced": {
+          "description": "Why a tool cannot place a variable.",
+          "oneOf": [
+            {
+              "const": "header",
+              "description": "The tool has no way to put the route's value in its header.",
+              "type": "string"
+            },
+            {
+              "const": "tools_own_name",
+              "description": "The tool sets a variable of this name itself.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A variable a tool could not place, with the reason.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/Unplaced",
+          "description": "Why the tool could not place it."
+        },
+        "variable": {
+          "description": "The variable's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variable",
+        "reason"
+      ],
+      "title": "UnplacedRoute",
       "type": "object"
     },
     "ValuesPage": {

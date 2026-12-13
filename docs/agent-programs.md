@@ -2,7 +2,7 @@
 
 An **agent program** is the command-line program that runs an agent's turns: Claude Code, agy or Codex. A **runtime** runs agents, and its daemon decides which program runs each of them, where that program is found, and whether it may run. This guide says how, for the part that is built. Each program is also an **agent provider**, a built-in plugin that declares it (see [agent providers](plugins.md#agent-providers)); the daemon's own code that runs one program is its **adapter**.
 
-Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [not built yet](#not-built-yet).
+Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [not built yet](#not-built-yet).
 
 ## What an agent's program is
 
@@ -167,7 +167,15 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
         { "id": "opus[1m]", "label": "Claude Opus", "note": "1M context" },
         { "id": "sonnet[1m]", "label": "Claude Sonnet", "note": "1M context" }
       ],
-      "efforts": ["low", "medium", "high", "xhigh", "max"] },
+      "efforts": ["low", "medium", "high", "xhigh", "max"],
+      "sign_in_variables": ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+        "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+        "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+        "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"],
+      "sign_in_folder": "CLAUDE_CONFIG_DIR" },
     { "program": "agy", "plugin_id": "agy", "name": "agy", "command": "agy",
       "state": "ok", "path": "/path/to/agy", "version": "1.5.18", "minimum": "1.5.18",
       "installable": true, "install_url": "https://example.invalid/agy-install",
@@ -177,12 +185,15 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
         { "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)", "note": null },
         { "id": "gemini-4-neon-xhigh", "label": "Gemini 4 Neon (XHigh)", "note": null }
       ],
-      "efforts": [] },
+      "efforts": [],
+      "sign_in_variables": ["AGY_ADC_AUTH", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
+      "sign_in_folder": null },
     { "program": "codex", "plugin_id": null, "name": "Codex", "command": null,
       "state": "unsupported", "path": null, "version": null, "minimum": null,
       "installable": false, "install_url": null,
       "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null,
-      "modes": ["agent"], "models": [], "efforts": [] }
+      "modes": ["agent"], "models": [], "efforts": [], "sign_in_variables": [],
+      "sign_in_folder": null }
   ],
   "git": { "state": "ok", "path": "/path/to/git", "version": "2.47.1", "message": null,
            "checked_at": "2026-11-29T10:00:00Z" }
@@ -197,6 +208,7 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
 - **`modes`** are the modes the program's turns can run in: the modes its agent provider's manifest names (`modes` in [agent providers](plugins.md#agent-providers)), in the order `ask`, `plan`, `agent`, whatever its state: all three for Claude Code, and `agent` alone for agy, Codex and a program with no agent provider. A reading without it, from an older daemon, lists none.
 - **`models`** are the models a person may choose for the program's agents, in the order its agent provider's manifest lists them (`[[provides.agent.models]]` in [agent providers](plugins.md#agent-providers)), whatever its state: each its `id` (the name the program is given as its model), its `label` and its `note` (`null` when it has none). Claude Code's are the five above, whose ids are Claude Code's own aliases and name no version; agy's are its 24 under agy's own names (two shown above); Codex and a program with no agent provider list none. A reading without it, from an older daemon, lists none.
 - **`efforts`** are the program's thinking levels, from `low` to `max`, of the words its manifest's `efforts` names: all five for Claude Code, and none for agy, Codex and a program with no agent provider, which have no thinking levels. A reading without it, from an older daemon, lists none.
+- **`sign_in_variables` and `sign_in_folder`** are the sign-in variables and the folder variable its agent provider's manifest declares (`sign_in_variables` and `sign_in_folder` in [agent providers](plugins.md#agent-providers)), whatever its state: the rule the daemon itself goes by when it decides whose sign-in a variable of `[agent_env]` is. They are `[]` and `null` for a program with no agent provider. A reading without them, from an older daemon, lists none; the app then knows only the sign-in variables the sign-ins overview's agents rows name. Settings' Sandbox part reads them so that a name the daemon never gives a sandboxed agent, because a loaded provider declares it, never offers a route.
 
 **The states, and when each is set.** One derivation gives them, and it is the one a message, New agent and an intent's start ask, so the status never says `ok` for a program they refuse. It reads these in order, and the first that applies is the state:
 
@@ -440,6 +452,10 @@ A message, New agent, an intent's start and a polish pass each say the sentences
 ## Claude Code alone runs in a container
 
 An agent in a container ([isolation](isolation.md)) runs the `claude` that is in the image, so the image holds Claude Code only. agy keeps its login in the system keyring, which a container cannot use, and Codex is not supported yet. A container agent of either is refused with `agy does not run in a container yet. Choose Claude Code, or a worktree.` (`Codex does not run in a container yet. Choose Claude Code, or a worktree.`). A container agent's program is checked by its plugin's state only: the file the daemon found on its own machine is not the one that runs, since the image's `claude` is.
+
+## Claude Code alone runs in a sandbox
+
+A sandbox runs Claude Code only. Its sign-in must be a variable: `ANTHROPIC_API_KEY`, or for Strands Box `CLAUDE_CODE_OAUTH_TOKEN`. See [sandboxes](sandboxes.md).
 
 ## Not built yet
 

@@ -30,7 +30,7 @@ use crate::repo_coord::{
     refuse_folder_over_registered, refuse_repo_under_folder_agents, COULD_NOT_CHECK,
     GIT_FOLDER_OPEN,
 };
-use crate::sandbox::record::{keep, log_kept};
+use crate::sandbox::record::{keep, log_kept, TurnNotes};
 use crate::sandbox::routes::{route_table, RouteTable};
 use crate::sandbox::service::{does_not_guard, not_provided, ReadySandbox};
 use crate::sandbox::{
@@ -77,6 +77,8 @@ pub(super) struct CleanAgainAsked {
 pub(super) struct AfterSteps {
     pub record: ToolRecord,
     pub said: Option<String>,
+    /// A sentence for the turn's record only, never the conversation.
+    pub brought: Option<String>,
     pub again: Option<CleanAgainAsked>,
 }
 
@@ -87,6 +89,7 @@ impl AfterSteps {
         Self {
             record: ToolRecord::Unreadable,
             said: None,
+            brought: None,
             again: None,
         }
     }
@@ -690,6 +693,7 @@ impl AgentService {
         let AfterSteps {
             record,
             said,
+            brought,
             again,
         } = self.record_after(&run, &turn).await;
         let home = self.programs().and_then(|programs| {
@@ -701,7 +705,11 @@ impl AgentService {
             record,
             masker,
             home.as_deref(),
-            run.routes.held_back.clone(),
+            TurnNotes {
+                held_back: run.routes.held_back.clone(),
+                unplaced: run.routes.unplaced.clone(),
+                said: said.clone().or(brought),
+            },
         );
         let stored = NewSandboxRecord {
             agent_id: agent,
@@ -775,6 +783,7 @@ impl AgentService {
                 AfterSteps {
                     record: after.record,
                     said: after.said,
+                    brought: after.brought,
                     again,
                 }
             }

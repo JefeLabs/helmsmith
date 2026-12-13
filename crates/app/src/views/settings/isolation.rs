@@ -24,24 +24,24 @@ use gpui_kit::{
     Window,
 };
 use smithagents_core::agent::Isolation;
-use smithagents_theme::native::NativeTheme;
+use smithagents_core::program::ProgramsStatus;
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
-use super::radio_group::{next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint};
-use crate::intent_vm::intent_error_text;
+use super::program_command::{failure_text, log_program_end};
+use super::radio_group::{
+    mark_color, next_handle_index, radio_group, sync_focus_handles, OptionVm, Paint,
+};
 use crate::isolation_vm::{
-    cpus_label, isolation_group, memory_label, own_image_input, with_isolation_change, EngineMark,
-    ImageRowVm, IsolationChange, IsolationGroupVm, BUILD_CONFIRM_TEXT, BUILD_IMAGE_LABEL,
-    CHECK_LABEL, CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE,
-    ISOLATION_CAPTION, ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL,
-    WORKTREE_LABEL,
+    cpus_label, isolation_group, memory_label, own_image_input, with_isolation_change, ImageRowVm,
+    IsolationChange, IsolationGroupVm, BUILD_CONFIRM_TEXT, BUILD_IMAGE_LABEL, CHECK_LABEL,
+    CONTAINER_LABEL, CONTAINER_LIMITS_HELP, CPUS_LABEL, DELIVERY_NOTE, ISOLATION_CAPTION,
+    ISOLATION_HELP, MEMORY_LABEL, OWN_IMAGE_HELP, OWN_IMAGE_LABEL, SAVE_LABEL, WORKTREE_LABEL,
 };
 use crate::shell_state::{
     AppearanceState, ConnectionEvent, ConnectionState, IntentsState, ShellServices,
     WorkspaceAgentsState,
 };
-use crate::theme_adapter::{region_token_paint, Region};
-use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
 /// Element id of the radio group, labelled `ISOLATION_CAPTION`.
@@ -121,6 +121,27 @@ enum ProgramControl {
     Build,
 }
 
+/// Why the group's last program command failed, and the programs status it
+/// failed against.
+struct ProgramFailure {
+    control: ProgramControl,
+    text: String,
+    /// The status shown when it failed: a new one says more than the
+    /// failure, which then goes.
+    status: Option<ProgramsStatus>,
+}
+
+/// The sentence is the daemon's and the status holds paths: only the
+/// control and whether a status is held are printed.
+impl std::fmt::Debug for ProgramFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgramFailure")
+            .field("control", &self.control)
+            .field("has_status", &self.status.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The Isolation group.
 pub struct IsolationGroup {
     appearance: Entity<AppearanceState>,
@@ -134,7 +155,10 @@ pub struct IsolationGroup {
     synced_image: String,
     handles: Vec<FocusHandle>,
     slot: CommandSlot<ProgramControl>,
-    error: Option<(ProgramControl, String)>,
+    /// Why the last program command failed, under the line of its control
+    /// while that line offers it: Check on the engine line, Build image on
+    /// the image row.
+    error: Option<ProgramFailure>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -155,7 +179,8 @@ impl IsolationGroup {
         sync_focus_handles(&mut handles, CHOICES.len(), cx);
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe_in(&services.intents, window, |this, _, window, cx| {
+            cx.observe_in(&services.intents, window, |this, intents, window, cx| {
+                this.forget_an_outdated_failure(intents.read(cx).programs());
                 this.sync_image(window, cx);
                 cx.notify();
             }),
@@ -223,16 +248,26 @@ impl IsolationGroup {
         });
     }
 
+    /// Whether the group's choices wait: while a change of the record runs,
+    /// and before the defaults load.
+    fn locked(&self, cx: &App) -> bool {
+        self.coordinator.read(cx).busy().is_some()
+            || self.intents.read(cx).agent_defaults().is_none()
+    }
+
     fn choose_isolation(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(choice) = CHOICES.get(ix) else {
             return;
         };
-        let stored = self
+        let Some(stored) = self
             .intents
             .read(cx)
             .agent_defaults()
-            .map(|d| d.isolation.default);
-        if stored == Some(*choice) {
+            .map(|d| d.isolation.default)
+        else {
+            return;
+        };
+        if stored == *choice {
             return;
         }
         tracing::debug!(?choice, "isolation chosen");
@@ -245,8 +280,8 @@ impl IsolationGroup {
     }
 
     fn step_isolation(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let busy = self.coordinator.read(cx).busy().is_some();
-        let Some(next) = next_handle_index(&self.handles, busy, forward, window) else {
+        let locked = self.locked(cx);
+        let Some(next) = next_handle_index(&self.handles, locked, forward, window) else {
             return;
         };
         tracing::debug!(next, "radio group arrow key");
@@ -287,7 +322,7 @@ impl IsolationGroup {
             (command, conn.command_timeout())
         };
         let Some(command) = command else {
-            self.error = Some((control, NOT_CONNECTED_TEXT.to_owned()));
+            self.keep_failure(control, NOT_CONNECTED_TEXT.to_owned(), cx);
             cx.notify();
             return;
         };
@@ -300,65 +335,73 @@ impl IsolationGroup {
             window,
             cx,
             |this, control, outcome, _, cx| {
-                this.program_command_ended(control, outcome);
+                this.program_command_ended(control, outcome, cx);
                 cx.notify();
             },
         );
     }
 
     /// Keeps what a program command's end says: only a failure is kept.
-    fn program_command_ended<T>(&mut self, control: ProgramControl, outcome: CommandOutcome<T>) {
+    fn program_command_ended<T>(
+        &mut self,
+        control: ProgramControl,
+        outcome: CommandOutcome<T>,
+        cx: &App,
+    ) {
         log_program_end(control, &outcome);
-        let text = match &outcome {
-            CommandOutcome::Answered(_) => return,
-            CommandOutcome::Error(e) => intent_error_text(e),
-            CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
-                DAEMON_SILENT_TEXT.to_owned()
-            }
-        };
-        self.error = Some((control, text));
+        if let Some(text) = failure_text(&outcome) {
+            self.keep_failure(control, text, cx);
+        }
+    }
+
+    /// Keeps `text` as why `control` failed, against the programs status
+    /// shown now.
+    fn keep_failure(&mut self, control: ProgramControl, text: String, cx: &App) {
+        let status = self.intents.read(cx).programs().cloned();
+        self.error = Some(ProgramFailure {
+            control,
+            text,
+            status,
+        });
+    }
+
+    /// Drops the last failure, a Check's or a Build's, once a programs status
+    /// other than the one it failed against arrives. A status that is gone
+    /// (the connection dropped, say) says nothing new: the failure stays.
+    fn forget_an_outdated_failure(&mut self, programs: Option<&ProgramsStatus>) {
+        let outdated = self.error.as_ref().is_some_and(|failure| {
+            programs.is_some_and(|status| failure.status.as_ref() != Some(status))
+        });
+        if outdated {
+            self.error = None;
+        }
     }
 
     /// The line under the engine line or the image row for `control`'s
-    /// failure, if it is the one that failed.
+    /// failure, if it is the one that failed and `offered`, its control
+    /// still shown.
     fn program_error(
         &self,
         control: ProgramControl,
+        offered: bool,
         id: &'static str,
         paint: &Paint,
     ) -> Option<impl IntoElement> {
-        let (_, text) = self
+        let failure = self
             .error
             .as_ref()
-            .filter(|(failed, _)| *failed == control)?;
+            .filter(|failure| offered && failure.control == control)?;
         Some(
             div()
                 .id(id)
                 .role(Role::Status)
                 .test_support()
-                .aria_label(text.clone())
+                .aria_label(failure.text.clone())
                 .text_xs()
                 .text_color(paint.destructive)
-                .child(text.clone()),
+                .child(failure.text.clone()),
         )
     }
-}
-
-/// Logs how a program command ended, by its kind only.
-fn log_program_end<T>(control: ProgramControl, outcome: &CommandOutcome<T>) {
-    let silent = match outcome {
-        CommandOutcome::Answered(_) => {
-            tracing::debug!(?control, "program command answered");
-            return;
-        }
-        CommandOutcome::Error(e) => {
-            tracing::warn!(?control, error = %e.logged(), "a program command failed");
-            return;
-        }
-        CommandOutcome::TimedOut => "the daemon did not answer a program command",
-        CommandOutcome::Disconnected => "the connection dropped during a program command",
-    };
-    tracing::warn!(?control, "{silent}");
 }
 
 /// The stored record's image name, or the empty text.
@@ -368,15 +411,6 @@ fn stored_image(intents: &Entity<IntentsState>, cx: &App) -> String {
         .agent_defaults()
         .and_then(|defaults| defaults.isolation.container.image.clone())
         .unwrap_or_default()
-}
-
-/// The colors of the engine line's marks, from the theme's status tokens.
-fn mark_color(mark: EngineMark, native: Option<&NativeTheme>, paint: &Paint, cx: &App) -> Hsla {
-    match mark {
-        EngineMark::Ready => region_token_paint(native, Region::Settings, "status-ok", cx),
-        EngineMark::Warning => region_token_paint(native, Region::Settings, "status-warn", cx),
-        EngineMark::Unknown => paint.muted_foreground,
-    }
 }
 
 impl Render for IsolationGroup {
@@ -391,9 +425,9 @@ impl Render for IsolationGroup {
             intents.programs(),
             self.agents.read(cx).agents(),
         );
+        let locked = self.locked(cx);
         let coordinator = self.coordinator.read(cx);
         let busy = coordinator.busy();
-        let locked = busy.is_some() || !available;
         let isolation_error = coordinator.error_line(DefaultsControl::Isolation, &paint);
         let image_error = coordinator.error_line(DefaultsControl::ContainerImage, &paint);
         let memory_error = coordinator.error_line(DefaultsControl::ContainerMemory, &paint);
@@ -420,11 +454,21 @@ impl Render for IsolationGroup {
                     .text_color(paint.muted_foreground),
             )
             .child(self.engine_line(&vm, mark, running, &paint, cx))
-            .children(self.program_error(ProgramControl::Check, ENGINE_ERROR_ID, &paint))
+            .children(self.program_error(
+                ProgramControl::Check,
+                vm.engine.check,
+                ENGINE_ERROR_ID,
+                &paint,
+            ))
             .when(vm.image.is_some(), |this| {
                 this.child(self.image_row(&vm, running, &paint, cx))
             })
-            .children(self.program_error(ProgramControl::Build, IMAGE_ERROR_ID, &paint))
+            .children(self.program_error(
+                ProgramControl::Build,
+                vm.image.as_ref().is_some_and(|row| row.build),
+                IMAGE_ERROR_ID,
+                &paint,
+            ))
             .child(self.image_field(available, busy, &paint, cx))
             .children(image_error)
             .child(
@@ -772,4 +816,24 @@ fn confirm_build(group: WeakEntity<IsolationGroup>, window: &mut Window, cx: &mu
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProgramControl, ProgramFailure};
+
+    #[test]
+    fn a_failure_s_debug_says_its_control_and_never_its_sentence() {
+        let failure = ProgramFailure {
+            control: ProgramControl::Build,
+            text: "A refusal of the test's.".to_owned(),
+            status: None,
+        };
+        let shown = format!("{failure:?}");
+        assert!(!shown.contains("refusal"), "the Debug prints the sentence");
+        assert_eq!(
+            shown,
+            "ProgramFailure { control: Build, has_status: false, .. }"
+        );
+    }
 }

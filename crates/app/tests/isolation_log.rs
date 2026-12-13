@@ -131,7 +131,9 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
             clock: Some(fixed_clock("2026-11-28T10:04:05-05:00")),
             ..Default::default()
         },
-        (1200., 2600.),
+        // Tall enough for every section, with the room the Isolation and
+        // Sandbox groups of Agent defaults take.
+        (1200., 4200.),
     );
     frame(cx, window);
 

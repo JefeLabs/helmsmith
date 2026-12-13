@@ -5,8 +5,11 @@ mod agent_defaults;
 mod appearance;
 mod isolation;
 mod limits;
+mod program_command;
 mod radio_group;
 mod repositories;
+mod sandbox;
+mod sandbox_routes;
 mod secrets;
 mod sign_in_assign;
 mod sign_ins;
@@ -64,6 +67,19 @@ pub use repositories::{
     REPO_META_ERROR_ID, REPO_PATH_ERROR_ID, REPO_PATH_INPUT_ID, REPO_PATH_LABEL,
     REPO_PATH_LABEL_ID, TURN_OFF_CANCEL_ID, TURN_OFF_CONFIRM_ID, TURN_OFF_DESCRIPTION_ID,
     TURN_OFF_TITLE_ID,
+};
+pub use sandbox::{
+    box_policy_option_id, box_tool_id, sandbox_option_id, tool_check_id, tool_error_id,
+    tool_install_id, tool_line_id, tool_records_id, tool_warning_id, SandboxGroup,
+    BOX_POLICY_ERROR_ID, BOX_POLICY_HELP_ID, BOX_POLICY_ID, BOX_TOOLS_ERROR_ID, BOX_TOOLS_ID,
+    DOCKER_NOTE_ID, SANDBOX_CONTAINER_NOTE_ID, SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID,
+    SANDBOX_PART_ID,
+};
+pub use sandbox_routes::{
+    edit_route_id, header_option_id, secret_note_id, secret_way_id, unplaced_line_id,
+    way_option_id, ROUTE_CANCEL_ID, ROUTE_EDITOR_ID, ROUTE_ERROR_ID, ROUTE_HEADER_NAME_ID,
+    ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_HELP_ID, ROUTE_HOSTS_ID, ROUTE_PLAIN_NOTE_ID,
+    ROUTE_SAVE_ID, SECRETS_LIST_ID,
 };
 pub use secrets::{
     plugin_group_id, provider_line_id, secret_change_id, secret_git_line_id, secret_message_id,
@@ -133,12 +149,14 @@ impl SettingsPane {
         let appearance = cx.new(|cx| AppearanceSection::new(services.appearance.clone(), cx));
         let isolation =
             cx.new(|cx| IsolationGroup::new(&services, coordinator.clone(), window, cx));
+        let sandbox = cx.new(|cx| SandboxGroup::new(&services, coordinator.clone(), window, cx));
         let agent_defaults = cx.new(|cx| {
             AgentDefaultsSection::new(
                 services.appearance.clone(),
                 services.intents.clone(),
                 coordinator.clone(),
                 isolation,
+                sandbox,
                 cx,
             )
         });

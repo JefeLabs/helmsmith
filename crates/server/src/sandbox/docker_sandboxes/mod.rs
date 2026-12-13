@@ -320,15 +320,14 @@ impl SandboxAdapter for DockerSandboxes {
         ))
     }
 
-    /// The longest run of holds this tool makes of an agent that a retry can
-    /// meet: another clearing up again (`clean_again_for`, its whole bound, in
-    /// which it waited out the repository's lock), and then a turn sent as it
-    /// ended, refused after its whole `repo_wait` for the same lock. Longer
-    /// runs (a message sent again, a third stop refused) are left to the
-    /// agent's next turn, its close or the start sweep. With the production
-    /// figures (a wait of 15 s, `repo_wait` 60 s and `clean_again_for` 45 s) that is 105 s: a retry is made
-    /// at the latest about 135 s after the turn that asked for it ended, and a
-    /// message to the agent can be refused as a clearing up until about 180 s.
+    /// The longest run of holds this tool makes of an agent that a retry can meet: another
+    /// clearing up again (`clean_again_for`, its whole bound, in which it waited out the
+    /// repository's lock), and then a turn sent as it ended, refused after its whole `repo_wait`
+    /// for the same lock. Longer runs (a message sent again, a third stop refused) are left to
+    /// the agent's next turn, its close or the start sweep. With the production figures (a wait
+    /// of 15 s, `repo_wait` 60 s and `clean_again_for` 45 s) that is 105 s: a retry is made at
+    /// the latest about 135 s after the turn that asked for it ended, and a message to the agent
+    /// can be refused as a clearing up until about 180 s.
     fn clean_again_longest_hold(&self) -> std::time::Duration {
         self.config.repo_wait + self.config.clean_again_for
     }
@@ -374,6 +373,7 @@ impl SandboxAdapter for DockerSandboxes {
         AfterTurn {
             record: steps.record,
             said: steps.said,
+            brought: steps.brought,
             clean_again_after: (!steps.cleaned && !turn.stopping)
                 .then_some(self.config.clean_again_after),
         }

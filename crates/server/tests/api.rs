@@ -2271,6 +2271,130 @@ async fn the_sandbox_refusals_change_nothing() {
     assert_eq!(after["isolation"]["sandbox"], sandbox_set());
 }
 
+/// An inject route on `NPM_TOKEN` to the npm registry, with `header`.
+fn npm_route(header: &str) -> Value {
+    json!({ "variable": "NPM_TOKEN", "kind": "inject", "hosts": ["registry.npmjs.org"], "header": header })
+}
+
+/// The answer to a route this save adds or changes that no sandbox tool can place.
+const ROUTE_REFUSED: &str = "The sandbox settings are not valid: each route is one at least one sandbox tool can give (Strands Box gives a header as bearer or a named header, Docker Sandboxes as bearer, token or a named header, and neither gives a variable it sets itself).";
+
+#[tokio::test]
+async fn a_route_no_tool_can_place_is_refused_when_added_or_changed_and_kept_when_stored() {
+    let fx = default_fx().await;
+    let put = |body: Value| fx.call(Method::PUT, "/v1/settings/agent-defaults", Some(body));
+    let get = || fx.call(Method::GET, "/v1/settings/agent-defaults", None);
+    let npm = npm_route;
+    // Added by this save, and placed by neither tool: a basic_auth header, a name both set.
+    for route in [
+        npm("basic_auth"),
+        json!({ "variable": "LANG", "kind": "plain" }),
+    ] {
+        let (status, body) =
+            put(json!({ "queue_limit": 2, "isolation": { "sandbox": { "routes": [route] } } }))
+                .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_error(&body, "invalid_sandbox_settings");
+        assert_eq!(body["message"], ROUTE_REFUSED);
+    }
+    assert_eq!(
+        get().await.1["isolation"]["sandbox"],
+        sandbox_default(),
+        "nothing was stored"
+    );
+
+    // One stored before, as an older daemon kept it, never makes the app's whole save fail.
+    let mut stored = get().await.1;
+    stored["isolation"]["sandbox"]["routes"] = json!([npm("basic_auth")]);
+    fx.state
+        .store
+        .set_setting("agent_defaults", &stored)
+        .await
+        .unwrap_or_else(|e| panic!("the stored defaults: {e}"));
+    let whole = |isolation: Value| {
+        json!({ "queue_limit": 2, "program": "claude_code",
+                "programs": programs_own(), "isolation": isolation })
+    };
+    let mut radio = stored["isolation"].clone();
+    radio["sandbox"]["default"] = json!("strands_box");
+    let (status, answer) = put(whole(radio.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer["isolation"]["sandbox"]["routes"],
+        json!([npm("basic_auth")])
+    );
+
+    // Changed, it is checked again: still basic_auth, refused; token, saved (Docker
+    // Sandboxes places it, and Strands Box's record says it was not given).
+    let mut moved = radio.clone();
+    moved["sandbox"]["routes"][0]["hosts"] = json!(["npm.example.com"]);
+    let (status, body) = put(whole(moved)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["message"], ROUTE_REFUSED);
+    let mut token = radio;
+    token["sandbox"]["routes"] = json!([npm("token")]);
+    let (status, answer) = put(whole(token)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer["isolation"]["sandbox"]["routes"],
+        json!([npm("token")])
+    );
+}
+
+/// A daemon whose stored agent defaults serde cannot read (`StoreError::Corrupt`).
+async fn with_unreadable_defaults() -> Fx {
+    let fx = default_fx().await;
+    fx.state
+        .store
+        .set_setting("agent_defaults", &json!({ "queue_limit": "many" }))
+        .await
+        .unwrap_or_else(|e| panic!("the stored defaults: {e}"));
+    fx
+}
+
+/// The app's whole save (the program, the programs and an isolation with its sandbox),
+/// its sandbox holding `routes`.
+fn whole_save(routes: Value) -> Value {
+    json!({ "queue_limit": 2, "program": "claude_code", "programs": programs_own(),
+            "isolation": { "sandbox": { "routes": routes } } })
+}
+
+#[tokio::test]
+async fn a_whole_save_writes_a_placeable_route_over_a_record_that_cannot_be_read() {
+    let fx = with_unreadable_defaults().await;
+    let (status, answer) = fx
+        .call(
+            Method::PUT,
+            "/v1/settings/agent-defaults",
+            Some(whole_save(json!([npm_route("token")]))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        answer["isolation"]["sandbox"]["routes"],
+        json!([npm_route("token")])
+    );
+    let (_, read) = fx
+        .call(Method::GET, "/v1/settings/agent-defaults", None)
+        .await;
+    assert_eq!(read, answer, "the record is written over");
+}
+
+#[tokio::test]
+async fn a_whole_save_of_a_route_no_tool_can_place_is_refused_over_a_record_that_cannot_be_read() {
+    let fx = with_unreadable_defaults().await;
+    let (status, body) = fx
+        .call(
+            Method::PUT,
+            "/v1/settings/agent-defaults",
+            Some(whole_save(json!([npm_route("basic_auth")]))),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_error(&body, "invalid_sandbox_settings");
+    assert_eq!(body["message"], ROUTE_REFUSED);
+}
+
 #[tokio::test]
 async fn the_isolation_refusals_change_nothing() {
     let fx = default_fx().await;

@@ -225,6 +225,34 @@ pub fn turn_record(now: &[HostTotal], unreadable: u64, before: Option<&[HostTota
     }
 }
 
+/// `record` with each blocked entry naming the sandbox `name`, so the record's
+/// reader can say which sandbox to give the host to. An allowed entry and an
+/// unreadable record are returned as they are.
+#[must_use]
+pub fn with_sandbox_name(record: ToolRecord, name: &str) -> ToolRecord {
+    match record {
+        ToolRecord::Read {
+            mut entries,
+            counts,
+            totals,
+            note,
+        } => {
+            for entry in entries.iter_mut().filter(|entry| entry.denied) {
+                entry
+                    .fields
+                    .insert("sandbox".to_owned(), Value::String(name.to_owned()));
+            }
+            ToolRecord::Read {
+                entries,
+                counts,
+                totals,
+                note,
+            }
+        }
+        ToolRecord::Unreadable => ToolRecord::Unreadable,
+    }
+}
+
 /// sbx's totals for the sandbox `name`: the call is bounded by
 /// `RECORD_READ_FOR` and its stdout kept up to `RECORD_MAX_BYTES`. A non-zero
 /// exit, a cut, a call that did not answer or an answer that cannot be read is
@@ -524,5 +552,31 @@ mod tests {
             panic!("unreadable")
         };
         assert_eq!(rows(&entries), [("api.anthropic.com".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn a_blocked_entry_names_its_sandbox_and_an_allowed_one_does_not() {
+        let now = [
+            total("api.anthropic.com", false, 4),
+            total("telemetry.example.com", true, 1),
+        ];
+        let ToolRecord::Read { entries, .. } =
+            with_sandbox_name(turn_record(&now, 0, None), "sa-000000-000000000000")
+        else {
+            panic!("unreadable")
+        };
+        let blocked = entries
+            .iter()
+            .find(|e| e.denied)
+            .unwrap_or_else(|| panic!("no blocked entry"));
+        assert_eq!(blocked.fields["sandbox"], "sa-000000-000000000000");
+        assert!(entries
+            .iter()
+            .filter(|e| !e.denied)
+            .all(|e| !e.fields.contains_key("sandbox")));
+        assert!(matches!(
+            with_sandbox_name(ToolRecord::Unreadable, "sa-0"),
+            ToolRecord::Unreadable
+        ));
     }
 }

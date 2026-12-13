@@ -522,6 +522,7 @@ impl SandboxAdapter for Probe {
             record: ToolRecord::Unreadable,
             clean_again_after: None,
             said: None,
+            brought: None,
         }
     }
 

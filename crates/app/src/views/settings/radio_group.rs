@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use smithagents_theme::native::NativeTheme;
 
+use crate::isolation_vm::EngineMark;
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 
 gpui_kit::actions!(
@@ -88,6 +89,21 @@ pub(super) fn caption(text: &'static str, paint: &Paint) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .text_color(paint.muted_foreground)
         .child(text)
+}
+
+/// The colors of the marks of the engine line and of each sandbox tool's
+/// line, from the theme's status tokens.
+pub(super) fn mark_color(
+    mark: EngineMark,
+    native: Option<&NativeTheme>,
+    paint: &Paint,
+    cx: &App,
+) -> Hsla {
+    match mark {
+        EngineMark::Ready => region_token_paint(native, Region::Settings, "status-ok", cx),
+        EngineMark::Warning => region_token_paint(native, Region::Settings, "status-warn", cx),
+        EngineMark::Unknown => paint.muted_foreground,
+    }
 }
 
 /// Keeps `handles` sized to `count` tab-stop focus handles (called during

@@ -21,7 +21,7 @@ mod common;
 use std::rc::Rc;
 
 use chrono::Utc;
-use common::chat::{message, turn_in_progress, FakeChat};
+use common::chat::{message, turn_in_progress, FakeChat, TURN_IN_PROGRESS};
 use common::page::choose_in_menu;
 use common::programs::{programs_with_models, programs_with_modes};
 use common::steps::{click, disabled, drawn, frame, label_of, name_of, type_into, with_window};
@@ -510,10 +510,15 @@ fn send_is_off_while_the_app_is_not_connected(cx: &mut TestAppContext) {
 fn a_refused_message_comes_back_to_an_empty_box_and_the_chat_says_why(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth);
-    h.fake.refuse(turn_in_progress());
+    let answer = h.fake.later();
     type_text(cx, h.window, "hello");
     press(cx, h.window, "enter");
     assert_eq!(h.sent(), sent(earth.id, "hello"));
+    // Another client's turn began meanwhile: the agent is seen working.
+    h.set_state(cx, &earth, AgentState::Working, 2);
+    let refused = answer.send(Err(turn_in_progress()));
+    assert!(refused.is_ok(), "the send still waits for its answer");
+    frame(cx, h.window);
     assert_eq!(box_text(cx, h.window), "hello");
     assert_eq!(
         label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
@@ -542,12 +547,39 @@ fn a_refused_message_is_added_to_new_typing(cx: &mut TestAppContext) {
     assert!(refused.is_ok(), "the send still waits for its answer");
     frame(cx, h.window);
     assert_eq!(box_text(cx, h.window), "new\nhello");
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(TURN_IN_PROGRESS),
+        "no turn was seen: the daemon's sentence"
+    );
     input(cx, h.window, "!");
     assert_eq!(
         box_text(cx, h.window),
         "new!\nhello",
         "typing goes on where it was"
     );
+}
+
+#[gpui_kit::test]
+fn the_refusals_sentence_goes_once_a_turn_is_seen_working_and_then_not(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.fake.refuse(turn_in_progress());
+    type_text(cx, h.window, "hello");
+    press(cx, h.window, "enter");
+    h.set_state(cx, &earth, AgentState::Working, 2);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some(TURN_IN_PROGRESS),
+        "while it works"
+    );
+    h.set_state(cx, &earth, AgentState::Idle, 3);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID),
+        None,
+        "the turn ended"
+    );
+    assert_eq!(box_text(cx, h.window), "hello", "the draft is kept");
 }
 
 #[gpui_kit::test]

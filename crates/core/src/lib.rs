@@ -73,7 +73,11 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/monitors/{id}/on-alert, GET /v1/monitor-follow-ups), the catalog's
 /// operations, an intent's origin operation, and the events
 /// prompt_operations_updated and operation_call_updated.
-pub const PROTOCOL: u32 = 22;
+/// 23: sandboxes in the app: a sandbox record's `unplaced` (each variable
+/// with its reason) and `said`; the programs status's `sign_in_variables` and
+/// `sign_in_folder`; a save of the agent defaults refuses a route it adds or
+/// changes that no sandbox tool can place.
+pub const PROTOCOL: u32 = 23;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

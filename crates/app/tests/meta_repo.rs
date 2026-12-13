@@ -76,8 +76,9 @@ fn open_with(cx: &mut TestAppContext, repos: Vec<Repo>, stored: Option<Option<us
             ..Default::default()
         },
         // Tall enough for the meta repository's list below the theme
-        // gallery, whose longer names take two lines.
-        (1200., 2200.),
+        // gallery, whose longer names take two lines, and below the room the
+        // Isolation and Sandbox groups of Agent defaults take.
+        (1200., 3800.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

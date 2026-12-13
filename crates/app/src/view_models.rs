@@ -14,6 +14,7 @@ use smithagents_core::hosts::RepoHost;
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::{ContainerEngineStatus, EngineState};
+use smithagents_core::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
 use smithagents_theme::regions::RegionColors;
 use smithagents_theme::state::{SidePaneText, ThemeChoice};
 use smithagents_theme::tokens::{Appearance, SystemPair, TextScale, ThemeSet};
@@ -430,6 +431,10 @@ impl std::fmt::Debug for AgentRowVm {
 pub enum AgentMark {
     /// The agent works in a container.
     Container,
+    /// The agent works in Strands Box.
+    StrandsBox,
+    /// The agent works in Docker Sandboxes.
+    DockerSandboxes,
 }
 
 impl AgentMark {
@@ -437,6 +442,8 @@ impl AgentMark {
     pub fn label(self) -> &'static str {
         match self {
             Self::Container => "Container",
+            Self::StrandsBox => "Strands Box",
+            Self::DockerSandboxes => "Docker Sandboxes",
         }
     }
 
@@ -444,15 +451,22 @@ impl AgentMark {
     pub fn word(self) -> &'static str {
         match self {
             Self::Container => "container",
+            Self::StrandsBox => "strands-box",
+            Self::DockerSandboxes => "docker-sandboxes",
         }
     }
 }
 
-/// The marks of `agent`: `Container` for a container agent, none for any other.
+/// The marks of `agent`: `Container` for a container agent, else its sandbox's tool, else
+/// none.
 pub fn agent_marks(agent: &Agent) -> Vec<AgentMark> {
-    match agent.isolation {
-        Isolation::Container => vec![AgentMark::Container],
-        _ => Vec::new(),
+    if agent.isolation == Isolation::Container {
+        return vec![AgentMark::Container];
+    }
+    match agent.sandbox.map(|sandbox| sandbox.provider) {
+        Some(SandboxKind::StrandsBox) => vec![AgentMark::StrandsBox],
+        Some(SandboxKind::DockerSandboxes) => vec![AgentMark::DockerSandboxes],
+        None => Vec::new(),
     }
 }
 
@@ -563,12 +577,25 @@ pub fn new_agent_plan_offering(
     last_used: Option<RepoId>,
     offer: Option<Isolation>,
 ) -> NewAgentPlan {
+    new_agent_plan_with(repos, last_used, offer, &[])
+}
+
+/// [`new_agent_plan_offering`], where one repository is also picked from, not created in at
+/// once, when a sandbox is offered (`sandboxes`): it has an entry for each.
+pub fn new_agent_plan_with(
+    repos: &[Repo],
+    last_used: Option<RepoId>,
+    offer: Option<Isolation>,
+    sandboxes: &[SandboxChoice],
+) -> NewAgentPlan {
     match repos {
         [] => NewAgentPlan::NeedRepo,
-        [only] if offer.is_some() && only.source_control.is_some() => NewAgentPlan::Pick {
-            repos: vec![only.id],
-            preselected: only.id,
-        },
+        [only] if !sandboxes.is_empty() || (offer.is_some() && only.source_control.is_some()) => {
+            NewAgentPlan::Pick {
+                repos: vec![only.id],
+                preselected: only.id,
+            }
+        }
         [only] => NewAgentPlan::Create(only.id),
         _ => {
             let mut sorted: Vec<&Repo> = repos.iter().collect();
@@ -652,6 +679,7 @@ pub struct NewAgentEntryVm {
     pub title: String,
     pub path: String,
     pub isolation: Option<Isolation>,
+    pub sandbox: Option<SandboxChoice>,
     pub preselected: bool,
 }
 
@@ -662,8 +690,62 @@ impl std::fmt::Debug for NewAgentEntryVm {
             .field("repo", &self.repo)
             .field("title", &self.title)
             .field("isolation", &self.isolation)
+            .field("sandbox", &self.sandbox)
             .field("preselected", &self.preselected)
             .finish_non_exhaustive()
+    }
+}
+
+/// How long the app waits for a create in Docker Sandboxes: its create (a first image pull),
+/// the git calls and the stop, and the repository's lock.
+pub const SANDBOX_CREATE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The sandboxes New agent offers beside the default's own entry: none under a `container`
+/// default; each tool that is not the default and whose held status is `Ready` (a tool not
+/// checked since the daemon last started is `unknown`: the daemon checks only a tool that is
+/// wanted, and holds its answer in memory); and "without a sandbox" when the default has a
+/// tool. Defaults not yet loaded (`None`) read as no default sandbox and no `container`
+/// default, as `isolation_offer` reads them.
+pub fn sandbox_offer(
+    defaults: Option<&AgentDefaults>,
+    sandboxes: &[SandboxStatus],
+) -> Vec<SandboxChoice> {
+    let (isolation, default) = defaults.map_or((Isolation::Worktree, None), |d| {
+        (d.isolation.default, d.isolation.sandbox.default)
+    });
+    if isolation == Isolation::Container {
+        return Vec::new();
+    }
+    let ready = |kind: SandboxKind| {
+        sandboxes
+            .iter()
+            .any(|status| status.provider == kind && status.state == SandboxState::Ready)
+    };
+    let mut offer: Vec<SandboxChoice> = SandboxKind::ALL
+        .into_iter()
+        .filter(|kind| default != Some(*kind) && ready(*kind))
+        .map(choice_of)
+        .collect();
+    if default.is_some() {
+        offer.push(SandboxChoice::None);
+    }
+    offer
+}
+
+/// The choice that asks for `kind`.
+fn choice_of(kind: SandboxKind) -> SandboxChoice {
+    match kind {
+        SandboxKind::StrandsBox => SandboxChoice::StrandsBox,
+        SandboxKind::DockerSandboxes => SandboxChoice::DockerSandboxes,
+    }
+}
+
+/// The tool `choice` asks for; `None` for no sandbox.
+fn chosen_kind(choice: SandboxChoice) -> Option<SandboxKind> {
+    match choice {
+        SandboxChoice::StrandsBox => Some(SandboxKind::StrandsBox),
+        SandboxChoice::DockerSandboxes => Some(SandboxKind::DockerSandboxes),
+        SandboxChoice::None => None,
     }
 }
 
@@ -674,6 +756,19 @@ pub fn new_agent_entries(
     order: &[RepoId],
     preselected: RepoId,
     offer: Option<Isolation>,
+) -> Vec<NewAgentEntryVm> {
+    new_agent_entries_with(repos, order, preselected, offer, &[])
+}
+
+/// [`new_agent_entries`], each repository's own entries followed by one for each of
+/// `sandboxes` ([`sandbox_offer`]): `<title> in <tool>`, or `<title> without a sandbox`,
+/// each sending the runtime's default isolation.
+pub fn new_agent_entries_with(
+    repos: &[Repo],
+    order: &[RepoId],
+    preselected: RepoId,
+    offer: Option<Isolation>,
+    sandboxes: &[SandboxChoice],
 ) -> Vec<NewAgentEntryVm> {
     let mut entries = Vec::new();
     for choice in repo_choices(repos, order, preselected) {
@@ -686,6 +781,7 @@ pub fn new_agent_entries(
             title: choice.title.clone(),
             path: choice.path.clone(),
             isolation: None,
+            sandbox: None,
             preselected: choice.preselected,
         });
         if let Some(isolation) = other {
@@ -696,8 +792,23 @@ pub fn new_agent_entries(
             entries.push(NewAgentEntryVm {
                 repo: choice.id,
                 title: format!("{} in {place}", choice.title),
-                path: choice.path,
+                path: choice.path.clone(),
                 isolation: Some(isolation),
+                sandbox: None,
+                preselected: false,
+            });
+        }
+        for &sandbox in sandboxes {
+            let title = match chosen_kind(sandbox) {
+                Some(kind) => format!("{} in {}", choice.title, kind.label()),
+                None => format!("{} without a sandbox", choice.title),
+            };
+            entries.push(NewAgentEntryVm {
+                repo: choice.id,
+                title,
+                path: choice.path.clone(),
+                isolation: None,
+                sandbox: Some(sandbox),
                 preselected: false,
             });
         }
@@ -705,11 +816,31 @@ pub fn new_agent_entries(
     entries
 }
 
-/// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be
-/// in a container (the isolation sent, else the stored default, and only in a repository with
-/// source control: a plain repository's agent works in its folder); else `command_timeout`.
+/// How long New agent waits for a create with no sandbox chosen (the runtime's default
+/// applies): [`create_wait_placed`].
 pub fn create_wait(
     isolation: Option<Isolation>,
+    has_source_control: bool,
+    defaults: Option<&AgentDefaults>,
+    command_timeout: Duration,
+) -> Duration {
+    create_wait_placed(
+        isolation,
+        None,
+        has_source_control,
+        defaults,
+        command_timeout,
+    )
+}
+
+/// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be
+/// in a container (the isolation sent, else the stored default, and only in a repository with
+/// source control: a plain repository's agent works in its folder); else
+/// `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes (the sandbox sent, else the
+/// stored default); else `command_timeout`. Never less than `command_timeout`.
+pub fn create_wait_placed(
+    isolation: Option<Isolation>,
+    sandbox: Option<SandboxChoice>,
     has_source_control: bool,
     defaults: Option<&AgentDefaults>,
     command_timeout: Duration,
@@ -719,8 +850,15 @@ pub fn create_wait(
             Some(chosen) => chosen == Isolation::Container,
             None => defaults.is_some_and(|d| d.isolation.default == Isolation::Container),
         };
+    let in_docker_sandboxes = match sandbox {
+        Some(chosen) => chosen == SandboxChoice::DockerSandboxes,
+        None => defaults
+            .is_some_and(|d| d.isolation.sandbox.default == Some(SandboxKind::DockerSandboxes)),
+    };
     if in_container {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
+    } else if in_docker_sandboxes {
+        SANDBOX_CREATE_TIMEOUT.max(command_timeout)
     } else {
         command_timeout
     }
@@ -785,17 +923,32 @@ pub const CLOSE_IN_PLACE_TEXT: &str =
     "Its chat tab closes and it leaves the list. The folder is not touched.";
 /// What it says of an agent in a container: its work is removed with the container.
 pub const CLOSE_CONTAINER_TEXT: &str = "Its chat tab closes and it leaves the list. Its container's work is removed after it is closed. Deliver it first if you want to keep it.";
+/// What it says of a Strands Box agent with a worktree.
+pub const CLOSE_BOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.";
+/// What it says of a Strands Box agent that works in place.
+pub const CLOSE_BOX_IN_PLACE_TEXT: &str = "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; SmithAgents keeps the records.";
+/// What it says of a Docker Sandboxes agent on a branch: its sandbox goes, its branch stays.
+pub const CLOSE_SANDBOX_WORKTREE_TEXT: &str = "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branch stays on this computer.";
+/// What it says of a Docker Sandboxes agent that works in place.
+pub const CLOSE_SANDBOX_IN_PLACE_TEXT: &str =
+    "Its chat tab closes and it leaves the list. The folder is not touched. Its sandbox is removed.";
 /// The danger button of the second question, which asks about work that was not delivered.
 pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 
-/// What closing `agent` does, for the close question's text.
+/// What closing `agent` does, for the close question's text: a container agent's, else by its
+/// sandbox's tool and whether it works in place.
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
-        CLOSE_CONTAINER_TEXT
-    } else if agent.works_in_place() {
-        CLOSE_IN_PLACE_TEXT
-    } else {
-        CLOSE_WORKTREE_TEXT
+        return CLOSE_CONTAINER_TEXT;
+    }
+    let in_place = agent.works_in_place();
+    match agent.sandbox.map(|sandbox| sandbox.provider) {
+        Some(SandboxKind::StrandsBox) if in_place => CLOSE_BOX_IN_PLACE_TEXT,
+        Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
+        Some(SandboxKind::DockerSandboxes) if in_place => CLOSE_SANDBOX_IN_PLACE_TEXT,
+        Some(SandboxKind::DockerSandboxes) => CLOSE_SANDBOX_WORKTREE_TEXT,
+        None if in_place => CLOSE_IN_PLACE_TEXT,
+        None => CLOSE_WORKTREE_TEXT,
     }
 }
 

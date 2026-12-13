@@ -100,13 +100,12 @@ pub trait SandboxAdapter: Send + Sync {
     /// there is nothing to do.
     async fn clean_again(&self, _run: &SandboxRun) {}
 
-    /// The longest run of holds by this tool's own work that a retry is to
-    /// outlast (a turn refused for a lock another agent's work holds, another
-    /// clearing up again, say, one after the other): the
-    /// service keeps trying a clearing up again that long beyond the first
-    /// try that finds the agent held, and one wait more, so what holds the
-    /// agent is outlasted and the clearing up is made after it. By default
-    /// none: the retry is tried once more after one wait.
+    /// The longest run of holds by this tool's own work that a retry is to outlast (a turn
+    /// refused for a lock another agent's work holds, another clearing up again, say, one after
+    /// the other): the service keeps trying a clearing up again that long beyond the first try
+    /// that finds the agent held, and one wait more, so what holds the agent is outlasted and
+    /// the clearing up is made after it. By default none: the retry is tried once more after one
+    /// wait.
     fn clean_again_longest_hold(&self) -> Duration {
         Duration::ZERO
     }
@@ -302,6 +301,9 @@ pub struct AfterTurn {
     /// as a tool message after the turn's own messages and before its end
     /// state is published.
     pub said: Option<String>,
+    /// A sentence for the turn's record only, never the conversation: what the tool did that
+    /// went as it should (Docker Sandboxes: the branch is on this computer).
+    pub brought: Option<String>,
 }
 
 impl fmt::Debug for AfterTurn {
@@ -310,6 +312,7 @@ impl fmt::Debug for AfterTurn {
             .field("record", &self.record)
             .field("clean_again_after", &self.clean_again_after)
             .field("said", &self.said.is_some())
+            .field("brought", &self.brought.is_some())
             .finish()
     }
 }
@@ -623,6 +626,7 @@ mod tests {
             record: read.clone(),
             clean_again_after: None,
             said: None,
+            brought: None,
         };
         let texts = [
             format!("{read:?}"),

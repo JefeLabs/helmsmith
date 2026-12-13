@@ -14,6 +14,20 @@
 //! agent, so the line, the compare page and the note about uncommitted changes stay while
 //! the agent's tab is open; an agent the app did not deliver from shows its stored delivery
 //! (no link, no note).
+//!
+//! For a sandboxed agent the bar also says its last turn's record: where a Docker Sandboxes
+//! worktree agent's work is, the record's line, what followed the turn, and what the agent
+//! was not given. The record's line opens the sheet of every record of the bar's own agent
+//! ([`record_sheet`]), and so does the sheet's title in the line's place, when the bar holds a
+//! record it draws no line for.
+//!
+//! The newest record is read when the agent's tab is shown in any group and was not read
+//! since its last turn ended, so a turn that ended behind another tab is read when its tab
+//! returns. There is one read at a time, the active tab's agent's first, and none while the
+//! link is away. A record is drawn as the last turn's only while no turn ended since it was
+//! read, the link has not gone away and no snapshot came since; after a turn ends, only a
+//! record newer than the one read before is drawn. When a turn's record was not stored, the
+//! bar can draw the record of a turn before it, or no record line.
 
 use std::collections::HashMap;
 
@@ -22,25 +36,29 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement,
+    div, AnyElement, App, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::agent::{Agent, DeliverAnswer, Isolation};
 use smithagents_core::hosts::PullRequestDraft;
 use smithagents_core::ids::AgentId;
+use smithagents_core::sandbox::SandboxRecordRow;
 
 use crate::deliver_vm::{
     can_deliver, delivery_vm, DeliveryVm, DELIVERING_LABEL, DELIVER_FAILED, DELIVER_LABEL,
     OPEN_COMPARE_LABEL, UNCOMMITTED_TEXT,
 };
+use crate::model::Connection;
 use crate::pull_request_vm::{pull_request_offered, OPEN_PULL_REQUEST_LABEL, PULL_REQUEST_FAILED};
-use crate::shell_state::{ConnectionEvent, ShellServices};
+use crate::record_vm::{place_line, record_line, record_notes, SHEET_TITLE};
+use crate::shell_state::{ConnectionEvent, ShellServices, WorkspaceAgentsEvent};
+use crate::theme_adapter::{region_token_paint, Region};
 use crate::view_models::{
     agent_marks, AgentMark, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::agents::{notify_link_error_in_one_line, notify_unreachable};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
-use crate::views::pull_request_form;
+use crate::views::{pull_request_form, record_sheet};
 
 /// Element id of the bar.
 pub const AGENT_BAR_ID: &str = "agent-bar";
@@ -54,6 +72,22 @@ pub const UNCOMMITTED_LINE_ID: &str = "uncommitted-line";
 pub const OPEN_COMPARE_ID: &str = "open-compare-page";
 /// Element id of `Open pull request…`.
 pub const OPEN_PULL_REQUEST_ID: &str = "open-pull-request";
+/// Element id of the line that says where a Docker Sandboxes worktree agent's work is.
+pub const AGENT_BAR_PLACE_ID: &str = "agent-bar-place";
+/// Element id of the line the agent's last turn's record gives it.
+pub const AGENT_BAR_RECORD_LINE_ID: &str = "agent-bar-record-line";
+/// Element id of the button that opens the agent's records when the bar holds one but draws no
+/// line for its last turn.
+pub const AGENT_BAR_RECORDS_ID: &str = "agent-bar-records";
+/// Element id of what the tool said followed the last turn.
+pub const AGENT_BAR_RECORD_SAID_ID: &str = "agent-bar-record-said";
+/// Element id of what the last turn's agent was not given.
+pub const AGENT_BAR_HELD_BACK_ID: &str = "agent-bar-held-back";
+
+/// Element id of the `n`th sentence about a route the last turn's tool could not place.
+pub fn agent_bar_unplaced_id(n: usize) -> ElementId {
+    ElementId::Name(format!("agent-bar-unplaced-{n}").into())
+}
 
 /// Element id of `mark` in the bar.
 pub fn agent_bar_mark_id(mark: AgentMark) -> ElementId {
@@ -86,6 +120,40 @@ pub(crate) fn bar_agent(
     (offered || !agent_marks(agent).is_empty()).then(|| (agent.clone(), offered))
 }
 
+/// What the bar holds of a sandboxed agent's records.
+struct KeptRecord {
+    /// The newest row the last read that was answered found.
+    row: Option<SandboxRecordRow>,
+    /// How many of the agent's turns had ended when that read began.
+    at: u64,
+    /// No row up to this id is the last turn's: the newest row read before the agent's last
+    /// turn ended. A first read has none.
+    floor: Option<i64>,
+    /// The link went away, a snapshot came, or a read failed since `row` was read.
+    stale: bool,
+    /// The last read failed: it is made again once the agents change or the link returns.
+    failed: bool,
+}
+
+impl KeptRecord {
+    /// The row drawn as the last turn's record of an agent that has ended `turns` turns: none
+    /// while it is stale or a turn ended since it was read, and none that is not newer than
+    /// the row before the last turn ended.
+    fn drawn(&self, turns: u64) -> Option<&SandboxRecordRow> {
+        if self.stale || self.at != turns {
+            return None;
+        }
+        self.row
+            .as_ref()
+            .filter(|row| self.floor.is_none_or(|floor| row.id > floor))
+    }
+
+    /// Whether an agent that has ended `turns` turns is to be read again.
+    fn wanted(&self, turns: u64) -> bool {
+        !self.failed && (self.stale || self.at != turns)
+    }
+}
+
 pub struct AgentBar {
     services: ShellServices,
     /// The Deliver in flight, keyed by its agent; the button is disabled while it runs.
@@ -94,6 +162,13 @@ pub struct AgentBar {
     drafting: CommandSlot<AgentId>,
     /// The last answer of this session for each agent.
     answers: HashMap<AgentId, DeliverAnswer>,
+    /// The read of a sandboxed agent's newest record, keyed by its agent and how many of its
+    /// turns had ended when the read began.
+    record_read: CommandSlot<(AgentId, u64)>,
+    /// What each sandboxed agent's reads found.
+    records: HashMap<AgentId, KeptRecord>,
+    /// The agent of each group's shown tab, as the tabs' area last arranged them.
+    shown: Vec<AgentId>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -104,8 +179,19 @@ impl AgentBar {
                 // What a closed agent delivered is not kept: its id may come back.
                 this.answers
                     .retain(|id, _| agents.read(cx).agent(*id).is_some());
-                cx.notify();
+                this.retry_records(cx);
             }),
+            // A snapshot may hold turns that ended while the link was away.
+            cx.subscribe(
+                &services.agents,
+                |this, _, event: &WorkspaceAgentsEvent, cx| {
+                    if matches!(event, WorkspaceAgentsEvent::SnapshotApplied) {
+                        this.records_stale();
+                        this.sync_records(cx);
+                        cx.notify();
+                    }
+                },
+            ),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             // The offer of a pull request starts and ends with a hosts read or the intents
             // load, with no change of the agents.
@@ -113,13 +199,11 @@ impl AgentBar {
             cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
-                |this, _, event: &ConnectionEvent, cx| {
-                    // A delivery's or a draft's answer may never come: stop waiting and say so.
-                    if matches!(event, ConnectionEvent::Dropped) {
-                        this.slot.give_up();
-                        this.drafting.give_up();
-                        cx.notify();
-                    }
+                |this, _, event: &ConnectionEvent, cx| match event {
+                    ConnectionEvent::Dropped => this.link_dropped(cx),
+                    // The link sends its snapshot before it says it is connected, so what
+                    // the snapshot asked for is read now.
+                    ConnectionEvent::Connected => this.retry_records(cx),
                 },
             ),
         ];
@@ -128,8 +212,177 @@ impl AgentBar {
             slot: CommandSlot::new(),
             drafting: CommandSlot::new(),
             answers: HashMap::new(),
+            record_read: CommandSlot::new(),
+            records: HashMap::new(),
+            shown: Vec::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Takes `shown`, the agent of each group's shown tab, and reads those not read since
+    /// their last turn ended.
+    pub(crate) fn set_shown(&mut self, shown: Vec<AgentId>, cx: &mut Context<Self>) {
+        if shown != self.shown {
+            self.shown = shown;
+            self.sync_records(cx);
+        }
+    }
+
+    /// The link went away. A delivery's or a draft's answer may never come: the bar stops
+    /// waiting and says so. A record's read is given up, and what was read is stale: turns may
+    /// end while the link is away. Nothing is read until it returns.
+    fn link_dropped(&mut self, cx: &mut Context<Self>) {
+        self.slot.give_up();
+        self.drafting.give_up();
+        self.record_read.give_up();
+        self.records_stale();
+        cx.notify();
+    }
+
+    /// Makes again each record read that failed, with the rest that are wanted: once the
+    /// agents change, and when the link returns.
+    fn retry_records(&mut self, cx: &mut Context<Self>) {
+        for kept in self.records.values_mut() {
+            kept.failed = false;
+        }
+        self.sync_records(cx);
+        cx.notify();
+    }
+
+    /// Marks every record read stale: none is drawn until its agent is read again.
+    fn records_stale(&mut self) {
+        for kept in self.records.values_mut() {
+            kept.stale = true;
+        }
+    }
+
+    /// Reads, one at a time, the newest record of each shown sandboxed agent not read since its
+    /// last turn ended, or whose record read is stale: the active tab's agent first, then each
+    /// group's shown one. An agent whose turn ended is read again: the daemon keeps the turn's
+    /// record before it says the turn ended. A read in flight is never replaced; the next is
+    /// chosen when it ends. Nothing is read while the link is away.
+    fn sync_records(&mut self, cx: &mut Context<Self>) {
+        let agents = self.services.agents.read(cx);
+        self.records.retain(|id, _| agents.has_agent(*id));
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
+        if self.record_read.is_busy() || !connected {
+            return;
+        }
+        let next = agents
+            .active_agent()
+            .into_iter()
+            .chain(self.shown.iter().copied())
+            .filter_map(|id| agents.agent(id))
+            .filter(|agent| agent.sandbox.is_some())
+            .map(|agent| (agent.id, agents.turns_ended(agent.id)))
+            .find(|(id, turns)| self.records.get(id).is_none_or(|kept| kept.wanted(*turns)));
+        let Some((id, turns)) = next else {
+            return;
+        };
+        let (read, timeout) = {
+            let conn = self.services.connection.read(cx);
+            (
+                conn.sandbox_commands()
+                    .map(|commands| commands.sandbox_records(id, 1)),
+                conn.command_timeout(),
+            )
+        };
+        // With no link nothing is read; the next change of the agents tries again.
+        let Some(read) = read else {
+            return;
+        };
+        self.record_read.spawn(
+            |this| &mut this.record_read,
+            (id, turns),
+            timeout,
+            read,
+            cx,
+            |this, (id, at), outcome, cx| this.finish_record_read(id, at, outcome, cx),
+        );
+    }
+
+    /// Keeps the newest record of `id`, read when `at` of its turns had ended (none when it
+    /// has none). An answer that comes after a turn ended is not kept, and the agent is read
+    /// again. A failed read leaves no record drawn and is made again once the agents change or
+    /// the link returns.
+    fn finish_record_read(
+        &mut self,
+        id: AgentId,
+        at: u64,
+        outcome: CommandOutcome<Vec<SandboxRecordRow>>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            CommandOutcome::Answered(rows) => self.record_answered(id, at, rows, cx),
+            CommandOutcome::Error(e) => {
+                tracing::debug!(error = %e.logged(), "sandbox record not read");
+                self.record_failed(id, at);
+            }
+            CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
+                tracing::debug!("the daemon did not answer a sandbox record's read in time");
+                self.record_failed(id, at);
+            }
+        }
+        self.sync_records(cx);
+        cx.notify();
+    }
+
+    /// Keeps the newest of `rows`, read of `id` when `at` of its turns had ended, unless the
+    /// agent closed or a turn ended since. An answer that comes once the link has gone away is
+    /// taken as a failed read, made again when the link returns: turns may end unseen.
+    fn record_answered(
+        &mut self,
+        id: AgentId,
+        at: u64,
+        rows: Vec<SandboxRecordRow>,
+        cx: &Context<Self>,
+    ) {
+        let agents = self.services.agents.read(cx);
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
+        if !agents.has_agent(id) {
+            tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
+        } else if agents.turns_ended(id) != at {
+            tracing::debug!(agent = %id, "a turn ended while its sandbox record was read");
+        } else if !connected {
+            self.record_failed(id, at);
+        } else {
+            self.keep_record(id, at, rows.into_iter().next());
+        }
+    }
+
+    /// Keeps `row`, the newest record of `id` read when `at` of its turns had ended. When a
+    /// turn ended since the last row kept, that row and every one before it are an earlier
+    /// turn's.
+    fn keep_record(&mut self, id: AgentId, at: u64, row: Option<SandboxRecordRow>) {
+        let floor = match self.records.get(&id) {
+            Some(before) if before.at != at => {
+                before.floor.max(before.row.as_ref().map(|row| row.id))
+            }
+            Some(before) => before.floor,
+            None => None,
+        };
+        let kept = KeptRecord {
+            row,
+            at,
+            floor,
+            stale: false,
+            failed: false,
+        };
+        self.records.insert(id, kept);
+    }
+
+    /// Notes that a read of `id`, begun when `at` of its turns had ended, failed: what was
+    /// read before is no longer drawn.
+    fn record_failed(&mut self, id: AgentId, at: u64) {
+        let kept = self.records.entry(id).or_insert(KeptRecord {
+            row: None,
+            at,
+            floor: None,
+            stale: true,
+            failed: true,
+        });
+        kept.stale = true;
+        kept.failed = true;
     }
 
     /// Why a press of `Open pull request…` for `id` sends nothing, as a fixed word. The offer
@@ -378,6 +631,105 @@ impl AgentBar {
             )
     }
 
+    /// What the bar says of a sandboxed agent, under the top row: where a Docker Sandboxes
+    /// worktree agent's work is, then its last turn's record: the line, which opens the sheet
+    /// of the agent's records, what followed the turn, what the agent was not given and each
+    /// route its tool could not place. When the bar holds a record it draws no line for (the
+    /// last turn kept none, or a read since failed), the sheet's title in the line's place opens
+    /// the sheet; while a read is wanted, neither is drawn. `None` for an agent with no sandbox,
+    /// and while there is nothing to say.
+    fn record_lines(&self, agent: &Agent, cx: &Context<Self>) -> Option<impl IntoElement> {
+        agent.sandbox?;
+        let agents = self.services.agents.read(cx);
+        let repo = agents.repos().iter().find(|repo| repo.id == agent.repo_id);
+        let native = self.services.appearance.read(cx).native_theme();
+        let muted = region_token_paint(native, Region::Center, "muted-foreground", cx);
+        let line = |id: ElementId, text: String| muted_line(id, text, muted).into_any_element();
+        let mut lines: Vec<AnyElement> = Vec::new();
+        lines.extend(place_line(agent, repo).map(|text| line(AGENT_BAR_PLACE_ID.into(), text)));
+        let turns = agents.turns_ended(agent.id);
+        let kept = self.records.get(&agent.id);
+        let drawn = kept.and_then(|kept| kept.drawn(turns));
+        if drawn.is_none() && kept.is_some_and(|kept| kept.row.is_some() && !kept.wanted(turns)) {
+            lines.push(Self::sheet_button(
+                agent.id,
+                AGENT_BAR_RECORDS_ID,
+                SHEET_TITLE.to_owned(),
+                muted,
+                cx,
+            ));
+        }
+        if let Some(record) = drawn {
+            lines.push(Self::sheet_button(
+                agent.id,
+                AGENT_BAR_RECORD_LINE_ID,
+                record_line(record),
+                muted,
+                cx,
+            ));
+            let notes = record_notes(record);
+            lines.extend(
+                notes
+                    .said
+                    .map(|text| line(AGENT_BAR_RECORD_SAID_ID.into(), text)),
+            );
+            lines.extend(
+                notes
+                    .held_back
+                    .map(|text| line(AGENT_BAR_HELD_BACK_ID.into(), text)),
+            );
+            lines.extend(
+                notes
+                    .unplaced
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, text)| line(agent_bar_unplaced_id(n), text)),
+            );
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        Some(v_flex().w_full().gap_0p5().children(lines))
+    }
+
+    /// The line `id` that reads `text` (the record line, or the sheet's title in its place), in
+    /// `color` and starting where the lines under it do: a button that opens the sheet of the
+    /// records of `bars_own_agent`, the agent this bar is drawn for, in whichever group its
+    /// panel is. The active tab's agent can be another, as when the button is pressed from the
+    /// keyboard. A line wider than the panel is cut short; its name stays whole.
+    fn sheet_button(
+        bars_own_agent: AgentId,
+        id: &'static str,
+        text: String,
+        color: Hsla,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .child(
+                Button::new(id)
+                    .child(
+                        Label::new(text.clone())
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(color)
+                            .truncate(),
+                    )
+                    .accessibility_label(text)
+                    .ghost()
+                    .xsmall()
+                    .px_0()
+                    .flex_shrink_1()
+                    .min_w_0()
+                    .text_color(color)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        record_sheet::open(this.services.clone(), bars_own_agent, window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// What the last delivery said, under the top row.
     fn delivery_lines(&self, vm: DeliveryVm, cx: &Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
@@ -445,7 +797,19 @@ impl AgentBar {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(self.top_row(&agent, offered, cx))
+            .when_some(self.record_lines(&agent, cx), |this, lines| {
+                this.child(lines)
+            })
             .when_some(delivery, |this, vm| this.child(self.delivery_lines(vm, cx)));
         Some(bar.into_any_element())
     }
+}
+
+/// One line of the bar under `id`, in `color`.
+fn muted_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .min_w_0()
+        .child(Label::new(text).text_xs().text_color(color))
 }

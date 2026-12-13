@@ -7,10 +7,14 @@
 //! [`secrets`] has the daemon's secrets overviews, for the Secrets section's tests.
 //! [`page`] works the start page, for the tests of its operations on another machine.
 //! [`tab_groups`] opens a tabs' area of chat panels and describes its groups.
+//! [`sandboxes`] stands in for the reads of an agent's sandbox records.
+//! [`bar`] has the steps the tests of the bar above an agent's chat share.
+//! [`sandbox_part`] opens Settings with the Sandbox part, for its view and log tests.
 #![allow(dead_code)]
 
 pub mod action_runs;
 pub mod agent_tools;
+pub mod bar;
 pub mod chat;
 pub mod feedback;
 pub mod feedback_submit;
@@ -21,6 +25,8 @@ pub mod page;
 pub mod programs;
 pub mod remote;
 pub mod root;
+pub mod sandbox_part;
+pub mod sandboxes;
 pub mod secrets;
 pub mod sign_ins;
 pub mod steps;
