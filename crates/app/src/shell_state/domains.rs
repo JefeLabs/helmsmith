@@ -2073,7 +2073,7 @@ impl PluginsState {
     }
 }
 
-/// Owned ONLY by [`SecretsState`] and observed by four Settings views:
+/// Owned ONLY by [`SecretsState`] and observed by these Settings views:
 /// [`SecretsSection`](crate::views::settings::secrets::SecretsSection),
 /// Sign-ins' `SignInsSection` and its `AssignForm`, and the Sandbox part's
 /// secrets list (`SandboxRoutes`).

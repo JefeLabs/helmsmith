@@ -551,12 +551,12 @@ fn a_loaded_program_s_declared_sign_ins_are_owned_by_the_status_s_rules() {
     let routes = [
         inject(
             "SA_OCTO_AGENT_KEY",
-            &["octo.example"],
+            &["octo.example.com"],
             RouteHeader::BasicAuth,
         ),
         inject(
             "SA_OCTO_AGENT_HOME",
-            &["octo.example"],
+            &["octo.example.com"],
             RouteHeader::BasicAuth,
         ),
     ];

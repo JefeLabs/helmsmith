@@ -894,6 +894,31 @@ fn refuse_route(cx: &mut TestAppContext, opened: &Opened) {
     frame(cx, opened.window);
 }
 
+/// The open editor's variable leaves the list, then comes back: the editor
+/// went with its row and does not come back with it.
+#[gpui_kit::test]
+fn an_open_editor_goes_with_its_row(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    assert!(is_shown(cx, window, ROUTE_EDITOR_ID));
+    dispatch(
+        cx,
+        &opened,
+        Action::SecretsLoaded(secrets_of(&["OCTO_TOKEN"])),
+    );
+    assert!(!is_shown(cx, window, ROUTE_EDITOR_ID));
+    dispatch(
+        cx,
+        &opened,
+        Action::SecretsLoaded(secrets_of(&["NPM_TOKEN", "OCTO_TOKEN"])),
+    );
+    assert!(is_shown(cx, window, edit_route_id(0)), "the row is back");
+    assert!(
+        !is_shown(cx, window, ROUTE_EDITOR_ID),
+        "the editor went with its row"
+    );
+}
+
 #[gpui_kit::test]
 fn a_refusal_while_the_editor_saves_shows_under_it(cx: &mut TestAppContext) {
     let opened = open_editing_npm(cx);
@@ -1058,7 +1083,7 @@ fn another_row_s_edit_route_opens_its_editor_in_place_of_the_first(cx: &mut Test
     let mut stored = sandbox_default(None);
     stored.isolation.sandbox.routes = vec![inject(
         "OCTO_TOKEN",
-        &["api.octo.example"],
+        &["api.octo.example.com"],
         RouteHeader::Bearer,
     )];
     let opened = open_with(
@@ -1078,7 +1103,7 @@ fn another_row_s_edit_route_opens_its_editor_in_place_of_the_first(cx: &mut Test
     click(cx, window, edit_route_id(1));
     assert_eq!(
         label_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
-        Some("api.octo.example"),
+        Some("api.octo.example.com"),
         "the one editor is OCTO_TOKEN's"
     );
 }

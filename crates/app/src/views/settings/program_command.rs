@@ -23,7 +23,7 @@ pub(super) fn failure_text<T>(outcome: &CommandOutcome<T>) -> Option<String> {
 
 /// Logs how the program command pressed for `control` ended, by its kind
 /// only.
-pub(super) fn log_program_end<K: Debug + Copy, T>(control: K, outcome: &CommandOutcome<T>) {
+pub(super) fn log_program_end<K: Debug, T>(control: K, outcome: &CommandOutcome<T>) {
     let silent = match outcome {
         CommandOutcome::Answered(_) => {
             tracing::debug!(?control, "program command answered");

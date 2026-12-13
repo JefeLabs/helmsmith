@@ -154,11 +154,21 @@ impl SandboxRoutes {
         sync_focus_handles(&mut header_handles, HEADER_CHOICES.len(), cx);
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
-            cx.observe(&services.intents, |_, _, cx| cx.notify()),
-            cx.observe(&services.secrets, |_, _, cx| cx.notify()),
-            cx.observe(&services.sign_ins, |_, _, cx| cx.notify()),
+            cx.observe(&services.intents, |this, _, cx| {
+                this.forget_a_gone_editor(cx);
+                cx.notify();
+            }),
+            cx.observe(&services.secrets, |this, _, cx| {
+                this.forget_a_gone_editor(cx);
+                cx.notify();
+            }),
+            cx.observe(&services.sign_ins, |this, _, cx| {
+                this.forget_a_gone_editor(cx);
+                cx.notify();
+            }),
             cx.observe(&coordinator, |this, _, cx| {
                 this.save_ended(cx);
+                this.forget_a_gone_editor(cx);
                 cx.notify();
             }),
         ];
@@ -293,6 +303,42 @@ impl SandboxRoutes {
         }
     }
 
+    /// Each variable's way in, and each tool's unplaced lines, as the list
+    /// draws them from what the app holds now.
+    fn ways_and_lines(&self, cx: &App) -> (Vec<SecretWayVm>, Vec<String>) {
+        let intents = self.intents.read(cx);
+        let sign_ins = SignInNames::new(intents.programs(), self.sign_ins.read(cx).sign_ins());
+        let routes = intents
+            .agent_defaults()
+            .map_or(&[][..], |d| d.isolation.sandbox.routes.as_slice());
+        let names = self
+            .secrets
+            .read(cx)
+            .secrets()
+            .map_or(&[][..], |overview| overview.agent_env.as_slice());
+        (
+            secret_ways(names, routes, &sign_ins),
+            unplaced_lines(names, routes, &sign_ins),
+        )
+    }
+
+    /// Drops an editor that is not saving once its row is gone or no longer
+    /// offers a route, so it never comes back with a row of the same name.
+    /// One that is saving stays for its answer, and goes when the answer
+    /// arrives if its row is gone by then.
+    fn forget_a_gone_editor(&mut self, cx: &App) {
+        let Some(editor) = self.editor.as_ref().filter(|editor| !editor.saving) else {
+            return;
+        };
+        let (ways, _) = self.ways_and_lines(cx);
+        let here = ways
+            .iter()
+            .any(|way| way.editable && way.name == editor.variable);
+        if !here {
+            self.editor = None;
+        }
+    }
+
     /// The open editor, unless its save waits for the daemon's answer.
     fn editor_to_change(&mut self) -> Option<&mut RouteEditor> {
         self.editor.as_mut().filter(|editor| !editor.saving)
@@ -338,18 +384,8 @@ impl SandboxRoutes {
 impl Render for SandboxRoutes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
-        let intents = self.intents.read(cx);
-        let sign_ins = SignInNames::new(intents.programs(), self.sign_ins.read(cx).sign_ins());
-        let defaults = intents.agent_defaults();
-        let available = defaults.is_some();
-        let routes = defaults.map_or(&[][..], |d| d.isolation.sandbox.routes.as_slice());
-        let names = self
-            .secrets
-            .read(cx)
-            .secrets()
-            .map_or(&[][..], |overview| overview.agent_env.as_slice());
-        let ways = secret_ways(names, routes, &sign_ins);
-        let lines = unplaced_lines(names, routes, &sign_ins);
+        let available = self.intents.read(cx).agent_defaults().is_some();
+        let (ways, lines) = self.ways_and_lines(cx);
         let rows: Vec<Div> = ways
             .iter()
             .enumerate()
