@@ -687,9 +687,9 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     gitIn(seed, 'push', '-q', 'origin', 'HEAD:main');
   });
 
-  // made with git as each tool lays them out; none of the tools is run
-  /** SwiftPM: a bare mirror under `.build/repositories`, cloned to `.build/checkouts`, at a tag. */
-  const swiftpm = () => {
+  // three shapes of dependency checkout, each made with git alone
+  /** A bare mirror (`git clone --mirror`), and a checkout cloned from it, at a tag. */
+  const mirrored = () => {
     const mirror = join(wt, '.build', 'repositories', 'dep-1a2b3c4d');
     gitIn(wt, 'clone', '-q', '--mirror', upstream, mirror);
     const at = join(wt, '.build', 'checkouts', 'dep');
@@ -697,15 +697,15 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     gitIn(at, 'checkout', '-q', '--detach', '1.0.0');
     return at;
   };
-  /** Terraform: a shallow clone of one tag under `.terraform/modules`. */
-  const terraform = () => {
+  /** A shallow clone of one tag, with a file beside it. */
+  const shallow = () => {
     const at = join(wt, '.terraform', 'modules', 'vpc');
     gitIn(wt, 'clone', '-q', '--depth', '1', '--branch', '1.0.0', `file://${upstream}`, at);
     writeFileSync(join(wt, '.terraform', 'modules', 'modules.json'), '{"Modules":[]}\n');
     return at;
   };
-  /** Mix: a repository made in `deps`, fetched from its origin, at a commit. */
-  const mix = () => {
+  /** A repository made in the folder, fetched from its origin, at a commit. */
+  const fetched = () => {
     const at = join(wt, 'deps', 'jason');
     mkdirSync(at, { recursive: true });
     gitIn(at, 'init', '-q');
@@ -720,12 +720,12 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
   };
 
   it.each([
-    ['SwiftPM', '.build/\n', swiftpm],
-    ['Terraform', '**/.terraform/*\n', terraform],
-    ['Mix', '/deps/\n', mix],
+    ['mirrored', '.build/\n', mirrored],
+    ['shallow', '**/.terraform/*\n', shallow],
+    ['fetched', '/deps/\n', fetched],
   ])(
     'retires a worktree holding a clean %s checkout, which goes with it',
-    async (_tool, patterns, checkout) => {
+    async (_shape, patterns, checkout) => {
       ignoring(patterns);
       const at = checkout();
       expect(existsSync(join(at, '.git', 'HEAD'))).toBe(true);
@@ -737,7 +737,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
   it('counts a tag as holding its HEAD, as dependency managers check out fetched tags', async () => {
     ignoring('.build/\n');
-    const at = swiftpm();
+    const at = mirrored();
     gitIn(at, 'checkout', '-q', '--detach', '2.0.0-rc');
     expect(gitIn(at, 'branch', '-a', '--contains', 'HEAD')).toMatch(/HEAD detached/);
     expect(
@@ -749,7 +749,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
   it('does not count untracked files inside it, as the folder is ignored', async () => {
     ignoring('.build/\n');
-    const at = swiftpm();
+    const at = mirrored();
     writeFileSync(join(at, 'Package.resolved'), '{}\n');
     expect(gitIn(at, 'status', '--porcelain')).toBe('?? Package.resolved\n');
     await retire();
@@ -786,7 +786,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     ],
   ])('NESTED_REPOSITORY: %s, which would go with it', async (_name, change, details) => {
     ignoring('.build/\n');
-    const at = swiftpm();
+    const at = mirrored();
     change(at);
     await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
       worktree: wt,
@@ -797,7 +797,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
   it('NESTED_REPOSITORY: walks on into a clean checkout, and judges a repository inside it too', async () => {
     ignoring('.build/\n');
-    const at = swiftpm();
+    const at = mirrored();
     const inner = join(at, 'Vendor', 'inner');
     gitIn(wt, 'clone', '-q', upstream, inner);
     commitFile(inner, 'x.txt', 'x', 'held only here');
@@ -806,7 +806,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
   it('NESTED_REPOSITORY: the same clean checkout outside any ignored folder is refused outright', async () => {
     push();
-    const at = swiftpm();
+    const at = mirrored();
     const err = (await retire({ keepBranch: true }).catch((e: unknown) => e)) as {
       code: string;
       details: unknown;
@@ -820,9 +820,9 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
   describe('a bare repository: a folder holding HEAD, objects and refs', () => {
     const mirrorOf = () => join(wt, '.build', 'repositories', 'dep-1a2b3c4d');
 
-    it('a mirror, as SwiftPM keeps under .build/repositories, counts its branches as its remote’s', async () => {
+    it('a mirror (`git clone --mirror`) counts its branches as its remote’s', async () => {
       ignoring('.build/\n');
-      swiftpm();
+      mirrored();
       const mirror = mirrorOf();
       expect(gitIn(mirror, 'config', 'remote.origin.mirror').trim()).toBe('true');
       // its main holds a commit no tag holds, and it has no remote-tracking branch
@@ -834,11 +834,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
     it.each([
       ['git clone --bare', ['--bare'], '1'],
-      [
-        'git clone --bare --no-tags, as Bundler is believed to fill its git caches',
-        ['--bare', '--no-tags'],
-        '2',
-      ],
+      ['git clone --bare --no-tags', ['--bare', '--no-tags'], '2'],
     ])(
       'a cache: one in an ignored folder whose remote is a local repository holding its tips counts its branches as held: %s',
       async (_shape, how, unheld) => {
@@ -1073,7 +1069,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
     // workbrokr gives git; no such command is run
     it('gives every git call on a nested repository `-c core.fsmonitor=false`', async () => {
       ignoring('/deps/\n.build/\n');
-      const at = mix();
+      const at = fetched();
       gitIn(at, 'update-index', '--skip-worktree', 'Package.swift');
       const bare = bareCopy('copy', network);
       const nested = [join(at, '.git'), bare];
@@ -1127,7 +1123,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
     it('NESTED_REPOSITORY: a local branch whose commits only a tag holds, as the tag goes with the repository (HEAD elsewhere)', async () => {
       ignoring('/deps/\n');
-      const at = mix();
+      const at = fetched();
       gitIn(at, 'checkout', '-q', '-b', 'patch', '1.0.0');
       commitFile(at, 'Fix.swift', 'x', 'local fix');
       gitIn(at, 'tag', 'local-fix');
@@ -1157,7 +1153,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
 
   it('NESTED_REPOSITORY: an edit in a checkout to a file git was told not to look at (skip-worktree)', async () => {
     ignoring('/deps/\n');
-    const at = mix();
+    const at = fetched();
     gitIn(at, 'update-index', '--skip-worktree', 'Package.swift');
     writeFileSync(join(at, 'Package.swift'), '// a local edit');
     expect(gitIn(at, 'status', '--porcelain')).toBe('');
@@ -1171,7 +1167,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
   // as for the worktree's: update-index is made to fail
   it('NESTED_REPOSITORY: workbrokr cannot tell whether a checkout’s hidden files were edited when git cannot clear their bits', async () => {
     ignoring('/deps/\n');
-    const at = mix();
+    const at = fetched();
     gitIn(at, 'update-index', '--skip-worktree', 'Package.swift');
     const failing = { code: 128, out: '', err: 'fatal: unable to write new index file' };
     const spy = failGit((args) => args.includes('update-index'), failing);
@@ -1324,10 +1320,10 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(marks()).toHaveLength(1);
   });
 
-  // the hard-link shapes below are each made with link(2) alone; neither tool is run
+  // two hard-link shapes, each made with link(2) alone
   it.each([
     [
-      'pnpm on ext4: a package file linked from the store, whose link in another worktree is deleted',
+      'a package file hard-linked from a store, whose link in another worktree is deleted',
       'node_modules/\n',
       () => {
         const store = join(dirname(repo.main), 'store', 'license');
@@ -1341,7 +1337,7 @@ describe('retireWorktree: a removal that was cut off', () => {
       },
     ],
     [
-      'cargo: an object file in deps, whose link in incremental the removal deleted',
+      'a build output hard-linked between two folders, whose other link the removal deleted',
       'target/\n',
       () => {
         const incremental = join(wt, 'target', 'debug', 'incremental', 's', 'x.o');

@@ -714,7 +714,8 @@ function sourceOf(url: string, base: string): 'network' | 'unknown' | { local: s
 
 /**
  * Whether a bare repository with no fetch refspec (the caller checks) is a cache, whose branches
- * are its remote's copies: the exact shape `git clone --bare` leaves, as Bundler's git caches have.
+ * are its remote's copies: the exact shape `git clone --bare` leaves, as a dependency manager's
+ * cache keeps.
  * It has no linked worktrees and no `core.worktree`, and remotes with a URL, none a mirror (with no
  * fetch refspec, a mirror is pushed to, never fetched from); each URL is on the network, or a
  * repository outside the worktree whose refs hold every one of `tips`. Not a cache: a bare clone
@@ -777,8 +778,8 @@ function isCache(git: Git, dir: string, tips: string[], worktree: string): boole
 
 /**
  * Refuses a repository inside the worktree whose work the removal would delete. One in an ignored
- * folder (a dependency checkout: SwiftPM's `.build/checkouts` and its bare mirrors in
- * `.build/repositories`, Terraform's `.terraform/modules`, Mix's `deps`) is judged like a
+ * folder (a dependency checkout: a clone, a shallow clone of one tag, a repository fetched into
+ * the folder, or a bare mirror) is judged like a
  * submodule: refused only for a change to its tracked files (a bare one has none), a stash, a
  * commit on a local branch that none of its remote-tracking branches hold, or one on its HEAD that
  * neither they nor a tag hold (dependency managers check out fetched tags, detached; a tag holds no
@@ -957,7 +958,7 @@ function nestedChecks(
       .map((v) => v.slice(v.indexOf(':') + 1))
       .filter((dst) => dst.includes('*'))
       .map((dst) => `--glob=${dst}`);
-    // a cache, in the exact shape `git clone --bare` leaves (Bundler's git caches): its branches are
+    // a cache, in the exact shape `git clone --bare` leaves: its branches are
     // its remote's copies. A bare one of any other shape is judged strictly
     if (isBare && refspecs.code === 1) {
       const cache = isCache(s.git, dir, tips, e.path);
@@ -1099,12 +1100,12 @@ function removalFailed(worktree: string, err: unknown): unknown {
  * The first regular file below a marked folder, its marker aside, modified after the marker was
  * written (right after the mark, and on the folder's own file system). Only the mtime is compared:
  * folders' times change with the removal's own deletions, and a file's ctime changes whenever
- * another hard link to it is deleted, here or in another worktree (pnpm hard-links from its store
- * where the file system cannot clone, as on ext4; cargo links its incremental objects). So a file
- * moved or copied in with its old mtime is not seen. Before it deletes more, the rerun also refuses
- * a folder it cannot delete from, as the first walk does (`deletableIn`): one that holds entries,
- * and the folder's parent; and a mount point made since (`deviceOf`), whose files keep their own
- * times.
+ * another hard link to it is deleted, here or in another worktree (a package manager may hard-link
+ * files from a store other worktrees share, and a build tool its outputs between two folders). So
+ * a file moved or copied in with its old mtime is not seen. Before it deletes more, the rerun also
+ * refuses a folder it cannot delete from, as the first walk does (`deletableIn`): one that holds
+ * entries, and the folder's parent; and a mount point made since (`deviceOf`), whose files keep
+ * their own times.
  */
 function changedAfterMarker(
   folder: string,
