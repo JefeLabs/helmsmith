@@ -1615,12 +1615,30 @@ impl OpsFx {
 
     /// Every event published since the fixture was made, oldest first.
     pub fn published(&self) -> Vec<Event> {
+        self.drained(false)
+    }
+
+    /// The same, but failing when the bus dropped events before this
+    /// fixture read them (more than its 1024 published between two reads):
+    /// for a test that asserts an event was never published.
+    pub fn published_all(&self) -> Vec<Event> {
+        self.drained(true)
+    }
+
+    /// The events read so far and those waiting, a drop by the bus failing
+    /// the test when `whole`.
+    fn drained(&self, whole: bool) -> Vec<Event> {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let mut live = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             match live.try_recv() {
                 Ok(event) => seen.push(event),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                    assert!(
+                        !whole,
+                        "the event bus dropped {n} events before they were read"
+                    );
+                }
                 Err(_) => break,
             }
         }

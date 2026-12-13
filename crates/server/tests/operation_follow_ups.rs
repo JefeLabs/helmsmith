@@ -798,6 +798,33 @@ async fn an_automatic_run_over_a_shape_reads_a_role_its_record_leaves_unfilled_a
 }
 
 #[tokio::test]
+async fn an_automatic_run_over_a_shape_whose_role_no_resource_gives_any_more_is_not_run() {
+    // C1 and C2 open. The override gave the shape `ticket` the role `assignee` when the follow-up
+    // was set, then is taken away: no resource of the shape gives it a field now.
+    let fx = ops_fixture_with_follow_ups_sandboxed(3).await;
+    fx.assignee_override(true).await;
+    let monitor = fx.each_monitor_on_desk_cases().await;
+    let op = NewPromptOperation {
+        repository: Some(fx.repo.id),
+        ..shape_row_op("Triage", "Triage {row.assignee}: {row.title}")
+    };
+    follow_up(&fx, &monitor, op).await;
+    fx.assignee_override(false).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    let reason = "not run: the prompt names {row.assignee}, which is not a built-in member or a \
+                  field of what the operation applies to";
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.state == CallState::NotRun && c.reason.as_deref() == Some(reason)),
+        "{calls:?}"
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
 async fn an_unreadable_intent_of_an_automatic_run_counts_as_polishing() {
     // T1 open. The intent of an automatic run, still in its first pass (its program's starts are
     // held, so no pass writes it), then made unreadable; two more automatic runs still starting.
@@ -1616,10 +1643,10 @@ async fn an_automatic_intent_run_under_a_program_that_cannot_polish_is_not_run()
     assert!(fx.harness.structured_calls().is_empty());
     assert_eq!(read().await.runs_last_day, 0);
     // Refused before the claim, no call was ever written `starting`: a claim publishes its call
-    // so, as the refusal publishes each call `not_run`.
+    // so, as the refusal publishes each call `not_run`. No event of the test may be dropped.
     let ids: Vec<OperationCallId> = calls.iter().map(|c| c.id).collect();
     let published = |state: CallState| {
-        let events = fx.published();
+        let events = fx.published_all();
         ids.iter()
             .filter(|id| {
                 events.iter().any(|e| {
