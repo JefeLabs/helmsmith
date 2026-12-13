@@ -120,6 +120,7 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
+use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::{
     rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH,
 };
@@ -524,6 +525,9 @@ pub struct Shell {
     alerts_watch: Entity<AlertsWatch>,
     /// Reads each repository's host for the model.
     hosts_watch: Entity<HostsWatch>,
+    /// Reads the daemon's prompt-based operations, follow-ups, caps and
+    /// calls for the model.
+    operations_watch: Entity<OperationsWatch>,
     /// The Changes view, which the bottom pane draws in a tool's place.
     changes: Entity<ChangesView>,
     /// The Alerts view, which the bottom pane draws in a tool's place too.
@@ -802,6 +806,7 @@ impl Shell {
             skin.set_toggle_button_visible(false, cx);
         }
         let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
+        let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
         let settings = cx.new(|cx| SettingsPane::new(services.clone(), window, cx));
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
         let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
@@ -1106,6 +1111,7 @@ impl Shell {
             runs_watch,
             alerts_watch,
             hosts_watch,
+            operations_watch,
             changes,
             alerts,
             this: cx.weak_entity(),
@@ -1147,6 +1153,11 @@ impl Shell {
     /// The watch that reads each repository's host.
     pub fn hosts_watch(&self) -> &Entity<HostsWatch> {
         &self.hosts_watch
+    }
+
+    /// The watch that reads the daemon's prompt-based operations.
+    pub fn operations_watch(&self) -> &Entity<OperationsWatch> {
+        &self.operations_watch
     }
 
     pub fn agents_pane(&self) -> &Entity<AgentsPane> {

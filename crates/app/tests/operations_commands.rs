@@ -94,6 +94,10 @@ fn is_unanswered(error: &LinkError) -> bool {
 #[gpui_kit::test]
 fn a_shell_given_operation_commands_uses_them(cx: &mut TestAppContext) {
     let fake = FakeOperations::default();
+    // The shell is connected, so its own watch reads first (the four lists
+    // of a connect) and takes the first answers; the calls this test makes
+    // through the connection and the facade come after and take the last.
+    fake.answer_connect();
     fake.answer_operations(Ok(vec![operation("op1", OperationScope::Row)]));
     fake.answer_operations(Ok(vec![operation("op2", OperationScope::Row)]));
     let (_window, shell) = open_shell_options(
@@ -124,7 +128,17 @@ fn a_shell_given_operation_commands_uses_them(cx: &mut TestAppContext) {
     assert!(second.is_some(), "the facade holds the commands too");
     assert_eq!(
         fake.sent(),
-        vec![OpCommand::Operations, OpCommand::Operations]
+        vec![
+            OpCommand::Operations,
+            OpCommand::FollowUps,
+            OpCommand::Caps,
+            OpCommand::Calls(OperationCallsQuery {
+                limit: Some(200),
+                ..Default::default()
+            }),
+            OpCommand::Operations,
+            OpCommand::Operations,
+        ]
     );
     let first = answer.map(block_on).and_then(Result::ok);
     let second = second.map(block_on).and_then(Result::ok);
