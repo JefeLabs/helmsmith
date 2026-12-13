@@ -854,6 +854,13 @@ fn the_composer_s_menus_are_the_program_s_menus() {
     let status = programs_with_models();
     let claude_code = entry_of(&status, AgentProgram::ClaudeCode);
     let defaults = runtime(Some("opus"), Some(Effort::High));
+    // A runtime that names a model of each program: a menu built for the
+    // wrong program reads the wrong default.
+    let mut both = defaults.clone();
+    both.programs.agy = ProgramDefaults {
+        model: Some("gemini-test".to_owned()),
+        effort: None,
+    };
     let agents = [
         Agent {
             model: Some("sonnet".to_owned()),
@@ -866,23 +873,30 @@ fn the_composer_s_menus_are_the_program_s_menus() {
             ..agent("Mars")
         },
         agent("Mercury"),
+        Agent {
+            program: AgentProgram::Agy,
+            model: Some("gemini-other".to_owned()),
+            ..agent("Venus")
+        },
     ];
     for agent in &agents {
-        for defaults in [None, Some(&defaults)] {
+        // Each agent's own program's entry, as the composer passes it.
+        let entry = entry_of(&status, agent.program);
+        for defaults in [None, Some(&defaults), Some(&both)] {
             assert_eq!(
-                model_menu(agent, Some(&claude_code), defaults),
+                model_menu(agent, Some(&entry), defaults),
                 program_model_menu(
                     agent.program,
                     agent.model.as_deref(),
-                    Some(&claude_code),
+                    Some(&entry),
                     defaults
                 ),
                 "{}'s models",
                 agent.name
             );
             assert_eq!(
-                effort_menu(agent, Some(&claude_code), defaults),
-                program_effort_menu(agent.program, agent.effort, Some(&claude_code), defaults),
+                effort_menu(agent, Some(&entry), defaults),
+                program_effort_menu(agent.program, agent.effort, Some(&entry), defaults),
                 "{}'s thinking levels",
                 agent.name
             );
