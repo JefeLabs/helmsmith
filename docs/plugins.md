@@ -3753,7 +3753,9 @@ HTTPS through the host.
   compares the first version in the first line. Without `min_version` the
   command is not run to check it. An agent provider's command is run with
   its binding's `fixed_env` (agy's `AGY_CLI_DISABLE_AUTO_UPDATE=true`), for
-  its version and for the check after an install, never for mise. A version
+  its version, for the check after an install and for agy's plan run
+  (`agy -p /usage`, [agent programs](agent-programs.md#agy)), never for
+  mise. A version
   line that cannot be read makes the plugin `needs_setup`
   (`could not read its version`), except for the command an agent
   provider's binding names: its plugin stays `ready`, because a program's
@@ -4463,9 +4465,13 @@ only, and a run with no model named is given the provider's
 `default_model` (see [the agent's environment](#the-agents-environment),
 under [secrets](#secrets)); the sign-in variables of Claude Code's
 manifest are the 19 the app's copy of its rule lists, held equal by a test.
-The plan windows of a manifest are not applied yet. agy and Codex are still
-not run: a turn or a pass that would run either says `This daemon cannot
-run agy yet.` (`Codex`). The guide [agent programs](agent-programs.md) says
+agy's `plan_windows = "own_run"` with its `plan_windows_args` is applied:
+its plan run is `agy -p /usage`, with its `--gemini_dir` and `--log-file`
+put first by the adapter (see [agy](agent-programs.md#agy) and
+[the plan's windows](limits.md#the-plans-windows)); the run is agy's alone,
+so another provider's `own_run` makes none. Codex is still not
+run: a turn or a pass that would run it says `This daemon cannot run Codex
+yet.`. The guide [agent programs](agent-programs.md) says
 the rest: where each program is found, its versions, its model and effort,
 and its sign-in. An Install through the route
 (`POST /v1/plugins/claude-code/commands/claude/install`, and the same for
@@ -4473,8 +4479,9 @@ and its sign-in. An Install through the route
 [commands](#commands)), then runs `mise use --global claude` (or `agy`, or
 `codex`): mise's own name for the program, a native program that needs no
 Node.js. The route's `GET` names beforehand what it would install.
-Running an agent with agy or Codex, and choosing a program in the app, are
-planned; the API to choose a new agent's program is built.
+An agent runs with agy ([agy](agent-programs.md#agy)); running one with
+Codex, and choosing a program in the app, are planned; the API to choose a
+new agent's program is built.
 
 ## Host modes and discovery
 
@@ -5796,8 +5803,8 @@ Be aware before relying on these; they do not exist today.
   own, planned.
 - More agent providers: an agent provider fulfilled by a plugin's own code
   (it needs a newer contract) or from a third party (an installed plugin).
-- An agent run by agy or Codex, and choosing a program in the app: planned
+- An agent run by Codex, and choosing a program in the app: planned
   (the API to choose a new agent's program is built).
-  Today every agent runs Claude Code (see
+  Today an agent runs Claude Code or agy (see
   [agent providers](#agent-providers) and
   [agent programs](agent-programs.md)).

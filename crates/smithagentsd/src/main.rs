@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::daemon::{DaemonInfo, DaemonVersion, TlsEndpoint, LISTEN_IN_USE};
 use smithagents_core::sandbox::SandboxKind;
 use smithagents_plugin_host::{CommandFinder, CommandOverride, MiseInstaller, WasmEngine};
@@ -31,6 +32,7 @@ use smithagents_server::engine::{sweep_at_start, ContainerEngine, NO_ENGINE_LOOK
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::git;
+use smithagents_server::harness::agy::AgyFolders;
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::Harness;
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
@@ -444,6 +446,24 @@ async fn run(
     let program_service = ProgramService::new(plugins.clone())
         .with_engine(engine.clone())
         .with_sandboxes(sandboxes)
+        .with_agy(AgyFolders::of(paths))
+        .with_agent_env_names(secrets.clone(), std::env::vars_os().collect());
+    // Connected before anything can run a turn: a turn reads the monitor
+    // once, at its start, and one started earlier would record nothing. Made
+    // before the program service is cloned or started, so its plan runs,
+    // the start's first among them, record their readings here.
+    let limits = LimitsMonitor::new(
+        store.clone(),
+        bus.clone(),
+        paths.home.clone(),
+        Arc::new(SysinfoProbe::new()),
+        Arc::new(SystemClock),
+        Some(kicker.clone()),
+    )
+    .with_agy_default_model(program_service.default_model(AgentProgram::Agy))
+    .with_agy_key_use(program_service.agy_key_use());
+    let program_service = program_service
+        .with_plan_readings(limits.clone(), tasks.clone())
         .with_holds(store.clone(), Arc::new(SystemClock))
         .await?;
     // After `mark_stale_running_agents_dead`: a crash's agents are open
@@ -479,16 +499,6 @@ async fn run(
     let (monitors, monitor_engine) = start_monitors(&store, &bus, &plugins, &tasks);
     let programs = Programs::new(program_service.clone(), tasks.clone());
     let harness: Arc<dyn Harness> = Arc::new(programs);
-    // Connected before anything can run a turn: a turn reads the monitor
-    // once, at its start, and one started earlier would record nothing.
-    let limits = LimitsMonitor::new(
-        store.clone(),
-        bus.clone(),
-        paths.home.clone(),
-        Arc::new(SysinfoProbe::new()),
-        Arc::new(SystemClock),
-        Some(kicker.clone()),
-    );
     // The gate answers from the last sample and never waits for one, and
     // before the first a memory or disk floor holds nothing: while a limit is
     // on, the scheduler's first pass is judged on this one (a disk read is

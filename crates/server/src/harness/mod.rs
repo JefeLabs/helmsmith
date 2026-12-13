@@ -1,5 +1,8 @@
 //! Agent harness abstraction: runs one conversational turn and streams events.
 
+pub mod agy;
+pub(crate) mod agy_parser;
+pub mod agy_usage;
 pub mod claude;
 pub mod claude_cards;
 pub mod claude_parser;
@@ -132,6 +135,11 @@ pub enum HarnessEvent {
     /// What the run's own lines say of the sign-in it ran under: no text,
     /// so nothing to log or mask.
     SignIn(SignInReading),
+    /// The program said the run was stopped from outside (agy's
+    /// `interrupted`): a stop, which the program hold does not count. Just
+    /// before the run's `TurnCompleted`. Internal: it is never stored or
+    /// published.
+    Stopped,
     /// The program refused one of the turn's own options as unknown: the
     /// program hold does not count it, unless the run began before it (text
     /// or a tool use first), which then reads as any run's. Just before the
@@ -332,6 +340,9 @@ pub enum HarnessError {
         program: AgentProgram,
         sentence: String,
     },
+    /// The program started no step within its limit (agy's first step); the run was stopped.
+    #[error("the program started no step in time")]
+    NoFirstStep,
     /// The turn's mode is not one its program can run here, so nothing was
     /// started: the sentence that says why (`MODE_UNSUPPORTED` or
     /// `MODE_UNAVAILABLE`), a fixed text.
@@ -345,8 +356,8 @@ pub enum HarnessError {
 /// A structured run reads only inside `cwd`: the program's tools refuse a
 /// path outside that folder at once, without asking, whatever the prompt or
 /// a file it read says; it has no tool but the adapter's read-only ones and
-/// no folder but `cwd`. Every harness meets this, whatever its program; a
-/// program that cannot be held to it is given no structured run.
+/// no folder but `cwd`. A harness that cannot be held to this, whatever its
+/// program, is given no structured run by `Programs`.
 ///
 /// What real runs showed, and what nobody has tried. Real runs of Claude
 /// Code 2.1.332 under [`claude`]'s structured command line showed: a read

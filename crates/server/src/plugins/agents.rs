@@ -15,7 +15,7 @@ use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::program::ModelOption;
 use smithagents_core::secrets::ProgramSignIn;
 use smithagents_plugin_host::CommandFinder;
-use smithagents_plugin_protocol::{AgentCommand, AgentRole, CommandDecl, Manifest};
+use smithagents_plugin_protocol::{AgentCommand, AgentRole, CommandDecl, Manifest, PlanWindows};
 
 use super::LoadedPlugin;
 use crate::child_env::NO_MISE_INSTALL_ON_RUN;
@@ -121,6 +121,17 @@ impl AgentProvider {
             variables: self.role.sign_in_variables.clone(),
             folder: self.role.sign_in_folder.clone(),
         })
+    }
+
+    /// How its plan windows are read: its role's `plan_windows`.
+    pub fn plan_windows(&self) -> PlanWindows {
+        self.role.windows()
+    }
+
+    /// The arguments of its plan run, after the folders the daemon gives:
+    /// its binding's `plan_windows_args`.
+    pub fn plan_windows_args(&self) -> Option<&[String]> {
+        self.binding.plan_windows_args.as_deref()
     }
 }
 

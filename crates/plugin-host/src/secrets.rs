@@ -454,7 +454,7 @@ impl Drop for KillGroupOnDrop {
 
 /// Ambient OS, proxy, and TLS variables always forwarded to utility subprocesses
 /// when present in the daemon's environment.
-const BASE_ENV_ALLOWLIST: &[&str] = &[
+pub const BASE_ENV_ALLOWLIST: &[&str] = &[
     // Core POSIX
     "PATH",
     "HOME",

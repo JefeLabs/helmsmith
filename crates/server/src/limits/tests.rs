@@ -15,13 +15,15 @@ use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::limits::{
-    DiskReading, DiskStatus, Hold, Limits, LimitsStatus, MemoryReading, PlanStatus, PlanWindow,
-    TurnUsage, GIB,
+    DiskReading, DiskStatus, Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus,
+    PlanWindow, TurnUsage, GIB,
 };
 use tempfile::TempDir;
 
 use super::{FixedClock, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
 use crate::events::EventBus;
+use crate::harness::agy::AgyKeyUse;
+use crate::programs::plan_unread;
 use crate::store::AGENT_DEFAULTS_KEY;
 use crate::store::{RunKind, RunUsageRow, Store};
 use crate::test_log::Log;
@@ -1073,4 +1075,321 @@ async fn the_sampler_shuts_down_while_a_disk_read_hangs() {
         .await
         .expect("shutdown does not wait for the read");
     assert!(task.is_finished());
+}
+
+/// One of agy's Gemini models, given as the runtime's agy model.
+const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
+/// One of agy's Claude models.
+const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
+
+/// agy's `/usage` text: four windows.
+const AGY_USAGE: &str = include_str!("../../tests/fixtures/agy_usage.txt");
+/// agy's `/usage` text: three of those windows and a `disabled` one.
+const AGY_USAGE_DISABLED: &str = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
+
+impl Fx {
+    /// The plan hold on, and agy's stored model `model`, written as it is
+    /// (not checked as the route checks it).
+    async fn set_agy_model(&self, model: Option<&str>) {
+        let mut defaults = AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                hold_on_plan_limit: true,
+                ..Default::default()
+            },
+            ..AgentDefaults::default()
+        };
+        defaults.programs.agy.model = model.map(str::to_owned);
+        self.store
+            .set_setting(AGENT_DEFAULTS_KEY, &defaults)
+            .await
+            .unwrap_or_else(|e| panic!("could not write the defaults: {e}"));
+    }
+
+    /// agy's Gemini five-hour window, spent for another hour, read a minute ago.
+    async fn gemini_spent(&self) {
+        self.store
+            .save_plan_window(&PlanWindow {
+                program: AgentProgram::Agy,
+                window: "gemini_models.five_hour".into(),
+                status: PlanStatus::Rejected,
+                utilization: Some(1.0),
+                resets_at: Some(now() + TimeDelta::hours(1)),
+                seen_at: now() - secs(60),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("could not save the reading: {e}"));
+    }
+
+    /// The stored windows of `program`.
+    async fn windows_of(&self, program: AgentProgram) -> Vec<PlanWindow> {
+        let all = self
+            .store
+            .plan_windows()
+            .await
+            .unwrap_or_else(|e| panic!("could not read the windows: {e}"));
+        all.into_iter().filter(|w| w.program == program).collect()
+    }
+}
+
+/// The programs `m`'s plan holds name now.
+async fn plan_held(m: &LimitsMonitor) -> Vec<AgentProgram> {
+    let status = m.status().await;
+    let holds = status.unwrap_or_else(|e| panic!("no status: {e}")).holds;
+    holds
+        .iter()
+        .filter_map(|hold| match hold {
+            Hold::Plan { program, .. } => Some(*program),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_monitor_holds_agy_by_its_stored_model_else_the_default() {
+    let f = fx().await;
+    f.gemini_spent().await;
+    let m = f
+        .monitor()
+        .with_agy_default_model(Some(GEMINI_MODEL.to_owned()));
+    f.set_agy_model(None).await;
+    assert_eq!(
+        plan_held(&m).await,
+        [AgentProgram::Agy],
+        "the default's group"
+    );
+    f.set_agy_model(Some(CLAUDE_MODEL)).await;
+    assert_eq!(plan_held(&m).await, [], "the stored model's group");
+}
+
+#[tokio::test]
+async fn a_stored_model_that_is_not_a_name_holds_as_the_default() {
+    let f = fx().await;
+    f.gemini_spent().await;
+    f.set_agy_model(Some("-p rm")).await;
+    // Read as the default: held while the default's group is spent, and not
+    // while another group's is.
+    let gemini = f
+        .monitor()
+        .with_agy_default_model(Some(GEMINI_MODEL.to_owned()));
+    assert_eq!(plan_held(&gemini).await, [AgentProgram::Agy]);
+    let claude = f
+        .monitor()
+        .with_agy_default_model(Some(CLAUDE_MODEL.to_owned()));
+    assert_eq!(plan_held(&claude).await, []);
+}
+
+#[tokio::test]
+async fn plan_readings_are_saved_with_one_seen_at_and_published() {
+    let f = fx().await;
+    let readings = crate::harness::agy_usage::read_usage(AGY_USAGE);
+    assert_eq!(readings.len(), 4);
+    let before = f.published().len();
+    // Not the monitor's clock: the run's end, as its caller gives it.
+    let seen = now() - secs(5);
+    f.m.record_plan_readings(AgentProgram::Agy, &readings, seen)
+        .await
+        .unwrap();
+    let rows = f.windows_of(AgentProgram::Agy).await;
+    let names: Vec<&str> = rows.iter().map(|w| w.window.as_str()).collect();
+    let read: Vec<&str> = readings.iter().map(|r| r.window.as_str()).collect();
+    assert_eq!(names, read);
+    assert!(rows.iter().all(|w| w.seen_at == seen), "{rows:?}");
+    let published = f.published();
+    assert_eq!(published.len(), before + 1, "one limits_updated");
+    let shown = published.last().map(|status| {
+        let agy = status
+            .plan
+            .iter()
+            .filter(|w| w.program == AgentProgram::Agy);
+        agy.count()
+    });
+    assert_eq!(shown, Some(4), "it shows the new readings");
+}
+
+#[tokio::test]
+async fn a_window_no_longer_listed_is_removed() {
+    let f = fx().await;
+    let claude = PlanWindow {
+        program: AgentProgram::ClaudeCode,
+        window: "five_hour".into(),
+        status: PlanStatus::Allowed,
+        utilization: Some(0.2),
+        resets_at: None,
+        seen_at: now() - secs(60),
+    };
+    f.store.save_plan_window(&claude).await.unwrap();
+    let read = crate::harness::agy_usage::read_usage;
+    f.m.record_plan_readings(AgentProgram::Agy, &read(AGY_USAGE), now() - secs(30))
+        .await
+        .unwrap();
+    assert_eq!(f.windows_of(AgentProgram::Agy).await.len(), 4);
+    f.m.record_plan_readings(AgentProgram::Agy, &read(AGY_USAGE_DISABLED), now())
+        .await
+        .unwrap();
+    let names: Vec<String> = f
+        .windows_of(AgentProgram::Agy)
+        .await
+        .into_iter()
+        .map(|w| w.window)
+        .collect();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(
+        !names.iter().any(|n| n == "claude_and_gpt_models.five_hour"),
+        "{names:?}"
+    );
+    assert_eq!(f.windows_of(AgentProgram::ClaudeCode).await, [claude]);
+}
+
+#[tokio::test]
+async fn an_empty_read_removes_every_agy_window() {
+    let f = fx().await;
+    f.set_agy_model(None).await;
+    f.gemini_spent().await;
+    let m = f
+        .monitor()
+        .with_agy_default_model(Some(GEMINI_MODEL.to_owned()));
+    assert_eq!(plan_held(&m).await, [AgentProgram::Agy]);
+    m.record_plan_readings(AgentProgram::Agy, &[], now())
+        .await
+        .unwrap();
+    assert_eq!(f.windows_of(AgentProgram::Agy).await, []);
+    assert_eq!(plan_held(&m).await, []);
+}
+
+#[tokio::test]
+async fn recheck_holds_publishes_and_wakes_the_queue() {
+    let f = fx().await;
+    let (kicker, mut scheduler) = crate::queue::channel();
+    let m = LimitsMonitor::new(
+        f.store.clone(),
+        f.bus.clone(),
+        f.home.clone(),
+        Arc::new(f.probe.clone()),
+        f.clock.clone(),
+        Some(kicker),
+    )
+    .with_disk_timeout(PATIENT);
+    let before = f.published().len();
+    m.recheck_holds().await;
+    assert_eq!(f.published().len(), before + 1, "one limits_updated");
+    assert!(scheduler.took_a_kick(), "the queue was not woken");
+}
+
+#[tokio::test]
+async fn a_plan_note_is_listed_until_cleared() {
+    let f = fx().await;
+    // Set on a clone, as the program service's; read on the original.
+    let service = f.m.clone();
+    let agy = AgentProgram::Agy;
+    let note = PlanNote {
+        program: agy,
+        message: "agy's plan limits could not be read. Check again to try again.".into(),
+    };
+    let before = f.published().len();
+    service.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(f.m.status().await.unwrap().plan_notes, vec![note.clone()]);
+    assert_eq!(f.published().len(), before + 1, "one limits_updated");
+    assert_eq!(last_notes(&f), Some(vec![note.clone()]));
+
+    service.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(f.published().len(), before + 1, "the same note again");
+
+    service.set_plan_note(agy, None).await;
+    assert_eq!(f.m.status().await.unwrap().plan_notes, []);
+    assert_eq!(f.published().len(), before + 2, "cleared: published again");
+    assert_eq!(last_notes(&f), Some(vec![]));
+
+    // Every start and Check again clears the notes of programs with no plan
+    // run: clearing a note that is not there publishes nothing.
+    for program in AgentProgram::ALL {
+        service.set_plan_note(program, None).await;
+    }
+    assert_eq!(f.published().len(), before + 2, "no note to clear");
+}
+
+/// agy's plan note, as the program service sets it.
+fn agy_note() -> PlanNote {
+    PlanNote {
+        program: AgentProgram::Agy,
+        message: "agy's plan limits could not be read. Check again to try again.".into(),
+    }
+}
+
+/// `f`'s monitor given a key-use note of its own, and agy's plan note set.
+async fn noted(f: &Fx) -> (LimitsMonitor, AgyKeyUse) {
+    let key = AgyKeyUse::default();
+    let m = f.m.clone().with_agy_key_use(key.clone());
+    m.set_plan_note(AgentProgram::Agy, Some(plan_unread(AgentProgram::Agy)))
+        .await;
+    (m, key)
+}
+
+/// The plan notes of the last `limits_updated`.
+fn last_notes(f: &Fx) -> Option<Vec<PlanNote>> {
+    f.published().last().map(|status| status.plan_notes.clone())
+}
+
+#[tokio::test]
+async fn a_plan_note_is_withheld_once_agy_runs_on_a_key() {
+    let f = fx().await;
+    let (m, key) = noted(&f).await;
+    let before = f.published().len();
+    // A turn given a key writes it, and publishes nothing; the next sample
+    // publishes the status without the note.
+    key.record(true);
+    m.sample_now().await;
+    assert_eq!(m.status().await.unwrap().plan_notes, []);
+    assert_eq!(f.published().len(), before + 1, "an update is published");
+    assert_eq!(last_notes(&f), Some(vec![]));
+}
+
+#[tokio::test]
+async fn the_plan_note_shows_again_when_agy_leaves_its_key() {
+    let f = fx().await;
+    let (m, key) = noted(&f).await;
+    key.record(true);
+    m.recheck_holds().await;
+    assert_eq!(m.status().await.unwrap().plan_notes, [], "withheld");
+    let before = f.published().len();
+    key.record(false);
+    m.sample_now().await;
+    assert_eq!(m.status().await.unwrap().plan_notes, [agy_note()]);
+    assert_eq!(f.published().len(), before + 1, "an update is published");
+    assert_eq!(last_notes(&f), Some(vec![agy_note()]));
+}
+
+/// Pins present behaviour: not known counts as no key.
+#[tokio::test]
+async fn with_key_use_not_known_the_plan_note_shows() {
+    let f = fx().await;
+    let (m, key) = noted(&f).await;
+    assert_eq!(key.on_key(), None);
+    assert_eq!(m.status().await.unwrap().plan_notes, [agy_note()]);
+    assert_eq!(last_notes(&f), Some(vec![agy_note()]));
+}
+
+/// While agy runs on a key its note is not shown, so setting or clearing it
+/// changes nothing a client sees and publishes nothing; it shows at the
+/// sample after key use turns false.
+#[tokio::test]
+async fn a_withheld_note_set_or_cleared_publishes_nothing() {
+    let f = fx().await;
+    let key = AgyKeyUse::default();
+    let m = f.m.clone().with_agy_key_use(key.clone());
+    key.record(true);
+    m.recheck_holds().await;
+    let before = f.published().len();
+    let agy = AgentProgram::Agy;
+    m.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(f.published().len(), before, "a withheld note set");
+    m.set_plan_note(agy, None).await;
+    assert_eq!(f.published().len(), before, "a withheld note cleared");
+    m.set_plan_note(agy, Some(plan_unread(agy))).await;
+    assert_eq!(m.status().await.unwrap().plan_notes, [], "withheld");
+
+    key.record(false);
+    m.sample_now().await;
+    assert_eq!(f.published().len(), before + 1, "shown at the next sample");
+    assert_eq!(last_notes(&f), Some(vec![agy_note()]));
 }

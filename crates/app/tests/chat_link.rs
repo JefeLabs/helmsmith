@@ -89,7 +89,7 @@ fn config(home: &TestHome, extra: &[(&str, PathBuf)]) -> LinkConfig {
     };
     let mut env = vec![("FAKE_CLAUDE_FIXTURE".into(), HELLO_FIXTURE.into())];
     env.extend(extra.iter().map(|(k, v)| ((*k).into(), v.clone().into())));
-    *spawn = SpawnOptions {
+    *spawn = common::without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),
             fake_claude().into(),
@@ -97,7 +97,7 @@ fn config(home: &TestHome, extra: &[(&str, PathBuf)]) -> LinkConfig {
             "120".into(),
         ],
         env,
-    };
+    });
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     config.backoff_min = Duration::from_millis(50);
     config.backoff_max = Duration::from_millis(200);

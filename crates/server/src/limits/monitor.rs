@@ -23,7 +23,7 @@
 //! network volume blocks in the kernel for good, and each would keep a
 //! thread.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::panic::AssertUnwindSafe;
@@ -34,12 +34,13 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use futures::FutureExt;
-use smithagents_core::agent::AgentProgram;
+use smithagents_core::agent::{is_model_name, AgentProgram};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::limits::{
     DiskReading, DiskStatus, Hold, LimitsStatus, MachineStatus, MemoryReading, PeriodUsage,
-    PlanWindow, RateLimitReading, TurnUsage, UsageStatus,
+    PlanNote, PlanWindow, RateLimitReading, TurnUsage, UsageStatus,
 };
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
@@ -48,6 +49,7 @@ use tracing::{debug, error, info, warn};
 use super::rules::{self, Cadence, CpuWindow, Inputs, Readings};
 use super::{day_of, week_of, MachineProbe, Period, StartGate, WallClock};
 use crate::events::EventBus;
+use crate::harness::agy::AgyKeyUse;
 use crate::lifecycle::panic_detail;
 use crate::queue::Kicker;
 use crate::store::{RunKind, RunUsageRow, Store, StoreError};
@@ -68,6 +70,10 @@ pub const RUN_USAGE_RETENTION: TimeDelta = TimeDelta::days(30);
 pub struct LimitsMonitor {
     inner: Arc<Inner>,
     disk_timeout: Duration,
+    /// The model an agy run gets when none that is a model name is stored.
+    agy_default_model: Option<String>,
+    /// Whether agy runs on a key: the program service's cell.
+    agy_key: AgyKeyUse,
 }
 
 struct Inner {
@@ -108,6 +114,8 @@ struct Inner {
     usage_cache: Mutex<Option<CachedUsage>>,
     /// Local calendar date of the most recent `run_usage` retention prune.
     last_pruned_day: Mutex<Option<NaiveDate>>,
+    /// Each program's plan note, in memory only: a restart clears them.
+    plan_notes: Mutex<BTreeMap<AgentProgram, String>>,
     /// Number of times `status()` queried SQLite for `usage_between` (for tests).
     #[cfg(any(test, feature = "test-util"))]
     usage_db_reads: AtomicUsize,
@@ -189,10 +197,13 @@ impl LimitsMonitor {
                 waiting: AtomicUsize::new(0),
                 usage_cache: Mutex::default(),
                 last_pruned_day: Mutex::default(),
+                plan_notes: Mutex::default(),
                 #[cfg(any(test, feature = "test-util"))]
                 usage_db_reads: AtomicUsize::new(0),
             }),
             disk_timeout: DISK_TIMEOUT,
+            agy_default_model: None,
+            agy_key: AgyKeyUse::default(),
         }
     }
 
@@ -202,6 +213,27 @@ impl LimitsMonitor {
     pub fn with_disk_timeout(self, timeout: Duration) -> Self {
         Self {
             disk_timeout: timeout,
+            ..self
+        }
+    }
+
+    /// The model an agy run gets when none that is a model name is stored.
+    /// As [`Self::with_disk_timeout`]'s, it applies to the handle returned
+    /// and the clones taken from it.
+    pub fn with_agy_default_model(self, model: Option<String>) -> Self {
+        Self {
+            agy_default_model: model,
+            ..self
+        }
+    }
+
+    /// The cell of whether agy runs on a key (the names' answer or a run's, the latest);
+    /// `Inputs::agy_on_key` is `key_use.on_key() == Some(true)` (not known: false, the hold applies).
+    /// As [`Self::with_disk_timeout`]'s, it applies to the handle returned
+    /// and the clones taken from it.
+    pub fn with_agy_key_use(self, key_use: AgyKeyUse) -> Self {
+        Self {
+            agy_key: key_use,
             ..self
         }
     }
@@ -360,11 +392,59 @@ impl LimitsMonitor {
         }
     }
 
+    /// Something a hold reads outside the store changed (agy's key use):
+    /// publishes the status at once and wakes the queue.
+    pub async fn recheck_holds(&self) {
+        self.publish(true).await;
+        self.kick_queue();
+    }
+
+    /// Sets (`Some`) or clears `program`'s note, kept in memory only (a restart clears
+    /// it) and shared by every clone, then publishes the status when a note it shows
+    /// changed: a withheld note ([`Self::plan_notes`]) changes with no event, and
+    /// shows at the next sample once key use turns false.
+    pub async fn set_plan_note(&self, program: AgentProgram, message: Option<String>) {
+        let changed = {
+            let mut notes = lock(&self.inner.plan_notes);
+            match message {
+                Some(message) => notes
+                    .insert(program, message.clone())
+                    .is_none_or(|old| old != message),
+                None => notes.remove(&program).is_some(),
+            }
+        };
+        if !changed {
+            return;
+        }
+        if withheld(program, self.agy_key.on_key() == Some(true)) {
+            debug!(program = program.name(), "a withheld plan note changed");
+        } else {
+            debug!(program = program.name(), "a plan note changed");
+            self.publish(true).await;
+        }
+    }
+
+    /// The plan notes ([`Self::set_plan_note`]), in program order. While agy
+    /// runs on a key (`agy_on_key`, the holds' own answer), agy's is withheld:
+    /// a key's runs are not governed by the plan, so the note would only
+    /// alarm. It stays stored, and shows again once key use turns false.
+    fn plan_notes(&self, agy_on_key: bool) -> Vec<PlanNote> {
+        lock(&self.inner.plan_notes)
+            .iter()
+            .filter(|(&program, _)| !withheld(program, agy_on_key))
+            .map(|(&program, message)| PlanNote {
+                program,
+                message: message.clone(),
+            })
+            .collect()
+    }
+
     /// What the monitor knows now, holds included.
     pub async fn status(&self) -> Result<LimitsStatus, StoreError> {
         let inner = &self.inner;
         let now = inner.clock.now();
-        let limits = inner.store.agent_defaults().await?.limits;
+        let defaults = inner.store.agent_defaults().await?;
+        let limits = &defaults.limits;
         let (day_period, week_period) = (day_of(&*inner.clock, now), week_of(&*inner.clock, now));
         let gen = inner.store.usage_generation();
         let cached = lock(&inner.usage_cache)
@@ -416,9 +496,10 @@ impl LimitsMonitor {
             )
         };
         let (last_start, started_at) = self.starts(now);
+        let agy_on_key = self.agy_key.on_key() == Some(true);
         let holds = rules::holds(&Inputs {
             now,
-            limits: &limits,
+            limits,
             machine: Readings {
                 cpu_mean,
                 memory,
@@ -430,6 +511,8 @@ impl LimitsMonitor {
             week: &week,
             last_start,
             started_at,
+            agy_model: self.agy_model(&defaults),
+            agy_on_key,
         });
         let disks = iter::once(disk_status(None, home_disk))
             .chain(
@@ -448,12 +531,23 @@ impl LimitsMonitor {
             usage: UsageStatus { day, week },
             plan: rules::shown_plan(&plan, now),
             holds,
+            plan_notes: self.plan_notes(agy_on_key),
         })
     }
 
     /// What may start now: the holds of [`Self::status`], split.
     pub async fn gate(&self) -> Result<StartGate, StoreError> {
         Ok(rules::split(&self.status().await?.holds))
+    }
+
+    /// The model an agy run gets: the stored one when it is a model name,
+    /// else the default ([`Self::with_agy_default_model`]), as the adapter
+    /// chooses it.
+    fn agy_model<'a>(&'a self, defaults: &'a AgentDefaults) -> Option<&'a str> {
+        let stored = defaults.programs.of(AgentProgram::Agy).model.as_deref();
+        stored
+            .filter(|model| is_model_name(model))
+            .or(self.agy_default_model.as_deref())
     }
 
     /// An intent's agent was started now: spacing counts from here. Publishes at once.
@@ -520,6 +614,41 @@ impl LimitsMonitor {
                 seen_at: self.inner.clock.now(),
             })
             .await
+    }
+
+    /// Replaces `program`'s stored windows with `readings`, all seen at `seen_at`: a window
+    /// they do not list (skipped as `disabled`, or no longer printed) is removed, so a stale
+    /// reading never holds; empty `readings` remove them all. Then publishes the status and
+    /// wakes the queue.
+    ///
+    /// # Errors
+    ///
+    /// The store's error when the rows cannot be written (then nothing changed).
+    pub async fn record_plan_readings(
+        &self,
+        program: AgentProgram,
+        readings: &[RateLimitReading],
+        seen_at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let windows: Vec<PlanWindow> = readings
+            .iter()
+            .map(|reading| PlanWindow {
+                program,
+                window: reading.window.clone(),
+                status: reading.status,
+                utilization: reading.utilization,
+                resets_at: reading.resets_at,
+                seen_at,
+            })
+            .collect();
+        self.inner
+            .store
+            .replace_plan_windows(program, &windows)
+            .await?;
+        // A hold may begin or end.
+        self.publish(true).await;
+        self.kick_queue();
+        Ok(())
     }
 
     async fn record_run(
@@ -879,9 +1008,19 @@ impl Drop for Running {
 
 /// Whether `status` says more than `old` did than the machine's numbers
 /// moving: other holds (whatever the numbers in them), other plan readings
-/// shown, or other usage.
+/// shown, other usage, or other plan notes (agy's is withheld while it runs
+/// on a key, and a turn's write of key use publishes nothing itself).
 fn changed(old: &LimitsStatus, status: &LimitsStatus) -> bool {
-    old.plan != status.plan || old.usage != status.usage || !same_holds(&old.holds, &status.holds)
+    old.plan != status.plan
+        || old.usage != status.usage
+        || old.plan_notes != status.plan_notes
+        || !same_holds(&old.holds, &status.holds)
+}
+
+/// Whether `program`'s plan note is left out of the status: agy's while it
+/// runs on a key (`agy_on_key`).
+fn withheld(program: AgentProgram, agy_on_key: bool) -> bool {
+    agy_on_key && program == AgentProgram::Agy
 }
 
 /// The same holds, whatever the machine's numbers in them.

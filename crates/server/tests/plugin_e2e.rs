@@ -120,8 +120,9 @@ impl Daemon {
             }
         }
         let home = tmp.path().join("home");
-        // No agent program is found, so none runs, not even for its version.
-        let options = SpawnOptions {
+        // No agent program is found, so none runs, not even for its version;
+        // no key of the shell that runs the tests reaches it.
+        let options = smithagents_test_support::without_shell_keys(&SpawnOptions {
             args: vec![
                 "--claude-bin".into(),
                 tmp.path().join("no-claude").into(),
@@ -141,7 +142,7 @@ impl Daemon {
             .into_iter()
             .chain(env.iter().map(|(k, v)| ((*k).into(), (*v).into())))
             .collect(),
-        };
+        });
         // `ensure_daemon_with` gives up after a deadline of its own, and
         // leaves the daemon it started to finish starting, for a later call
         // to find. A daemon just copied, which loads libraries just copied

@@ -357,7 +357,7 @@ pub fn waiting_sign_in_text(program: AgentProgram, reason: SignInHoldReason) -> 
         SignInHoldReason::Refused
         | SignInHoldReason::AccountOnHold
         | SignInHoldReason::Organization => Some(format!(
-            "Waiting: {name}'s sign-in was refused. Sign it in again, then Check now in Sign-ins."
+            "Waiting: {name}'s sign-in was refused. Sign it in again, then press Try again in Sign-ins."
         )),
         SignInHoldReason::SignedOut | SignInHoldReason::Gone => Some(format!(
             "Waiting: {name} is not signed in. Sign-ins says how."

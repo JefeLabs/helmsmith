@@ -1879,11 +1879,13 @@ impl IntentsState {
                 usage,
                 plan,
                 holds,
+                plan_notes,
             } = old;
             *machine != status.machine
                 || *usage != status.usage
                 || *plan != status.plan
                 || *holds != status.holds
+                || *plan_notes != status.plan_notes
         });
         self.limits = Some(status);
         changed

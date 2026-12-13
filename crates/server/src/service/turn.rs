@@ -538,6 +538,37 @@ impl AgentService {
         }
     }
 
+    /// A turn's model: the agent's own (`own`), else Agent defaults' for
+    /// `program` (`defaults`), each only when it is a model name; with
+    /// neither, the harness gives the provider's default. With it, whether
+    /// the model is the agent's own and differs from the program's default:
+    /// Agent defaults' model when it is a model name, else the provider's
+    /// default model (none without a program status connected). A stored
+    /// default is compared without being logged: it is logged, as before,
+    /// only when the turn falls back to it.
+    fn turn_model(
+        &self,
+        program: AgentProgram,
+        own: Option<String>,
+        defaults: Option<String>,
+    ) -> (Option<String>, bool) {
+        let notes = &self.inner.model_notes;
+        let Some(own) = crate::harness::programs::read_model(own, "a turn", notes) else {
+            return (
+                crate::harness::programs::read_model(defaults, "a turn", notes),
+                false,
+            );
+        };
+        let default = defaults
+            .filter(|model| smithagents_core::agent::is_model_name(model))
+            .or_else(|| {
+                self.programs()
+                    .and_then(|programs| programs.default_model(program))
+            });
+        let differs = default.as_deref() != Some(own.as_str());
+        (Some(own), differs)
+    }
+
     /// What a turn of `program` in `mode` runs under, as the key-source
     /// notice compares it: the names of the program's sign-in variables in
     /// `env`, never a value. `None` for a turn in a container or a sandbox
@@ -667,15 +698,17 @@ impl AgentService {
         let defaults = self.inner.store.agent_defaults().await?;
         let settings = defaults.programs.of(agent.program);
         let own = self.inner.store.agent_turn_settings(id).await?;
-        let notes = &self.inner.model_notes;
+        let (model, own_model) = self.turn_model(agent.program, own.model, settings.model.clone());
+        if own_model {
+            // A failure that is the model's own holds no program.
+            watch.own_model();
+        }
         let request = TurnRequest {
             program: agent.program,
             prompt,
             cwd: agent.worktree_path,
             resume_session_id: agent.harness_session_id,
-            model: crate::harness::programs::read_model(own.model, "a turn", notes).or_else(|| {
-                crate::harness::programs::read_model(settings.model.clone(), "a turn", notes)
-            }),
+            model,
             effort: own.effort.or(settings.effort),
             system_prompt_append: self.inner.store.agent_system_prompt_append(id).await?,
             env,
@@ -811,6 +844,7 @@ impl AgentService {
                 // The watch read it above.
                 HarnessEvent::Refusal(_)
                 | HarnessEvent::SignIn(_)
+                | HarnessEvent::Stopped
                 | HarnessEvent::OptionRefused
                 | HarnessEvent::CallNotShown => {}
                 HarnessEvent::Part(event) => {

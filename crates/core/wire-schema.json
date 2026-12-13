@@ -6862,6 +6862,14 @@
               },
               "type": "array"
             },
+            "plan_notes": {
+              "default": [],
+              "description": "The programs whose plan could not be read; none from an older daemon.",
+              "items": {
+                "$ref": "#/$defs/PlanNote"
+              },
+              "type": "array"
+            },
             "usage": {
               "$ref": "#/$defs/UsageStatus"
             }
@@ -7354,6 +7362,22 @@
               "type": "object"
             }
           ]
+        },
+        "PlanNote": {
+          "description": "A program's plan that this runtime could not read, and the sentence that says so.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "program": {
+              "$ref": "#/$defs/AgentProgram"
+            }
+          },
+          "required": [
+            "program",
+            "message"
+          ],
+          "type": "object"
         },
         "PlanStatus": {
           "description": "The plan's answer to the latest request in a window.",
@@ -9931,6 +9955,14 @@
               },
               "type": "array"
             },
+            "plan_notes": {
+              "default": [],
+              "description": "The programs whose plan could not be read; none from an older daemon.",
+              "items": {
+                "$ref": "#/$defs/PlanNote"
+              },
+              "type": "array"
+            },
             "usage": {
               "$ref": "#/$defs/UsageStatus"
             }
@@ -10423,6 +10455,22 @@
               "type": "object"
             }
           ]
+        },
+        "PlanNote": {
+          "description": "A program's plan that this runtime could not read, and the sentence that says so.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "program": {
+              "$ref": "#/$defs/AgentProgram"
+            }
+          },
+          "required": [
+            "program",
+            "message"
+          ],
+          "type": "object"
         },
         "PlanStatus": {
           "description": "The plan's answer to the latest request in a window.",
@@ -15712,6 +15760,22 @@
           ],
           "type": "object"
         },
+        "PlanNote": {
+          "description": "A program's plan that this runtime could not read, and the sentence that says so.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "program": {
+              "$ref": "#/$defs/AgentProgram"
+            }
+          },
+          "required": [
+            "program",
+            "message"
+          ],
+          "type": "object"
+        },
         "PlanStatus": {
           "description": "The plan's answer to the latest request in a window.",
           "enum": [
@@ -15802,6 +15866,14 @@
         "plan": {
           "items": {
             "$ref": "#/$defs/PlanWindow"
+          },
+          "type": "array"
+        },
+        "plan_notes": {
+          "default": [],
+          "description": "The programs whose plan could not be read; none from an older daemon.",
+          "items": {
+            "$ref": "#/$defs/PlanNote"
           },
           "type": "array"
         },

@@ -34,6 +34,7 @@ use smithagents_core::plugin::{PluginState, PluginStatus};
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::paths::Paths;
 use smithagents_server::store::{NewMessage, RunKind, Store};
+use smithagents_test_support::drop_shell_keys;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -69,7 +70,8 @@ impl Daemon {
     }
 
     /// [`Daemon::spawn`] with `env` as well: each variable set to its value,
-    /// or removed for `None`.
+    /// or removed for `None`. The daemon is given no `GEMINI_API_KEY` or
+    /// `GOOGLE_API_KEY` unless `env` gives one.
     fn spawn_with_env(
         dir: &Path,
         name: &str,
@@ -89,6 +91,10 @@ impl Daemon {
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);
+        // A key in the shell that runs the tests never reaches the daemon:
+        // it would make agy run on a key and publish one more event at the
+        // start. A pair of `env` below that names one comes later and wins.
+        drop_shell_keys(&mut cmd);
         match env_home {
             Some(dir) => cmd.env("SMITHAGENTS_HOME", dir),
             None => cmd.env_remove("SMITHAGENTS_HOME"),
@@ -521,7 +527,8 @@ async fn a_secrets_toml_that_cannot_be_used_is_not_read_at_start_and_the_overvie
     let out = File::create(&log).unwrap();
     let err = out.try_clone().unwrap();
     let mut cmd = Command::new(DAEMON);
-    cmd.arg("--home")
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
         .arg(&home)
         .arg("--claude-bin")
         .arg(tmp.path().join("no-claude"))
@@ -707,6 +714,7 @@ async fn version_prints_the_version_line_and_starts_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let mut cmd = tokio::process::Command::new(DAEMON);
+    drop_shell_keys(cmd.as_std_mut());
     cmd.arg("--home")
         .arg(&home)
         .arg("--version")
@@ -1386,7 +1394,7 @@ async fn a_running_submission_keeps_an_idle_daemon_up() {
     let log = tmp.path().join("daemon.log");
     let out = File::create(&log).unwrap();
     let mut daemon = Daemon {
-        child: Command::new(DAEMON)
+        child: drop_shell_keys(&mut Command::new(DAEMON))
             .arg("--home")
             .arg(&home)
             // The events stream below must open before the idle exit: 3 s
@@ -2089,11 +2097,22 @@ async fn the_check_at_the_start_runs_only_the_flags_stand_ins_and_never_delays_r
     let ran = std::fs::read_to_string(tmp.path().join("version.runs")).unwrap();
     assert_eq!(ran.lines().count(), 1, "{ran:?}");
     // agy and Codex: no flag here, the guard on: nothing looked up, no
-    // tripwire line (the drop of `daemon` checks the log).
+    // tripwire line (the drop of `daemon` checks the log). agy runs on this
+    // runtime, so it is missing with the guard's sentence; Codex does not.
     let status = client.programs().await.unwrap();
-    assert!(status.programs[1..]
-        .iter()
-        .all(|p| p.state == ProgramState::Unsupported && p.path.is_none()));
+    let (agy, codex) = (&status.programs[1], &status.programs[2]);
+    assert_eq!(
+        (agy.program, agy.state, agy.path.as_deref()),
+        (AgentProgram::Agy, ProgramState::Missing, None)
+    );
+    assert_eq!(
+        agy.message.as_deref(),
+        Some("agy does not run here: this daemon was started with SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --agy-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_PROGRAM_LOOKUP=0 to run agy.")
+    );
+    assert_eq!(
+        (codex.program, codex.state, codex.path.as_deref()),
+        (AgentProgram::Codex, ProgramState::Unsupported, None)
+    );
     // git is not checked at a start.
     assert_eq!(status.git.state, GitState::Unchecked);
 }
@@ -2359,6 +2378,783 @@ async fn a_plain_folder_is_worked_in_without_git() {
         "git was not looked for"
     );
     assert!(daemon.exited().is_none(), "log:\n{}", daemon.log_text());
+}
+
+// agy, run by a daemon through `--agy-bin`: a guarded stand-in of fake-agy.
+
+/// `<dir>/agy`, a stand-in for `--agy-bin` that exports the agy fixture
+/// `fixture`, the file each run writes its arguments to (`<dir>/agy-args`),
+/// `FAKE_AGY_USAGE_EXIT=1` (a plan run reads nothing) and `extra`, then runs
+/// fake-agy, whose `--version` says `1.5.18`.
+#[cfg(unix)]
+fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
+    let quoted = |value: &str| format!("'{}'", value.replace('\'', r"'\''"));
+    let fixture = smithagents_test_support::agy_fixture(fixture);
+    let args = dir.join("agy-args");
+    let fixed = [
+        ("FAKE_AGY_FIXTURE", fixture.to_string_lossy().into_owned()),
+        ("FAKE_AGY_ARGS_FILE", args.to_string_lossy().into_owned()),
+        ("FAKE_AGY_USAGE_EXIT", "1".to_owned()),
+    ];
+    let mut body = String::new();
+    for (name, value) in fixed.into_iter().chain(
+        extra
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned())),
+    ) {
+        body.push_str(&format!("export {name}={}\n", quoted(&value)));
+    }
+    let fake = smithagents_test_support::fake_agy();
+    body.push_str(&format!("exec {} \"$@\"", quoted(&fake.to_string_lossy())));
+    smithagents_test_support::shell_script(&dir.join("agy"), &body)
+}
+
+/// A daemon over `<tmp>/home` whose agy is `agy` (`--agy-bin`), given no
+/// Codex and no git (files that do not exist), with `env`. As every start of
+/// [`Daemon::spawn_with_env`], it is given no `GEMINI_API_KEY` or
+/// `GOOGLE_API_KEY` unless `env` gives one, so a key in the shell that runs
+/// the tests never reaches it or its agy.
+#[cfg(unix)]
+fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Daemon {
+    let text = |path: &OsStr| {
+        path.to_str()
+            .unwrap_or_else(|| panic!("not UTF-8: {}", path.to_string_lossy()))
+            .to_owned()
+    };
+    let mut extra = vec!["--agy-bin".to_owned(), text(agy.as_os_str())];
+    extra.extend(
+        smithagents_test_support::no_codex(tmp)
+            .iter()
+            .map(|arg| text(arg.as_os_str())),
+    );
+    extra.extend([
+        "--git-bin".to_owned(),
+        text(tmp.join("no-such-git").as_os_str()),
+    ]);
+    let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, env)
+}
+
+/// The daemon's client, and a new agent of agy on the plain folder
+/// `<tmp>/folder`.
+#[cfg(unix)]
+async fn agy_agent(daemon: &mut Daemon, tmp: &Path) -> (smithagents_client::Client, Agent) {
+    let info = daemon.wait_for_lockfile(&tmp.join("home")).await;
+    let client = smithagents_client::Client::new(&info);
+    let folder = tmp.join("folder");
+    std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
+    let repo = client
+        .add_repo(&folder, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("the folder was not added: {e}"));
+    let agent = client
+        .create_agent_with_program(repo.id, AgentProgram::Agy)
+        .await
+        .unwrap_or_else(|e| panic!("no agent of agy: {e}; log:\n{}", daemon.log_text()));
+    (client, agent)
+}
+
+/// Whether `name` is an agy log's: `20261129T120000Z-`, 8 hex digits, `.log`.
+#[cfg(unix)]
+fn is_agy_log_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() == 29
+        && bytes[..8].iter().all(u8::is_ascii_digit)
+        && bytes[8] == b'T'
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+        && bytes[15] == b'Z'
+        && bytes[16] == b'-'
+        && bytes[17..25]
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        && &bytes[25..] == b".log"
+}
+
+/// agy's model when the runtime names none: its embedded manifest's, read
+/// from the manifest, so a new default there needs no change here.
+#[cfg(unix)]
+fn agy_default_model() -> String {
+    use smithagents_server::plugins::{embedded_plugins, AGY_PLUGIN_ID};
+    embedded_plugins()
+        .into_iter()
+        .find(|plugin| plugin.manifest.id().as_ref() == AGY_PLUGIN_ID)
+        .and_then(|plugin| plugin.manifest.provides().agent.clone())
+        .and_then(|agent| agent.default_model)
+        .unwrap_or_else(|| panic!("agy's embedded manifest names no default model"))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agy_agent_answers_on_a_real_daemon() {
+    use smithagents_core::agent::Role;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+    let chat = client.messages(agent.id, 0).await.unwrap();
+    assert_eq!(
+        chat.last().map(|m| (m.role, m.text.as_str())),
+        Some((Role::Assistant, "hello\n"))
+    );
+
+    let home = tmp.path().join("home");
+    let (own, logs) = (home.join("agy-home"), home.join("logs").join("agy"));
+    let args: Vec<String> = std::fs::read_to_string(tmp.path().join("agy-args"))
+        .unwrap_or_else(|e| panic!("agy recorded no arguments: {e}"))
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let after = |flag: &str| {
+        let at = args.iter().position(|arg| arg == flag);
+        at.and_then(|at| args.get(at + 1)).cloned()
+    };
+    assert_eq!(after("--gemini_dir"), Some(own.display().to_string()));
+    assert_eq!(after("--model"), Some(agy_default_model()));
+    for folder in [&own, &logs] {
+        let meta = std::fs::metadata(folder).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700, "{folder:?}");
+    }
+    // The turn's own log, and nothing in the folder but logs and the plan
+    // runs' folder, which holds only logs (the start's plan run writes one).
+    let turn_log = PathBuf::from(after("--log-file").unwrap_or_else(|| panic!("{args:?}")));
+    assert!(
+        turn_log.starts_with(&logs) && turn_log.is_file(),
+        "{turn_log:?}"
+    );
+    let names_in = |folder: &Path| -> Vec<String> {
+        match std::fs::read_dir(folder) {
+            Ok(entries) => entries
+                .map(|entry| {
+                    let entry = entry.unwrap_or_else(|e| panic!("{e}"));
+                    entry.file_name().to_string_lossy().into_owned()
+                })
+                .collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => panic!("{folder:?}: {e}"),
+        }
+    };
+    let names = names_in(&logs);
+    assert!(
+        names
+            .iter()
+            .all(|name| is_agy_log_name(name) || (name == "plan" && logs.join(name).is_dir())),
+        "{names:?}"
+    );
+    let plan_names = names_in(&logs.join("plan"));
+    assert!(
+        plan_names.iter().all(|name| is_agy_log_name(name)),
+        "{plan_names:?}"
+    );
+
+    let log = daemon.stop_for_its_whole_log().await;
+    for held in ["agy-home", "logs/agy", "hello"] {
+        assert!(
+            !log.contains(held),
+            "{held:?} is in the daemon's log:\n{log}"
+        );
+    }
+}
+
+/// The value after `flag` in the arguments agy's stand-in recorded for its
+/// last run that was not a plan run (`<dir>/agy-args`).
+#[cfg(unix)]
+fn agys_last_value_of(dir: &Path, flag: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("agy-args"))
+        .unwrap_or_else(|e| panic!("agy recorded no arguments: {e}"));
+    let args: Vec<&str> = text.lines().collect();
+    let at = args.iter().position(|arg| *arg == flag)?;
+    args.get(at + 1).map(|value| (*value).to_owned())
+}
+
+/// An agy agent's own model, set as the app sets it (`PATCH`), is the one
+/// agy is given; once it is taken away, agy is given its default again.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agy_agents_own_model_reaches_agy() {
+    use smithagents_core::agent::AgentPatch;
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let own = "gemini-4-neon-low";
+    for (set, given) in [
+        (Some(own.to_owned()), own.to_owned()),
+        (None, agy_default_model()),
+    ] {
+        let patch = AgentPatch {
+            model: Some(set),
+            ..AgentPatch::default()
+        };
+        client
+            .patch_agent(agent.id, &patch)
+            .await
+            .unwrap_or_else(|e| panic!("PATCH: {e}; log:\n{}", daemon.log_text()));
+        let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+        assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+        assert_eq!(
+            agys_last_value_of(tmp.path(), "--model"),
+            Some(given),
+            "log:\n{}",
+            daemon.log_text()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn agys_refused_key_holds_agy_at_once() {
+    use smithagents_core::program::{HoldReason, ProgramState};
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = agy_stand_in(
+        tmp.path(),
+        "agy_stream_key_refused.jsonl",
+        &[("FAKE_AGY_EXIT", "3")],
+    );
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    send_turn(&client, &daemon, agent.id, "hi").await;
+    let chat = client.messages(agent.id, 0).await.unwrap();
+    let last = chat.last().map(|m| m.text.clone()).unwrap_or_default();
+    assert!(
+        last.starts_with("Agent process failed: agent executor error: ") && !last.contains('\n'),
+        "{last:?}"
+    );
+    // The refusal holds agy, and its status reads it signed out.
+    let deadline = Instant::now() + PATIENCE;
+    let agy_status = loop {
+        let status = client.programs().await.unwrap();
+        let agy = status.programs[1].clone();
+        if agy.hold.is_some() || Instant::now() >= deadline {
+            break agy;
+        }
+        tokio::time::sleep(POLL).await;
+    };
+    assert_eq!(
+        (agy_status.state, agy_status.hold.map(|hold| hold.reason)),
+        (ProgramState::SignedOut, Some(HoldReason::Refused)),
+        "log:\n{}",
+        daemon.log_text()
+    );
+    // agy's row says the one way out that works for it: its row's Try again.
+    assert_eq!(
+        agys_row_message(&client).await.as_deref(),
+        Some(AGY_REFUSED_TEXT),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
+/// What agy's row and status say while a turn's refusal holds it.
+#[cfg(unix)]
+const AGY_REFUSED_TEXT: &str = "agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.";
+
+/// The message of agy's row in the daemon's sign-ins overview.
+#[cfg(unix)]
+async fn agys_row_message(client: &smithagents_client::Client) -> Option<String> {
+    let overview = client
+        .sign_ins()
+        .await
+        .unwrap_or_else(|e| panic!("the sign-ins could not be read: {e}"));
+    overview
+        .sign_ins
+        .into_iter()
+        .find(|row| row.id == "agents:agy")
+        .unwrap_or_else(|| panic!("no row of agy"))
+        .message
+}
+
+/// The way out of a refused agy, through the queue: agy is held by a
+/// turn's refusal, an intent of agy sent then waits, and Try again starts
+/// it with nothing more asked of anyone; its turn answers and the hold is
+/// gone.
+#[cfg(unix)]
+#[tokio::test]
+async fn try_again_on_a_refused_agy_starts_its_waiting_intent() {
+    let tmp = tempfile::tempdir().unwrap();
+    // One intent of agy, complete and not yet sent, on `<tmp>/folder`.
+    let (home, id) =
+        home_with_a_queued_intent(tmp.path(), json!({"queue_limit": null}), None).await;
+    let store = Store::open(&Paths { home: home.clone() }.db_path())
+        .await
+        .unwrap_or_else(|e| panic!("opens the database: {e}"));
+    let mut complete = store
+        .get_intent(id)
+        .await
+        .unwrap_or_else(|e| panic!("reads the intent: {e}"))
+        .unwrap_or_else(|| panic!("no intent {id}"));
+    complete.state = IntentState::Complete;
+    complete.queued_at = None;
+    complete.program = Some(AgentProgram::Agy);
+    store
+        .save_intent(&complete)
+        .await
+        .unwrap_or_else(|e| panic!("keeps the intent: {e}"));
+    drop(store);
+
+    // A turn of an agy agent on another folder is refused for its key.
+    let refuses = [("FAKE_AGY_EXIT", "3")];
+    let agy = agy_stand_in(tmp.path(), "agy_stream_key_refused.jsonl", &refuses);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let info = daemon.wait_for_lockfile(&home).await;
+    let client = smithagents_client::Client::new(&info);
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap_or_else(|e| panic!("no folder: {e}"));
+    let repo = client
+        .add_repo(&other, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("the folder was not added: {e}"));
+    let agent = client
+        .create_agent_with_program(repo.id, AgentProgram::Agy)
+        .await
+        .unwrap_or_else(|e| panic!("no agent of agy: {e}; log:\n{}", daemon.log_text()));
+    send_turn(&client, &daemon, agent.id, "hi").await;
+    let deadline = Instant::now() + PATIENCE;
+    while agys_row_message(&client).await.as_deref() != Some(AGY_REFUSED_TEXT) {
+        assert!(Instant::now() < deadline, "log:\n{}", daemon.log_text());
+        tokio::time::sleep(POLL).await;
+    }
+
+    // The intent sent now waits: queued, with no start error and no agent.
+    let sent = client
+        .send_intent(id)
+        .await
+        .unwrap_or_else(|e| panic!("Send: {e}; log:\n{}", daemon.log_text()));
+    assert_eq!(
+        (sent.state, sent.last_start_error, sent.agent_id),
+        (IntentState::Queued, None, None),
+        "log:\n{}",
+        daemon.log_text()
+    );
+
+    // agy is fixed, and Try again is pressed: nothing else.
+    agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    client
+        .try_again(AgentProgram::Agy)
+        .await
+        .unwrap_or_else(|e| panic!("Try again: {e}; log:\n{}", daemon.log_text()));
+    let deadline = Instant::now() + PATIENCE;
+    let started = loop {
+        let intent = client
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("reads the intent: {e}"));
+        if let (IntentState::Sent, Some(agent)) = (intent.state, intent.agent_id) {
+            break agent;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the intent did not start: {intent:?}; log:\n{}",
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    };
+    // Its turn answers, and that answer lifts agy's hold.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let state = client
+            .get_agent(started)
+            .await
+            .unwrap_or_else(|e| panic!("reads the agent: {e}"))
+            .state;
+        let hold = client
+            .programs()
+            .await
+            .unwrap_or_else(|e| panic!("reads the programs: {e}"))
+            .programs[1]
+            .hold
+            .clone();
+        if state == AgentState::Done && hold.is_none() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{state:?}, {:?}; log:\n{}",
+            hold.map(|hold| (hold.reason, hold.probing)),
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    }
+    assert_eq!(agys_row_message(&client).await, None);
+}
+
+/// A home whose database holds, before any daemon starts, the plan hold
+/// turned on and agy's `gemini_models.five_hour` window refused for another
+/// hour. Returns the home.
+async fn home_with_agys_spent_window(tmp: &Path) -> PathBuf {
+    let paths = Paths {
+        home: tmp.join("home"),
+    };
+    paths
+        .ensure_dirs()
+        .unwrap_or_else(|e| panic!("no home: {e}"));
+    let store = Store::open(&paths.db_path())
+        .await
+        .unwrap_or_else(|e| panic!("no store: {e}"));
+    let defaults = json!({"queue_limit": null, "limits": {"hold_on_plan_limit": true}});
+    store
+        .set_setting("agent_defaults", &defaults)
+        .await
+        .unwrap_or_else(|e| panic!("the defaults were not kept: {e}"));
+    let now = Utc::now();
+    let spent = PlanWindow {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".into(),
+        status: PlanStatus::Rejected,
+        utilization: Some(1.0),
+        resets_at: Some(now + TimeDelta::hours(1)),
+        seen_at: now,
+    };
+    store
+        .save_plan_window(&spent)
+        .await
+        .unwrap_or_else(|e| panic!("the window was not kept: {e}"));
+    paths.home
+}
+
+/// The daemon's limits: whether a plan hold holds agy, and whether agy's
+/// spent window is shown.
+async fn agys_plan_hold(client: &smithagents_client::Client) -> (bool, bool) {
+    use smithagents_core::limits::Hold;
+    let limits = client
+        .limits()
+        .await
+        .unwrap_or_else(|e| panic!("the limits could not be read: {e}"));
+    let held = limits.holds.iter().any(|hold| {
+        matches!(
+            hold,
+            Hold::Plan {
+                program: AgentProgram::Agy,
+                ..
+            }
+        )
+    });
+    let shown = limits.plan.iter().any(|w| {
+        w.program == AgentProgram::Agy
+            && w.window == "gemini_models.five_hour"
+            && w.status == PlanStatus::Rejected
+    });
+    (held, shown)
+}
+
+#[tokio::test]
+async fn the_limits_monitor_holds_agy_by_its_default_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_agys_spent_window(tmp.path()).await;
+    // No key in the daemon's environment, no model stored, and agy never
+    // looked up (the guard): only agy's default model names the group.
+    let no_git = tmp.path().join("no-such-git");
+    let no_git = no_git
+        .to_str()
+        .unwrap_or_else(|| panic!("not UTF-8: {}", no_git.display()));
+    let mut daemon = Daemon::spawn_with_env(
+        tmp.path(),
+        "daemon",
+        &home,
+        &["--git-bin", no_git],
+        None,
+        &[("GEMINI_API_KEY", None)],
+    );
+    let info = daemon.wait_for_lockfile(&home).await;
+    let client = smithagents_client::Client::new(&info);
+    assert_eq!(
+        agys_plan_hold(&client).await,
+        (true, true),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_of_agy_on_a_key_lifts_its_plan_hold() {
+    let tmp = tempfile::tempdir().unwrap();
+    home_with_agys_spent_window(tmp.path()).await;
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    // agy's turns run on a made-up key in the daemon's environment.
+    let key = OsStr::new("sa-made-up-gemini-key");
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[("GEMINI_API_KEY", Some(key))]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+    assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+    // The window is still shown spent, and holds nothing on a key.
+    assert_eq!(
+        agys_plan_hold(&client).await,
+        (false, true),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_daemon_given_a_key_holds_no_agy_from_its_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    home_with_agys_spent_window(tmp.path()).await;
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    // A made-up key in the daemon's own environment, and no turn: the
+    // variables the daemon started with say that agy runs on a key.
+    let key = OsStr::new("sa-made-up-gemini-key");
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[("GEMINI_API_KEY", Some(key))]);
+    let info = daemon.wait_for_lockfile(&tmp.path().join("home")).await;
+    let client = smithagents_client::Client::new(&info);
+    let deadline = Instant::now() + PATIENCE;
+    let mut read = agys_plan_hold(&client).await;
+    while read != (false, true) && Instant::now() < deadline {
+        tokio::time::sleep(POLL).await;
+        read = agys_plan_hold(&client).await;
+    }
+    assert_eq!(read, (false, true), "log:\n{}", daemon.log_text());
+}
+
+/// The variables of the daemon's own environment that every version check,
+/// and agy's plan run, is given when the daemon has them, as the guide names
+/// them: who and where the user is, temporary files, language, time and
+/// terminal, the XDG folders, and certificates and proxies.
+#[cfg(unix)]
+const CHECK_VARIABLES: [&str; 28] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+];
+
+/// The desktop session's variables a check is given, as the guide names
+/// them for this system.
+#[cfg(target_os = "macos")]
+const SESSION_VARIABLES: [&str; 3] = [
+    "SSH_AUTH_SOCK",
+    "__CF_USER_TEXT_ENCODING",
+    "SECURITYSESSIONID",
+];
+#[cfg(all(unix, not(target_os = "macos")))]
+const SESSION_VARIABLES: [&str; 5] = [
+    "DBUS_SESSION_BUS_ADDRESS",
+    "GNOME_KEYRING_CONTROL",
+    "SSH_AUTH_SOCK",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+];
+
+/// Of the session's, those that name the user's security session or the
+/// keyring: agy keeps its login in the system's keyring.
+#[cfg(target_os = "macos")]
+const KEYRING_VARIABLES: [&str; 1] = ["SECURITYSESSIONID"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const KEYRING_VARIABLES: [&str; 2] = ["DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL"];
+
+/// agy's plan run is given the check's variables alone: of the daemon's
+/// environment only those the guide names (the keyring's among them, so agy
+/// reaches its own login), then the binding's and the check's own; never a
+/// key or any other variable of the daemon's. The stand-in records names,
+/// never a value.
+#[cfg(unix)]
+#[tokio::test]
+async fn agys_plan_run_gets_the_named_variables_and_no_key() {
+    assert_eq!(
+        SESSION_VARIABLES,
+        smithagents_plugin_host::PLATFORM_ENV_ALLOWLIST,
+        "the guide names the session's variables of this system"
+    );
+    assert_eq!(
+        CHECK_VARIABLES,
+        smithagents_plugin_host::BASE_ENV_ALLOWLIST,
+        "the guide names the variables the plugin host gives every check"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let names_file = tmp.path().join("plan-env-names");
+    let names_path = names_file.to_string_lossy().into_owned();
+    let agy = agy_stand_in(
+        tmp.path(),
+        "agy_stream_hello.jsonl",
+        &[("FAKE_AGY_ENV_NAMES_FILE", &names_path)],
+    );
+    let made_up = OsStr::new("made-up-value");
+    let mut env: Vec<(&str, Option<&OsStr>)> = KEYRING_VARIABLES
+        .iter()
+        .map(|name| (*name, Some(made_up)))
+        .collect();
+    let never = [
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "MADE_UP_DAEMON_VARIABLE",
+    ];
+    env.extend(never.iter().map(|name| (*name, Some(made_up))));
+    let daemon = spawn_with_agy(tmp.path(), &agy, &env);
+    // The start's plan run writes the sorted names at once.
+    let deadline = Instant::now() + PATIENCE;
+    let names = loop {
+        let text = std::fs::read_to_string(&names_file).unwrap_or_default();
+        if text.lines().any(|line| line == "PATH") {
+            break text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the plan run wrote no names; log:\n{}",
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    };
+    let names: Vec<&str> = names.lines().collect();
+    let own = [
+        "AGY_CLI_DISABLE_AUTO_UPDATE",
+        "MISE_NOT_FOUND_AUTO_INSTALL",
+        "MISE_DISABLE_UPDATE_WARNING",
+        "MISE_STATE_DIR",
+    ];
+    // The shell that runs the stand-in adds its own.
+    let shell = ["PWD", "SHLVL", "_", "OLDPWD"];
+    // A failure names the variable alone: the list would be this machine's.
+    for name in &names {
+        let named = CHECK_VARIABLES.contains(name)
+            || SESSION_VARIABLES.contains(name)
+            || own.contains(name)
+            || shell.contains(name)
+            || name.starts_with("FAKE_AGY_");
+        assert!(named, "the plan run was given {name}, which no list names");
+    }
+    for name in KEYRING_VARIABLES.iter().chain(&own) {
+        assert!(names.contains(name), "the plan run was not given {name}");
+    }
+    for name in never {
+        assert!(!names.contains(&name), "the plan run was given {name}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_daemon_reads_agys_plan_at_its_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    // `/usage` prints the four windows of `agy_usage.txt` and exits 0 (the
+    // later export wins).
+    let agy = agy_stand_in(
+        tmp.path(),
+        "agy_stream_hello.jsonl",
+        &[("FAKE_AGY_USAGE_EXIT", "0")],
+    );
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let info = daemon.wait_for_lockfile(&tmp.path().join("home")).await;
+    let client = smithagents_client::Client::new(&info);
+    let deadline = Instant::now() + PATIENCE;
+    let windows = loop {
+        let limits = client
+            .limits()
+            .await
+            .unwrap_or_else(|e| panic!("the limits could not be read: {e}"));
+        let windows: Vec<String> = limits
+            .plan
+            .iter()
+            .filter(|w| w.program == AgentProgram::Agy)
+            .map(|w| w.window.clone())
+            .collect();
+        if windows.len() == 4 || Instant::now() >= deadline {
+            break windows;
+        }
+        tokio::time::sleep(POLL).await;
+    };
+    assert_eq!(windows.len(), 4, "{windows:?}; log:\n{}", daemon.log_text());
+    assert!(
+        windows.iter().any(|w| w == "gemini_models.five_hour"),
+        "{windows:?}"
+    );
+    let log = daemon.stop_for_its_whole_log().await;
+    assert!(
+        !log.contains("Gemini Models"),
+        "agy's text is in the daemon's log:\n{log}"
+    );
+}
+
+// Under the guard a daemon given no `--agy-bin` runs no agy for its plan: a
+// stand-in named agy, first on the daemon's `PATH` (then only `/usr/bin` and
+// `/bin`), only writes a marker beside the temp folder. Were the guard broken,
+// the start's check or Check again would run it, never this computer's own
+// agy.
+#[cfg(unix)]
+#[tokio::test]
+async fn under_the_guard_a_daemon_runs_no_agy_for_its_plan() {
+    use smithagents_core::program::ProgramState;
+    use smithagents_server::plugins::NO_PROGRAM_LOOKUP;
+
+    assert_eq!(
+        std::env::var_os(NO_PROGRAM_LOOKUP).as_deref(),
+        Some(OsStr::new("1")),
+        "{NO_PROGRAM_LOOKUP} is 1 in every program cargo runs here \
+         (.cargo/config.toml): run the tests through cargo"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let marker = tmp.path().join("agy.ran");
+    let marker_text = marker.to_str().unwrap();
+    assert!(
+        !marker_text.contains('\''),
+        "a path with a quote: {marker_text}"
+    );
+    smithagents_test_support::shell_script(&bin.join("agy"), &format!(": > '{marker_text}'"));
+    let path =
+        std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let (no_codex, no_git) = (tmp.path().join("no-codex"), tmp.path().join("no-such-git"));
+    // `Daemon::spawn_with_env` gives `--claude-bin <fake-claude>`; agy gets
+    // no flag, and the guard is inherited.
+    let mut daemon = Daemon::spawn_with_env(
+        tmp.path(),
+        "daemon",
+        &home,
+        &[
+            "--codex-bin",
+            no_codex.to_str().unwrap(),
+            "--git-bin",
+            no_git.to_str().unwrap(),
+        ],
+        None,
+        &[("PATH", Some(path.as_os_str()))],
+    );
+    let info = daemon.wait_for_lockfile(&home).await;
+    let client = smithagents_client::Client::new(&info);
+    // The start's check and its plan runs, then Check again and its own.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let checked = client.check_programs().await.unwrap();
+    assert!(
+        !marker.exists(),
+        "an agy ran under the guard; log:\n{}",
+        daemon.log_text()
+    );
+    let agy = &checked.programs[1];
+    assert_eq!(
+        (agy.program, agy.state, agy.message.as_deref()),
+        (
+            AgentProgram::Agy,
+            ProgramState::Missing,
+            Some("agy does not run here: this daemon was started with SMITHAGENTS_NO_PROGRAM_LOOKUP=1 and no --agy-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_PROGRAM_LOOKUP=0 to run agy.")
+        )
+    );
 }
 
 // The daemon connects its secrets service to its agents: a message is
@@ -3757,16 +4553,20 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
     let claude = bin.join("claude-stand-in");
     std::fs::write(&claude, "#!/bin/sh\necho '2.1.330 (Claude Code)'\n").unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A stand-in for agy: `--version` writes the one variable its binding sets.
-    let agy = bin.join("agy-stand-in");
-    std::fs::write(&agy, "#!/bin/sh\nprintf '%s\\n' \"${AGY_CLI_DISABLE_AUTO_UPDATE-unset}\" > \"$(dirname \"$0\")/agy.seen\"\necho 1.5.18\n").unwrap();
-    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A stand-in for agy: `--version` writes the one variable its binding
+    // sets; the plan run the daemon's start makes writes nothing, so the file
+    // is never rewritten while the test reads it.
+    let agy = smithagents_test_support::shell_script(
+        &bin.join("agy-stand-in"),
+        "if [ \"$#\" -eq 1 ] && [ \"$1\" = --version ]; then\n  printf '%s\\n' \"${AGY_CLI_DISABLE_AUTO_UPDATE-unset}\" > \"$(dirname \"$0\")/agy.seen\"\nfi\necho 1.5.18",
+    );
     let no_codex = tmp.path().join("no-codex");
     let log_path = tmp.path().join("daemon.log");
     let out = File::create(&log_path).unwrap();
     let err = out.try_clone().unwrap();
     let mut cmd = Command::new(DAEMON);
-    cmd.arg("--home")
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
         .arg(&home)
         .args([
             "--claude-bin",
@@ -3875,7 +4675,8 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
     let out = File::create(&log).unwrap();
     let err = out.try_clone().unwrap();
     let mut cmd = Command::new(DAEMON);
-    cmd.arg("--home")
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
         .arg(&home)
         .stdin(Stdio::null())
         .stdout(out)
@@ -3978,7 +4779,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
     // Not `Daemon::spawn`, which always gives --claude-bin; its Drop still
     // checks the tripwire.
     let mut daemon = Daemon {
-        child: Command::new(DAEMON)
+        child: drop_shell_keys(&mut Command::new(DAEMON))
             .arg("--home")
             .arg(&home)
             .args(smithagents_test_support::no_agy_or_codex(tmp.path()))

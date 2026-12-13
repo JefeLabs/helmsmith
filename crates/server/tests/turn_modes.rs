@@ -269,7 +269,8 @@ fn fixture_file(name: &str) -> String {
 async fn a_mode_the_program_does_not_declare_is_refused_and_nothing_is_kept() {
     let mx = fixture(None).await;
     let host = mx.claude_agent().await;
-    // The service makes no agy agent while agy cannot run: it is stored as one.
+    // This fixture's program service is given no folders of agy's, so a new
+    // agy agent would be refused: one is stored as it is.
     let agy = Agent {
         id: AgentId::new(),
         name: format!("{}-agy", host.name),
@@ -310,7 +311,8 @@ async fn a_mode_the_program_does_not_declare_is_refused_and_nothing_is_kept() {
 async fn an_effort_for_a_program_without_levels_is_refused() {
     let mx = fixture(None).await;
     let host = mx.claude_agent().await;
-    // The service makes no agy agent while agy cannot run: it is stored as one.
+    // This fixture's program service is given no folders of agy's, so a new
+    // agy agent would be refused: one is stored as it is.
     let agy = Agent {
         id: AgentId::new(),
         name: format!("{}-agy", host.name),

@@ -8,21 +8,23 @@
 //! sentences a person reads are written here, once.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
+use smithagents_core::limits::RateLimitReading;
 use smithagents_core::program::{
     GitState, GitStatus, HoldReason, ProgramHold, ProgramState, ProgramStatus, ProgramsStatus,
 };
 use smithagents_core::secrets::SignInRules;
 use smithagents_plugin_host::{CommandState, OverrideTo};
-use smithagents_plugin_protocol::CommandDecl;
+use smithagents_plugin_protocol::{CommandDecl, PlanWindows};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -31,10 +33,13 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
-use crate::limits::{SystemClock, WallClock};
+use crate::harness::agy::{on_key_by_names, AgyFolders, AgyKeyUse};
+use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
+use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
 use crate::sandbox::SandboxService;
+use crate::secrets::SecretsService;
 use crate::service::{ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, IMAGE_BUILDING};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
@@ -49,6 +54,11 @@ pub const USABLE_FOR: Duration = Duration::from_secs(60);
 /// a program installed by hand runs at the next message.
 pub const REFUSES_FOR: Duration = Duration::from_secs(10);
 
+/// A plan run's answer is used, for the same file and version, while it is
+/// younger than this by the service's clock: one exactly this old is not, and
+/// the next plan run runs again.
+pub const PLAN_RUN_EVERY: Duration = Duration::from_secs(60);
+
 /// `--claude-bin`, `--agy-bin`, `--codex-bin`: the flag that gives
 /// `program`'s file.
 pub fn flag_of(program: AgentProgram) -> &'static str {
@@ -59,9 +69,42 @@ pub fn flag_of(program: AgentProgram) -> &'static str {
     }
 }
 
-/// Whether this build has an adapter that runs `program`: Claude Code alone.
+/// Whether this build has an adapter that runs `program`: Claude Code and
+/// agy. agy runs only in a service given its folders
+/// ([`ProgramService::with_agy`]).
 pub fn can_run(program: AgentProgram) -> bool {
-    matches!(program, AgentProgram::ClaudeCode)
+    matches!(program, AgentProgram::ClaudeCode | AgentProgram::Agy)
+}
+
+/// Whether a polish pass may run under `program`: one shown to keep its reads
+/// inside the repository's folder.
+/// agy needs a second thing shown before it is turned on here: that it exits
+/// after its result. Its structured run is read to its end, so an agy that
+/// prints its answer and never exits loses it at the pass's 300 s limit.
+/// Exhaustive: a new program is decided here.
+pub fn polishes(program: AgentProgram) -> bool {
+    match program {
+        AgentProgram::ClaudeCode => true,
+        AgentProgram::Agy | AgentProgram::Codex => false,
+    }
+}
+
+/// `PROGRAM is not yet shown to keep its reads inside the repository's folder,
+/// so polish passes do not run under it. They run under this runtime's default
+/// program: choose Claude Code in Settings, Agent defaults, to polish.`
+pub fn not_shown_to_polish(program: AgentProgram) -> String {
+    format!(
+        "{} is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.",
+        program.name()
+    )
+}
+
+/// `PROGRAM's plan limits could not be read. Check again to try again.`
+pub fn plan_unread(program: AgentProgram) -> String {
+    format!(
+        "{}'s plan limits could not be read. Check again to try again.",
+        program.name()
+    )
 }
 
 /// `PROGRAM did not say its version; SmithAgents runs it anyway.`: the one
@@ -142,6 +185,10 @@ pub enum Unusable {
         found: semver::Version,
         minimum: semver::Version,
     },
+    /// agy's plan run showed it refusing `--gemini_dir` (state `unsupported`).
+    RefusesOwnFolder {
+        program: AgentProgram,
+    },
 }
 
 /// How a program is missing.
@@ -159,13 +206,41 @@ pub enum MissingWhy {
     Guarded { flag: &'static str },
 }
 
+/// What one plan run of a program said: window names, shares and times, no
+/// text of agy's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlanRunAnswer {
+    /// Exit 0 with at least one line of `/usage`'s shape
+    /// ([`usage_lines`](crate::harness::agy_usage::usage_lines)): the
+    /// readings, in the order printed; empty when every such line gave none
+    /// (`disabled`).
+    Read(Vec<RateLimitReading>),
+    /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
+    /// its own folder.
+    RefusesOwnFolder,
+    /// Anything else: nothing could be read. `pinned` when the run exited 0
+    /// with output and no line of `/usage`'s shape, or was killed at its
+    /// limit (either may have been a model turn): kept for that file and
+    /// version until the version changes, Check again, or the daemon starts
+    /// again. "Could not read", never "signed out".
+    Unknown { pinned: bool },
+}
+
+/// One plan run's answer and when it ended (the service's clock).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanRun {
+    pub answer: PlanRunAnswer,
+    pub at: DateTime<Utc>,
+}
+
 impl Unusable {
     pub fn program(&self) -> AgentProgram {
         match self {
             Unusable::TurnedOff { program, .. }
             | Unusable::Unsupported { program }
             | Unusable::Missing { program, .. }
-            | Unusable::TooOld { program, .. } => *program,
+            | Unusable::TooOld { program, .. }
+            | Unusable::RefusesOwnFolder { program } => *program,
         }
     }
 
@@ -208,6 +283,9 @@ impl Unusable {
             },
             Unusable::TooOld { found, minimum, .. } => format!(
                 "{name} {found} is older than {minimum}, the oldest version SmithAgents works with. Update it on this runtime, then Check again in Settings, Agent defaults."
+            ),
+            Unusable::RefusesOwnFolder { .. } => format!(
+                "This {name} does not take --gemini_dir, which SmithAgents needs to run {name} in a folder of its own rather than in yours. Use a version of {name} that takes it on this runtime, then Check again in Settings, Agent defaults."
             ),
         }
     }
@@ -282,6 +360,54 @@ pub struct ProgramService {
     /// The sandbox tools; none until [`ProgramService::with_sandboxes`], and
     /// then the status lists none.
     sandboxes: Option<SandboxService>,
+    /// Where every agy run of this service records whether it runs on a key.
+    agy_key_use: AgyKeyUse,
+    /// The names' answer the service last published from (true: on a key;
+    /// false, as before any answer: the login), behind the lock that lets one
+    /// [`ProgramService::record_key_by_names`] at a time read and write it.
+    key_names: Arc<tokio::sync::Mutex<bool>>,
+    /// agy's folders in the daemon's home; none until
+    /// [`ProgramService::with_agy`], and without them agy is `unsupported`.
+    agy: Option<AgyFolders>,
+    /// The plan runs: one at a time, and each program's last answer.
+    plans: Arc<PlanRuns>,
+    /// Where a new plan run's readings are recorded; none until
+    /// [`ProgramService::with_plan_readings`], and then none is.
+    limits: Option<LimitsMonitor>,
+    /// The scope of the plan run a turn's end starts; none until
+    /// [`ProgramService::with_plan_readings`], and then a turn's end starts none.
+    tasks: Option<TaskScope>,
+    /// The plan run's limit.
+    plan_run_timeout: Duration,
+    /// Where agy's key use is read from without a run: the secrets service
+    /// and the daemon's variables as it started. None until
+    /// [`ProgramService::with_agent_env_names`]; without it only agy's runs
+    /// write the key note.
+    agent_env_names: Option<Arc<AgentEnvNames>>,
+}
+
+/// What [`ProgramService::with_agent_env_names`] gave.
+struct AgentEnvNames {
+    /// Whose `[agent_env]` names are read.
+    secrets: SecretsService,
+    /// The daemon's variables as it started.
+    inherited: Vec<(OsString, OsString)>,
+}
+
+/// A program's last plan run, with the file and version it ran.
+type LastPlanRun = (PathBuf, Option<semver::Version>, PlanRun);
+
+/// The plan runs of a service: one at a time, and each program's last.
+#[derive(Default)]
+struct PlanRuns {
+    run: tokio::sync::Mutex<()>,
+    last: Mutex<HashMap<AgentProgram, LastPlanRun>>,
+}
+
+impl PlanRuns {
+    fn last(&self) -> MutexGuard<'_, HashMap<AgentProgram, LastPlanRun>> {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A probe claim's place in the program's slot: its own number, the agent
@@ -548,6 +674,14 @@ impl ProgramService {
             clock: Arc::new(SystemClock),
             engine: None,
             sandboxes: None,
+            agy_key_use: AgyKeyUse::default(),
+            key_names: Arc::default(),
+            agy: None,
+            plans: Arc::default(),
+            limits: None,
+            tasks: None,
+            plan_run_timeout: PLAN_RUN_TIMEOUT,
+            agent_env_names: None,
         }
     }
 
@@ -572,10 +706,265 @@ impl ProgramService {
         self.sandboxes.as_ref()
     }
 
+    /// agy's folders: without them agy is `unsupported`. Called right after
+    /// `new`, before `start` and before any clone.
+    #[must_use]
+    pub fn with_agy(mut self, folders: AgyFolders) -> ProgramService {
+        self.agy = Some(folders);
+        self
+    }
+
+    /// Where agy's key use is read from without a run: the names of
+    /// `[agent_env]` (through `secrets.overview()`) and `inherited`, the
+    /// daemon's variables as it started, read once by the caller (each test
+    /// gives a made-up list); the service never reads its own process's
+    /// environment for it. Worked out at the start, at Check again and on
+    /// `secrets_updated`. Called right after `new`, before `start` and before
+    /// any clone.
+    #[must_use]
+    pub fn with_agent_env_names(
+        mut self,
+        secrets: SecretsService,
+        inherited: Vec<(OsString, OsString)>,
+    ) -> ProgramService {
+        self.agent_env_names = Some(Arc::new(AgentEnvNames { secrets, inherited }));
+        self
+    }
+
+    /// agy's key use from the names alone ([`on_key_by_names`]): the names of
+    /// `[agent_env]` and the daemon's variables
+    /// [`Self::with_agent_env_names`] gave, written to the service's key
+    /// note. The answer publishes the limits and wakes the queue, as a hold
+    /// may begin or end, when it differs from the names' answer last
+    /// published (a turn's own write, which publishes nothing, cannot hide
+    /// it) or from what the note held (a run wrote the other since); not
+    /// known is the login, so the start's first answer on the login publishes
+    /// nothing. One call at a time reads the names and writes the answer, so
+    /// an answer read before a change never lands after the change's. Nothing
+    /// without those names or agy's provider. Only the answer is logged,
+    /// never a name or a value.
+    async fn record_key_by_names(&self) {
+        let Some(names) = &self.agent_env_names else {
+            return;
+        };
+        let Some(provider) = self.provider(AgentProgram::Agy) else {
+            return;
+        };
+        let mut published = self.key_names.lock().await;
+        let AgentEnvNames { secrets, inherited } = &**names;
+        let named: Vec<String> = secrets
+            .overview()
+            .await
+            .agent_env
+            .into_iter()
+            .map(|variable| variable.name)
+            .collect();
+        let on = on_key_by_names(inherited, &named, &self.rules, &provider.fixed_env());
+        tracing::debug!(on_key = on, "agy's key use read from its names");
+        let note_moved = self.agy_key_use.record_for_holds(on);
+        let names_moved = std::mem::replace(&mut *published, on) != on;
+        if note_moved || names_moved {
+            if let Some(limits) = &self.limits {
+                limits.recheck_holds().await;
+            }
+        }
+    }
+
+    /// agy's folders [`ProgramService::with_agy`] gave, if any.
+    pub fn agy_folders(&self) -> Option<&AgyFolders> {
+        self.agy.as_ref()
+    }
+
+    /// Where a new plan run's readings go, and the scope of the plan run a
+    /// turn's end starts. Called right after `new`, before `start` and before
+    /// any clone.
+    #[must_use]
+    pub fn with_plan_readings(mut self, limits: LimitsMonitor, tasks: TaskScope) -> ProgramService {
+        self.limits = Some(limits);
+        self.tasks = Some(tasks);
+        self
+    }
+
+    /// The plan run's limit (`PLAN_RUN_TIMEOUT` unless set), for the tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_plan_run_timeout(mut self, limit: Duration) -> ProgramService {
+        self.plan_run_timeout = limit;
+        self
+    }
+
+    /// `program`'s plan run, made with the version check's environment (never
+    /// an agent's: no Secrets, no key), so its answer is the stored login's:
+    /// the last answer when younger than a minute and of the same file and
+    /// version, or pinned (`Unknown { pinned: true }`) for that file and
+    /// version; else a new run (one at a time). A pinned `Unknown` means
+    /// "could not read", never "signed out". `None` when its provider has no
+    /// plan run, when it does not derive `Run` (the own-folder refusal
+    /// aside; a refusal its check finds is published), or without agy's
+    /// folders. The run is agy's alone: its command line is agy's (its own
+    /// folder and log), so another program's provider that declares a run of
+    /// its own has none.
+    pub async fn plan_run(&self, program: AgentProgram) -> Option<PlanRun> {
+        if program != AgentProgram::Agy {
+            return None;
+        }
+        let provider = self.provider(program)?;
+        if provider.plan_windows() != PlanWindows::OwnRun {
+            return None;
+        }
+        let args = provider.plan_windows_args()?;
+        let folders = self.agy.as_ref()?;
+        // A program refused before any check never starts one.
+        if let Derived::Refused(_) = self.derive_found(program, None) {
+            return None;
+        }
+        let held = self
+            .plugins
+            .checked_commands(&provider.plugin_id, USABLE_FOR)
+            .await
+            .ok()?;
+        let Derived::Run(run) = self.derive_found(program, Some(&held)) else {
+            // The check may have found a change (a program now missing or
+            // too old) that every client is told of.
+            self.publish_if_changed();
+            return None;
+        };
+        let _one = self.plans.run.lock().await;
+        if let Some(kept) = self.kept_plan_run(&run) {
+            return Some(kept);
+        }
+        let answer = run_plan(
+            &run.file,
+            args,
+            &run.fixed_env,
+            folders,
+            self.plan_run_timeout,
+        )
+        .await;
+        let made = PlanRun {
+            answer,
+            at: self.clock.now(),
+        };
+        self.plans
+            .last()
+            .insert(program, (run.file, run.version, made.clone()));
+        self.note_plan_run(program, &made.answer).await;
+        if let PlanRunAnswer::Read(readings) = &made.answer {
+            self.record_plan_readings(program, readings, made.at).await;
+        }
+        self.publish_if_changed();
+        Some(made)
+    }
+
+    /// Sets `program`'s plan note ([`plan_unread`]) after a new run pinned as
+    /// unknown, and clears it after any other: a refusal of its own folder
+    /// says its own sentence in the programs status.
+    async fn note_plan_run(&self, program: AgentProgram, answer: &PlanRunAnswer) {
+        let Some(limits) = &self.limits else {
+            return;
+        };
+        let pinned = matches!(answer, PlanRunAnswer::Unknown { pinned: true });
+        limits
+            .set_plan_note(program, pinned.then(|| plan_unread(program)))
+            .await;
+    }
+
+    /// The last plan run of `run`'s program when it ran `run`'s file and
+    /// version and is pinned or younger than [`PLAN_RUN_EVERY`] by the
+    /// service's clock (one from a later time than now is not).
+    fn kept_plan_run(&self, run: &ProgramRun) -> Option<PlanRun> {
+        let now = self.clock.now();
+        let last = self.plans.last();
+        let (file, version, kept) = last.get(&run.program)?;
+        let young = (now - kept.at)
+            .to_std()
+            .is_ok_and(|age| age < PLAN_RUN_EVERY);
+        let pinned = matches!(kept.answer, PlanRunAnswer::Unknown { pinned: true });
+        (*file == run.file && *version == run.version && (pinned || young)).then(|| kept.clone())
+    }
+
+    /// Records a plan run's readings, seen at `at`, through the limits
+    /// monitor when this service has one; an error is logged by its kind.
+    async fn record_plan_readings(
+        &self,
+        program: AgentProgram,
+        readings: &[RateLimitReading],
+        at: DateTime<Utc>,
+    ) {
+        let Some(limits) = &self.limits else {
+            return;
+        };
+        if let Err(e) = limits.record_plan_readings(program, readings, at).await {
+            let kind = match e {
+                StoreError::Sqlx(_) => "database",
+                StoreError::Io(_) => "file",
+                _ => "other",
+            };
+            tracing::warn!(
+                program = program.name(),
+                kind,
+                "a plan run's readings could not be recorded"
+            );
+        }
+    }
+
+    /// Each program's plan run ([`Self::plan_run`]), one after another; with
+    /// `again` (Check again), each pinned answer is forgotten first, under
+    /// the plan run's lock: a run in progress (a turn's) ends first, so a pin
+    /// it leaves is forgotten too. A program with no plan run (removed,
+    /// turned off or no longer found) loses its plan note here, at the start
+    /// and at Check again, its only callers: until one of them, or a new run
+    /// that is not pinned, the note stays.
+    async fn plan_runs(&self, again: bool) {
+        if again {
+            let _one = self.plans.run.lock().await;
+            self.plans.last().retain(|_, (_, _, run)| {
+                !matches!(run.answer, PlanRunAnswer::Unknown { pinned: true })
+            });
+        }
+        for program in AgentProgram::ALL {
+            if self.plan_run(program).await.is_none() {
+                if let Some(limits) = &self.limits {
+                    limits.set_plan_note(program, None).await;
+                }
+            }
+        }
+    }
+
+    /// After a turn of `program` ends, its plan run in the scope
+    /// [`Self::with_plan_readings`] gave, which ends it with the scope. Never
+    /// waited for; none without that scope or a plan run of its provider.
+    fn plan_run_after_turn(&self, program: AgentProgram) {
+        let Some(tasks) = &self.tasks else {
+            return;
+        };
+        if !self
+            .provider(program)
+            .is_some_and(|provider| provider.plan_windows() == PlanWindows::OwnRun)
+        {
+            return;
+        }
+        let (scope, service) = (tasks.clone(), self.clone());
+        tasks.spawn(async move {
+            tokio::select! {
+                () = scope.cancelled() => {}
+                _ = service.plan_run(program) => {}
+            }
+        });
+    }
+
+    /// Whether this service can run `program`: [`can_run`], and for agy its
+    /// folders.
+    fn adapter_ready(&self, program: AgentProgram) -> bool {
+        can_run(program) && (program != AgentProgram::Agy || self.agy.is_some())
+    }
+
     /// The daemon's start: from now on publishes `programs_updated` on `bus`
-    /// when the status changes, follows its providers' `plugin_updated`, and
-    /// checks once, in the background, each program this build can run. git
-    /// is not checked here. Never waits.
+    /// when the status changes, follows its providers' `plugin_updated` and,
+    /// for agy's key use, `secrets_updated`, and checks once, in the
+    /// background, each program this service can run, then reads agy's key
+    /// use from the names and runs the plan runs. git is not checked here.
+    /// Never waits.
     pub fn start(&self, bus: EventBus, cancel: CancellationToken) -> ProgramServiceHandle {
         // The baseline is derived before any check begins, so a daemon that
         // checks nothing changes nothing and publishes nothing.
@@ -608,8 +997,19 @@ impl ProgramService {
                                 follower.publish_if_changed();
                             }
                         }
+                        // The names of `[agent_env]` may have changed. The
+                        // overview this reads publishes only a change it
+                        // finds, so it does not wake this again.
+                        Ok(Event {
+                            kind: EventKind::SecretsUpdated {},
+                            ..
+                        }) => follower.record_key_by_names().await,
                         Ok(_) => {}
-                        Err(RecvError::Lagged(_)) => follower.publish_if_changed(),
+                        Err(RecvError::Lagged(_)) => {
+                            // A lost event may have been either.
+                            follower.publish_if_changed();
+                            follower.record_key_by_names().await;
+                        }
                         Err(RecvError::Closed) => return,
                     }
                 }
@@ -623,6 +1023,8 @@ impl ProgramService {
                 () = async {
                     checker.check_programs(true, false).await;
                     checker.publish_if_changed();
+                    checker.record_key_by_names().await;
+                    checker.plan_runs(false).await;
                 } => {}
             }
         });
@@ -719,6 +1121,18 @@ impl ProgramService {
             .map(|(_, provider)| provider)
     }
 
+    /// The model its provider gives when the runtime names none.
+    pub fn default_model(&self, program: AgentProgram) -> Option<String> {
+        self.provider(program)
+            .and_then(AgentProvider::default_model)
+            .map(str::to_owned)
+    }
+
+    /// The note every agy run of this service records its key's use in (a clone).
+    pub fn agy_key_use(&self) -> AgyKeyUse {
+        self.agy_key_use.clone()
+    }
+
     /// The provider of `program` when its plugin's commands may be used: the
     /// first refusals of `derive` and of `binding`, in one place.
     fn usable_provider(&self, program: AgentProgram) -> Result<&AgentProvider, Unusable> {
@@ -741,14 +1155,40 @@ impl ProgramService {
     }
 
     /// The state of `program` from `held`, the answer of a check of its
-    /// plugin's commands (`None`: no check has ended). Runs nothing, checks
+    /// plugin's commands (`None`: no check has ended): [`Self::derive_found`],
+    /// and a `Run` of the file and version whose last plan run showed it
+    /// refusing its own folder is refused for that. Runs nothing, checks
     /// nothing, logs nothing: the one place a held answer becomes a state.
     fn derive(&self, program: AgentProgram, held: Option<&CommandsChecked>) -> Derived {
+        match self.derive_found(program, held) {
+            Derived::Run(run) if self.refuses_own_folder(&run) => {
+                Derived::Refused(Unusable::RefusesOwnFolder { program })
+            }
+            derived => derived,
+        }
+    }
+
+    /// Whether the last plan run of `run`'s program ran `run`'s file and
+    /// version and showed it refusing its own folder.
+    fn refuses_own_folder(&self, run: &ProgramRun) -> bool {
+        self.plans
+            .last()
+            .get(&run.program)
+            .is_some_and(|(file, version, last)| {
+                *file == run.file
+                    && *version == run.version
+                    && last.answer == PlanRunAnswer::RefusesOwnFolder
+            })
+    }
+
+    /// The state of `program` from `held` as its check found it, whatever a
+    /// plan run showed.
+    fn derive_found(&self, program: AgentProgram, held: Option<&CommandsChecked>) -> Derived {
         let provider = match self.usable_provider(program) {
             Ok(provider) => provider,
             Err(unusable) => return Derived::Refused(unusable),
         };
-        if !can_run(program) {
+        if !self.adapter_ready(program) {
             return Derived::Refused(Unusable::Unsupported { program });
         }
         let decl = provider.command();
@@ -987,7 +1427,8 @@ impl ProgramService {
     }
 
     /// Checks every program whose plugin may run and that is looked up (each
-    /// joining a check of its plugin that runs), and git, at once; then
+    /// joining a check of its plugin that runs), and git, at once; then reads
+    /// agy's key use from the names, runs the plan runs, and answers
     /// [`Self::status`].
     pub async fn check(&self) -> ProgramsStatus {
         let engine = async {
@@ -1001,16 +1442,18 @@ impl ProgramService {
             }
         };
         futures::future::join3(self.check_programs(false, true), engine, sandboxes).await;
+        self.record_key_by_names().await;
+        self.plan_runs(true).await;
         let status = self.current_status();
         self.publish_if_changed();
         status
     }
 
     /// The one check behind [`Self::check`]: each program whose plugin may
-    /// run and that is looked up, only those [`can_run`] when
-    /// `only_runnable`; git too when `with_git`. All at once, in the
-    /// caller's task (never spawned), so a caller's task-local git, the
-    /// tests' hook, reaches git's check.
+    /// run and that is looked up, only those this service can run
+    /// (`adapter_ready`) when `only_runnable`; git too when `with_git`. All
+    /// at once, in the caller's task (never spawned), so a caller's
+    /// task-local git, the tests' hook, reaches git's check.
     async fn check_programs(&self, only_runnable: bool, with_git: bool) {
         let view = self.plugins.view();
         let finder = self.plugins.finder();
@@ -1018,7 +1461,7 @@ impl ProgramService {
             .providers
             .iter()
             .filter(|(program, provider)| {
-                (!only_runnable || can_run(*program))
+                (!only_runnable || self.adapter_ready(*program))
                     && view.commands_usable(&provider.plugin_id)
                     && {
                         let name = &provider.command().name;
@@ -1154,16 +1597,11 @@ impl ProgramService {
                             }
                         }
                         // Not run by this build, still shown as found.
-                        match held.as_ref().and_then(state_of_command) {
-                            Some(CommandState::Ready { path, version }) => {
-                                status.path = Some(path.display().to_string());
-                                status.version = version.map(|v| v.to_string());
-                            }
-                            Some(CommandState::UnknownVersion { path }) => {
-                                status.path = Some(path.display().to_string());
-                            }
-                            _ => {}
-                        }
+                        show_found(&mut status, held.as_ref().and_then(state_of_command));
+                    }
+                    Unusable::RefusesOwnFolder { .. } => {
+                        status.state = ProgramState::Unsupported;
+                        show_found(&mut status, held.as_ref().and_then(state_of_command));
                     }
                     Unusable::Missing { why, .. } => {
                         status.state = ProgramState::Missing;
@@ -1197,6 +1635,21 @@ impl ProgramService {
                 .unwrap_or_default();
             tracing::warn!(program = program.name(), plugin = %plugin, "{}", unknown_version_sentence(program));
         }
+    }
+}
+
+/// Puts in `status` the file and version a check found (`found`, the held
+/// state of its command): a program that does not run is still shown as found.
+fn show_found(status: &mut ProgramStatus, found: Option<CommandState>) {
+    match found {
+        Some(CommandState::Ready { path, version }) => {
+            status.path = Some(path.display().to_string());
+            status.version = version.map(|v| v.to_string());
+        }
+        Some(CommandState::UnknownVersion { path }) => {
+            status.path = Some(path.display().to_string());
+        }
+        _ => {}
     }
 }
 
@@ -1442,6 +1895,8 @@ impl ProgramService {
     /// pass): a `NotCounted` ending releases a committed probe claim only
     /// when the claim is bound to that agent. Never fails a run.
     pub async fn record_run(&self, program: AgentProgram, end: RunEnd, agent: Option<AgentId>) {
+        // Before the hold's work, whose end most runs never reach.
+        self.plan_run_after_turn(program);
         let _write = self.holds.write.lock().await;
         let now = self.clock.now();
         let (change, state) = {
@@ -1608,6 +2063,22 @@ mod tests {
     use crate::store::Store;
     use smithagents_plugin_host::{CommandFinder, StaticSecrets};
 
+    #[test]
+    fn only_claude_code_polishes() {
+        assert!(polishes(AgentProgram::ClaudeCode));
+        assert!(!polishes(AgentProgram::Agy));
+        assert!(!polishes(AgentProgram::Codex));
+    }
+
+    #[test]
+    fn the_sentence_for_a_program_that_does_not_polish_names_the_repositorys_folder() {
+        assert_eq!(
+            not_shown_to_polish(AgentProgram::Agy),
+            "agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish."
+        );
+        assert!(not_shown_to_polish(AgentProgram::Codex).starts_with("Codex is not yet shown"));
+    }
+
     /// A plugin turned off between the check's two reads ends the first read
     /// in an error: `derive_checked` reads it as no answer at all, which a
     /// turned-off plugin is refused on. (The second read's own `Err` is
@@ -1667,6 +2138,40 @@ mod tests {
             bus.subscribe(None).unwrap().live.try_recv().is_err(),
             "bus stays healthy after program service handle shutdown"
         );
+    }
+
+    #[tokio::test]
+    async fn agys_default_model_is_its_manifests_and_its_key_note_is_one_cell() {
+        let bin = tempfile::TempDir::new().unwrap();
+        let manager = PluginManager::start(
+            Store::open_in_memory().await.unwrap(),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![bin.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let programs = ProgramService::new(manager);
+        // The embedded manifest's own, read from it rather than written here,
+        // so a new default in the manifest needs no change of this test.
+        let manifests = embedded_plugins();
+        let agy = manifests
+            .iter()
+            .find(|plugin| plugin.manifest.id().as_ref() == crate::plugins::AGY_PLUGIN_ID)
+            .and_then(|plugin| plugin.manifest.provides().agent.as_ref())
+            .unwrap();
+        assert!(agy.default_model.is_some());
+        assert_eq!(programs.default_model(AgentProgram::Agy), agy.default_model);
+        assert_eq!(programs.default_model(AgentProgram::ClaudeCode), None);
+        // Each call hands out the same cell: a run's note is the monitor's.
+        let (run, monitor) = (programs.agy_key_use(), programs.agy_key_use());
+        assert_eq!(monitor.on_key(), None);
+        run.record(true);
+        assert_eq!(monitor.on_key(), Some(true));
     }
 
     #[test]

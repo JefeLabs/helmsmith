@@ -32,10 +32,12 @@
 //!
 //! Where the harness cut a text before it came here, the part of a value on
 //! the kept side of the cut is masked too, when it is
-//! [`MIN_CUT_FRAGMENT_BYTES`] or more. The mark of a cut is `…`, in two
+//! [`MIN_CUT_FRAGMENT_BYTES`] or more. The mark of a cut is `…`, in three
 //! places only: at the end of a tool's summary (its input's first 80
 //! characters), where a proper start of a value just before the mark is
-//! masked; and after the harness's words `; stderr: ` in a failure, where the
+//! masked; at the end of a turn's result text, which a harness may cut as it
+//! cuts a summary (unless it holds a failure's stderr tail, read as below);
+//! and after the harness's words `; stderr: ` in a failure, where the
 //! tail of the program's error output begins once its start was dropped, and
 //! an end of a value (the whole value included), or a first line that is an
 //! end of a line of a value, just after the mark is masked. Of what starts at
@@ -432,6 +434,20 @@ impl Masker {
         self.masked(text, false, Mask::Name)
     }
 
+    /// A turn's result text: one that holds a failure's stderr tail as
+    /// [`Masker::mask`] reads it; any other that ends with the mark of a cut
+    /// as a tool's summary is read; else as `mask`. A text that ends with `…`
+    /// of its own, which no cut made, is masked as a cut one is: a start of
+    /// a value just before that mark goes too. That is over-masking, kept on
+    /// purpose: no text can tell its own `…` from a cut's.
+    pub(crate) fn mask_result(&self, text: &str) -> String {
+        if stderr_tail(text).is_none() && text.ends_with(CUT) {
+            self.masked(text, true, Mask::Name)
+        } else {
+            self.mask(text)
+        }
+    }
+
     /// As [`Masker::mask`], but each value, and each part of one, becomes
     /// `[secret]`: for a text that is logged, which never names a variable.
     /// A mark `[NAME]` that [`Masker::mask`] puts in for one of these values
@@ -785,21 +801,27 @@ fn mask_keys(entries: &mut Map<String, Value>, mask: &dyn Fn(&str) -> String) {
         .filter(|(_, masked)| masked.is_none())
         .map(|(key, _)| key.clone())
         .collect();
-    for ((key, value), masked) in std::mem::take(entries).into_iter().zip(masked) {
-        let key = match masked {
-            None => key,
-            Some(masked) => {
-                let mut free = masked.clone();
-                let mut n = 1;
-                while taken.contains(&free) {
-                    n += 1;
-                    free = format!("{masked} ({n})");
-                }
-                taken.insert(free.clone());
-                free
-            }
+    // The suffixes go in the sorted order of the keys as they were, so
+    // which key keeps the plain one never depends on the map's own order.
+    let mut by_key: Vec<usize> = (0..masked.len()).collect();
+    let keys: Vec<&String> = entries.keys().collect();
+    by_key.sort_by(|a, b| keys[*a].cmp(keys[*b]));
+    let mut free_of: Vec<Option<String>> = vec![None; masked.len()];
+    for index in by_key {
+        let Some(masked) = &masked[index] else {
+            continue;
         };
-        entries.insert(key, value);
+        let mut free = masked.clone();
+        let mut n = 1;
+        while taken.contains(&free) {
+            n += 1;
+            free = format!("{masked} ({n})");
+        }
+        taken.insert(free.clone());
+        free_of[index] = Some(free);
+    }
+    for ((key, value), free) in std::mem::take(entries).into_iter().zip(free_of) {
+        entries.insert(free.unwrap_or(key), value);
     }
 }
 
@@ -1042,7 +1064,7 @@ impl TurnMasking {
                 let event = HarnessEvent::TurnCompleted {
                     session_id,
                     is_error,
-                    result_text: result_text.map(|text| self.masker.mask(&text)),
+                    result_text: result_text.map(|text| self.masker.mask_result(&text)),
                 };
                 self.ends_text(event);
             }
@@ -1070,6 +1092,8 @@ impl TurnMasking {
             HarnessEvent::Refusal(refusal) => self.beside(HarnessEvent::Refusal(refusal)),
             // A fixed word, a presence or a time, no text: nothing to mask.
             HarnessEvent::SignIn(reading) => self.beside(HarnessEvent::SignIn(reading)),
+            // A fixed word, no text: nothing to mask.
+            HarnessEvent::Stopped => self.beside(HarnessEvent::Stopped),
             // No text: nothing to mask.
             HarnessEvent::OptionRefused => self.beside(HarnessEvent::OptionRefused),
             HarnessEvent::CallNotShown => self.beside(HarnessEvent::CallNotShown),
@@ -2032,6 +2056,40 @@ mod tests {
     }
 
     #[test]
+    fn colliding_keys_pair_the_same_whatever_the_insertion_order() {
+        // The suffixes are assigned in the sorted order of the keys as they
+        // were, so a map that keeps insertion order (serde_json's
+        // `preserve_order`) pairs them as one that sorts does. This guards
+        // only in a build with that feature on, as a build of the whole
+        // Cargo workspace is (the app turns it on); a per-package build
+        // sorts the map anyway.
+        let first = "[GH_TOKEN]ghx-12345-5ecret";
+        let second = "ghx-12345-5ecret[GH_TOKEN]";
+        let pairs = |order: [(&str, i64); 2]| {
+            let mut entries = Map::new();
+            for (key, value) in order {
+                entries.insert(key.to_owned(), Value::from(value));
+            }
+            let mut v = Value::Object(entries);
+            masker().mask_json(&mut v);
+            let mut pairs: Vec<(String, i64)> = v
+                .as_object()
+                .into_iter()
+                .flat_map(Map::iter)
+                .filter_map(|(key, value)| Some((key.clone(), value.as_i64()?)))
+                .collect();
+            pairs.sort();
+            pairs
+        };
+        let expected = vec![
+            ("[GH_TOKEN][GH_TOKEN]".to_owned(), 1),
+            ("[GH_TOKEN][GH_TOKEN] (2)".to_owned(), 2),
+        ];
+        assert_eq!(pairs([(first, 1), (second, 2)]), expected);
+        assert_eq!(pairs([(second, 2), (first, 1)]), expected);
+    }
+
+    #[test]
     fn an_answer_ten_thousand_deep_is_masked_without_recursion() {
         const DEPTH: usize = 10_000;
         let mut v = Value::String("ghx-12345-5ecret".into());
@@ -2087,6 +2145,57 @@ mod tests {
             "claude exited with exit status: 1{STDERR_TAIL}{}",
             tail_of(lines)
         ))
+    }
+
+    const GH_VALUE: &str = "ghp_madeup1234567890";
+
+    fn gh_masker() -> Masker {
+        Masker::new(&env_of(&[("GH_TOKEN", GH_VALUE)]))
+    }
+
+    #[test]
+    fn a_cut_result_text_masks_the_start_of_a_value_before_the_mark() {
+        let event = completed(Some("… token ghp_madeup12…"));
+        assert_eq!(
+            masked(gh_masker(), vec![event]),
+            [completed(Some("… token [GH_TOKEN]…"))]
+        );
+    }
+
+    #[test]
+    fn a_result_text_without_the_mark_is_masked_as_before() {
+        let masker = gh_masker();
+        let text = format!("the key {GH_VALUE} was refused");
+        assert_eq!(masker.mask_result(&text), masker.mask(&text));
+        assert_eq!(masker.mask_result(&text), "the key [GH_TOKEN] was refused");
+        // A start of a value with no mark after it is no cut.
+        let text = "the key ghp_madeup12 was refused";
+        assert_eq!(masker.mask_result(text), masker.mask(text));
+        assert_eq!(masker.mask_result(text), text);
+    }
+
+    #[test]
+    fn a_result_text_with_a_stderr_tail_keeps_the_tail_rules() {
+        let masker = gh_masker();
+        let text = format!("exit status 1{STDERR_TAIL}…{GH_VALUE} more…");
+        assert_eq!(masker.mask_result(&text), masker.mask(&text));
+        assert!(
+            !masker.mask_result(&text).contains("madeup"),
+            "{}",
+            masker.mask_result(&text)
+        );
+        // Where `mask` leaves a text, the tail's reading is not replaced by
+        // the summary's: the mark after the words is no end-of-summary cut.
+        let text = format!("exit status 1{STDERR_TAIL}…{} more…", &GH_VALUE[..12]);
+        assert_eq!(masker.mask_result(&text), masker.mask(&text));
+    }
+
+    #[test]
+    fn stopped_passes_through() {
+        let events = vec![text("a"), HarnessEvent::Stopped, completed(Some("b"))];
+        assert_eq!(masked(masker(), events.clone()), events);
+        let events = vec![HarnessEvent::Stopped, completed(None)];
+        assert_eq!(masked(gh_masker(), events.clone()), events);
     }
 
     #[test]
