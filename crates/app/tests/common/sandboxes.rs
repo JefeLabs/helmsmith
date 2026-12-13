@@ -6,15 +6,17 @@ use std::collections::VecDeque;
 
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
+use smithagents_core::agent::{Agent, AgentState};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::{EngineState, ProgramsStatus};
 use smithagents_core::sandbox::{
-    RouteHeader, RouteKind, SandboxKind, SandboxRecord, SandboxRecordRow, SandboxState,
-    SandboxStatus, SecretRoute,
+    AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxKind, SandboxRecord, SandboxRecordRow,
+    SandboxState, SandboxStatus, SecretRoute,
 };
 
 use super::programs::programs_status;
+use super::ui::agent;
 
 /// One read of an agent's sandbox records, as a view sent it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,5 +127,19 @@ pub fn inject(variable: &str, hosts: &[&str], header: RouteHeader) -> SecretRout
         kind: RouteKind::Inject,
         hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
         header: Some(header),
+    }
+}
+
+/// `common::ui::agent(name)` in `state`, in `kind`'s sandbox (Strands Box's with the scoped
+/// policy).
+pub fn in_sandbox(name: &str, kind: SandboxKind, state: AgentState) -> Agent {
+    let policy = (kind == SandboxKind::StrandsBox).then_some(BoxPolicy::Scoped);
+    Agent {
+        state,
+        sandbox: Some(AgentSandbox {
+            provider: kind,
+            policy,
+        }),
+        ..agent(name)
     }
 }

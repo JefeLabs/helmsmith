@@ -15,6 +15,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use common::intents::{intent, model_with};
 use common::programs::programs_status;
+use common::sandboxes::{tool_status, with_tools};
 use common::ui::{
     agent, dark_native, fake_connection, open_shell, open_shell_options, painted_at, quad_at,
     theme_state, todays_surface, token_background,
@@ -39,7 +40,7 @@ use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
     AgentMark, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
-    DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
+    DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_row_id, repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID,
@@ -61,6 +62,7 @@ use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{EngineState, ProgramsStatus};
+use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
 use smithagents_theme::regions::Part;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
 use smithagents_theme::tokens::{Appearance, ThemeSet};
@@ -74,6 +76,8 @@ struct FakeCommands {
     creates: RefCell<Vec<RepoId>>,
     /// The isolation each create sent, beside `creates`.
     isolations: RefCell<Vec<Option<Isolation>>>,
+    /// The sandbox each create sent, beside `creates`.
+    sandboxes: RefCell<Vec<Option<SandboxChoice>>>,
     closes: RefCell<Vec<AgentId>>,
     discards: RefCell<Vec<AgentId>>,
     delivers: RefCell<Vec<AgentId>>,
@@ -97,9 +101,11 @@ impl AgentCommands for FakeCommands {
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
+        sandbox: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         self.creates.borrow_mut().push(repo_id);
         self.isolations.borrow_mut().push(isolation);
+        self.sandboxes.borrow_mut().push(sandbox);
         if let Some(result) = self.create_results.borrow_mut().pop_front() {
             return async move { result }.boxed_local();
         }
@@ -2233,6 +2239,92 @@ fn a_container_create_is_not_given_up_at_the_command_timeout(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_eq!(notice(cx, window).as_deref(), Some(DAEMON_SILENT_TEXT));
     assert_eq!(status(cx, &state), None, "a silent daemon sets no status");
+}
+
+#[gpui_kit::test]
+fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_ten_minutes(cx: &mut TestAppContext) {
+    let alpha = repo("/path/to/alpha", 0);
+    let fake = Rc::new(FakeCommands::default());
+    // Docker Sandboxes' held status is ready: its entry is offered, with no agent in it.
+    let mut model = connected(vec![], vec![alpha.clone()]);
+    model.apply(Action::AgentDefaultsLoaded(defaults_with(
+        Isolation::Worktree,
+    )));
+    model.apply(Action::ProgramsLoaded(with_tools(vec![tool_status(
+        SandboxKind::DockerSandboxes,
+        SandboxState::Ready,
+        Some("0.55.0"),
+        None,
+        &[],
+    )])));
+    let (window, _state) = open_pane(
+        cx,
+        ShellOptions {
+            model,
+            commands: Some(fake.clone()),
+            command_timeout: Some(Duration::from_secs(5)),
+            ..Default::default()
+        },
+    );
+    choose_entry(cx, window, 1, "alpha in Docker Sandboxes, /path/to/alpha");
+    assert_eq!(*fake.isolations.borrow(), [None]);
+    assert_eq!(
+        *fake.sandboxes.borrow(),
+        [Some(SandboxChoice::DockerSandboxes)]
+    );
+    cx.executor()
+        .advance_clock(SANDBOX_CREATE_TIMEOUT - Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        notice(cx, window),
+        None,
+        "still waited for a second before ten minutes"
+    );
+    // A notice hides itself after a while: the button says the wait goes on.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(NEW_AGENT_ID).disabled(),
+            Some(true),
+            "still waiting just before ten minutes"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(notice(cx, window).as_deref(), Some(DAEMON_SILENT_TEXT));
+}
+
+#[gpui_kit::test]
+fn a_close_refused_while_its_sandbox_is_cleared_up_says_the_daemon_s_sentence(
+    cx: &mut TestAppContext,
+) {
+    const CLEARING: &str =
+        "This agent's sandbox is being cleared up after its last turn; try again in a moment.";
+    let mercury = Agent {
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        }),
+        ..agent_with("Mercury", 0, 200.0, AgentState::Done)
+    };
+    let fake = Rc::new(FakeCommands::default());
+    fake.close_results
+        .borrow_mut()
+        .push_back(Err(LinkError::Client(ClientError::Api {
+            status: 409,
+            code: "turn_in_progress".into(),
+            message: CLEARING.into(),
+        })));
+    let (window, _state) =
+        open_with_commands(cx, connected(vec![mercury.clone()], vec![]), &fake, None);
+    ask_to_close(cx, window, agent_row_id(mercury.id));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(CONFIRM_CLOSE_ID, cx)
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    assert_eq!(notice(cx, window).as_deref(), Some(CLEARING));
 }
 
 #[gpui_kit::test]

@@ -50,6 +50,7 @@ use smithagents_core::agent::{
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
+use smithagents_core::sandbox::SandboxChoice;
 
 /// Agent commands for the bar: each Deliver is recorded and answered with the next queued
 /// result, else waits for ever; every other command panics (the bar sends none).
@@ -81,6 +82,7 @@ impl AgentCommands for FakeDeliveries {
         &self,
         repo_id: RepoId,
         _: Option<Isolation>,
+        _: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("the agent bar created an agent in {repo_id}")
     }

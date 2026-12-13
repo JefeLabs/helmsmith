@@ -43,6 +43,7 @@ use smithagents_app::views::settings::{
 use smithagents_core::agent::{AddSourceControl, Agent, DeliverAnswer, Isolation, Repo};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::sandbox::SandboxChoice;
 
 const MARK: &str = "hosts-log-mark-4417";
 
@@ -81,6 +82,7 @@ impl AgentCommands for Refusing {
         &self,
         repo_id: RepoId,
         _: Option<Isolation>,
+        _: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("an agent was created in {repo_id}")
     }

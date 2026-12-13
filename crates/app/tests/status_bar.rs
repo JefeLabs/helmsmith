@@ -42,6 +42,7 @@ use smithagents_core::agent::{
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::limits::LimitsStatus;
+use smithagents_core::sandbox::SandboxChoice;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
 use smithagents_theme::tokens::{Appearance, ThemeSet};
 
@@ -462,6 +463,7 @@ impl AgentCommands for FakeCommands {
         &self,
         _: RepoId,
         _: Option<Isolation>,
+        _: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         let agent = self.created.borrow().clone().unwrap();
         async move { Ok(agent) }.boxed_local()

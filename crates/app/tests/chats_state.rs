@@ -39,6 +39,7 @@ use smithagents_core::agent::{
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::sandbox::SandboxChoice;
 
 /// The sentence an error chunk carries in these tests.
 const STOPPED: &str = "The agent stopped unexpectedly.";
@@ -102,6 +103,7 @@ impl AgentCommands for Closes {
         &self,
         _: RepoId,
         _: Option<Isolation>,
+        _: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         async { Err(LinkError::Stopped) }.boxed_local()
     }

@@ -43,11 +43,13 @@
 //! shows where it will land. Alt-Up and Alt-Down (Option on macOS) move the
 //! focused row's or marker's agent one place, and the focus stays on it.
 //!
-//! The New agent button follows [`new_agent_plan_offering`]: with no repository it
+//! The New agent button follows [`new_agent_plan_with`]: with no repository it
 //! shows the Settings view and a hint; with one it creates right away; with
 //! several it opens a menu of them (the preselected one first and checked),
 //! and so does one with source control when the other isolation is offered
-//! (`<name> in a container` or `<name> in a worktree`).
+//! (`<name> in a container` or `<name> in a worktree`), and any one when a
+//! sandbox is offered (`<name> in Strands Box`, `<name> in Docker Sandboxes`
+//! or `<name> without a sandbox`, after each repository's own entries).
 //! A create in flight disables the button. Agents are never inserted here: a
 //! created agent arrives through the daemon's events and is selected when it
 //! appears, unless the user selected another agent meanwhile. A failed
@@ -96,9 +98,9 @@ use crate::theme_adapter::{
 };
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
-    agent_rows_from, close_description, command_error_text, new_agent_entries,
-    new_agent_plan_offering, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode,
-    NewAgentPlan, StatusMessage,
+    agent_rows_from, close_description, command_error_text, new_agent_entries_with,
+    new_agent_plan_with, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentPlan,
+    StatusMessage,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
@@ -791,16 +793,17 @@ impl Render for AgentsPane {
         // Read at each frame, not observed: the pane is a plain child of the
         // shell, drawn again when the intents store notifies.
         let offer = self.isolation_offered(cx);
+        let sandboxes = self.sandboxes_offered(cx);
         let (mode, rows, plan) = {
             let agents_state = self.services.agents.read(cx);
             let intents = self.services.intents.read(cx);
             let repos = agents_state.repos();
-            let plan = new_agent_plan_offering(repos, agents_state.last_repo_id(), offer);
+            let plan = new_agent_plan_with(repos, agents_state.last_repo_id(), offer, &sandboxes);
             let choices = match &plan {
                 NewAgentPlan::Pick {
                     repos: picked,
                     preselected,
-                } => new_agent_entries(repos, picked, *preselected, offer),
+                } => new_agent_entries_with(repos, picked, *preselected, offer, &sandboxes),
                 _ => Vec::new(),
             };
             (

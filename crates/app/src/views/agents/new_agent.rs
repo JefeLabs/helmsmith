@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 use smithagents_core::agent::{Agent, Isolation};
 use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::sandbox::SandboxChoice;
 
 use super::{
     notify, notify_link_error_in_one_line, notify_unreachable, repo_choice_id, AgentsPane,
@@ -21,8 +22,9 @@ use super::{
 };
 use crate::model::Action;
 use crate::view_models::{
-    create_wait, isolation_offer, new_agent_plan_offering, NewAgentEntryVm, NewAgentPlan,
-    SettingsSection, StatusMessage, DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
+    create_wait_placed, isolation_offer, new_agent_plan_with, sandbox_offer, NewAgentEntryVm,
+    NewAgentPlan, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT, NEED_REPO_TEXT,
+    NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::CommandOutcome;
 
@@ -34,9 +36,15 @@ impl AgentsPane {
             return;
         }
         let offer = self.isolation_offered(cx);
+        let sandboxes = self.sandboxes_offered(cx);
         let plan = {
             let agents_state = self.services.agents.read(cx);
-            new_agent_plan_offering(agents_state.repos(), agents_state.last_repo_id(), offer)
+            new_agent_plan_with(
+                agents_state.repos(),
+                agents_state.last_repo_id(),
+                offer,
+                &sandboxes,
+            )
         };
         tracing::debug!(?plan, "new agent");
         match plan {
@@ -48,7 +56,7 @@ impl AgentsPane {
                 });
                 notify(NotificationType::Info, None, NEED_REPO_TEXT, window, cx);
             }
-            NewAgentPlan::Create(repo) => self.start_create(repo, None, window, cx),
+            NewAgentPlan::Create(repo) => self.start_create(repo, None, None, window, cx),
             // Repositories arrived since the last frame: the next frame draws
             // the picker.
             NewAgentPlan::Pick { .. } => cx.notify(),
@@ -73,28 +81,44 @@ impl AgentsPane {
         )
     }
 
+    /// The sandboxes New agent offers beside the runtime's default, from the defaults and
+    /// the tools' statuses as the app holds them now.
+    pub(super) fn sandboxes_offered(&self, cx: &App) -> Vec<SandboxChoice> {
+        let intents = self.services.intents.read(cx);
+        sandbox_offer(
+            intents.agent_defaults(),
+            intents
+                .programs()
+                .map_or(&[], |status| status.sandboxes.as_slice()),
+        )
+    }
+
     /// A picker entry chosen: its repository remembered, then created in with
-    /// the entry's isolation.
+    /// the entry's isolation and sandbox.
     fn pick_repo(
         &mut self,
         repo: RepoId,
         isolation: Option<Isolation>,
+        sandbox: Option<SandboxChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.services
             .agents
             .update(cx, |agents, _| agents.set_last_repo_id(repo));
-        self.start_create(repo, isolation, window, cx);
+        self.start_create(repo, isolation, sandbox, window, cx);
     }
 
     /// Sends the create and waits for it: as long as a container's clone may
-    /// take when the agent will be in a container, else at most the shell's
-    /// command timeout. Cancelling or giving up drops the wait.
+    /// take when the agent will be in a container, as long as Docker
+    /// Sandboxes' create may take when it will be in Docker Sandboxes, else
+    /// at most the shell's command timeout ([`create_wait_placed`]).
+    /// Cancelling or giving up drops the wait.
     fn start_create(
         &mut self,
         repo: RepoId,
         isolation: Option<Isolation>,
+        sandbox: Option<SandboxChoice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -113,9 +137,10 @@ impl AgentsPane {
             let conn = self.services.connection.read(cx);
             (
                 conn.agent_commands()
-                    .map(|commands| commands.create_agent(repo, isolation)),
-                create_wait(
+                    .map(|commands| commands.create_agent(repo, isolation, sandbox)),
+                create_wait_placed(
                     isolation,
+                    sandbox,
                     has_source_control,
                     self.services.intents.read(cx).agent_defaults(),
                     conn.command_timeout(),
@@ -236,9 +261,10 @@ impl AgentsPane {
     }
 }
 
-/// The picker: one entry per repository, and a second after each repository with
-/// source control when the other isolation is offered; the folder's name (and
-/// the isolation) over its full path, the preselected one first and checked.
+/// The picker: one entry per repository, a second after each repository with
+/// source control when the other isolation is offered, then one for each
+/// sandbox offered; the folder's name (and the isolation or sandbox) over its
+/// full path, the preselected one first and checked.
 fn picker_menu(
     mut menu: PopupMenu,
     entries: &[NewAgentEntryVm],
@@ -248,11 +274,12 @@ fn picker_menu(
     let muted = cx.theme().muted_foreground;
     menu = menu.label("New agent in").max_w(px(420.));
     for (ix, choice) in entries.iter().enumerate() {
-        let (title, path, repo, isolation) = (
+        let (title, path, repo, isolation, sandbox) = (
             choice.title.clone(),
             choice.path.clone(),
             choice.repo,
             choice.isolation,
+            choice.sandbox,
         );
         let pane = pane.clone();
         menu = menu.item(
@@ -279,7 +306,9 @@ fn picker_menu(
             })
             .checked(choice.preselected)
             .on_click(move |_, window, cx| {
-                let _ = pane.update(cx, |pane, cx| pane.pick_repo(repo, isolation, window, cx));
+                let _ = pane.update(cx, |pane, cx| {
+                    pane.pick_repo(repo, isolation, sandbox, window, cx)
+                });
             }),
         );
     }

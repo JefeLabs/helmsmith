@@ -63,6 +63,7 @@ use smithagents_core::agent::{
 };
 use smithagents_core::daemon::HostInfo;
 use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::sandbox::SandboxChoice;
 use smithagents_theme::native::NativeTheme;
 use smithagents_theme::regions::{soften, Part, RegionColors};
 use smithagents_theme::state::{AppearanceSettings, SidePaneText, ThemeChoice};
@@ -100,6 +101,7 @@ impl AgentCommands for FakeRepos {
         &self,
         _: RepoId,
         _: Option<Isolation>,
+        _: Option<SandboxChoice>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("the settings pane created an agent")
     }

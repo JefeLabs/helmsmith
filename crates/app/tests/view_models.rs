@@ -2,18 +2,20 @@ mod common;
 
 use chrono::{DateTime, Duration, Utc};
 use common::intents::intent;
+use common::sandboxes::{in_sandbox, sandbox_default, tool_status};
 use smithagents_app::link::{LinkError, LinkErrorKind, LinkFailure};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::tabs::TabError;
 use smithagents_app::view_models::{
     agent_initial, agent_marks, agent_rows, agent_rows_from, banner_text, center_rect,
-    close_description, command_error_text, connection_banner, create_wait, discard_title,
-    is_undelivered_work, isolation_offer, new_agent_entries, new_agent_plan,
-    new_agent_plan_offering, repo_choices, repo_title, state_dot, state_kind, state_label,
-    state_token, status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity, DotStyle,
-    LeftPaneMode, NewAgentPlan, StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL,
-    CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT,
-    DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
+    close_description, command_error_text, connection_banner, create_wait, create_wait_placed,
+    discard_title, is_undelivered_work, isolation_offer, new_agent_entries, new_agent_entries_with,
+    new_agent_plan, new_agent_plan_offering, new_agent_plan_with, repo_choices, repo_title,
+    sandbox_offer, state_dot, state_kind, state_label, state_token, status_to_show, tab_error_text,
+    tab_title, AgentMark, BannerSeverity, DotStyle, LeftPaneMode, NewAgentPlan, StateKind,
+    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
+    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+    OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_center_host::HostError;
 use smithagents_client::ClientError;
@@ -24,6 +26,7 @@ use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{ContainerEngineStatus, EngineState};
+use smithagents_core::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
 
 fn agent(name: &str) -> Agent {
     let at: DateTime<Utc> = "2026-11-24T09:00:00Z".parse().unwrap();
@@ -2149,6 +2152,204 @@ fn a_create_of_a_container_agent_waits_the_container_timeout() {
         create_wait(None, false, Some(&container), short),
         short,
         "a repository without source control: its agent works in its folder under any default"
+    );
+}
+
+fn status_of(kind: SandboxKind, state: SandboxState) -> SandboxStatus {
+    tool_status(kind, state, None, None, &[])
+}
+
+#[test]
+fn no_sandbox_entry_under_a_container_default() {
+    let mut defaults = sandbox_default(Some(SandboxKind::StrandsBox));
+    defaults.isolation.default = Isolation::Container;
+    let ready = [
+        status_of(SandboxKind::StrandsBox, SandboxState::Ready),
+        status_of(SandboxKind::DockerSandboxes, SandboxState::Ready),
+    ];
+    assert!(sandbox_offer(Some(&defaults), &ready).is_empty());
+}
+
+#[test]
+fn a_ready_tool_is_offered_and_one_never_checked_is_not() {
+    let defaults = sandbox_default(None);
+    let statuses = [
+        status_of(SandboxKind::StrandsBox, SandboxState::Ready),
+        status_of(SandboxKind::DockerSandboxes, SandboxState::Unknown),
+    ];
+    assert_eq!(
+        sandbox_offer(Some(&defaults), &statuses),
+        [SandboxChoice::StrandsBox]
+    );
+    let missing = [status_of(
+        SandboxKind::StrandsBox,
+        SandboxState::NotInstalled,
+    )];
+    assert!(
+        sandbox_offer(Some(&defaults), &missing).is_empty(),
+        "only a ready tool is offered"
+    );
+    assert!(
+        sandbox_offer(Some(&defaults), &[]).is_empty(),
+        "a daemon that says nothing of its tools"
+    );
+    let restarted = [
+        status_of(SandboxKind::StrandsBox, SandboxState::Unknown),
+        status_of(SandboxKind::DockerSandboxes, SandboxState::Unknown),
+    ];
+    assert!(
+        sandbox_offer(Some(&defaults), &restarted).is_empty(),
+        "after a restart no tool is offered until it is checked again"
+    );
+    assert_eq!(
+        sandbox_offer(None, &statuses),
+        [SandboxChoice::StrandsBox],
+        "defaults not loaded read as no default"
+    );
+}
+
+#[test]
+fn under_a_sandbox_default_its_own_entry_is_the_plain_one_and_without_a_sandbox_is_offered() {
+    let defaults = sandbox_default(Some(SandboxKind::StrandsBox));
+    let ready = [
+        status_of(SandboxKind::StrandsBox, SandboxState::Ready),
+        status_of(SandboxKind::DockerSandboxes, SandboxState::Ready),
+    ];
+    assert_eq!(
+        sandbox_offer(Some(&defaults), &ready),
+        [SandboxChoice::DockerSandboxes, SandboxChoice::None]
+    );
+    let not_installed = [
+        status_of(SandboxKind::StrandsBox, SandboxState::Ready),
+        status_of(SandboxKind::DockerSandboxes, SandboxState::NotInstalled),
+    ];
+    assert_eq!(
+        sandbox_offer(Some(&defaults), &not_installed),
+        [SandboxChoice::None]
+    );
+}
+
+#[test]
+fn the_sandbox_entries_follow_each_repository_s_own() {
+    let (git, plain) = (
+        repo_with_git("/path/to/alpha"),
+        plain_repo("/path/to/notes"),
+    );
+    let entries = new_agent_entries_with(
+        &[git.clone(), plain.clone()],
+        &[git.id, plain.id],
+        git.id,
+        Some(Isolation::Container),
+        &[SandboxChoice::DockerSandboxes, SandboxChoice::None],
+    );
+    let seen: Vec<(&str, Option<Isolation>, Option<SandboxChoice>)> = entries
+        .iter()
+        .map(|e| (e.title.as_str(), e.isolation, e.sandbox))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("alpha", None, None),
+            ("alpha in a container", Some(Isolation::Container), None),
+            (
+                "alpha in Docker Sandboxes",
+                None,
+                Some(SandboxChoice::DockerSandboxes)
+            ),
+            ("alpha without a sandbox", None, Some(SandboxChoice::None)),
+            ("notes", None, None),
+            (
+                "notes in Docker Sandboxes",
+                None,
+                Some(SandboxChoice::DockerSandboxes)
+            ),
+            ("notes without a sandbox", None, Some(SandboxChoice::None)),
+        ]
+    );
+    assert!(matches!(
+        new_agent_plan_with(
+            std::slice::from_ref(&git),
+            None,
+            None,
+            &[SandboxChoice::None]
+        ),
+        NewAgentPlan::Pick { .. }
+    ));
+    assert!(
+        !matches!(
+            new_agent_plan_with(&[git], None, None, &[]),
+            NewAgentPlan::Pick { .. }
+        ),
+        "one entry creates at once"
+    );
+}
+
+#[test]
+fn a_docker_sandboxes_create_waits_ten_minutes() {
+    use std::time::Duration;
+
+    let wait = |isolation, sandbox, scm, d: &AgentDefaults| {
+        create_wait_placed(isolation, sandbox, scm, Some(d), Duration::from_secs(60))
+    };
+    let none = sandbox_default(None);
+    assert_eq!(
+        wait(None, Some(SandboxChoice::DockerSandboxes), false, &none),
+        SANDBOX_CREATE_TIMEOUT
+    );
+    assert_eq!(
+        wait(None, Some(SandboxChoice::StrandsBox), true, &none),
+        Duration::from_secs(60)
+    );
+    let docker = sandbox_default(Some(SandboxKind::DockerSandboxes));
+    assert_eq!(wait(None, None, true, &docker), SANDBOX_CREATE_TIMEOUT);
+    assert_eq!(
+        wait(None, Some(SandboxChoice::None), true, &docker),
+        Duration::from_secs(60)
+    );
+    assert_eq!(
+        wait(Some(Isolation::Container), None, true, &docker),
+        CONTAINER_COMMAND_TIMEOUT
+    );
+    assert_eq!(SANDBOX_CREATE_TIMEOUT, Duration::from_secs(600));
+}
+
+#[test]
+fn a_sandboxed_agent_s_mark_and_close_text() {
+    let boxed = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    assert_eq!(agent_marks(&boxed), [AgentMark::StrandsBox]);
+    assert_eq!(
+        (AgentMark::StrandsBox.label(), AgentMark::StrandsBox.word()),
+        ("Strands Box", "strands-box")
+    );
+    assert_eq!(
+        (
+            AgentMark::DockerSandboxes.label(),
+            AgentMark::DockerSandboxes.word()
+        ),
+        ("Docker Sandboxes", "docker-sandboxes")
+    );
+    assert_eq!(close_description(&boxed), "Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.");
+    let boxed_here = Agent {
+        isolation: Isolation::Folder,
+        branch: None,
+        ..boxed.clone()
+    };
+    assert_eq!(close_description(&boxed_here), "Its chat tab closes and it leaves the list. The folder is not touched. Its Strands Box profile is removed; SmithAgents keeps the records.");
+    let in_sbx = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    assert_eq!(close_description(&in_sbx), "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it did not commit. Its branch stays on this computer.");
+    let in_sbx_here = Agent {
+        isolation: Isolation::Folder,
+        branch: None,
+        ..in_sbx.clone()
+    };
+    assert_eq!(
+        close_description(&in_sbx_here),
+        "Its chat tab closes and it leaves the list. The folder is not touched. Its sandbox is removed."
+    );
+    let rows = agent_rows_from([&in_sbx], None, &[], |_| None);
+    assert_eq!(
+        rows[0].a11y_label,
+        format!("Venus, {}, Docker Sandboxes", rows[0].state_label)
     );
 }
 
