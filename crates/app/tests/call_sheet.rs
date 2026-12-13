@@ -203,6 +203,16 @@ fn open_shell(
     fake: FakeOperations,
     prepare: impl FnOnce(&mut ShellModel),
 ) -> Opened {
+    open_shell_sized(cx, fake, prepare, (1200., 1600.))
+}
+
+/// [`open_shell`] in a window of `size`.
+fn open_shell_sized(
+    cx: &mut TestAppContext,
+    fake: FakeOperations,
+    prepare: impl FnOnce(&mut ShellModel),
+    size: (f32, f32),
+) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut options = ShellOptions {
         operation_commands: Some(Rc::new(fake.clone())),
@@ -214,7 +224,7 @@ fn open_shell(
     options
         .model
         .apply(Action::ConnectionChanged(Connection::Connected));
-    let (window, shell) = open_shell_options(cx, options, (1200., 1600.));
+    let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
     frame(cx, window);
@@ -1272,6 +1282,37 @@ fn a_long_message_is_drawn_whole(cx: &mut TestAppContext) {
         cancel.bottom() <= surface.bottom(),
         "Cancel is in the dialog: {cancel:?} in {surface:?}"
     );
+}
+
+/// In a window too short for the whole sheet, the message's box gives way: it is shorter than
+/// its share of the window, and Cancel and Start stay in the dialog.
+#[gpui_kit::test]
+fn in_a_short_window_the_message_gives_way(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    answer_connect(&fake, vec![triage()]);
+    let height = 360.;
+    let opened = open_shell_sized(cx, fake, |_| {}, (1200., height));
+    let window = opened.window;
+    let mut long = preview(1, 0, false);
+    long.message = (1..=200)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    opened.fake.answer_preview(Ok(long));
+    open_sheet(cx, &opened, request());
+    let the_box = bounds_of(cx, window, CALL_MESSAGE_ID);
+    assert!(
+        the_box.size.height < px(height * 0.45),
+        "the box gave way: {the_box:?}"
+    );
+    let surface = bounds_of(cx, window, "surface");
+    for id in [CALL_CANCEL_ID, CALL_START_ID] {
+        let button = bounds_of(cx, window, id);
+        assert!(
+            button.bottom() <= surface.bottom(),
+            "{id} is in the dialog: {button:?} in {surface:?}"
+        );
+    }
 }
 
 #[gpui_kit::test]
