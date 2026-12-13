@@ -40,8 +40,8 @@ use gpui_kit::{
 use smithagents_app::layout_store::BottomPaneLayout;
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::on_alert_vm::{
-    removed_text, saved_text, CONTAINER_TEXT, NO_INTENT_TEXT, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT,
-    UNLISTED_TEXT,
+    removed_text, saved_text, unread_text, CONTAINER_TEXT, NO_INTENT_TEXT, ON_ALERT_SILENT_TEXT,
+    ON_ALERT_TEXT, UNLISTED_TEXT,
 };
 use smithagents_app::operation_form_vm::ceiling_text;
 use smithagents_app::operations::{OperationsModel, OperationsRead};
@@ -50,7 +50,7 @@ use smithagents_app::sheet_vm::CLOSE_LABEL;
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ShellServices, ShellState};
 use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
+use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::alerts::{
     monitor_edit_id, monitor_follow_up_line_id, monitor_on_alert_id,
 };
@@ -366,6 +366,24 @@ fn answer_reread(fake: &FakeOperations) {
     fake.answer_operations(Ok(operations()));
     fake.answer_follow_ups(Ok(Vec::new()));
     fake.answer_caps(Ok(caps(Some(2000), Some(5))));
+}
+
+/// Connected again, the connect's reads answered as the first's.
+fn reconnect(cx: &mut TestAppContext, opened: &Opened) {
+    answer_reread(&opened.fake);
+    opened.fake.answer_calls(Ok(Vec::new()));
+    opened.monitors.answer_monitors(Ok(both_monitors()));
+    opened.monitors.answer_open_alerts(Ok(Vec::new()));
+    dispatch(cx, opened, Action::ConnectionChanged(Connection::Connected));
+}
+
+/// The link drops.
+fn drop_link(cx: &mut TestAppContext, opened: &Opened) {
+    dispatch(
+        cx,
+        opened,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
 }
 
 #[gpui_kit::test]
@@ -817,15 +835,7 @@ fn nothing_is_sent_while_the_link_is_down(cx: &mut TestAppContext) {
         "When it alerts… is offered while the link is down"
     );
     // Connected again and read, the button and Save are back.
-    answer_reread(&opened.fake);
-    opened.fake.answer_calls(Ok(Vec::new()));
-    opened.monitors.answer_monitors(Ok(both_monitors()));
-    opened.monitors.answer_open_alerts(Ok(Vec::new()));
-    dispatch(
-        cx,
-        &opened,
-        Action::ConnectionChanged(Connection::Connected),
-    );
+    reconnect(cx, &opened);
     assert!(drawn(cx, window, monitor_on_alert_id("m1")));
     open_sheet(cx, &opened, "m1", None);
     choose(cx, window, ON_ALERT_OPERATION_ID, 1);
@@ -1032,15 +1042,7 @@ fn try_again_is_not_offered_while_the_link_is_down(cx: &mut TestAppContext) {
     );
     assert_eq!(on_alert_reads(&opened.fake), 1);
     // Connected again, `Try again` is back and reads.
-    answer_reread(&opened.fake);
-    opened.fake.answer_calls(Ok(Vec::new()));
-    opened.monitors.answer_monitors(Ok(both_monitors()));
-    opened.monitors.answer_open_alerts(Ok(Vec::new()));
-    dispatch(
-        cx,
-        &opened,
-        Action::ConnectionChanged(Connection::Connected),
-    );
+    reconnect(cx, &opened);
     assert_eq!(
         text(cx, window, ON_ALERT_SAID_ID).as_deref(),
         Some("What this monitor runs could not be read: internal error")
@@ -1077,7 +1079,68 @@ fn a_drop_during_a_save_says_to_look_and_lets_the_sheet_close(cx: &mut TestAppCo
         !enabled(cx, window, ON_ALERT_SAVE_ID),
         "Save is on while the link is down"
     );
+    // Connected again, the read is unread too: `Try again` reads what the
+    // save did, and what was said of it goes.
+    opened.fake.release();
+    reconnect(cx, &opened);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID).as_deref(),
+        Some(ON_ALERT_SILENT_TEXT)
+    );
+    assert!(!enabled(cx, window, ON_ALERT_SAVE_ID), "Save is on unread");
+    assert!(
+        drawn(cx, window, ON_ALERT_TRY_AGAIN_ID),
+        "no Try again beside the silence"
+    );
+    opened
+        .fake
+        .answer_on_alert(Ok(Some(follow_up("m1", "triage"))));
+    click(cx, window, ON_ALERT_TRY_AGAIN_ID);
+    assert!(
+        !drawn(cx, window, ON_ALERT_SAID_ID),
+        "the silence is still said"
+    );
+    assert!(!enabled(cx, window, ON_ALERT_SAVE_ID), "nothing changed");
     click(cx, window, ON_ALERT_CANCEL_ID);
     assert!(!drawn(cx, window, ON_ALERT_SHEET_ID));
     assert_eq!(writes(&opened.fake).len(), 1, "one save");
+}
+
+/// What the sheet says of a read that got no answer.
+fn unanswered() -> String {
+    unread_text(DAEMON_SILENT_TEXT)
+}
+
+#[gpui_kit::test]
+fn a_read_taken_before_a_drop_is_read_again_before_anything_is_saved(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    open_sheet(cx, &opened, "m1", Some(follow_up("m1", "triage")));
+    choose(cx, window, ON_ALERT_RUN_CAP_ID, RUN_CAP_TEN);
+    assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
+    drop_link(cx, &opened);
+    reconnect(cx, &opened);
+    assert!(
+        !enabled(cx, window, ON_ALERT_SAVE_ID),
+        "Save is on with a read taken before the drop"
+    );
+    for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID] {
+        assert!(!enabled(cx, window, control), "{control} is on");
+    }
+    assert_eq!(text(cx, window, ON_ALERT_SAID_ID), Some(unanswered()));
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert!(writes(&opened.fake).is_empty(), "a save was sent unread");
+    // Read again, what the monitor runs now is chosen, and a change may be saved.
+    let mut now = follow_up("m1", "triage");
+    now.on_alert.run_cap = CapSetting::NoLimit;
+    opened.fake.answer_on_alert(Ok(Some(now)));
+    click(cx, window, ON_ALERT_TRY_AGAIN_ID);
+    assert_eq!(
+        text(cx, window, ON_ALERT_RUN_CAP_ID).as_deref(),
+        Some("No limit")
+    );
+    assert!(!enabled(cx, window, ON_ALERT_SAVE_ID), "nothing changed");
+    choose(cx, window, ON_ALERT_RUN_CAP_ID, RUN_CAP_TEN);
+    assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
+    assert!(writes(&opened.fake).is_empty());
 }

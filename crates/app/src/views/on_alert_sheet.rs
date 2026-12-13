@@ -9,6 +9,9 @@
 //!   the monitor runs is never written over unread. The answer chooses what
 //!   it read and goes to the model, so the monitor's row shows the count and
 //!   the note as read now (the daemon publishes no event when they change).
+//!   A read answered before the link dropped is no read of what the daemon
+//!   holds after it: the drop makes it unread again, as a read that got no
+//!   answer, and nothing is read by itself on the reconnect.
 //! - **What it lists.** `Operation`: `None`, the prompt-based operations that
 //!   open a chat and apply to the monitor (one record for an `each` monitor,
 //!   a view's records for a `count` one, over its target), then the one read
@@ -274,13 +277,11 @@ impl OnAlertSheet {
                     target.focus(window, cx);
                 });
             }),
-            // A dropped connection ends the waits that are out.
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
                     if matches!(event, ConnectionEvent::Dropped) {
-                        this.reading.give_up();
-                        this.saving.give_up();
+                        this.on_dropped();
                     }
                     cx.notify();
                 },
@@ -316,6 +317,19 @@ impl OnAlertSheet {
             if *held != self.monitor {
                 self.monitor = held.clone();
             }
+        }
+    }
+
+    /// A dropped connection ends the waits that are out, and a read answered
+    /// before it is no read of what the daemon holds after it: unless saved,
+    /// the sheet goes back to unread, as a read that got no answer, until
+    /// `Try again` answers. Nothing is read by itself on the reconnect.
+    fn on_dropped(&mut self) {
+        self.reading.give_up();
+        self.saving.give_up();
+        if !self.saved && matches!(self.read, Read::Answered(_)) {
+            tracing::debug!(monitor = %self.monitor.id, "the link dropped; a monitor's operation is unread");
+            self.read = Read::Failed(DAEMON_SILENT_TEXT.to_owned());
         }
     }
 
@@ -377,6 +391,10 @@ impl OnAlertSheet {
         self.read = match outcome {
             CommandOutcome::Answered(follow_up) => {
                 tracing::debug!(%monitor, set = follow_up.is_some(), "a monitor's operation read");
+                // What was said of an earlier save is answered by this read.
+                if !matches!(self.note, Some(Note::Saved(_))) {
+                    self.note = None;
+                }
                 let on_alert = follow_up.as_ref().map(|f| f.on_alert.clone());
                 self.chosen = on_alert.as_ref().map(|read| read.operation_id.clone());
                 self.run_cap = on_alert
@@ -730,8 +748,10 @@ impl OnAlertSheet {
     fn said(&self, paint: &Paint, cx: &App) -> Option<(String, Hsla, bool)> {
         match &self.note {
             Some(Note::Saved(text)) => return Some((text.clone(), paint.foreground, false)),
+            // A drop during the save also left the read unread: `Try again` reads it.
             Some(Note::Silent) => {
-                return Some((ON_ALERT_SILENT_TEXT.to_owned(), paint.destructive, false))
+                let retry = self.linked(cx) && matches!(self.read, Read::Failed(_));
+                return Some((ON_ALERT_SILENT_TEXT.to_owned(), paint.destructive, retry));
             }
             Some(Note::Refused(_)) | None => {}
         }
