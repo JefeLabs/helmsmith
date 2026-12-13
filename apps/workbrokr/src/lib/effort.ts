@@ -1385,8 +1385,10 @@ export function archivePaths(
   }
   if (archived.length > 0) ensureExcluded(repoRoot, [`${ARCHIVE_DIR}/`]);
   if (existsSync(areaRoot)) {
+    // only this area's own archives, named by their stamp: an area may hold another's folder
+    // (area `shop` holds `shop/cart`'s), which its retention never counts or deletes
     const stamps = readdirSync(areaRoot, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
+      .filter((d) => d.isDirectory() && /^\d{8}-\d{6}$/.test(d.name))
       .map((d) => d.name)
       .sort()
       .reverse();
