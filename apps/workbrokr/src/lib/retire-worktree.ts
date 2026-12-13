@@ -442,7 +442,7 @@ function moduleRepos(gitDir: string, worktree: string): string[] {
       const path = join(dir, bad);
       throw new WorkkitError(
         'NAME_NOT_UTF8',
-        `${path}, kept in the worktree's registration where git keeps a submodule's repository, has a name that is not valid UTF-8 (U+FFFD stands for its bytes), which workbrokr reads as UTF-8 and cannot look up, so it cannot judge whether that repository holds commits held nowhere else, and it would be deleted with the registration. Check its commits by hand (\`git -C <that folder> log --branches --not --remotes\` shows those not pushed), then remove the worktree with git yourself (\`git worktree remove\`)`,
+        `${path}, kept in the worktree's registration where git keeps a submodule's repository, has a name that is not valid UTF-8 (U+FFFD stands for its bytes), which workbrokr reads as UTF-8 and cannot look up, so it cannot judge whether that repository holds commits held nowhere else, and it would be deleted with the registration. Check its commits by hand (\`git -C <that folder> --work-tree=. log --branches --not --remotes\` shows those not pushed; \`--work-tree=.\` lets it run when the submodule's folder in the worktree is gone), then remove the worktree with git yourself: \`git worktree remove --force <path>\`, as git removes no worktree holding submodules without it; \`--force\` also skips git's check for uncommitted files, so look at \`git status\` there first`,
         { worktree, path, name: bad },
       );
     }
