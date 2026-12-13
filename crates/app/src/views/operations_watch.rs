@@ -69,6 +69,7 @@ pub enum OperationsReadState {
     /// None is in flight, and the operations' last read did not fail (or the
     /// connection dropped since).
     Idle,
+    /// A read is out: every list it asked for has not answered or been given up yet.
     Reading,
     /// The operations' read was refused or got no answer: the reason as a person reads it.
     Failed(String),
