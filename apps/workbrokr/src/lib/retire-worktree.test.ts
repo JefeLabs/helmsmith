@@ -376,19 +376,17 @@ describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot re
   });
 
   it.each([
-    ['it cannot list', 0o000],
-    ['it can list but not enter', 0o444],
+    ['FOLDER_UNREADABLE', 'it cannot list', 0o000],
+    // as on a first retire: what it can list but not enter is a folder it cannot delete from
+    ['FOLDER_UNWRITABLE', 'it can list but not enter', 0o444],
   ])(
-    'FOLDER_UNREADABLE: a rerun refuses a folder %s, keeps its mark, and finishes once it can',
-    async (_how, mode) => {
+    '%s: a rerun refuses a folder %s, keeps its mark, and finishes once it can',
+    async (code, _how, mode) => {
       const dir = cache();
       await cutOff((folder) => rmSync(join(folder, 'README.md')));
       chmodSync(dir, mode);
       try {
-        await expect(retire()).rejects.toMatchObject({
-          code: 'FOLDER_UNREADABLE',
-          details: { path: dir },
-        });
+        await expect(retire()).rejects.toMatchObject({ code, details: { path: dir } });
         expect(marks()).toHaveLength(1);
       } finally {
         chmodSync(dir, 0o755);
@@ -425,6 +423,25 @@ describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot de
     }
     expect(existsSync(join(dir, 'app'))).toBe(true);
     await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('FOLDER_UNWRITABLE: a rerun refuses one before deleting more, keeps its mark, and finishes once it can', async () => {
+    const dir = build();
+    await cutOff((folder) => rmSync(join(folder, 'README.md')));
+    chmodSync(dir, 0o555);
+    try {
+      await expect(retire()).rejects.toMatchObject({
+        code: 'FOLDER_UNWRITABLE',
+        details: { path: dir },
+      });
+      expect(marks()).toHaveLength(1);
+      expect(existsSync(join(dir, 'app'))).toBe(true);
+      expect(existsSync(join(wt, '.gitignore'))).toBe(true);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect((await retire()).message).toMatch(/finished a removal that was cut off/);
     expect(existsSync(wt)).toBe(false);
   });
 

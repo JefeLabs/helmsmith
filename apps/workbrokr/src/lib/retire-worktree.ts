@@ -755,13 +755,18 @@ const notMarked = (folder: string) =>
  * folders' times change with the removal's own deletions, and a file's ctime changes whenever
  * another hard link to it is deleted, here or in another worktree (pnpm hard-links from its store
  * where the file system cannot clone, as on ext4; cargo links its incremental objects). So a file
- * moved or copied in with its old mtime is not seen.
+ * moved or copied in with its old mtime is not seen. Before it deletes more, the rerun also refuses
+ * a folder it cannot delete from, as the first walk does (`deletableIn`): one that holds entries,
+ * and the folder's parent.
  */
 function changedAfterMarker(folder: string): string | undefined {
   const marker = join(folder, MARKER);
   const since = statIn(folder, marker).mtimeNs;
+  deletableIn(dirname(folder));
   const walk = (dir: string): string | undefined => {
-    for (const d of entriesOf(dir)) {
+    const entries = entriesOf(dir);
+    if (entries.length > 0) deletableIn(dir);
+    for (const d of entries) {
       const p = join(dir, d.name);
       if (d.isDirectory()) {
         const found = walk(p);
@@ -836,8 +841,13 @@ function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   try {
     return judgeMark(s, m);
   } catch (err) {
-    // a folder it cannot read is refused like a changed one, its mark kept for the rerun that can
-    if (err instanceof WorkkitError && err.code === 'FOLDER_UNREADABLE') return err;
+    // a folder it cannot read, or delete from, is refused like a changed one, its mark kept for the
+    // rerun that can
+    if (
+      err instanceof WorkkitError &&
+      (err.code === 'FOLDER_UNREADABLE' || err.code === 'FOLDER_UNWRITABLE')
+    )
+      return err;
     throw err;
   }
 }
