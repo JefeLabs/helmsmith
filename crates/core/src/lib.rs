@@ -54,13 +54,26 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// /v1/agents/{id}/pull-request); a clone from a host (POST /v1/repos: the
 /// choice clone and clone_from); Deliver's compare_url from the holding plugin's
 /// compare page.
-/// 18: prompt-based operations: GET, POST, PUT, DELETE /v1/prompt-operations…,
+/// 18: a message's mode: mode (ask, plan or agent) on the message and chat
+/// bodies and on a chat message; modes in the programs status; and the
+/// refusals 400 mode_unsupported and 409 mode_unavailable. An older daemon
+/// would run Ask and Plan as Agent.
+/// 19: an agent's folder and changes: GET /v1/agents/{id}/files (one folder,
+/// ?path=) and GET /v1/agents/{id}/changes, with the errors invalid_path,
+/// agent_files_unavailable and agent_files_timeout.
+/// 20: a chat message's part: kind, part (folded), open, rev and updated_at;
+/// the event message_updated; GET /v1/agents/{id}/messages/{seq}; the chat
+/// stream's reasoning, data-part and data-thinking chunks, and each text's id
+/// its message's.
+/// 21: a program's models and thinking levels in its status; an agent's model
+/// and effort; `PATCH /v1/agents/{id}`.
+/// 22: prompt-based operations: GET, POST, PUT, DELETE /v1/prompt-operations…,
 /// POST /v1/prompt-operations/{id}/calls, GET /v1/operation-calls, GET and PUT
 /// /v1/settings/operation-caps, a monitor's operation (GET, PUT, DELETE
 /// /v1/monitors/{id}/on-alert, GET /v1/monitor-follow-ups), the catalog's
 /// operations, an intent's origin operation, and the events
 /// prompt_operations_updated and operation_call_updated.
-pub const PROTOCOL: u32 = 18;
+pub const PROTOCOL: u32 = 22;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 
@@ -69,6 +82,7 @@ pub(crate) mod schema_helpers;
 
 pub mod action;
 pub mod agent;
+pub mod agent_files;
 pub mod daemon;
 pub mod event;
 pub mod feedback;
@@ -80,6 +94,7 @@ pub mod limits;
 pub mod monitor;
 pub mod overrides;
 pub mod palette;
+pub mod parts;
 pub mod plugin;
 pub mod program;
 pub mod prompt_operation;

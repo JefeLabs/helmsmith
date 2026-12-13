@@ -52,6 +52,7 @@ use crate::secrets::{
 use crate::sign_ins::turn::TurnSignal;
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
+use key_source::KeySources;
 
 /// Prefix of the assistant message recorded when a turn fails.
 pub(super) const FAILURE_PREFIX: &str = "Agent process failed: ";
@@ -146,6 +147,9 @@ pub(super) struct Inner {
     /// How long a completed turn's process is given to exit by itself, in
     /// milliseconds: [`EXIT_GRACE`] unless a test shortened it.
     pub(super) exit_grace_ms: AtomicU64,
+    /// By agent, the key source its last Agent turn read, for the
+    /// key-source notice ([`key_source`]). Never held across an `.await`.
+    pub(super) key_sources: Mutex<KeySources>,
 }
 
 /// The start gates, one for each program, made once with the service: no
@@ -178,6 +182,12 @@ impl Inner {
     /// How long a completed turn's process is given to exit by itself.
     pub(super) fn exit_grace(&self) -> Duration {
         Duration::from_millis(self.exit_grace_ms.load(Ordering::Relaxed))
+    }
+
+    /// The agents' kept key sources. A map's insert or removal cannot leave
+    /// it inconsistent, so a poisoned lock is still usable.
+    pub(super) fn key_sources(&self) -> MutexGuard<'_, KeySources> {
+        self.key_sources.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -287,6 +297,16 @@ pub(super) enum TurnEnd {
     Dead,
 }
 
+impl TurnEnd {
+    /// The agent's state after a turn that ended so.
+    pub(super) fn state(&self) -> AgentState {
+        match self {
+            TurnEnd::Done => AgentState::Done,
+            TurnEnd::Dead => AgentState::Dead,
+        }
+    }
+}
+
 /// Records what a turn reports for the limits through the monitor, when one
 /// is connected: the run's usage, and every reading of the plan. A record
 /// that cannot be saved is logged and the turn goes on.
@@ -333,6 +353,10 @@ impl TurnRecorder {
 /// Text is saved as its own message whenever a tool call follows it, so the
 /// transcript keeps the order in which things happened. Separate text blocks
 /// within one saved message are joined by a blank line.
+///
+/// The text has its row's id from the first text after the last take that
+/// holds more than white space, so what streams of it and the row it is
+/// saved as share one id.
 #[derive(Default)]
 pub(super) struct Reply {
     pub(super) pending: String,
@@ -340,6 +364,22 @@ pub(super) struct Reply {
     pub(super) new_block: bool,
     /// Some assistant text of this turn has been taken for saving.
     pub(super) taken_any: bool,
+    /// The id of the pending text's row.
+    id: Option<MessageId>,
+    /// The bytes of the pending text [`Reply::push`] has given.
+    given: usize,
+}
+
+/// A reply's text taken for saving, with the id of its row.
+pub(super) struct ReplyText {
+    pub(super) id: MessageId,
+    pub(super) text: String,
+}
+
+/// What [`Reply::push`] appended, with the id of the text it is part of.
+pub(super) struct Pushed {
+    pub(super) id: MessageId,
+    pub(super) text: String,
 }
 
 impl Reply {
@@ -347,25 +387,44 @@ impl Reply {
         self.new_block = !self.pending.is_empty();
     }
 
-    pub(super) fn push(&mut self, text: &str) {
+    /// Appends `text`: the text's id and what of it was not given yet, the
+    /// blank line before a new block included. `None` for an empty `text`,
+    /// and while the pending text is white space alone, which [`Reply::take`]
+    /// drops: it is given with the first text that holds more, so no id is
+    /// given that no row will have.
+    pub(super) fn push(&mut self, text: &str) -> Option<Pushed> {
         if text.is_empty() {
-            return;
+            return None;
         }
         if std::mem::take(&mut self.new_block) {
             self.pending.push_str("\n\n");
         }
         self.pending.push_str(text);
+        if self.pending.trim().is_empty() {
+            return None;
+        }
+        let start = std::mem::replace(&mut self.given, self.pending.len());
+        Some(Pushed {
+            id: *self.id.get_or_insert_with(MessageId::new),
+            text: self.pending[start..].to_owned(),
+        })
     }
 
-    /// The pending text, if there is any worth saving; empties the buffer.
-    pub(super) fn take(&mut self) -> Option<String> {
+    /// The pending text, if there is any worth saving, with its id; empties
+    /// the buffer, and the next text has an id of its own.
+    pub(super) fn take(&mut self) -> Option<ReplyText> {
         self.new_block = false;
+        self.given = 0;
         let text = std::mem::take(&mut self.pending);
+        let id = self.id.take();
         if text.trim().is_empty() {
             return None;
         }
         self.taken_any = true;
-        Some(text)
+        Some(ReplyText {
+            id: id.unwrap_or_default(),
+            text,
+        })
     }
 }
 
@@ -399,6 +458,7 @@ impl AgentService {
                 exit_grace_ms: AtomicU64::new(
                     u64::try_from(EXIT_GRACE.as_millis()).unwrap_or(u64::MAX),
                 ),
+                key_sources: Mutex::default(),
             }),
         }
     }
@@ -511,6 +571,8 @@ impl AgentService {
 mod agents;
 mod containers;
 mod error;
+mod key_source;
+mod parts;
 mod repos;
 mod sandboxes;
 mod turn;
@@ -528,6 +590,7 @@ pub use containers::{
 };
 pub use error::ServiceError;
 pub(crate) use error::{refusal_sentence, PROGRAM_HELD_CLASS, PROGRAM_UNAVAILABLE_CLASS};
+use parts::TurnParts;
 use repos::discard_unsaved;
 pub use sandboxes::{
     program_unsupported as sandbox_program_unsupported, sign_in_not_carried,

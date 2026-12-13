@@ -1,7 +1,8 @@
-//! Migration 0020's tables through the store: a person's prompt-based
-//! operations, the operation a monitor runs when it alerts, each call of an
-//! operation, an agent's own model and thinking level, and the caps' defaults
-//! (`store/operations.rs`, `store/agents.rs`, `store/settings.rs`).
+//! Migration 0023's tables through the store: a person's prompt-based
+//! operations, the operation a monitor runs when it alerts and each call of an
+//! operation; with them, an agent's own model and thinking level (migration
+//! 0022's) and the caps' defaults (`store/operations.rs`, `store/agents.rs`,
+//! `store/settings.rs`).
 
 use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::{
@@ -185,6 +186,8 @@ async fn add_agent(
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     store
         .insert_agent(&agent)

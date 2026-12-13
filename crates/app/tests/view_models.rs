@@ -1,6 +1,7 @@
 mod common;
 
 use chrono::{DateTime, Duration, Utc};
+use common::intents::intent;
 use smithagents_app::link::{LinkError, LinkErrorKind, LinkFailure};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::tabs::TabError;
@@ -19,8 +20,8 @@ use smithagents_client::ClientError;
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, CONTAINER_CLONE_TIMEOUT,
 };
-use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::ids::{AgentId, IntentId, RepoId};
+use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{ContainerEngineStatus, EngineState};
 
@@ -46,6 +47,8 @@ fn agent(name: &str) -> Agent {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     }
 }
 
@@ -615,6 +618,137 @@ fn an_unnamed_agent_still_has_a_label() {
     assert_eq!(row.a11y_label, "Unnamed agent, idle");
 }
 
+/// `agent("Mercury")` started for an invented intent, and that intent's id.
+fn mercury_with_an_intent() -> (Agent, IntentId) {
+    let id = IntentId::new();
+    let mercury = Agent {
+        intent_id: Some(id),
+        ..agent("Mercury")
+    };
+    (mercury, id)
+}
+
+#[test]
+fn a_row_s_second_line_is_its_intent_s_title() {
+    let (mercury, id) = mercury_with_an_intent();
+    let row = agent_rows_from([&mercury], None, &[], |asked| {
+        (asked == id).then(|| "Fix the login timeout".to_owned())
+    })
+    .remove(0);
+    assert_eq!(row.intent_title.as_deref(), Some("Fix the login timeout"));
+    assert_eq!(
+        row.a11y_label,
+        format!("Mercury, {}, Fix the login timeout", row.state_label)
+    );
+}
+
+#[test]
+fn a_row_without_an_intent_or_with_one_the_app_lacks_has_no_title() {
+    // No intent: even a lookup that answers for any id gives no title.
+    let mercury = agent("Mercury");
+    let row = agent_rows_from([&mercury], None, &[], |_| Some("Fix it".to_owned())).remove(0);
+    assert_eq!(row.intent_title, None, "an agent without an intent");
+    assert_eq!(row.a11y_label, format!("Mercury, {}", row.state_label));
+
+    // An intent the app does not have (not loaded yet, or gone).
+    let (mercury, _) = mercury_with_an_intent();
+    let row = agent_rows_from([&mercury], None, &[], |_| None).remove(0);
+    assert_eq!(row.intent_title, None, "an intent the app lacks");
+    assert_eq!(row.a11y_label, format!("Mercury, {}", row.state_label));
+}
+
+#[test]
+fn a_title_is_one_clean_line_and_a_blank_one_is_none() {
+    let (mercury, _) = mercury_with_an_intent();
+    let row_of =
+        |title: &str| agent_rows_from([&mercury], None, &[], |_| Some(title.to_owned())).remove(0);
+    let title_of = |title: &str| row_of(title).intent_title;
+    assert_eq!(
+        title_of("Fix\nthe\tlogin").as_deref(),
+        Some("Fix the login"),
+        "a line break and a tab"
+    );
+    assert_eq!(
+        title_of("Fix\u{202E}it").as_deref(),
+        Some("Fix it"),
+        "a right-to-left override"
+    );
+    assert_eq!(
+        title_of("Fix\u{200B}it").as_deref(),
+        Some("Fix it"),
+        "a zero-width space"
+    );
+    assert_eq!(title_of("  \n\t "), None, "a title blank once cleaned");
+
+    // The label carries the cleaned title, never the raw one.
+    let row = row_of("Fix\u{202E}it");
+    assert_eq!(
+        row.a11y_label,
+        format!("Mercury, {}, Fix it", row.state_label),
+        "the label's title is cleaned"
+    );
+    let row = row_of("  \n\t ");
+    assert_eq!(
+        row.a11y_label,
+        format!("Mercury, {}", row.state_label),
+        "a blank title adds nothing to the label"
+    );
+}
+
+#[test]
+fn the_title_comes_after_the_marks_in_the_label() {
+    let (mercury, _) = mercury_with_an_intent();
+    let container = Agent {
+        isolation: Isolation::Container,
+        ..mercury
+    };
+    let row = agent_rows_from([&container], None, &[], |_| Some("Fix it".to_owned())).remove(0);
+    assert_eq!(
+        row.a11y_label,
+        format!("Mercury, {}, Container, Fix it", row.state_label)
+    );
+}
+
+#[test]
+fn a_row_s_debug_never_prints_its_intent_s_title() {
+    let (mercury, _) = mercury_with_an_intent();
+    let row = agent_rows_from([&mercury], None, &[], |_| {
+        Some("Fix the login timeout".to_owned())
+    })
+    .remove(0);
+    let shown = format!("{row:?}");
+    for word in ["login", "timeout"] {
+        assert!(!shown.contains(word), "{shown}");
+    }
+    assert!(
+        shown.contains("Mercury"),
+        "the name is still shown: {shown}"
+    );
+}
+
+#[test]
+fn agent_rows_takes_each_agent_s_title_from_the_model_s_intents() {
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let tabs = intent("tidy-tabs", IntentState::Sent, Phase::Review);
+    let mercury = Agent {
+        intent_id: Some(zoom.id),
+        ..agent_at("Mercury", 0, 200.0, AgentState::Working)
+    };
+    let venus = Agent {
+        intent_id: Some(tabs.id),
+        ..agent_at("Venus", 1, 260.0, AgentState::Working)
+    };
+    let mut model = model_with(vec![mercury, venus]);
+    model.apply(Action::IntentsLoaded(vec![zoom, tabs]));
+    let rows = agent_rows(&model);
+    let titles: Vec<Option<&str>> = rows.iter().map(|row| row.intent_title.as_deref()).collect();
+    assert_eq!(
+        titles,
+        [Some("Fix zoom"), Some("Tidy tabs")],
+        "each its own"
+    );
+}
+
 fn repo(path: &str, minutes: i64) -> Repo {
     let start: DateTime<Utc> = "2026-11-20T09:00:00Z".parse().unwrap();
     Repo {
@@ -948,68 +1082,162 @@ mod settings_pane {
     use chrono::{DateTime, Utc};
     use smithagents_app::link::LinkError;
     use smithagents_app::view_models::{
-        font_options, nearest_step, repo_error_text, repo_matches_sent_path, repo_rows,
-        stepped_text_scale, text_scale_label, text_scale_steps, theme_options,
-        validate_repo_path_input_in, FontOptionVm, RepoRowVm, SettingsSection, ThemeOptionVm,
+        built_in_themes, default_text_scale, font_options, missing_picture_colours, nearest_step,
+        repo_error_text, repo_matches_sent_path, repo_rows, stepped_text_scale, text_scale_label,
+        text_scale_steps, text_size_presets, theme_gallery, validate_repo_path_input_in, CardKind,
+        FontOptionVm, GalleryTheme, PictureVm, RepoRowVm, SettingsSection, ThemeCardVm,
         ABSOLUTE_PATH_TEXT, CLONE_UNSUPPORTED_TEXT, DAEMON_UNREACHABLE_TEXT, ENTER_A_PATH_TEXT,
-        NOT_CONNECTED_TEXT, REPO_ADD_FAILED_TEXT, SYSTEM_THEME_LABEL,
+        NOT_CONNECTED_TEXT, REPO_ADD_FAILED_TEXT, SYSTEM_THEME_LABEL, TEXT_SIZE_PRESETS,
     };
     use smithagents_client::ClientError;
     use smithagents_core::agent::{Repo, SourceControl};
     use smithagents_core::ids::RepoId;
+    use smithagents_theme::regions::RegionColors;
     use smithagents_theme::state::ThemeChoice;
-    use smithagents_theme::tokens::{TextScale, ThemeSet};
+    use smithagents_theme::tokens::{Appearance, TextScale, ThemeSet};
 
     fn set() -> &'static ThemeSet {
         ThemeSet::embedded()
     }
 
-    fn shown(options: &[ThemeOptionVm]) -> Vec<(&str, bool)> {
-        options
+    /// The colours of the window's parts in the built-in theme `id`.
+    fn regions(id: &str) -> RegionColors {
+        let Ok(Some(native)) = set().native(id) else {
+            panic!("{id} is a built-in theme");
+        };
+        native.regions
+    }
+
+    /// The gallery of the built-in themes with `current` chosen.
+    fn gallery(current: &ThemeChoice) -> Vec<ThemeCardVm> {
+        theme_gallery(&set().base.system_pair, &built_in_themes(set()), current)
+    }
+
+    /// Each card's name, kind and whether it is the chosen one.
+    fn shown(cards: &[ThemeCardVm]) -> Vec<(&str, CardKind, bool)> {
+        cards
             .iter()
-            .map(|o| (o.label.as_str(), o.selected))
+            .map(|card| (card.label.as_str(), card.kind, card.selected))
             .collect()
     }
 
     #[test]
-    fn theme_options_list_system_first_then_each_theme_by_name() {
-        let options = theme_options(set(), &ThemeChoice::System);
+    fn the_gallery_lists_system_then_light_then_dark() {
+        let themes = built_in_themes(set());
+        let built_in: Vec<(&str, CardKind, Appearance)> = themes
+            .iter()
+            .map(|theme| (theme.id.as_str(), theme.kind, theme.appearance))
+            .collect();
+        assert_eq!(
+            built_in,
+            [
+                ("smith-dark", CardKind::BuiltIn, Appearance::Dark),
+                ("smith-light", CardKind::BuiltIn, Appearance::Light),
+            ],
+            "the set's themes, in the set's order"
+        );
+
+        let cards = gallery(&ThemeChoice::System);
         assert_eq!(SYSTEM_THEME_LABEL, "System");
         assert_eq!(
-            shown(&options),
+            shown(&cards),
             [
-                ("System", true),
-                ("Smith Dark", false),
-                ("Smith Light", false)
+                ("System", CardKind::System, true),
+                ("Smith Light", CardKind::BuiltIn, false),
+                ("Smith Dark", CardKind::BuiltIn, false),
             ]
         );
-        assert_eq!(options[0].choice, ThemeChoice::System);
-        assert_eq!(options[1].choice, ThemeChoice::Id("smith-dark".into()));
-        assert_eq!(options[2].choice, ThemeChoice::Id("smith-light".into()));
-
-        let light = theme_options(set(), &ThemeChoice::Id("smith-light".into()));
+        let choices: Vec<&ThemeChoice> = cards.iter().map(|card| &card.choice).collect();
         assert_eq!(
-            shown(&light),
+            choices,
             [
-                ("System", false),
-                ("Smith Dark", false),
-                ("Smith Light", true)
+                &ThemeChoice::System,
+                &ThemeChoice::Id("smith-light".into()),
+                &ThemeChoice::Id("smith-dark".into()),
             ]
         );
+        assert_eq!(cards[1].picture, PictureVm::Whole(regions("smith-light")));
+        assert_eq!(cards[2].picture, PictureVm::Whole(regions("smith-dark")));
+
+        let light = gallery(&ThemeChoice::Id("smith-light".into()));
+        let selected: Vec<bool> = light.iter().map(|card| card.selected).collect();
+        assert_eq!(selected, [false, true, false]);
     }
 
     #[test]
-    fn a_stale_saved_theme_selects_system() {
-        let options = theme_options(set(), &ThemeChoice::Id("retired-theme".into()));
+    fn the_system_card_pictures_both_halves() {
+        let cards = gallery(&ThemeChoice::System);
+        let system = cards.first().map(|card| (card.kind, &card.picture));
+        let halves = PictureVm::Halves {
+            light: regions("smith-light"),
+            dark: regions("smith-dark"),
+        };
+        assert_eq!(system, Some((CardKind::System, &halves)));
+    }
+
+    #[test]
+    fn a_stale_saved_theme_chooses_the_system_card() {
+        let cards = gallery(&ThemeChoice::Id("retired-theme".into()));
+        let chosen: Vec<&str> = cards
+            .iter()
+            .filter(|card| card.selected)
+            .map(|card| card.label.as_str())
+            .collect();
+        assert_eq!(chosen, ["System"]);
+    }
+
+    #[test]
+    fn own_themes_follow_the_built_ins_by_name() {
+        let own = |id: &str, name: &str, appearance: Appearance| GalleryTheme {
+            id: id.into(),
+            name: name.into(),
+            kind: CardKind::Own,
+            appearance,
+            regions: regions("smith-dark"),
+        };
+        let mut themes = built_in_themes(set());
+        // A light own theme still goes by its name, after the built-ins.
+        themes.push(own("zeta", "Zeta", Appearance::Light));
+        themes.push(own("alpha", "alpha", Appearance::Dark));
+        let cards = theme_gallery(
+            &set().base.system_pair,
+            &themes,
+            &ThemeChoice::Id("zeta".into()),
+        );
         assert_eq!(
-            shown(&options),
+            shown(&cards),
             [
-                ("System", true),
-                ("Smith Dark", false),
-                ("Smith Light", false)
+                ("System", CardKind::System, false),
+                ("Smith Light", CardKind::BuiltIn, false),
+                ("Smith Dark", CardKind::BuiltIn, false),
+                ("alpha", CardKind::Own, false),
+                ("Zeta", CardKind::Own, true),
             ]
         );
-        assert_eq!(options.iter().filter(|o| o.selected).count(), 1);
+        assert_eq!(cards[4].choice, ThemeChoice::Id("zeta".into()));
+    }
+
+    #[test]
+    fn pictures_without_colours_are_counted() {
+        let pair = &set().base.system_pair;
+        let mut themes = built_in_themes(set());
+        assert_eq!(missing_picture_colours(pair, &themes), 0, "the built-ins");
+        // A theme whose colours did not convert pictures nothing.
+        themes.push(GalleryTheme {
+            id: "blank".into(),
+            name: "Blank".into(),
+            kind: CardKind::Own,
+            appearance: Appearance::Dark,
+            regions: RegionColors::default(),
+        });
+        assert_eq!(missing_picture_colours(pair, &themes), 1, "a blank theme");
+        // System's pair names a theme the gallery does not have.
+        themes.retain(|theme| theme.id != pair.light);
+        assert_eq!(
+            missing_picture_colours(pair, &themes),
+            2,
+            "and a missing half"
+        );
     }
 
     fn scale(min: f64, max: f64, default: f64) -> TextScale {
@@ -1060,6 +1288,22 @@ mod settings_pane {
     }
 
     #[test]
+    fn the_default_text_size_is_the_step_the_steps_hold() {
+        // Off the grid: rounded to hundredths, as the steps round it.
+        let off_grid = scale(0.85, 1.5, 1.013);
+        assert_eq!(default_text_scale(&off_grid), 1.01);
+        assert!(text_scale_steps(&off_grid).contains(&default_text_scale(&off_grid)));
+        // Clamped into the bounds.
+        assert_eq!(default_text_scale(&scale(0.85, 1.5, 2.0)), 1.5);
+        assert_eq!(default_text_scale(&scale(0.85, 1.5, 0.5)), 0.85);
+        // Not a number: 1.0. Broken bounds: the default alone, the one step.
+        assert_eq!(default_text_scale(&scale(0.85, 1.5, f64::NAN)), 1.0);
+        assert_eq!(default_text_scale(&scale(1.5, 0.85, 1.013)), 1.01);
+        assert_eq!(text_scale_steps(&scale(1.5, 0.85, 1.013)), [1.01]);
+        assert_eq!(default_text_scale(&set().base.text_scale), 1.0);
+    }
+
+    #[test]
     fn the_nearest_step_falls_back_to_the_default() {
         let steps = text_scale_steps(&set().base.text_scale);
         assert_eq!(nearest_step(&steps, 1.0, 1.0), 1.0);
@@ -1092,6 +1336,53 @@ mod settings_pane {
         assert_eq!(text_scale_label(0.85), "85%");
         assert_eq!(text_scale_label(1.15), "115%");
         assert_eq!(text_scale_label(1.5), "150%");
+    }
+
+    #[test]
+    fn the_presets_are_four_sizes_on_the_keys_steps() {
+        let labels: Vec<&str> = TEXT_SIZE_PRESETS.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Small", "Default", "Large", "Larger"]);
+        let scales: Vec<f64> = TEXT_SIZE_PRESETS.iter().map(|(_, scale)| *scale).collect();
+        assert_eq!(scales, [0.90, 1.00, 1.15, 1.30]);
+        let bounds = &set().base.text_scale;
+        assert_eq!((bounds.min, bounds.max), (0.85, 1.5));
+        let steps = text_scale_steps(bounds);
+        for (label, scale) in TEXT_SIZE_PRESETS {
+            assert!(
+                (bounds.min..=bounds.max).contains(&scale),
+                "{label} in bounds"
+            );
+            assert_eq!(
+                (scale * 100.0).round() % 5.0,
+                0.0,
+                "{label}: whole 5% steps"
+            );
+            // So the keys move on from a preset in 5% steps.
+            assert!(steps.contains(&scale), "{label} is one of the keys' steps");
+        }
+    }
+
+    #[test]
+    fn only_an_exact_size_checks_a_preset() {
+        let checked = |current: f64| -> Vec<&'static str> {
+            text_size_presets(current)
+                .into_iter()
+                .filter(|preset| preset.selected)
+                .map(|preset| preset.label)
+                .collect()
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(checked(1.0), ["Default"]);
+        assert_eq!(checked(1.05), none, "between two presets");
+        assert_eq!(checked(1.149), ["Large"], "equal at two decimals");
+        assert_eq!(checked(1.3), ["Larger"]);
+        assert_eq!(checked(f64::NAN), none, "not a number");
+        assert_eq!(checked(f64::INFINITY), none);
+        let shown: Vec<(&str, f64)> = text_size_presets(1.0)
+            .into_iter()
+            .map(|preset| (preset.label, preset.scale))
+            .collect();
+        assert_eq!(shown, TEXT_SIZE_PRESETS, "each preset in order");
     }
 
     #[test]
@@ -1742,7 +2033,7 @@ fn a_container_agent_is_marked_and_its_row_says_so() {
     assert!(agent_marks(&folder).is_empty());
     assert_eq!(AgentMark::Container.label(), "Container");
     assert_eq!(AgentMark::Container.word(), "container");
-    let rows = agent_rows_from([&container, &worktree], None, &[]);
+    let rows = agent_rows_from([&container, &worktree], None, &[], |_| None);
     assert_eq!(rows[0].marks, [AgentMark::Container]);
     assert!(rows[1].marks.is_empty());
     assert_eq!(

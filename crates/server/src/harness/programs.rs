@@ -3,23 +3,30 @@
 //!
 //! A program that cannot run (missing, too old, turned off, guarded, not yet
 //! supported) fails the request with [`HarnessError::ProgramUnavailable`]
-//! before anything starts; its sentence is the program state's own.
+//! before anything starts; its sentence is the program state's own. Before
+//! that, a turn in a mode its program has no line for, or one a Strands Box
+//! cannot hold, fails with [`HarnessError::ModeRefused`].
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use smithagents_core::agent::{is_model_name, AgentProgram};
+use smithagents_core::agent::{
+    is_model_name, AgentProgram, TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
+};
+use smithagents_core::sandbox::SandboxKind;
 
+use super::agy::{place_refusal, AgyHarness};
 use super::claude::ClaudeCodeHarness;
 use super::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnPlace,
     TurnRequest,
 };
-use crate::programs::{ProgramRun, ProgramService, Unusable};
+use crate::programs::{not_shown_to_polish, polishes, ProgramRun, ProgramService, Unusable};
 use crate::tasks::TaskScope;
 
 /// The daemon's harness: each request to the adapter of its `program`, which
@@ -30,6 +37,9 @@ pub struct Programs {
     tasks: TaskScope,
     /// The model warnings this harness gave (its own, not the process's).
     notes: Arc<ModelNotes>,
+    /// What agy's runs read as the daemon's environment in place of the
+    /// process's own; none but in the tests ([`Programs::with_env_snapshot`]).
+    snapshot: Option<Arc<Vec<(OsString, OsString)>>>,
 }
 
 impl Programs {
@@ -38,6 +48,43 @@ impl Programs {
             service,
             tasks,
             notes: Arc::default(),
+            snapshot: None,
+        }
+    }
+
+    /// This harness, its agy runs reading `snapshot` as the daemon's
+    /// environment instead of the process's own, so that nothing of the
+    /// shell that runs the tests reaches them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_env_snapshot(mut self, snapshot: Vec<(OsString, OsString)>) -> Programs {
+        self.snapshot = Some(Arc::new(snapshot));
+        self
+    }
+
+    /// A turn of agy's harness `agy`, with this harness's snapshot when it
+    /// has one.
+    async fn agy_turn(
+        &self,
+        agy: AgyHarness,
+        req: TurnRequest,
+    ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        match &self.snapshot {
+            Some(snapshot) => agy.run_turn_from(req, snapshot.to_vec()).await,
+            None => agy.run_turn(req).await,
+        }
+    }
+
+    /// A structured run of agy's harness `agy`, with this harness's snapshot
+    /// when it has one.
+    async fn agy_structured(
+        &self,
+        agy: AgyHarness,
+        req: StructuredRequest,
+    ) -> Result<StructuredResult, HarnessError> {
+        match &self.snapshot {
+            Some(snapshot) => agy.run_structured_from(req, snapshot.to_vec()).await,
+            None => agy.run_structured(req).await,
         }
     }
 
@@ -65,6 +112,9 @@ impl Programs {
             AgentProgram::ClaudeCode => {
                 ClaudeCodeHarness::for_binding(&binding).run_turn(req).await
             }
+            // A bound turn is never on the host: its place refuses agy.
+            AgentProgram::Agy => Err(place_refusal(AgentProgram::Agy, &req.place)
+                .unwrap_or_else(|| agy_unsupported(|u| u.for_message()))),
             program => Err(unsupported(program, |u| u.for_message())),
         }
     }
@@ -72,6 +122,18 @@ impl Programs {
     /// What a run of `program` runs, or why it does not.
     async fn runnable(&self, program: AgentProgram) -> Result<ProgramRun, Unusable> {
         self.service.runnable(program).await
+    }
+
+    /// agy's harness of `run`, in the service's folders for agy, writing the
+    /// service's own key note; none when the service has no folders (then
+    /// `runnable` refuses agy, so it is not reached).
+    fn agy(&self, run: &ProgramRun) -> Option<AgyHarness> {
+        let folders = self.service.agy_folders()?.clone();
+        Some(AgyHarness::from_run(
+            run,
+            folders,
+            self.service.agy_key_use(),
+        ))
     }
 }
 
@@ -126,6 +188,15 @@ impl Harness for Programs {
         &self,
         mut req: TurnRequest,
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
+        // A mode the turn cannot run in is refused first: no program is
+        // looked for and nothing starts.
+        let sandbox = match &req.place {
+            TurnPlace::Sandboxed(run) => Some(run.agent.kind),
+            TurnPlace::Container(_) | TurnPlace::Host => None,
+        };
+        if let Some(sentence) = mode_refusal(req.program, req.mode, sandbox) {
+            return Err(HarnessError::ModeRefused { sentence });
+        }
         let bound = match &req.place {
             TurnPlace::Container(_) => true,
             TurnPlace::Sandboxed(run) => run.agent.kind.runs_its_own_program(),
@@ -151,6 +222,10 @@ impl Harness for Programs {
         let sandboxed = matches!(req.place, TurnPlace::Sandboxed(_));
         let started = match run.program {
             AgentProgram::ClaudeCode => ClaudeCodeHarness::from_run(&run).run_turn(req).await,
+            AgentProgram::Agy => match self.agy(&run) {
+                Some(agy) => self.agy_turn(agy, req).await,
+                None => Err(agy_unsupported(|u| u.for_message())),
+            },
             program => Err(unsupported(program, |u| u.for_message())),
         };
         // The file the check found is not there: the turn fails at once, and
@@ -176,6 +251,14 @@ impl Harness for Programs {
                 sentence: unusable.for_polish(),
             }
         })?;
+        // A pass runs only under a program shown to keep its reads inside
+        // the repository's folder.
+        if !polishes(run.program) {
+            return Err(HarnessError::ProgramUnavailable {
+                program: run.program,
+                sentence: not_shown_to_polish(run.program),
+            });
+        }
         req.model = read_model(
             req.model.take().or_else(|| run.default_model.clone()),
             "a polish pass",
@@ -183,6 +266,10 @@ impl Harness for Programs {
         );
         match run.program {
             AgentProgram::ClaudeCode => ClaudeCodeHarness::from_run(&run).run_structured(req).await,
+            AgentProgram::Agy => match self.agy(&run) {
+                Some(agy) => self.agy_structured(agy, req).await,
+                None => Err(agy_unsupported(|u| u.for_polish())),
+            },
             program => Err(unsupported(program, |u| u.for_polish())),
         }
     }
@@ -193,9 +280,44 @@ impl Harness for Programs {
 /// this equal to [`can_run`](crate::programs::can_run).
 fn has_adapter(program: AgentProgram) -> bool {
     match program {
+        AgentProgram::ClaudeCode | AgentProgram::Agy => true,
+        AgentProgram::Codex => false,
+    }
+}
+
+/// agy refused with what `runnable` says of a service without agy's folders.
+/// Built here, never by [`unsupported`], whose check fails for a program that
+/// has an adapter.
+fn agy_unsupported(sentence: fn(&Unusable) -> String) -> HarnessError {
+    let unusable = Unusable::Unsupported {
+        program: AgentProgram::Agy,
+    };
+    HarnessError::ProgramUnavailable {
+        program: AgentProgram::Agy,
+        sentence: sentence(&unusable),
+    }
+}
+
+/// The sentence a turn is refused with before anything runs: a program with
+/// no line for the mode (any but Claude Code, for Ask and Plan), then Ask or
+/// Plan in a Strands Box.
+fn mode_refusal(
+    program: AgentProgram,
+    mode: TurnMode,
+    sandbox: Option<SandboxKind>,
+) -> Option<&'static str> {
+    if mode == TurnMode::Agent {
+        return None;
+    }
+    // No wildcard: a program added to the enum is decided here.
+    let has_the_line = match program {
         AgentProgram::ClaudeCode => true,
         AgentProgram::Agy | AgentProgram::Codex => false,
+    };
+    if !has_the_line {
+        return Some(MODE_UNSUPPORTED);
     }
+    (sandbox == Some(SandboxKind::StrandsBox)).then_some(MODE_UNAVAILABLE)
 }
 
 /// A program `runnable` let through that this build has no adapter for
@@ -216,6 +338,89 @@ fn unsupported(program: AgentProgram, sentence: fn(&Unusable) -> String) -> Harn
 mod tests {
     use super::*;
 
+    /// Pins `agy_structured`'s snapshot branch, which no request reaches
+    /// while agy does not polish ([`polishes`]): a structured run of a
+    /// harness given a snapshot builds agy's environment from it alone, so a
+    /// variable this test process has and the snapshot lacks never reaches
+    /// agy. Only names are recorded; the run's answer is not read.
+    #[tokio::test]
+    async fn agys_structured_run_reads_the_harness_snapshot() {
+        use crate::events::EventBus;
+        use crate::harness::agy::{AgyFolders, AgyKeyUse};
+        use crate::paths::Paths;
+        use crate::plugins::{embedded_plugins, ManagerConfig, PluginManager};
+        use crate::store::Store;
+        use smithagents_plugin_host::{CommandFinder, StaticSecrets};
+
+        const PROCESS_ONLY: &str = "CARGO_MANIFEST_DIR";
+        assert!(
+            std::env::var_os(PROCESS_ONLY).is_some(),
+            "cargo sets {PROCESS_ONLY} for a test"
+        );
+        let tmp = tempfile::TempDir::new().unwrap();
+        let names = tmp.path().join("env-names");
+        std::fs::create_dir(tmp.path().join("cwd")).unwrap();
+        let quoted =
+            |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        let agy = smithagents_test_support::shell_script(
+            &tmp.path().join("agy"),
+            &format!(
+                "export FAKE_AGY_ENV_NAMES_FILE={}\nexec {} \"$@\"",
+                quoted(&names),
+                quoted(&smithagents_test_support::fake_agy())
+            ),
+        );
+        let manager = PluginManager::start(
+            Store::open_in_memory().await.unwrap(),
+            EventBus::new(16),
+            Arc::new(StaticSecrets(Default::default())),
+            embedded_plugins(),
+            ManagerConfig {
+                commands: CommandFinder::new(vec![tmp.path().into()]),
+                ..ManagerConfig::default()
+            },
+        )
+        .await
+        .unwrap();
+        let home = tmp.path().join("home");
+        let snapshot = vec![
+            (
+                OsString::from("PATH"),
+                std::env::var_os("PATH").unwrap_or_default(),
+            ),
+            (OsString::from("HOME"), home.clone().into_os_string()),
+        ];
+        let programs = Programs::new(ProgramService::new(manager), TaskScope::new())
+            .with_env_snapshot(snapshot);
+        let harness = AgyHarness {
+            bin: agy,
+            version: None,
+            rules: Arc::default(),
+            fixed_env: Vec::new(),
+            default_model: None,
+            folders: AgyFolders::of(&Paths { home }),
+            first_step: std::time::Duration::from_secs(10),
+            key_use: AgyKeyUse::default(),
+        };
+        let req = StructuredRequest {
+            program: AgentProgram::Agy,
+            prompt: "hello".into(),
+            cwd: tmp.path().join("cwd"),
+            schema: serde_json::json!({"type": "object"}),
+            model: None,
+            effort: None,
+            system_prompt_append: None,
+            timeout: std::time::Duration::from_secs(10),
+            env: crate::secrets::AgentEnv::default(),
+        };
+        let _answer = programs.agy_structured(harness, req).await;
+        let names =
+            std::fs::read_to_string(&names).unwrap_or_else(|e| panic!("agy wrote no names: {e}"));
+        let has = |key: &str| names.lines().any(|name| name == key);
+        assert!(has("PATH") && has("HOME"), "the snapshot did not reach agy");
+        assert!(!has(PROCESS_ONLY), "{PROCESS_ONLY} reached agy");
+    }
+
     #[test]
     fn can_run_and_the_adapters_agree() {
         for program in AgentProgram::ALL {
@@ -225,6 +430,39 @@ mod tests {
                 "{program:?}: `can_run` and the adapter arms must name the same programs"
             );
         }
+    }
+
+    #[test]
+    fn no_program_but_claude_code_runs_ask_or_plan() {
+        use AgentProgram::{Agy, ClaudeCode, Codex};
+        assert_eq!(
+            mode_refusal(Agy, TurnMode::Ask, None),
+            Some(MODE_UNSUPPORTED)
+        );
+        assert_eq!(
+            mode_refusal(Codex, TurnMode::Plan, None),
+            Some(MODE_UNSUPPORTED)
+        );
+        assert_eq!(mode_refusal(Agy, TurnMode::Agent, None), None);
+        assert_eq!(mode_refusal(ClaudeCode, TurnMode::Ask, None), None);
+    }
+
+    #[test]
+    fn ask_and_plan_never_run_in_a_strands_box() {
+        use AgentProgram::ClaudeCode;
+        use SandboxKind::{DockerSandboxes, StrandsBox};
+        assert_eq!(
+            mode_refusal(ClaudeCode, TurnMode::Plan, Some(StrandsBox)),
+            Some(MODE_UNAVAILABLE)
+        );
+        assert_eq!(
+            mode_refusal(ClaudeCode, TurnMode::Agent, Some(StrandsBox)),
+            None
+        );
+        assert_eq!(
+            mode_refusal(ClaudeCode, TurnMode::Ask, Some(DockerSandboxes)),
+            None
+        );
     }
 
     #[test]

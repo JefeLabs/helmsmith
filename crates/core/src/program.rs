@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::agent::AgentProgram;
+use crate::agent::{AgentProgram, Effort, TurnMode};
 use crate::sandbox::SandboxStatus;
 
 /// Whether a program runs on a runtime, and if not, why.
@@ -24,7 +24,8 @@ pub enum ProgramState {
 
 /// One agent program's status. `Debug` prints `command`, `path`,
 /// `install_url` and `message` as `Some(..)` or `None` (a file, a link or a
-/// sentence a program printed); the other members as they are.
+/// sentence a program printed), `models` as their count and `efforts` as
+/// their words; the other members as they are.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ProgramStatus {
@@ -51,6 +52,30 @@ pub struct ProgramStatus {
     /// from a daemon that does not hold programs).
     #[serde(default)]
     pub hold: Option<ProgramHold>,
+    /// The modes the program's turns can run in; empty from a daemon that
+    /// does not list modes.
+    #[serde(default)]
+    pub modes: Vec<TurnMode>,
+    /// The models a person may choose for the program's agents, in its agent
+    /// provider's order; empty from a daemon that does not list them.
+    #[serde(default)]
+    pub models: Vec<ModelOption>,
+    /// The thinking levels the program takes, from least to most; empty for
+    /// a program that has none, and from a daemon that does not list them.
+    #[serde(default)]
+    pub efforts: Vec<Effort>,
+}
+
+/// One model a person may choose: the name the program is given, and what
+/// the person reads, a label and an optional note (`Claude Opus`, `1M
+/// context`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ModelOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// Whether `text` is there, which is all a `Debug` line says of it.
@@ -78,6 +103,12 @@ impl std::fmt::Debug for ProgramStatus {
             .field("message", &format_args!("{}", shown(&self.message)))
             .field("checked_at", &self.checked_at)
             .field("hold", &self.hold)
+            .field("modes", &self.modes)
+            .field("models", &self.models.len())
+            .field(
+                "efforts",
+                &self.efforts.iter().map(|e| e.word()).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -341,16 +372,23 @@ mod tests {
       {"program": "claude_code", "plugin_id": "claude-code", "name": "Claude Code", "command": "claude",
        "state": "ok", "path": "/path/to/claude", "version": "2.1.332", "minimum": "2.1.331",
        "installable": true, "install_url": "https://example.invalid/setup",
-       "message": null, "checked_at": "2026-11-29T10:00:00Z", "hold": null},
+       "message": null, "checked_at": "2026-11-29T10:00:00Z", "hold": null,
+       "modes": ["ask", "plan", "agent"],
+       "models": [{"id": "opus", "label": "Claude Opus", "note": null},
+                  {"id": "opus[1m]", "label": "Claude Opus", "note": "1M context"}],
+       "efforts": ["low", "medium", "high", "xhigh", "max"]},
       {"program": "agy", "plugin_id": "agy", "name": "agy", "command": "agy",
        "state": "unsupported", "path": "/path/to/agy", "version": "1.5.18", "minimum": "1.5.18",
        "installable": true, "install_url": null,
        "message": "This daemon cannot run agy yet.", "checked_at": "2026-11-29T10:00:00Z",
-       "hold": null},
+       "hold": null, "modes": ["agent"],
+       "models": [{"id": "gemini-4-carbon-medium", "label": "Gemini 4 Carbon (Medium)", "note": null}],
+       "efforts": []},
       {"program": "codex", "plugin_id": null, "name": "Codex", "command": null,
        "state": "unsupported", "path": null, "version": null, "minimum": null,
        "installable": false, "install_url": null,
-       "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null}],
+       "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null,
+       "modes": ["agent"], "models": [], "efforts": []}],
      "git": {"state": "ok", "path": "/path/to/git", "version": "2.47.1", "message": null,
              "checked_at": "2026-11-29T10:00:00Z"},
      "container_engine": {"state": "ready", "version": "27.3.1", "sentence": null,
@@ -370,7 +408,8 @@ mod tests {
      "installable": true, "install_url": "https://github.com/openai/codex", "message": null,
      "checked_at": "2026-11-29T10:00:00Z",
      "hold": {"reason": "failing", "since": "2026-11-29T14:10:00Z",
-              "until": "2026-11-29T14:25:00Z", "probing": false}}"#;
+              "until": "2026-11-29T14:25:00Z", "probing": false},
+     "modes": ["agent"], "models": [], "efforts": []}"#;
 
     fn time(text: &str) -> DateTime<Utc> {
         DateTime::parse_from_rfc3339(text).unwrap().to_utc()
@@ -460,6 +499,44 @@ mod tests {
         let status: ProgramsStatus = serde_json::from_value(example).unwrap();
         assert_eq!(status.programs[0].program, AgentProgram::ClaudeCode);
         assert_eq!(status.programs[0].hold, None);
+    }
+
+    #[test]
+    fn a_status_without_models_or_efforts_lists_none() {
+        let mut example: serde_json::Value = serde_json::from_str(EXAMPLE).unwrap();
+        let claude = example["programs"][0].as_object_mut().unwrap();
+        claude.remove("models").unwrap();
+        claude.remove("efforts").unwrap();
+        let status: ProgramsStatus = serde_json::from_value(example).unwrap();
+        assert!(status.programs[0].models.is_empty());
+        assert!(status.programs[0].efforts.is_empty());
+        let full: ProgramsStatus = serde_json::from_str(EXAMPLE).unwrap();
+        assert_eq!(
+            full.programs[0].models[1],
+            ModelOption {
+                id: "opus[1m]".into(),
+                label: "Claude Opus".into(),
+                note: Some("1M context".into()),
+            }
+        );
+        assert_eq!(full.programs[0].efforts.len(), 5);
+    }
+
+    #[test]
+    fn a_status_s_debug_gives_the_count_of_models_and_the_effort_words_only() {
+        let status: ProgramsStatus = serde_json::from_str(EXAMPLE).unwrap();
+        let claude = format!("{:?}", status.programs[0]);
+        assert!(claude.contains("models: 2"), "{claude}");
+        assert!(
+            claude.contains(r#"efforts: ["low", "medium", "high", "xhigh", "max"]"#),
+            "{claude}"
+        );
+        for hidden in ["Claude Opus", "1M context", "opus"] {
+            assert!(!claude.contains(hidden), "{hidden} in {claude}");
+        }
+        let agy = format!("{:?}", status.programs[1]);
+        assert!(agy.contains("models: 1, efforts: []"), "{agy}");
+        assert!(!agy.contains("Gemini"), "{agy}");
     }
 
     #[test]

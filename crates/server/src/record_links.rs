@@ -297,6 +297,8 @@ mod tests {
             },
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 

@@ -1132,6 +1132,8 @@ async fn the_records_folder_is_private_and_the_sweep_removes_finished_ones() {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     store.insert_agent(&closed).await.unwrap();
     // A call whose agent is closed is finished; one still starting is not.

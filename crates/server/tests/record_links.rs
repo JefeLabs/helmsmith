@@ -86,6 +86,8 @@ fn agent_at(repo_id: RepoId, worktree: &Path, branch: Option<&str>) -> Agent {
         },
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     }
 }
 

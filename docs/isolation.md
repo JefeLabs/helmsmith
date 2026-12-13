@@ -10,6 +10,8 @@ Contents: [folder, worktree or container](#folder-worktree-or-container), [choos
 - **A worktree.** A repository with source control gives each agent a folder of its own under this runtime's home, on a branch of its own. The agent can read and write anything the daemon's user can.
 - **A container.** The daemon runs the agent in Docker, on a clone of the repository kept in volumes of its own. The help line under the choice in Settings says it this way: "A worktree is a folder of its own under this runtime's home. A container runs the agent in Docker on a clone of the repository: it can touch nothing on this computer, starts from what the remote has (not from work here that is not pushed), and delivers a branch for a pull request. Repositories without source control always work in their folder."
 
+An agent of agy works in its folder or in a worktree. agy does not run in a container yet, and New agent says `agy does not run in a container yet. Choose Claude Code, or a worktree.` (409 `container_program_unsupported`), also while Container is the runtime's default: choose the worktree for it ([agent programs](agent-programs.md#agy)).
+
 An agent in a container is never a runtime. The runtime is the daemon that runs it, on this computer or on another one, and the container is one of the ways that daemon keeps an agent apart.
 
 ## Choosing

@@ -2,7 +2,7 @@
 //! Every input is an argument: nothing here reads a clock, the machine or
 //! the store, so the design's tables are tested as tables.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::AgentProgram;
@@ -58,6 +58,12 @@ pub struct Inputs<'a> {
     pub last_start: Option<DateTime<Utc>>,
     /// When the monitor started.
     pub started_at: DateTime<Utc>,
+    /// The model an agy run gets: the stored one when it is a model name,
+    /// else its provider's default. Its group decides agy's plan hold.
+    pub agy_model: Option<&'a str>,
+    /// Whether agy runs on a Gemini API key, which the login's windows do
+    /// not govern; not known reads as not.
+    pub agy_on_key: bool,
 }
 
 /// The holds, in the order of the design: `plan`, `tokens_week`,
@@ -74,10 +80,12 @@ pub fn holds(inputs: &Inputs<'_>) -> Vec<Hold> {
         week,
         last_start,
         started_at,
+        agy_model,
+        agy_on_key,
     } = *inputs;
     let mut holds = Vec::new();
     if limits.hold_on_plan_limit {
-        holds.extend(plan_holds(plan, now));
+        holds.extend(plan_part(plan, now, agy_model, agy_on_key));
     }
     if let Some(budget) = reached(limits.tokens_per_week, week) {
         holds.push(Hold::TokensWeek {
@@ -114,6 +122,23 @@ pub fn holds(inputs: &Inputs<'_>) -> Vec<Hold> {
     holds.extend(machine.repo_disks.iter().filter_map(|&(repo_id, reading)| {
         disk_hold(Some(repo_id), reading, limits.disk_min_free_gb)
     }));
+    holds
+}
+
+/// The plan holds: [`plan_holds`]' and agy's ([`agy_plan_hold`]), in the
+/// order of [`AgentProgram::ALL`].
+fn plan_part(
+    plan: &[PlanWindow],
+    now: DateTime<Utc>,
+    agy_model: Option<&str>,
+    agy_on_key: bool,
+) -> Vec<Hold> {
+    let mut holds = plan_holds(plan, now);
+    holds.extend(agy_plan_hold(plan, now, agy_model, agy_on_key));
+    holds.sort_by_key(|hold| match hold {
+        Hold::Plan { program, .. } => AgentProgram::ALL.iter().position(|p| p == program),
+        _ => None,
+    });
     holds
 }
 
@@ -183,10 +208,12 @@ pub fn believed_reset_at(
 /// decides for another program. A hold ends at its reset time; a reset time
 /// that is missing, not after the reading or more than [`PLAN_RESET_MAX`]
 /// after it is not believed, and the hold then ends [`PLAN_RETRY_AFTER`]
-/// after the reading.
+/// after the reading. Every program but agy: agy's hold is
+/// [`agy_plan_hold`]'s.
 pub fn plan_holds(plan: &[PlanWindow], now: DateTime<Utc>) -> Vec<Hold> {
     AgentProgram::ALL
         .into_iter()
+        .filter(|&program| program != AgentProgram::Agy)
         .filter_map(|program| {
             // `max_by_key` gives the last of equal keys: the later in `plan`.
             let newest = plan
@@ -208,6 +235,56 @@ pub fn plan_holds(plan: &[PlanWindow], now: DateTime<Utc>) -> Vec<Hold> {
         .collect()
 }
 
+/// agy's group of `model`, by its slug: `gemini-…` → `gemini_models`;
+/// `claude-…` and `gpt-…` → `claude_and_gpt_models`; another: `None`.
+pub fn agy_model_group(model: &str) -> Option<&'static str> {
+    if model.starts_with("gemini-") {
+        Some("gemini_models")
+    } else if model.starts_with("claude-") || model.starts_with("gpt-") {
+        Some("claude_and_gpt_models")
+    } else {
+        None
+    }
+}
+
+/// agy's plan hold: while a window of the group of `model` reads `rejected` in its newest
+/// reading; until the latest believed reset of those windows, else `PLAN_RETRY_AFTER`
+/// after the newest of them; naming the rejected window whose end is latest. None while
+/// agy runs on a key (`on_key`), which the login's windows do not govern.
+pub fn agy_plan_hold(
+    plan: &[PlanWindow],
+    now: DateTime<Utc>,
+    model: Option<&str>,
+    on_key: bool,
+) -> Option<Hold> {
+    if on_key {
+        return None;
+    }
+    let prefix = format!("{}.", agy_model_group(model?)?);
+    // Each window's newest reading: the later in `plan` of equal `seen_at`.
+    let mut newest: BTreeMap<&str, &PlanWindow> = BTreeMap::new();
+    let group = plan
+        .iter()
+        .filter(|w| w.program == AgentProgram::Agy && w.window.starts_with(&prefix));
+    for reading in group {
+        let kept = newest.entry(reading.window.as_str()).or_insert(reading);
+        if reading.seen_at >= kept.seen_at {
+            *kept = reading;
+        }
+    }
+    let (spent, until) = newest
+        .into_values()
+        .filter(|w| w.status == PlanStatus::Rejected)
+        .map(|w| (w, believed_reset(w).unwrap_or(w.seen_at + PLAN_RETRY_AFTER)))
+        .max_by_key(|&(_, until)| until)?;
+    (now < until).then(|| Hold::Plan {
+        program: AgentProgram::Agy,
+        window: spent.window.clone(),
+        resets_at: believed_reset(spent),
+        until,
+    })
+}
+
 /// The readings the status shows, sorted by program (in the order of
 /// [`AgentProgram::ALL`]) and then window name: each until its reset time
 /// passes when that is believed (as [`plan_holds`] believes it), else for
@@ -227,8 +304,10 @@ pub fn shown_plan(plan: &[PlanWindow], now: DateTime<Utc>) -> Vec<PlanWindow> {
 }
 
 /// The holds on every intent, the programs a `plan` hold keeps waiting and
-/// the repositories a `disk` hold keeps waiting. A plan hold is its
-/// program's, whatever [`Hold::on_every_intent`] says for the app.
+/// the repositories a `disk` hold keeps waiting. A plan hold is taken by its
+/// program before [`Hold::on_every_intent`] is asked, here for the queue and
+/// in the app's `hold_for` and `runtime_info` alike, so neither side reads
+/// that answer for a plan hold.
 pub fn split(holds: &[Hold]) -> StartGate {
     let mut gate = StartGate::default();
     for hold in holds {
@@ -469,6 +548,8 @@ mod tests {
                 week: &week,
                 last_start: self.last_start,
                 started_at: self.started_at,
+                agy_model: Some(GEMINI_MODEL),
+                agy_on_key: false,
             })
         }
     }
@@ -1375,5 +1456,248 @@ mod tests {
         let mut c = Cadence::default();
         let due: Vec<u32> = (1..=13).filter(|_| c.disks_due()).collect();
         assert_eq!(due, [1, 7, 13]);
+    }
+
+    /// One of agy's Gemini models, and one of its Claude models.
+    const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
+    const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
+
+    /// A reading of agy's `window`.
+    fn agy(window: &str, status: PlanStatus, seen: &str, resets: Option<&str>) -> PlanWindow {
+        reading_of(AgentProgram::Agy, window, status, seen, resets)
+    }
+
+    /// agy's four windows read at 14:50: Gemini's five-hour one spent until
+    /// 17:40, the others allowed.
+    fn gemini_five_hour_spent() -> Vec<PlanWindow> {
+        use PlanStatus::{Allowed, Rejected};
+        let seen = "2026-11-28T14:50:00Z";
+        vec![
+            agy(
+                "gemini_models.weekly",
+                Allowed,
+                seen,
+                Some("2026-12-02T18:00:00Z"),
+            ),
+            agy(
+                "gemini_models.five_hour",
+                Rejected,
+                seen,
+                Some("2026-11-28T17:40:00Z"),
+            ),
+            agy("claude_and_gpt_models.weekly", Allowed, seen, None),
+            agy("claude_and_gpt_models.five_hour", Allowed, seen, None),
+        ]
+    }
+
+    /// agy's plan hold on `window`, until `until`, a believed reset.
+    fn agy_held(window: &str, until: &str) -> Option<Hold> {
+        Some(Hold::Plan {
+            program: AgentProgram::Agy,
+            window: window.into(),
+            resets_at: Some(t(until)),
+            until: t(until),
+        })
+    }
+
+    #[test]
+    fn the_groups_of_agys_models() {
+        assert_eq!(agy_model_group(GEMINI_MODEL), Some("gemini_models"));
+        assert_eq!(agy_model_group(CLAUDE_MODEL), Some("claude_and_gpt_models"));
+        assert_eq!(
+            agy_model_group("gpt-oss-120b-medium"),
+            Some("claude_and_gpt_models")
+        );
+        assert_eq!(agy_model_group("made-up-model"), None);
+    }
+
+    #[test]
+    fn every_model_agys_manifest_names_has_a_group() {
+        // A model of no group is never held by agy's plan: one the manifest
+        // adds with a prefix the rule does not know fails here, not quietly.
+        let agent = crate::plugins::embedded_plugins()
+            .into_iter()
+            .find(|plugin| plugin.manifest.id().as_ref() == crate::plugins::AGY_PLUGIN_ID)
+            .and_then(|plugin| plugin.manifest.provides().agent.clone())
+            .unwrap();
+        assert!(!agent.models.is_empty(), "agy's manifest lists its models");
+        let listed = agent.models.iter().map(|model| model.id.as_str());
+        for model in listed.chain(agent.default_model.as_deref()) {
+            assert!(agy_model_group(model).is_some(), "{model} has no group");
+        }
+    }
+
+    #[test]
+    fn an_agy_hold_follows_the_models_group() {
+        let plan = gemini_five_hour_spent();
+        assert_eq!(
+            agy_plan_hold(&plan, now(), Some(GEMINI_MODEL), false),
+            agy_held("gemini_models.five_hour", "2026-11-28T17:40:00Z")
+        );
+        for model in [Some(CLAUDE_MODEL), Some("made-up-model"), None] {
+            assert_eq!(agy_plan_hold(&plan, now(), model, false), None, "{model:?}");
+        }
+    }
+
+    #[test]
+    fn both_windows_spent_hold_until_the_later() {
+        use PlanStatus::Rejected;
+        let plan = vec![
+            agy(
+                "gemini_models.weekly",
+                Rejected,
+                "2026-11-28T14:50:00Z",
+                Some("2026-12-02T18:00:00Z"),
+            ),
+            agy(
+                "gemini_models.five_hour",
+                Rejected,
+                "2026-11-28T14:55:00Z",
+                Some("2026-11-28T17:40:00Z"),
+            ),
+        ];
+        assert_eq!(
+            agy_plan_hold(&plan, now(), Some(GEMINI_MODEL), false),
+            agy_held("gemini_models.weekly", "2026-12-02T18:00:00Z")
+        );
+    }
+
+    #[test]
+    fn a_rejected_window_with_no_believed_reset_holds_for_the_retry_time() {
+        // No reset time, and one 30 days on: neither is believed.
+        let seen = "2026-11-28T14:50:00Z";
+        for resets in [None, Some("2026-12-28T14:50:00Z")] {
+            let plan = vec![agy(
+                "gemini_models.five_hour",
+                PlanStatus::Rejected,
+                seen,
+                resets,
+            )];
+            assert_eq!(
+                agy_plan_hold(&plan, now(), Some(GEMINI_MODEL), false),
+                Some(Hold::Plan {
+                    program: AgentProgram::Agy,
+                    window: "gemini_models.five_hour".into(),
+                    resets_at: None,
+                    until: t(seen) + PLAN_RETRY_AFTER,
+                }),
+                "{resets:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ended_hold_holds_nothing() {
+        let plan = gemini_five_hour_spent();
+        let end = t("2026-11-28T17:40:00Z");
+        let at = |now| agy_plan_hold(&plan, now, Some(GEMINI_MODEL), false);
+        assert!(at(end - secs(1)).is_some(), "a second before its end");
+        assert_eq!(at(end), None);
+        assert_eq!(at(end + secs(1)), None);
+    }
+
+    #[test]
+    fn a_spent_gemini_window_does_not_hold_agy_on_a_key() {
+        let plan = gemini_five_hour_spent();
+        assert_eq!(
+            agy_plan_hold(&plan, now(), Some(GEMINI_MODEL), true),
+            None,
+            "on a key"
+        );
+        assert_eq!(
+            agy_plan_hold(&plan, now(), Some(GEMINI_MODEL), false),
+            agy_held("gemini_models.five_hour", "2026-11-28T17:40:00Z"),
+            "on its login"
+        );
+    }
+
+    #[test]
+    fn one_group_at_zero_holds_its_models_alone() {
+        let now = t("2026-12-09T12:00:00Z");
+        let text = include_str!("../../tests/fixtures/agy_usage_disabled.txt");
+        let plan: Vec<PlanWindow> = crate::harness::agy_usage::read_usage(text)
+            .into_iter()
+            .map(|r| PlanWindow {
+                program: AgentProgram::Agy,
+                window: r.window,
+                status: r.status,
+                utilization: r.utilization,
+                resets_at: r.resets_at,
+                seen_at: now,
+            })
+            .collect();
+        let held = agy_plan_hold(&plan, now, Some(CLAUDE_MODEL), false);
+        assert!(
+            matches!(&held, Some(Hold::Plan { program: AgentProgram::Agy, window, .. })
+                if window == "claude_and_gpt_models.weekly"),
+            "{held:?}"
+        );
+        assert_eq!(agy_plan_hold(&plan, now, Some(GEMINI_MODEL), false), None);
+    }
+
+    #[test]
+    fn the_generic_rule_no_longer_reads_agy() {
+        let plan = vec![agy(
+            "gemini_models.five_hour",
+            PlanStatus::Rejected,
+            "2026-11-28T14:50:00Z",
+            Some("2026-11-28T17:40:00Z"),
+        )];
+        assert_eq!(plan_holds(&plan, now()), []);
+    }
+
+    #[test]
+    fn holds_list_the_plan_holds_in_program_order() {
+        // Codex's and agy's readings first: the holds are in program order
+        // whatever the order of the readings, agy's between the others.
+        let spent = |program| {
+            reading_of(
+                program,
+                "five_hour",
+                PlanStatus::Rejected,
+                "2026-11-28T14:40:00Z",
+                Some("2026-11-28T17:40:00Z"),
+            )
+        };
+        let mut plan = vec![spent(AgentProgram::Codex)];
+        plan.extend(gemini_five_hour_spent());
+        plan.push(spent(AgentProgram::ClaudeCode));
+        let on = Case {
+            limits: Limits {
+                hold_on_plan_limit: true,
+                ..Limits::default()
+            },
+            plan,
+            ..Case::calm(RepoId::new())
+        };
+        let reset = t("2026-11-28T17:40:00Z");
+        assert_eq!(
+            on.holds(),
+            [
+                Hold::Plan {
+                    program: AgentProgram::ClaudeCode,
+                    window: "five_hour".into(),
+                    resets_at: Some(reset),
+                    until: reset,
+                },
+                Hold::Plan {
+                    program: AgentProgram::Agy,
+                    window: "gemini_models.five_hour".into(),
+                    resets_at: Some(reset),
+                    until: reset,
+                },
+                Hold::Plan {
+                    program: AgentProgram::Codex,
+                    window: "five_hour".into(),
+                    resets_at: Some(reset),
+                    until: reset,
+                },
+            ]
+        );
+        let off = Case {
+            limits: Limits::default(),
+            ..on
+        };
+        assert_eq!(off.holds(), []);
     }
 }

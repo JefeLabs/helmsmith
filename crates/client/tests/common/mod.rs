@@ -40,19 +40,20 @@ use tokio_rustls::TlsAcceptor;
 pub use smithagents_test_support::{
     check_report, chmod, claude_fixture, daemon_bin, fake_claude, fake_ssh_bin, git, https_on,
     init_repo, log_capture, machine_check, no_agy_or_codex, pid_alive, running, runs_the_daemon_of,
-    scripted_config, shell_script, stop_daemon, wait_until_ended, warm, Asked, Captured,
-    FakeRemote, FakeSsh, Forwards, ScriptedRemote, TestHome, READY_PATIENCE,
+    scripted_config, shell_script, stop_daemon, wait_until_ended, warm, without_shell_keys, Asked,
+    Captured, FakeRemote, FakeSsh, Forwards, ScriptedRemote, TestHome, READY_PATIENCE,
 };
 
-/// A client for the daemon of `home`, started from `bin` with `options` when
-/// none runs: `ensure_daemon_with` for this crate's version, asked again
-/// while it answers that no daemon became ready in time, for up to 60 s, as
-/// the app's link asks again. Each attempt is the product's own, with its
+/// A client for the daemon of `home`, started from `bin` with `options`
+/// ([`without_shell_keys`]) when none runs: `ensure_daemon_with` for this
+/// crate's version, asked again while it answers that no daemon became ready
+/// in time, for up to 60 s, as the app's link asks again. Each attempt is the product's own, with its
 /// 5 s deadline, and a daemon an attempt started is found by the next one:
 /// a slow start (a cold build, a wasm plugin to compile, a busy machine) is
 /// not a failure. Panics, with the daemon's log, on any other error and when
 /// 60 s have passed.
 pub async fn ensure_ready(home: &TestHome, bin: &Path, options: &SpawnOptions) -> Client {
+    let options = &without_shell_keys(options);
     let deadline = Instant::now() + READY_PATIENCE;
     loop {
         match ensure_daemon_with(home.path(), bin, VERSION, options).await {

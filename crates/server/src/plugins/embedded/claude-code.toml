@@ -22,8 +22,32 @@ sign_in_variables = [                    # the 19 of the agent's environment, in
   "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
 ]
 sign_in_folder = "CLAUDE_CONFIG_DIR"
+modes = ["ask", "plan", "agent"]         # the modes its turns can run in
+efforts = ["low", "medium", "high", "xhigh", "max"]   # its thinking levels
 plan_windows = "in_turn"                 # read from each turn's own output
                                          # no default_model: the program's own
+
+[[provides.agent.models]]                # the models a person may choose, in this order
+id = "opus"                              # an alias, which names no version
+label = "Claude Opus"
+
+[[provides.agent.models]]
+id = "sonnet"
+label = "Claude Sonnet"
+
+[[provides.agent.models]]
+id = "haiku"
+label = "Claude Haiku"
+
+[[provides.agent.models]]
+id = "opus[1m]"
+label = "Claude Opus"
+note = "1M context"
+
+[[provides.agent.models]]
+id = "sonnet[1m]"
+label = "Claude Sonnet"
+note = "1M context"
 
 [provides.agent.command]                 # the binding: how it is fulfilled
 adapter = "claude_code"                  # one of the daemon's adapters

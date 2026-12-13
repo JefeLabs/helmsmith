@@ -1,20 +1,31 @@
 //! The agents pane: the left pane's content, in both of its modes.
 //!
 //! - **Expanded:** a header with the title and a New agent button, then one
-//!   row per agent: a left accent bar in the agent's color, the name (always
-//!   shown, truncated only if it must be), and a status dot with the state's
-//!   words.
+//!   row per agent: a left accent bar in the agent's color; on its first line
+//!   the status dot, the name (always shown, truncated only if it must be) and
+//!   the marks; on its second, starting under the name, the title of the
+//!   agent's intent, else the state's words, on one line cut to the row.
 //! - **Compact** (the fixed 56 px strip, about 55 px of content): an icon-only
 //!   New agent button, then one marker per agent: the agent's color with its
-//!   initial on it, and its status dot. The tooltip and the accessibility
-//!   label carry "<name>, <state>", so the color is never the only identifier
-//!   and colliding initials (Mercury, Mars) are told apart.
+//!   initial on it, and its status dot. The accessibility label carries
+//!   "<name>, <state>", then the marks and the intent's title, so the color
+//!   is never the only identifier and colliding initials (Mercury, Mars) are
+//!   told apart.
+//!
+//! In both modes the pointer resting on a row or a marker shows the agent's
+//! card ([`AGENT_CARD_ID`], [`agent_card`]) after the kit's tooltip delay,
+//! and leaving hides it: the intent's title and its description as plain
+//! text (the agent's line first, with its state's words), else the name,
+//! then the description or the state's words; a divider; then the runtime,
+//! program, model, thinking and folder. Its width is fixed, so a long text
+//! wraps or is cut and never widens it. It is built when it shows, from the
+//! agents, the intents and the runtime shown.
 //!
 //! The status dot's shape is a second cue next to its color ([`state_dot`]):
 //! idle is a hollow ring, quiet is the working dot dimmed.
 //!
-//! In both modes a click selects and a double-click opens the agent's chat
-//! tab. On the focused row or marker (listbox keys), Space selects and Enter
+//! In both modes a click opens the agent's chat tab (or makes it the active
+//! one). On the focused row or marker (listbox keys), Space selects and Enter
 //! opens; Up and Down move the selection, the keyboard focus and the scroll
 //! position with it. The context menu's "Close agent", or Backspace or Delete
 //! on the focused row or marker (gpui-component's context menu opens only on
@@ -23,6 +34,14 @@
 //! modes keeps the focus. When the focused agent leaves the list, the focus
 //! moves to the row below it (else above), or to the New agent button when
 //! none is left, so the list keys keep working.
+//!
+//! The list is in the order the person gave it
+//! ([`WorkspaceAgentsState::agents`]); new agents join at the bottom. In
+//! both modes a row or a marker dragged onto another moves its agent to that
+//! place ([`AgentDrag`]); while it is held over one, a line on that item's
+//! top edge (for an agent coming from below) or bottom edge (from above)
+//! shows where it will land. Alt-Up and Alt-Down (Option on macOS) move the
+//! focused row's or marker's agent one place, and the focus stays on it.
 //!
 //! The New agent button follows [`new_agent_plan_offering`]: with no repository it
 //! shows the Settings view and a hint; with one it creates right away; with
@@ -38,12 +57,14 @@
 //! daemon did not answer", so the button never stays disabled.
 //!
 //! Every color comes from the theme: the region's surface and foreground
-//! ([`region_paint`]), the status and selection tokens ([`token_paint`]) and
-//! the agent accent ([`agent_accent`]).
+//! ([`region_paint`]), the status and selection tokens as the pane reads
+//! them ([`region_token_paint`]: the selected row is the Selected row part)
+//! and the agent accent ([`agent_accent`]).
 
 mod close;
 mod new_agent;
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -54,19 +75,24 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, rems, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
-    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyBinding, KeyboardButton,
-    KeyboardClickEvent, ParentElement as _, Pixels, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, Div, ElementId,
+    Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    KeyBinding, KeyboardButton, KeyboardClickEvent, ParentElement as _, Pixels, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement, Styled as _,
+    Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::ids::AgentId;
 use smithagents_theme::native::NativeTheme;
 
+use crate::agent_card_vm::{agent_card, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
-use crate::shell_state::{ChromeState, ConnectionEvent, ShellDispatcher, ShellServices};
+use crate::shell_state::{
+    ChromeState, ConnectionEvent, IntentsState, ShellDispatcher, ShellServices,
+    WorkspaceAgentsState, WorkspaceMeta,
+};
 use crate::theme_adapter::{
-    agent_accent, initial_text_color, region_paint, srgb_to_hsla, token_color, token_paint, Region,
+    agent_accent, initial_text_color, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
@@ -75,6 +101,7 @@ use crate::view_models::{
     NewAgentPlan, StatusMessage,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
+use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 
 gpui_kit::actions!(
     smithagents_agents,
@@ -87,6 +114,12 @@ gpui_kit::actions!(
         SelectNextAgent,
         /// Ask to close the agent whose row or marker has the keyboard focus.
         CloseFocusedAgent,
+        /// Move the agent whose row or marker has the keyboard focus one place
+        /// up the list; the focus stays on it.
+        MoveAgentUp,
+        /// Move the agent whose row or marker has the keyboard focus one place
+        /// down the list; the focus stays on it.
+        MoveAgentDown,
     ]
 );
 
@@ -108,6 +141,11 @@ pub const ACCENT_BAR_ID: &str = "accent";
 pub const SWATCH_ID: &str = "swatch";
 /// Element id of a row's or a marker's status dot, inside it.
 pub const STATUS_DOT_ID: &str = "status";
+/// Element id of a row's second line, inside the row.
+pub const ROW_DETAIL_ID: &str = "detail";
+/// Element id of the card that shows while the pointer rests on a row or a
+/// marker.
+pub const AGENT_CARD_ID: &str = "agent-card";
 /// Element id of the text of the pane's notification.
 pub const NOTICE_ID: &str = "agents-notice";
 
@@ -151,15 +189,28 @@ const MARKER_DOT: f32 = 12.;
 const MARKER_DOT_GAP: f32 = 2.;
 /// The opacity of a dimmed (quiet) dot.
 const DIMMED: f32 = 0.5;
+/// The width of the line that shows where a dragged agent will land.
+const LANDING_LINE: f32 = 2.;
+/// The agent card's width, in rems.
+const CARD_WIDTH_REMS: f32 = 20.;
+/// The most lines the card's heading takes, then "…".
+const CARD_HEADING_LINES: usize = 2;
+/// The most lines the card's body takes, then "…".
+const CARD_BODY_LINES: usize = 4;
+/// The width of the card's label column, in rems.
+const CARD_LABEL_REMS: f32 = 4.5;
 
 /// Registers the pane's key bindings: Up and Down move the selection;
-/// Backspace and Delete ask to close the focused agent. Enter and Space need
-/// no binding: they activate the focused row or marker (a GPUI keyboard
-/// click), Enter to open and Space to select.
+/// Alt-Up and Alt-Down (Option on macOS) move the focused agent up or down
+/// the list; Backspace and Delete ask to close the focused agent. Enter and
+/// Space need no binding: they activate the focused row or marker (a GPUI
+/// keyboard click), Enter to open and Space to select.
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", SelectPreviousAgent, Some(KEY_CONTEXT)),
         KeyBinding::new("down", SelectNextAgent, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-up", MoveAgentUp, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-down", MoveAgentDown, Some(KEY_CONTEXT)),
         KeyBinding::new("backspace", CloseFocusedAgent, Some(KEY_CONTEXT)),
         KeyBinding::new("delete", CloseFocusedAgent, Some(KEY_CONTEXT)),
     ]);
@@ -183,6 +234,31 @@ pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
 /// Element id of the repository picker's entry `ix` (in the picker's order).
 pub fn repo_choice_id(ix: usize) -> ElementId {
     ("repo-choice", ix).into()
+}
+
+/// An agent's row or marker being dragged to a new place in the list: the
+/// agent, its place when the drag began, and its name, which the chip under
+/// the pointer shows.
+#[derive(Clone)]
+pub struct AgentDrag {
+    pub agent: AgentId,
+    pub from: usize,
+    pub name: SharedString,
+}
+
+impl Render for AgentDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_0p5()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .text_color(cx.theme().popover_foreground)
+            .text_sm()
+            .child(self.name.clone())
+    }
 }
 
 /// The agent a successful create returned, until the daemon's event adds it.
@@ -254,7 +330,7 @@ impl AgentsPane {
     }
 
     fn on_agents_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_awaited(cx);
+        self.open_awaited(cx);
         self.keep_focus_in_the_list(window, cx);
         cx.notify();
     }
@@ -294,6 +370,14 @@ impl AgentsPane {
         }
     }
 
+    /// The agent whose row or marker has the keyboard focus, if any.
+    fn focused_agent(&self, window: &Window) -> Option<AgentId> {
+        self.item_focus
+            .iter()
+            .find(|(_, focus)| focus.is_focused(window))
+            .map(|(id, _)| *id)
+    }
+
     /// Backspace or Delete: asks to close the agent whose row or marker has
     /// the focus (the same confirmation as the context menu's).
     fn close_focused(
@@ -302,12 +386,7 @@ impl AgentsPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self
-            .item_focus
-            .iter()
-            .find(|(_, focus)| focus.is_focused(window))
-            .map(|(id, _)| *id)
-        else {
+        let Some(id) = self.focused_agent(window) else {
             return;
         };
         let Some((name, description)) = self
@@ -340,14 +419,15 @@ impl AgentsPane {
         ShellDispatcher::dispatch(&self.services, action, cx);
     }
 
-    /// A click or Space on the focused item selects; the second click of a
-    /// double-click, or Enter on the focused item, opens the agent's tab.
+    /// A click on an item, or Enter on the focused item, opens the agent's
+    /// tab (or makes it the active one); Space on the focused item only
+    /// selects.
     fn on_item_click(&mut self, id: AgentId, event: &ClickEvent, cx: &mut Context<Self>) {
         let opens = match event {
             ClickEvent::Keyboard(KeyboardClickEvent { button, .. }) => {
                 *button == KeyboardButton::Enter
             }
-            _ => event.click_count() >= 2,
+            _ => true,
         };
         if opens {
             tracing::debug!(agent = %id, keyboard = event.is_keyboard(), "open agent tab");
@@ -402,6 +482,50 @@ impl AgentsPane {
         }
     }
 
+    fn move_up(&mut self, _: &MoveAgentUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focused(false, window, cx);
+    }
+
+    fn move_down(&mut self, _: &MoveAgentDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focused(true, window, cx);
+    }
+
+    /// Alt-Up or Alt-Down: moves the agent whose row or marker has the focus
+    /// one place up (or down) the list, stopping at the ends. The focus stays
+    /// on its row (its handle is the agent's), which is scrolled into view.
+    fn move_focused(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.focused_agent(window) else {
+            return;
+        };
+        let (from, last) = {
+            let agents = self.services.agents.read(cx).agents();
+            let from = agents.iter().position(|agent| agent.id == id);
+            (from, agents.len().saturating_sub(1))
+        };
+        let Some(from) = from else {
+            return;
+        };
+        let to = if down {
+            (from + 1).min(last)
+        } else {
+            from.saturating_sub(1)
+        };
+        if to == from {
+            return;
+        }
+        tracing::debug!(agent = %id, from, to, source = "keyboard", "move agent asked");
+        self.move_agent(id, to, cx);
+        // The list's children are the rows (or markers), in this order.
+        self.scroll.scroll_to_item(to);
+    }
+
+    /// Moves `id` to place `to` of the list; the agents state saves the order.
+    fn move_agent(&self, id: AgentId, to: usize, cx: &mut Context<Self>) {
+        self.services
+            .agents
+            .update(cx, |agents, cx| agents.move_agent(id, to, cx));
+    }
+
     /// Keeps one focus handle per open agent, and their order.
     fn sync_item_focus(&mut self, rows: &[AgentRowVm], cx: &mut Context<Self>) {
         self.order = rows.iter().map(|row| row.id).collect();
@@ -416,7 +540,58 @@ impl AgentsPane {
 
     // ---- Drawing ----------------------------------------------------------
 
-    fn expanded_row(&self, row: AgentRowVm, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
+    /// The tooltip of agent `id`'s row and marker: its card, read each time
+    /// it is drawn ([`card_of`]), so no card is built for an agent nobody
+    /// points at. It keeps only the three handles the card reads.
+    fn card_tooltip(&self, id: AgentId) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        let sources = CardSources {
+            meta: self.services.meta.clone(),
+            agents: self.services.agents.clone(),
+            intents: self.services.intents.clone(),
+        };
+        move |window, cx| {
+            let sources = sources.clone();
+            Tooltip::element(move |_, cx| {
+                div().children(card_of(&sources, id, cx).map(|card| agent_card_view(card, cx)))
+            })
+            .build(window, cx)
+        }
+    }
+
+    /// Makes `item`, the row or marker of `row`'s agent at place `ix` of the
+    /// list, one that drags onto another: it drags as a chip with the agent's
+    /// name, an agent dropped on it moves to its place, and while one is held
+    /// over it a line in `line` shows the edge it will land by.
+    fn reorderable<E: StatefulInteractiveElement>(
+        &self,
+        item: E,
+        row: &AgentRowVm,
+        ix: usize,
+        line: Hsla,
+        cx: &Context<Self>,
+    ) -> E {
+        let drag = AgentDrag {
+            agent: row.id,
+            from: ix,
+            name: row.name.clone().into(),
+        };
+        item.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            .on_drop(cx.listener(move |this, drag: &AgentDrag, _, cx| {
+                tracing::debug!(agent = %drag.agent, to = ix, source = "drag", "move agent asked");
+                this.move_agent(drag.agent, ix, cx);
+            }))
+            .drag_over::<AgentDrag>(move |style, drag, _, _| {
+                landing_line(style, drag.from, ix, line)
+            })
+    }
+
+    fn expanded_row(
+        &self,
+        ix: usize,
+        row: AgentRowVm,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let id = row.id;
         let selected = row.selected;
         let (row_bg, name_color) = if selected {
@@ -446,6 +621,8 @@ impl AgentsPane {
             .when(!selected, |this| this.hover(move |style| style.bg(hover)))
             .focus_visible(move |style| style.border_color(ring))
             .on_click(cx.listener(move |this, event, _, cx| this.on_item_click(id, event, cx)))
+            .map(|item| self.reorderable(item, &row, ix, paint.line, cx))
+            .tooltip(self.card_tooltip(id))
             .child(
                 div()
                     .id(ACCENT_BAR_ID)
@@ -465,6 +642,12 @@ impl AgentsPane {
                             .min_w_0()
                             .gap_1p5()
                             .items_center()
+                            .child({
+                                let (style, color) = paint.dot(&row, cx);
+                                status_dot(style, ROW_DOT, color)
+                                    .id(STATUS_DOT_ID)
+                                    .test_support()
+                            })
                             .child(
                                 Label::new(row.name.clone())
                                     .text_sm()
@@ -484,21 +667,21 @@ impl AgentsPane {
                             })),
                     )
                     .child(
+                        // A space as wide as the dot, then line 1's gap: the
+                        // second line starts under the name at any text size.
                         h_flex()
                             .min_w_0()
                             .gap_1p5()
-                            .items_center()
-                            .child({
-                                let (style, color) = paint.dot(&row);
-                                status_dot(style, ROW_DOT, color)
-                                    .id(STATUS_DOT_ID)
-                                    .test_support()
-                            })
+                            .child(div().flex_none().w(px(ROW_DOT)))
                             .child(
-                                Label::new(row.state_label)
-                                    .text_xs()
-                                    .text_color(paint.muted_foreground)
-                                    .truncate(),
+                                Label::new(
+                                    row.intent_title
+                                        .map_or(SharedString::from(row.state_label), Into::into),
+                                )
+                                .id(ROW_DETAIL_ID)
+                                .text_xs()
+                                .text_color(paint.muted_foreground)
+                                .truncate(),
                             ),
                     ),
             )
@@ -507,27 +690,23 @@ impl AgentsPane {
 
     fn compact_marker(
         &self,
+        ix: usize,
         row: AgentRowVm,
         paint: &Paint,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let id = row.id;
-        let (dot_style, dot_color) = paint.dot(&row);
-        let label: SharedString = row.a11y_label.clone().into();
-        let tooltip = label.clone();
+        let (dot_style, dot_color) = paint.dot(&row, cx);
         let focus_ring = paint.foreground;
         div()
             .id(agent_marker_id(id))
             .role(Role::ListBoxOption)
             .test_support()
             .track_focus(&self.item_focus[&id])
-            .aria_label(label)
+            .aria_label(row.a11y_label.clone())
             .aria_selected(row.selected)
             .when(row.has_open_tab, |this| this.aria_description("Chat open"))
-            .tooltip(move |window, cx| {
-                let text = tooltip.clone();
-                Tooltip::element(move |_, _| Label::new(text.clone())).build(window, cx)
-            })
+            .tooltip(self.card_tooltip(id))
             .relative()
             .flex_none()
             .size(px(MARKER_SIZE))
@@ -541,6 +720,7 @@ impl AgentsPane {
             })
             .focus_visible(move |style| style.border_color(focus_ring))
             .on_click(cx.listener(move |this, event, _, cx| this.on_item_click(id, event, cx)))
+            .map(|item| self.reorderable(item, &row, ix, paint.line, cx))
             .child(
                 div()
                     .id(SWATCH_ID)
@@ -577,6 +757,27 @@ impl AgentsPane {
             )
             .context_menu(self.close_menu(id, row.name, cx))
     }
+
+    /// The list's items in its order: a row per agent, or a marker per agent
+    /// when `compact`.
+    fn items(
+        &self,
+        rows: Vec<AgentRowVm>,
+        compact: bool,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        rows.into_iter()
+            .enumerate()
+            .map(|(ix, row)| {
+                if compact {
+                    self.compact_marker(ix, row, paint, cx).into_any_element()
+                } else {
+                    self.expanded_row(ix, row, paint, cx).into_any_element()
+                }
+            })
+            .collect()
+    }
 }
 
 impl Focusable for AgentsPane {
@@ -592,6 +793,7 @@ impl Render for AgentsPane {
         let offer = self.isolation_offered(cx);
         let (mode, rows, plan) = {
             let agents_state = self.services.agents.read(cx);
+            let intents = self.services.intents.read(cx);
             let repos = agents_state.repos();
             let plan = new_agent_plan_offering(repos, agents_state.last_repo_id(), offer);
             let choices = match &plan {
@@ -607,6 +809,7 @@ impl Render for AgentsPane {
                     agents_state.agents(),
                     agents_state.selected(),
                     agents_state.tabs(),
+                    |id| intents.intent(id).map(|i| i.content.title.clone()),
                 ),
                 (plan, choices),
             )
@@ -637,6 +840,8 @@ impl Render for AgentsPane {
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::close_focused))
+            .on_action(cx.listener(Self::move_up))
+            .on_action(cx.listener(Self::move_down))
             .size_full()
             .bg(paint.surface)
             .text_color(paint.foreground)
@@ -679,17 +884,14 @@ impl Render for AgentsPane {
                             .into_any_element()
                     } else {
                         list.gap_0p5()
-                            .children(
-                                rows.into_iter()
-                                    .map(|row| self.expanded_row(row, &paint, cx)),
-                            )
+                            .children(self.items(rows, false, &paint, cx))
                             .into_any_element()
                     }),
                 LeftPaneMode::Compact => this.items_center().gap_2().pt_2().child(new_agent).child(
-                    list.items_center().gap_1p5().pb_2().children(
-                        rows.into_iter()
-                            .map(|row| self.compact_marker(row, &paint, cx)),
-                    ),
+                    list.items_center()
+                        .gap_1p5()
+                        .pb_2()
+                        .children(self.items(rows, true, &paint, cx)),
                 ),
             })
     }
@@ -713,6 +915,111 @@ pub(crate) fn status_dot(style: DotStyle, size: f32, color: Hsla) -> Div {
         .when(style.dimmed, |this| this.opacity(DIMMED))
 }
 
+/// `style` with a line of [`LANDING_LINE`] px in `color` on the edge where
+/// an agent dragged from place `from` lands when dropped on place `ix`: the
+/// top when it comes from below, the bottom when it comes from above, and
+/// none on its own place. The item's other borders give way to it.
+fn landing_line(style: StyleRefinement, from: usize, ix: usize, color: Hsla) -> StyleRefinement {
+    match from.cmp(&ix) {
+        Ordering::Greater => style
+            .border_0()
+            .border_t(px(LANDING_LINE))
+            .border_color(color),
+        Ordering::Less => style
+            .border_0()
+            .border_b(px(LANDING_LINE))
+            .border_color(color),
+        Ordering::Equal => style,
+    }
+}
+
+/// What an agent's card reads: the runtime shown, the agents, and the
+/// intents with the runtime's agent defaults.
+#[derive(Clone)]
+struct CardSources {
+    meta: Entity<WorkspaceMeta>,
+    agents: Entity<WorkspaceAgentsState>,
+    intents: Entity<IntentsState>,
+}
+
+/// The card of agent `id` as `sources` have it now: its intent, the
+/// runtime's agent defaults, and the runtime as the runtime selector names
+/// it. `None` once the agent is gone.
+fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> {
+    let runtime = sources
+        .meta
+        .read(cx)
+        .shown_runtime()
+        .map_or_else(|| THIS_COMPUTER.to_owned(), runtime_shown_name);
+    let intents = sources.intents.read(cx);
+    let agent = sources.agents.read(cx).agent(id)?;
+    let intent = agent.intent_id.and_then(|intent| intents.intent(intent));
+    Some(agent_card(
+        agent,
+        intent,
+        &runtime,
+        intents.agent_defaults(),
+    ))
+}
+
+/// The card ([`AgentCardVm`]) inside the kit's tooltip, at a fixed width:
+/// the agent's line, the heading (semibold, at most two lines) and the body
+/// (at most four lines; none when it is empty), each cut with "…"; a
+/// divider; then the details, a label column and a value column whose
+/// values are cut to one line. The body is plain text, so nothing in it can
+/// be clicked.
+fn agent_card_view(card: AgentCardVm, cx: &App) -> impl IntoElement {
+    let (foreground, muted) = (cx.theme().popover_foreground, cx.theme().muted_foreground);
+    v_flex()
+        .id(AGENT_CARD_ID)
+        .test_support()
+        .w(rems(CARD_WIDTH_REMS))
+        .gap_1()
+        .py_1()
+        .when_some(card.agent_line, |this, line| {
+            this.child(Label::new(line).text_xs().text_color(muted).truncate())
+        })
+        .child(
+            Label::new(card.heading)
+                .text_sm()
+                .text_color(foreground)
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_clamp(CARD_HEADING_LINES)
+                .text_ellipsis(),
+        )
+        .when(!card.body.is_empty(), |this| {
+            this.child(
+                Label::new(card.body)
+                    .text_xs()
+                    .text_color(muted)
+                    .line_clamp(CARD_BODY_LINES)
+                    .text_ellipsis(),
+            )
+        })
+        .child(div().my_1().h(px(1.)).w_full().bg(cx.theme().border))
+        .children(card.details.into_iter().map(|(label, value)| {
+            h_flex()
+                .id(label)
+                .w_full()
+                .gap_2()
+                .child(
+                    Label::new(label)
+                        .flex_none()
+                        .w(rems(CARD_LABEL_REMS))
+                        .text_xs()
+                        .text_color(muted),
+                )
+                .child(
+                    Label::new(value)
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(foreground)
+                        .truncate(),
+                )
+        }))
+}
+
 /// The colors one frame of the pane paints with, all from the theme.
 struct Paint {
     /// Shared with the state: no copy of the theme per frame.
@@ -726,13 +1033,16 @@ struct Paint {
     hover: Hsla,
     /// The selection ring of a marker and the focus ring of a row.
     ring: Hsla,
+    /// The line that shows where a dragged agent will land: the Accent
+    /// part, which shows on a selected row too.
+    line: Hsla,
     radius: Pixels,
 }
 
 impl Paint {
     fn new(native: Option<Rc<NativeTheme>>, cx: &App) -> Self {
         let (surface, foreground) = region_paint(native.as_deref(), Region::LeftPane, cx);
-        let token = |name: &str| token_paint(native.as_deref(), name, cx);
+        let token = |name: &str| region_token_paint(native.as_deref(), Region::LeftPane, name, cx);
         Self {
             surface,
             foreground,
@@ -741,6 +1051,7 @@ impl Paint {
             selected_foreground: token("accent-foreground"),
             hover: token("muted"),
             ring: token("ring"),
+            line: token("primary"),
             radius: cx.theme().radius,
             native,
         }
@@ -762,14 +1073,12 @@ impl Paint {
             .map_or(self.foreground, srgb_to_hsla)
     }
 
-    /// A row's status dot: its shape ([`state_dot`]) and its token's color.
-    fn dot(&self, row: &AgentRowVm) -> (DotStyle, Hsla) {
+    /// A row's status dot: its shape ([`state_dot`]) and its token's color,
+    /// read in the pane ([`region_token_paint`]: an idle dot's
+    /// `muted-foreground` is the pane's muted text).
+    fn dot(&self, row: &AgentRowVm, cx: &App) -> (DotStyle, Hsla) {
         let style = state_dot(row.state_kind);
-        let color = self
-            .native
-            .as_ref()
-            .and_then(|native| token_color(native, style.token))
-            .unwrap_or(self.muted_foreground);
+        let color = region_token_paint(self.native.as_deref(), Region::LeftPane, style.token, cx);
         (style, color)
     }
 }

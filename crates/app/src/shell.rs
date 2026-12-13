@@ -61,7 +61,7 @@ use gpui_kit::component::dock::{
     panel_handle, DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin,
     DockToggleEvent, PanelId,
 };
-use gpui_kit::component::{h_flex, resize_handle, v_flex, ActiveTheme as _};
+use gpui_kit::component::{h_flex, resize_handle, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyView, App, AppContext as _, Axis, Context, DragMoveEvent, Empty, Entity,
@@ -70,8 +70,10 @@ use gpui_kit::{
     TestSupportExt as _, WeakEntity, WeakFocusHandle, Window,
 };
 use smithagents_center_host::CenterTabHost;
+use smithagents_theme::native::NativeTheme;
 use smithagents_theme::tokens::ThemeSet;
 
+use crate::agent_tools_vm::AgentTool;
 use crate::alerts_vm::open_not_muted;
 use crate::app_state::AppStateStore;
 use crate::appearance::AppearanceRuntime;
@@ -86,9 +88,9 @@ use crate::layout_store::{
     MIN_DOCK_SIZE, WINDOW_FILE_NAME,
 };
 use crate::link::{
-    AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkConfig,
-    MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
+    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
@@ -104,16 +106,23 @@ use crate::tools_vm::{placement, rail_tools_from_plugins, Placement};
 use crate::update::{NoUpdater, Updater};
 use crate::view_models::{update_button, LeftPaneMode};
 use crate::views::action_runs_watch::ActionRunsWatch;
+use crate::views::agent_tools::{
+    active_agent_of, active_tool_light, agent_colour, ChangedFilesPanel, FilesPanel,
+    IntentToolPanel,
+};
 use crate::views::agents::AgentsPane;
 use crate::views::alerts::AlertsView;
 use crate::views::alerts_watch::AlertsWatch;
 use crate::views::bottom_pane::{bottom_pane, BottomPane, BottomPaneResize};
 use crate::views::center::{notify_tab_failure, CenterPanel};
 use crate::views::changes::ChangesView;
+use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
-use crate::views::rail::{rail, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH};
+use crate::views::rail::{
+    rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH,
+};
 use crate::views::record_pane::RecordPanel;
 use crate::views::settings::SettingsPane;
 use crate::views::status_bar::status_bar;
@@ -149,6 +158,14 @@ gpui_kit::actions!(
         /// Quit the app the way closing its window does: the layout is
         /// saved and the tab host shut down; the daemon keeps running.
         Quit,
+        /// Make the text one 5% step larger (nothing at the largest size).
+        LargerText,
+        /// Make the text one 5% step smaller (nothing at the smallest
+        /// size).
+        SmallerText,
+        /// Return the text to the theme set's default size (nothing when it
+        /// is at that size).
+        ActualTextSize,
     ]
 );
 
@@ -166,6 +183,15 @@ pub const TOOL_PANEL: &str = "Tool";
 /// The persisted name of the right dock's panel of the selected record's
 /// detail. Never change it once shipped.
 pub const RECORD_PANEL: &str = "Record";
+/// The persisted name of the active agent's Intent panel. Never change it
+/// once shipped.
+pub const AGENT_INTENT_PANEL: &str = "Intent";
+/// The persisted name of the active agent's Files panel. Never change it
+/// once shipped.
+pub const FILES_PANEL: &str = "Files";
+/// The persisted name of the active agent's Changed files panel. Never
+/// change it once shipped.
+pub const CHANGED_FILES_PANEL: &str = "Changed files";
 /// Element id of the left pane's frame.
 pub const LEFT_PANE_ID: &str = "left-pane";
 /// Element id of the left pane's resize handle (expanded only).
@@ -174,7 +200,7 @@ pub const LEFT_PANE_RESIZE_ID: &str = "left-pane-resize";
 const DOCK_AREA_ID: &str = "smithagents-shell";
 /// Layout changes (a resize drag fires many) are written this long after the
 /// last one.
-const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// Registers the shell's key bindings and the app-wide [`Quit`]:
 /// - `cmd-q` quits (anywhere, also with no window focused);
@@ -183,7 +209,13 @@ const LAYOUT_SAVE_DELAY: Duration = Duration::from_millis(500);
 ///   and the Intents pane, or hide the right dock when that pane is already
 ///   on screen (as the rail does);
 /// - `cmd-w` closes the active tab, `ctrl-tab` and `ctrl-shift-tab` cycle
-///   the tabs;
+///   the tabs in the order they are drawn;
+/// - `cmd-+` (also `cmd-=`, the same key without Shift), `cmd--` and
+///   `cmd-0` make the text larger, smaller and its default size, bound
+///   without a context so they act wherever the focus is in the window, a
+///   text field and the start page too (the root view takes them there),
+///   except over a sheet or a dialog (`cmd-+` first: the menu shows an
+///   action's first binding);
 ///
 /// plus the agents pane's, the settings view's, the intents pane's and the
 /// feedback pane's own ([`crate::views::agents::init`],
@@ -233,6 +265,12 @@ pub fn init(cx: &mut App) {
     } else {
         "ctrl-w"
     };
+    let [larger_key, larger_unshifted_key, smaller_key, actual_size_key] =
+        if cfg!(target_os = "macos") {
+            ["cmd-+", "cmd-=", "cmd--", "cmd-0"]
+        } else {
+            ["ctrl-+", "ctrl-=", "ctrl--", "ctrl-0"]
+        };
     cx.bind_keys([
         KeyBinding::new(quit_key, Quit, None),
         KeyBinding::new(toggle_agents_key, ToggleAgentsPane, Some(KEY_CONTEXT)),
@@ -242,6 +280,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(close_tab_key, CloseActiveTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(KEY_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, Some(KEY_CONTEXT)),
+        KeyBinding::new(larger_key, LargerText, None),
+        KeyBinding::new(larger_unshifted_key, LargerText, None),
+        KeyBinding::new(smaller_key, SmallerText, None),
+        KeyBinding::new(actual_size_key, ActualTextSize, None),
     ]);
     cx.on_action(quit);
     crate::views::agents::init(cx);
@@ -251,10 +293,10 @@ pub fn init(cx: &mut App) {
 }
 
 /// The macOS menu bar: the app menu ("Workspaces…", the start page, which
-/// the root view handles; then "Quit SmithAgents"), View (the pane toggles)
-/// and Window (Close Tab, enabled only while a tab is active: the shell
-/// handles [`CloseActiveTab`] only then). Set once with `App::set_menus`;
-/// each item shows its key binding.
+/// the root view handles; then "Quit SmithAgents"), View (the pane toggles,
+/// then, after a separator, the text size) and Window (Close Tab, enabled
+/// only while a tab is active: the shell handles [`CloseActiveTab`] only
+/// then). Set once with `App::set_menus`; each item shows its key binding.
 pub fn app_menus() -> Vec<Menu> {
     vec![
         Menu::new(crate::WINDOW_TITLE).items([
@@ -267,6 +309,10 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action("Toggle Settings", ToggleSettingsPane),
             MenuItem::action("Toggle Feedback", ToggleFeedbackPane),
             MenuItem::action("Toggle Intents", ToggleIntentsPane),
+            MenuItem::separator(),
+            MenuItem::action("Larger Text", LargerText),
+            MenuItem::action("Smaller Text", SmallerText),
+            MenuItem::action("Actual Size", ActualTextSize),
         ]),
         Menu::new("Window").items([MenuItem::action("Close Tab", CloseActiveTab)]),
     ]
@@ -382,6 +428,13 @@ pub struct ShellOptions {
     /// vocabulary (its overrides read, saved, and the daemon's words); `None`
     /// sends them through the link.
     pub vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
+    /// Replaces the daemon link for a chat's commands (an agent's messages
+    /// read, a message sent and its reply streamed); `None` sends them
+    /// through the link.
+    pub chat_commands: Option<Rc<dyn ChatCommands>>,
+    /// Replaces the daemon link for the reads of an agent's folder (one folder of it, and
+    /// what its branch changes); `None` sends them through the link.
+    pub agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     /// Replaces the daemon link for the commands of a repository's host (the hosts read, a
     /// clone, and a pull request's draft and start); `None` sends them through the link.
     pub host_commands: Option<Rc<dyn HostCommands>>,
@@ -439,6 +492,8 @@ pub struct Shell {
     right_panels: Vec<(RailEntry, PanelId)>,
     /// The left pane's content: the agents pane, in either mode.
     left_pane: Entity<AgentsPane>,
+    /// The center panel: the tab strip and the shown tab's chat.
+    center: Entity<CenterPanel>,
     /// The Settings pane in the right dock.
     settings: Entity<SettingsPane>,
     /// Drawn above the agents pane: the Workspace card the root gives the
@@ -521,6 +576,8 @@ impl Shell {
             program_commands,
             monitor_commands,
             vocabulary_commands,
+            chat_commands,
+            agent_tool_commands,
             host_commands,
             notifier,
             clock,
@@ -636,6 +693,12 @@ impl Shell {
             if let Some(commands) = vocabulary_commands {
                 conn.set_vocabulary_commands(commands);
             }
+            if let Some(commands) = chat_commands {
+                conn.set_chat_commands(commands);
+            }
+            if let Some(commands) = agent_tool_commands {
+                conn.set_agent_tool_commands(commands);
+            }
             if let Some(commands) = host_commands {
                 conn.set_host_commands(commands);
             }
@@ -699,9 +762,22 @@ impl Shell {
             agents.attach_tab_host(&*window, cx);
         });
 
-        let (dock, skin) = DockSkin::dock_area(DOCK_AREA_ID, Some(LAYOUT_VERSION), window, cx);
-        skin.set_toggle_button_visible(false, cx);
-        let center = cx.new(|cx| CenterPanel::new(services.clone(), cx));
+        let appearance = services.appearance.clone();
+        let right_surface: SurfaceOf = Rc::new(move |cx| {
+            let native = appearance.read(cx).shared_native_theme();
+            region_paint(native.as_deref(), Region::RightPane, cx).0
+        });
+        let mut skin = None;
+        let dock = cx.new(|cx| {
+            let own = DockSkin::new(cx);
+            skin = Some(own.clone());
+            DockArea::new(DOCK_AREA_ID, Some(LAYOUT_VERSION), window, cx)
+                .with_renderer(Rc::new(ShellDockSkin::new(own, right_surface)))
+        });
+        if let Some(skin) = skin {
+            skin.set_toggle_button_visible(false, cx);
+        }
+        let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
         let settings = cx.new(|cx| SettingsPane::new(services.clone(), window, cx));
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
         let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
@@ -726,6 +802,9 @@ impl Shell {
         let hosts_watch = cx.new(|cx| HostsWatch::new(services.clone(), cx));
         let changes = cx.new(|cx| ChangesView::new(services.clone(), runs_watch.clone(), cx));
         let alerts = cx.new(|cx| AlertsView::new(services.clone(), alerts_watch.clone(), cx));
+        let intent_tool = cx.new(|cx| IntentToolPanel::new(services.clone(), cx));
+        let files = cx.new(|cx| FilesPanel::new(services.clone(), cx));
+        let changed_files = cx.new(|cx| ChangedFilesPanel::new(services.clone(), cx));
         let right_panels = vec![
             (RailEntry::Settings, PanelId::from(settings.entity_id())),
             (
@@ -733,14 +812,29 @@ impl Shell {
                 PanelId::from(feedback_pane.entity_id()),
             ),
             (RailEntry::Intents, PanelId::from(intents.entity_id())),
+            (
+                RailEntry::Agent(AgentTool::Intent),
+                PanelId::from(intent_tool.entity_id()),
+            ),
+            (
+                RailEntry::Agent(AgentTool::Files),
+                PanelId::from(files.entity_id()),
+            ),
+            (
+                RailEntry::Agent(AgentTool::ChangedFiles),
+                PanelId::from(changed_files.entity_id()),
+            ),
         ];
         let shown = panel_of(&right_panels, services.chrome.read(cx).right_entry());
         dock.update(cx, |area, cx| {
-            let center = DockLayout::tabs().panel_view(panel_handle(center), cx);
+            let center = DockLayout::tabs().panel_view(panel_handle(center.clone()), cx);
             let right = DockLayout::tabs()
                 .panel_view(panel_handle(settings.clone()), cx)
                 .panel_view(panel_handle(feedback_pane), cx)
                 .panel_view(panel_handle(intents.clone()), cx)
+                .panel_view(panel_handle(intent_tool), cx)
+                .panel_view(panel_handle(files), cx)
+                .panel_view(panel_handle(changed_files), cx)
                 .panel_view(panel_handle(tool_panel.clone()), cx)
                 .panel_view(panel_handle(record_panel.clone()), cx);
             area.set_center(center, window, cx);
@@ -772,6 +866,8 @@ impl Shell {
             follow_os,
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.agents, |_, _, cx| cx.notify()),
+            // The Intent tool on the rail follows the intents list.
+            cx.observe(&services.intents, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
                 this.runs_watch
@@ -830,6 +926,9 @@ impl Shell {
                 |_, _, event: &WorkspaceAgentsEvent, window, cx| match event {
                     WorkspaceAgentsEvent::TabOpenFailed(text) => {
                         notify_tab_failure(text.clone(), window, cx);
+                    }
+                    _ => {
+                        // A stored message is the chats domain's.
                     }
                 },
             ),
@@ -971,6 +1070,7 @@ impl Shell {
             dock,
             right_panels,
             left_pane,
+            center,
             settings,
             workspace_card: None,
             intents,
@@ -1027,6 +1127,10 @@ impl Shell {
 
     pub fn agents_pane(&self) -> &Entity<AgentsPane> {
         &self.left_pane
+    }
+
+    pub fn center_panel(&self) -> &Entity<CenterPanel> {
+        &self.center
     }
 
     pub fn intents_pane(&self) -> &Entity<IntentsPane> {
@@ -1118,7 +1222,8 @@ impl Shell {
     }
 
     /// Ends this shell's work; harmless to call again. Saves the layout now
-    /// (a debounced save is dropped), shuts its tabs down (on
+    /// (a debounced save is dropped), and the tabs' arrangement when a save
+    /// of it is waiting, shuts its tabs down (on
     /// [`ShellTabs`](crate::engine::ShellTabs): closes them on the engine)
     /// and stops its daemon link (the daemon keeps running).
     ///
@@ -1128,6 +1233,8 @@ impl Shell {
     /// with it, so quitting and closing pass `None`.
     pub fn shut_down(&mut self, window: Option<&mut Window>, cx: &mut App) {
         self.annotator_occlusion = None;
+        self.center
+            .update(cx, |center, cx| center.save_pending_layout(cx));
         self.pending_save = None;
         self.save_layout(cx);
         self.services
@@ -1176,21 +1283,48 @@ impl Shell {
             .then_some(entry)
     }
 
+    /// The rail's buttons of the active agent's tools, in their order: each
+    /// bright or muted by its own rule, a bright one bordered in the agent's
+    /// colour.
+    fn agent_tool_buttons(&self, native: Option<&NativeTheme>, cx: &App) -> Vec<AgentToolButton> {
+        let accent = active_agent_of(self.services.agents.read(cx))
+            .and_then(|agent| agent_colour(agent, native));
+        AgentTool::ALL
+            .into_iter()
+            .map(|tool| AgentToolButton {
+                entry: RailEntry::Agent(tool),
+                light: active_tool_light(tool, &self.services, cx),
+                accent,
+            })
+            .collect()
+    }
+
     /// The rail's click: selecting the entry on screen closes its dock;
     /// selecting another shows it ([`Shell::show_rail_entry`]). A closed
     /// pane that held the focus gives it back to where it was before the
     /// pane took it, or to the shell when that is no longer drawn.
     pub fn select_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
         if self.rail_active(cx) == Some(entry) {
-            let had_focus = self.right_pane_has_focus(window, cx);
-            self.dock.update(cx, |area, cx| {
-                area.toggle_dock(entry.placement(), window, cx)
-            });
-            if had_focus {
-                self.restore_focus_after_right_pane(window, cx);
-            }
+            self.close_rail_entry(entry, window, cx);
         } else {
             self.show_rail_entry(entry, window, cx);
+        }
+    }
+
+    /// Closes the dock `entry` is shown in, while it is on screen; otherwise does nothing,
+    /// so it never shows anything (a muted agent tool's click). A closed pane that held the
+    /// focus gives it back as [`Shell::select_rail_entry`] does.
+    pub fn close_rail_entry(&mut self, entry: RailEntry, window: &mut Window, cx: &mut App) {
+        if self.rail_active(cx) != Some(entry) {
+            tracing::debug!(?entry, "not on screen; nothing to close");
+            return;
+        }
+        let had_focus = self.right_pane_has_focus(window, cx);
+        self.dock.update(cx, |area, cx| {
+            area.toggle_dock(entry.placement(), window, cx)
+        });
+        if had_focus {
+            self.restore_focus_after_right_pane(window, cx);
         }
     }
 
@@ -1678,7 +1812,7 @@ impl Shell {
     }
 
     fn on_close_active_tab(&mut self, _: &CloseActiveTab, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.services.agents.read(cx).active_tab() else {
+        let Some(active) = self.services.agents.read(cx).active_agent() else {
             return;
         };
         tracing::debug!(source = "shortcut", agent = %active, "close tab");
@@ -1693,14 +1827,21 @@ impl Shell {
         self.cycle_tab(false, cx);
     }
 
-    /// Activates the tab after (or before) the active one, wrapping around;
-    /// nothing without a tab.
+    /// Activates the tab after (or before) the active one in the order the
+    /// tabs are drawn (each group's strip, the groups in turn), wrapping
+    /// around; the model's order of the open tabs while the tabs' area holds
+    /// none. Nothing without a tab.
     fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         let next = {
+            let drawn = self.center.read(cx).tab_order(cx);
             let agents = self.services.agents.read(cx);
-            let tabs = agents.tabs();
+            let tabs = if drawn.is_empty() {
+                agents.tabs()
+            } else {
+                drawn.as_slice()
+            };
             let at = agents
-                .active_tab()
+                .active_agent()
                 .and_then(|active| tabs.iter().position(|tab| *tab == active));
             match (tabs.len(), at) {
                 (0, _) => None,
@@ -1743,6 +1884,24 @@ impl Shell {
     ) {
         tracing::debug!(source = "shortcut", entry = ?RailEntry::Intents, "rail select");
         self.select_rail_entry(RailEntry::Intents, window, cx);
+    }
+
+    fn on_larger_text(&mut self, _: &LargerText, _: &mut Window, cx: &mut Context<Self>) {
+        self.services
+            .appearance
+            .update(cx, |appearance, cx| appearance.step_text_scale(true, cx));
+    }
+
+    fn on_smaller_text(&mut self, _: &SmallerText, _: &mut Window, cx: &mut Context<Self>) {
+        self.services
+            .appearance
+            .update(cx, |appearance, cx| appearance.step_text_scale(false, cx));
+    }
+
+    fn on_actual_text_size(&mut self, _: &ActualTextSize, _: &mut Window, cx: &mut Context<Self>) {
+        self.services
+            .appearance
+            .update(cx, |appearance, cx| appearance.reset_text_scale(cx));
     }
 
     fn schedule_layout_save(&mut self, cx: &mut Context<Self>) {
@@ -1873,6 +2032,13 @@ impl Render for Shell {
             tracing::debug!(source = "rail", ?entry, "rail select");
             let _ = shell.update(cx, |this, cx| this.select_rail_entry(entry, window, cx));
         };
+        let on_close = {
+            let shell = cx.entity().downgrade();
+            move |entry, window: &mut Window, cx: &mut App| {
+                tracing::debug!(source = "rail", ?entry, "rail close");
+                let _ = shell.update(cx, |this, cx| this.close_rail_entry(entry, window, cx));
+            }
+        };
         let shell = cx.entity().downgrade();
         let on_changes = {
             let shell = cx.entity().downgrade();
@@ -1908,7 +2074,7 @@ impl Render for Shell {
                 chrome.update_state().clone(),
             )
         };
-        let has_active_tab = self.services.agents.read(cx).active_tab().is_some();
+        let has_active_tab = self.services.agents.read(cx).active_agent().is_some();
         let annotating = self.annotator.is_some();
         let left_width = self.fitted_left_width(left_layout, window, cx);
         let native = self.services.appearance.read(cx).shared_native_theme();
@@ -1942,7 +2108,6 @@ impl Render for Shell {
         let main_row =
             window.viewport_size().height - title_bar_height(rem) - status_bar_height(rem);
         let bottom_height = bottom_pane_extent(bottom.height, main_row);
-        let theme = cx.theme();
         let (left_surface, _) = region_paint(native.as_deref(), Region::LeftPane, cx);
         let left_pane = div()
             .id(LEFT_PANE_ID)
@@ -1953,8 +2118,6 @@ impl Render for Shell {
             .w(left_width)
             .overflow_hidden()
             .bg(left_surface)
-            .border_r_1()
-            .border_color(theme.border)
             // The card, when set, then the agents pane in the rest.
             .child(
                 v_flex()
@@ -1973,6 +2136,8 @@ impl Render for Shell {
                 this.child(
                     resize_handle(LEFT_PANE_RESIZE_ID, Axis::Horizontal)
                         .inside(HandleEdge::Trailing)
+                        // No hairline between the pane and the center.
+                        .with_appearance(unpainted_handle())
                         .on_drag(LeftPaneResize, |drag, _, _, cx| {
                             cx.stop_propagation();
                             cx.new(|_| drag.clone())
@@ -1992,12 +2157,12 @@ impl Render for Shell {
                     .on_drag_move(cx.listener(Self::on_bottom_pane_drag))
                     .child(div().flex_1().min_h_0().w_full().child(self.dock.clone()))
                     .when_some(bottom_view, |this, view| {
-                        this.child(bottom_pane(view, bottom_height, theme.border))
+                        this.child(bottom_pane(view, bottom_height))
                     }),
             )
             .child(rail(
                 rail_active,
-                on_select,
+                (on_select, on_close),
                 self.hold_button.clone().into_any_element(),
                 ChangesButton {
                     selected: changes_shown && bottom.open,
@@ -2010,6 +2175,7 @@ impl Render for Shell {
                     tone: alerts_tone,
                 },
                 on_alerts,
+                self.agent_tool_buttons(native.as_deref(), cx),
                 tools,
                 on_tool,
                 native.as_deref(),
@@ -2040,6 +2206,11 @@ impl Render for Shell {
             .when(has_active_tab && !annotating, |this| {
                 this.on_action(cx.listener(Self::on_close_active_tab))
             })
+            // The text size is the whole window's, the annotator's too, so
+            // its keys act while it is open.
+            .on_action(cx.listener(Self::on_larger_text))
+            .on_action(cx.listener(Self::on_smaller_text))
+            .on_action(cx.listener(Self::on_actual_text_size))
             .on_drag_move(cx.listener(Self::on_left_pane_drag))
             .relative()
             .size_full()

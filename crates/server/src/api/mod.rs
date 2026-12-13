@@ -38,9 +38,9 @@ use smithagents_core::action::{
     ActionBatch, ActionRun, ApproveBatch, RunFilter, RunState, StartRunsRequest,
 };
 use smithagents_core::agent::{
-    AddRepoRequest, Agent, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
+    AddRepoRequest, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
     CreateAgentRequest, DeliverAnswer, ListAgentsQuery, ListMessagesQuery, Repo, RepoMatchQuery,
-    SendMessageRequest, SetSourceControlRequest, SwitchSourceControl,
+    SendMessageRequest, SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
 use smithagents_core::daemon::{
     ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
@@ -75,7 +75,7 @@ use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-use crate::events::{BusError, DeltaHub, DeltaRx, EventBus, Subscription, TurnDelta};
+use crate::events::{BusError, DeltaHub, DeltaItem, DeltaRx, EventBus, Subscription, TurnDelta};
 use crate::feedback::{upload, FeedbackError, FeedbackService};
 use crate::git;
 use crate::intents::{AgentDefaultsRequest, IntentError, IntentService};
@@ -88,7 +88,7 @@ use crate::service::{AgentService, ServiceError};
 use crate::sign_ins::{SignInError, SignInService};
 use crate::store::{Store, StoreError};
 use crate::tasks::TaskScope;
-use crate::ui_stream::{Chunk, DONE_SSE, STREAM_HEADER};
+use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 
 pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// The most a person's prompt-based operation's body is: a label, a target
@@ -155,18 +155,21 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
         .route("/v1/repos/hosts", get(repo_hosts))
         .route("/v1/repos/{id}", patch(set_source_control))
         .route("/v1/agents", post(create_agent).get(list_agents))
-        .route("/v1/agents/{id}", get(get_agent))
+        .route("/v1/agents/{id}", get(get_agent).patch(patch_agent))
         .route("/v1/agents/{id}/close", post(close_agent))
         .route("/v1/agents/{id}/deliver", post(deliver_agent))
         .route(
             "/v1/agents/{id}/messages",
             post(send_message).get(list_messages),
         )
+        .route("/v1/agents/{id}/messages/{seq}", get(get_message))
         .route("/v1/agents/{id}/sandbox-records", get(list_sandbox_records))
         .route(
             "/v1/agents/{id}/sandbox-records/{record}",
             get(get_sandbox_record),
         )
+        .route("/v1/agents/{id}/files", get(agent_files))
+        .route("/v1/agents/{id}/changes", get(agent_changes))
         .route(
             "/v1/agents/{id}/pull-request",
             get(agent_pull_request_draft).post(open_agent_pull_request),
@@ -576,6 +579,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ApiWs {
 }
 
 mod actions;
+mod agent_files;
 mod auth;
 mod container_image;
 mod error;
@@ -596,6 +600,8 @@ mod tests;
 
 #[allow(unused_imports)]
 use actions::*;
+#[allow(unused_imports)]
+use agent_files::*;
 #[allow(unused_imports)]
 use auth::*;
 #[allow(unused_imports)]

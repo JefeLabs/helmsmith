@@ -18,7 +18,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, Pixels, Task, WeakEntity};
 use raw_window_handle::HasWindowHandle;
 use smithagents_center_host::{validated_origin, CenterTabHost, PixelRect, TabEvent, TabId};
 use smithagents_client::remote::PathInUse;
-use smithagents_core::agent::{Agent, AgentProgram, Repo};
+use smithagents_core::agent::{Agent, AgentProgram, AgentState, ChatMessage, Repo};
 use smithagents_core::daemon::{DaemonToken, HostInfo};
 use smithagents_core::event::EventKind;
 use smithagents_core::feedback::FeedbackSettings;
@@ -36,6 +36,7 @@ use smithagents_theme::tokens::{Appearance, ThemeSet};
 use tokio::sync::mpsc;
 
 use crate::action_runs::ActionRunsModel;
+use crate::agent_tools_vm::turn_ended;
 use crate::app_state::{AppState, AppStateKey, AppStateStore, APP_STATE_FILE_NAME};
 use crate::appearance::AppearanceRuntime;
 use crate::layout_store::{
@@ -43,28 +44,30 @@ use crate::layout_store::{
 };
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
-    AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
-    MonitorCommands, ProgramCommands, SecretCommands, SignInCommands, ToolCommands,
-    VocabularyCommands,
+    AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
+    IntentCommands, LinkFailure, MonitorCommands, ProgramCommands, SecretCommands, SignInCommands,
+    ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, Effect, ShellModel};
 use crate::monitors::MonitorsModel;
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::PluginsModel;
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
-use crate::theme_adapter::apply_framework_theme;
+use crate::theme_adapter::{apply_framework_theme, native_theme_for};
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
 use crate::update::{NoUpdater, UpdateState, Updater};
 use crate::view_models::{
-    connection_banner, repository_added_text, status_to_show, tab_error_text, BannerVm,
-    LeftPaneMode, SettingsSection, StatusKind, StatusMessage, OPEN_CHAT_FAILED,
+    connection_banner, default_text_scale, repository_added_text, status_to_show,
+    stepped_text_scale, tab_error_text, text_scale_steps, BannerVm, LeftPaneMode, SettingsSection,
+    StatusKind, StatusMessage, OPEN_CHAT_FAILED,
 };
 use crate::views::command_slot::ShellCommandHost;
 use crate::views::rail::RailEntry;
 use crate::workspace_vm::{shown_name_or_id, THIS_COMPUTER_IN_SENTENCE};
 use crate::workspaces::{Place, Runtime, RuntimeId, Workspace, BUILT_IN_NAME};
 
+use super::chats::ChatsState;
 use super::facade::ShellState;
 use super::{
     CenterBoundsListener, Clock, ConnectionInfoSource, LinkFailureSource, RightView,
@@ -129,8 +132,9 @@ impl Drop for FacadeGuard {
 
 /// Authoritative [`AppState`] holder shared by [`ChromeState`],
 /// [`WorkspaceAgentsState`], and the [`ShellState`] facade so mutations to
-/// `last_repo_id`, `right_pane`, `bottom_tool`, and `collapsed_sections` never
-/// overwrite each other when persisting `app-state.json`.
+/// its keys (`last_repo_id`, `collapsed_settings_sections`, `right_pane`,
+/// `bottom_tool`, `tab_layout` and `agent_order`, as [`AppStateKey`] names
+/// them) never overwrite each other when persisting `app-state.json`.
 pub(crate) struct AppStateHolder {
     pub(crate) store: Option<AppStateStore>,
     pub(crate) state: AppState,
@@ -344,6 +348,8 @@ pub type IsolationChosen = Rc<dyn Fn(&mut App)>;
 
 pub struct ConnectionState {
     connection: Connection,
+    /// How many times the link became connected ([`ConnectionState::connects`]).
+    connects: u64,
     last_seq: Option<u64>,
     link: Option<Arc<DaemonLink>>,
     link_error: Option<LinkFailure>,
@@ -361,7 +367,9 @@ pub struct ConnectionState {
     program_commands: Option<Rc<dyn ProgramCommands>>,
     monitor_commands: Option<Rc<dyn MonitorCommands>>,
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
+    chat_commands: Option<Rc<dyn ChatCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
+    agent_tool_commands: Option<Rc<dyn AgentToolCommands>>,
     isolation_chosen: Option<IsolationChosen>,
     clock: Option<Clock>,
     hooks: Rc<SharedHooks>,
@@ -383,6 +391,7 @@ impl ConnectionState {
     ) -> Self {
         let mut state = Self {
             connection: Connection::default(),
+            connects: 0,
             last_seq: None,
             link,
             link_error: None,
@@ -400,7 +409,9 @@ impl ConnectionState {
             program_commands: None,
             monitor_commands: None,
             vocabulary_commands: None,
+            chat_commands: None,
             host_commands: None,
+            agent_tool_commands: None,
             isolation_chosen: None,
             clock: None,
             hooks,
@@ -431,6 +442,12 @@ impl ConnectionState {
 
     pub fn connection(&self) -> Connection {
         self.connection
+    }
+
+    /// How many times the link became connected since the shell was made. Counted as each
+    /// change arrives, so a connection lost and back told together still moves it.
+    pub fn connects(&self) -> u64 {
+        self.connects
     }
 
     pub fn last_seq(&self) -> Option<u64> {
@@ -591,6 +608,19 @@ impl ConnectionState {
         self.vocabulary_commands = Some(commands);
     }
 
+    /// A chat's commands: the injected ones, else the link's; `None` while
+    /// there is neither (the chat says it is not connected).
+    pub fn chat_commands(&self) -> Option<&dyn ChatCommands> {
+        match &self.chat_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self.link.as_deref().map(|link| link as &dyn ChatCommands),
+        }
+    }
+
+    pub(crate) fn set_chat_commands(&mut self, commands: Rc<dyn ChatCommands>) {
+        self.chat_commands = Some(commands);
+    }
+
     /// The commands of a repository's host: the injected ones, else the link's; `None`
     /// while there is neither (a view says it is not connected).
     pub fn host_commands(&self) -> Option<&dyn HostCommands> {
@@ -602,6 +632,29 @@ impl ConnectionState {
 
     pub(crate) fn set_host_commands(&mut self, commands: Rc<dyn HostCommands>) {
         self.host_commands = Some(commands);
+    }
+
+    /// The reads of an agent's folder: the injected ones, else the link's; `None` while
+    /// there is neither (a panel says the read failed).
+    pub fn agent_tool_commands(&self) -> Option<&dyn AgentToolCommands> {
+        match &self.agent_tool_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn AgentToolCommands),
+        }
+    }
+
+    pub(crate) fn set_agent_tool_commands(&mut self, commands: Rc<dyn AgentToolCommands>) {
+        self.agent_tool_commands = Some(commands);
+    }
+
+    /// Takes the injected reads of an agent's folder away, as a link that is gone does: a
+    /// read is then refused at once. For tests.
+    #[cfg(feature = "test-support")]
+    pub fn drop_agent_tool_commands(&mut self) {
+        self.agent_tool_commands = None;
     }
 
     pub(crate) fn set_intent_commands(&mut self, commands: Rc<dyn IntentCommands>) {
@@ -827,6 +880,7 @@ impl ConnectionState {
         let changed = std::mem::replace(&mut self.connection, connection) != connection;
         if changed {
             if connection == Connection::Connected {
+                self.connects += 1;
                 cx.emit(ConnectionEvent::Connected);
             } else if was_connected {
                 cx.emit(ConnectionEvent::Dropped);
@@ -845,7 +899,8 @@ impl ConnectionState {
     }
 }
 
-/// Appearance event emitted once after gpui-component and native theme update.
+/// Appearance event emitted once after gpui-component and native theme update
+/// (after the native theme alone for a side pane text change).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppearanceEvent {
     ThemeChanged,
@@ -870,7 +925,9 @@ impl AppearanceState {
         cx: &mut Context<Self>,
     ) -> Self {
         let theme_state = appearance.state();
-        let native_theme = apply_framework_theme(appearance.set(), &theme_state, cx).map(Rc::new);
+        let side_pane_text = appearance.settings().side_pane_text;
+        let native_theme =
+            apply_framework_theme(appearance.set(), &theme_state, side_pane_text, cx).map(Rc::new);
         tracing::debug!(?theme_state, "starting theme");
         Self {
             appearance,
@@ -916,6 +973,7 @@ impl AppearanceState {
 
     pub fn set_appearance(&mut self, settings: AppearanceSettings, cx: &mut Context<Self>) {
         tracing::debug!(?settings, "appearance settings");
+        let side_pane_text = self.appearance.settings().side_pane_text;
         let change = self.appearance.update_settings(settings.clone());
         if let Some(e) = change.save_error {
             tracing::warn!(kind = ?e.kind(), "cannot save the app settings");
@@ -929,6 +987,8 @@ impl AppearanceState {
         }
         if let Some(state) = change.state {
             self.apply_theme_state(state, cx);
+        } else if self.appearance.settings().side_pane_text != side_pane_text {
+            self.apply_side_pane_text(cx);
         } else if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
                 let _ = compat.update(cx, |s, cx| {
@@ -945,6 +1005,52 @@ impl AppearanceState {
         cx.notify();
     }
 
+    /// Makes the text one of the keys' 5% steps larger (`up`) or smaller,
+    /// applied and saved as [`Self::set_appearance`] applies and saves any
+    /// change. Returns the new scale, or `None` at either end, where nothing
+    /// changes and nothing is saved.
+    pub fn step_text_scale(&mut self, up: bool, cx: &mut Context<Self>) -> Option<f64> {
+        let steps = text_scale_steps(&self.theme_set().base.text_scale);
+        let next = stepped_text_scale(&steps, self.theme_state.text_scale, up)?;
+        tracing::debug!(next, "text size stepped");
+        self.set_text_scale(next, cx);
+        Some(next)
+    }
+
+    /// Returns the text to the theme set's default size, as the keys' steps
+    /// hold it ([`default_text_scale`]), applied and saved as
+    /// [`Self::step_text_scale`] does. Returns the new scale, or `None` when
+    /// the text is at that size already, where nothing is saved.
+    pub fn reset_text_scale(&mut self, cx: &mut Context<Self>) -> Option<f64> {
+        let next = default_text_scale(&self.theme_set().base.text_scale);
+        if self.theme_state.text_scale == next {
+            return None;
+        }
+        tracing::debug!(next, "text size stepped");
+        self.set_text_scale(next, cx);
+        Some(next)
+    }
+
+    /// Sets the text to `scale`, a Settings preset's, applied and saved as
+    /// [`Self::step_text_scale`] does. Returns the new scale, or `None` when
+    /// the text is at that size already, where nothing is saved.
+    pub fn choose_text_scale(&mut self, scale: f64, cx: &mut Context<Self>) -> Option<f64> {
+        if self.theme_state.text_scale == scale {
+            return None;
+        }
+        tracing::debug!(scale, "text size chosen");
+        self.set_text_scale(scale, cx);
+        Some(scale)
+    }
+
+    fn set_text_scale(&mut self, next: f64, cx: &mut Context<Self>) {
+        let settings = AppearanceSettings {
+            text_scale: next,
+            ..self.appearance_settings().clone()
+        };
+        self.set_appearance(settings, cx);
+    }
+
     pub fn set_system_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         tracing::debug!(?appearance, "system appearance");
         if let Some(state) = self.appearance.set_system_appearance(appearance) {
@@ -953,19 +1059,39 @@ impl AppearanceState {
     }
 
     fn apply_theme_state(&mut self, state: ThemeState, cx: &mut Context<Self>) {
-        let native = apply_framework_theme(self.appearance.set(), &state, cx);
+        let side_pane_text = self.appearance.settings().side_pane_text;
+        let native = apply_framework_theme(self.appearance.set(), &state, side_pane_text, cx);
         tracing::debug!(?state, "theme changed");
         if let Some(native) = native {
             self.native_theme = Some(Rc::new(native));
         }
         self.theme_state = state.clone();
         let _ = self.agents.update(cx, |agents, _| {
-            agents.tabs.set_theme(state.clone());
+            agents.tabs.set_theme(state);
         });
+        self.theme_changed(cx);
+    }
+
+    /// Rebuilds the native theme for the side pane text now saved. The theme
+    /// state is unchanged, so gpui-component's theme and the tabs' are left
+    /// as they are.
+    fn apply_side_pane_text(&mut self, cx: &mut Context<Self>) {
+        let side_pane_text = self.appearance.settings().side_pane_text;
+        tracing::debug!(level = %side_pane_text.code(), "side pane text changed");
+        if let Some(native) = native_theme_for(self.appearance.set(), &self.theme_state) {
+            self.native_theme = Some(Rc::new(native.with_side_pane_text(side_pane_text)));
+        }
+        self.theme_changed(cx);
+    }
+
+    /// Tells the views, and the shell state unless it made the change, that
+    /// the theme they paint with changed.
+    fn theme_changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppearanceEvent::ThemeChanged);
         if !self.hooks.in_facade() {
             if let Some(compat) = &self.compat {
                 let settings = self.appearance.settings().clone();
+                let state = self.theme_state.clone();
                 let native_theme = self.native_theme.clone();
                 let _ = compat.update(cx, |s, cx| {
                     s.sync_appearance_from_domain(settings, state, native_theme, true, cx);
@@ -977,13 +1103,20 @@ impl AppearanceState {
 }
 
 /// Events emitted by [`WorkspaceAgentsState`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum WorkspaceAgentsEvent {
     TabOpenFailed(String),
+    /// A message an agent stored, as its event brought it: the chats domain
+    /// takes it.
+    MessageAppended(ChatMessage),
+    /// A snapshot from the daemon replaced the agents and repositories.
+    SnapshotApplied,
 }
 
 pub struct WorkspaceAgentsState {
     agents: Vec<Agent>,
+    /// How many of each agent's turns ended while the app watched ([`turn_ended`]).
+    turns_ended: HashMap<AgentId, u64>,
     repos: Vec<Repo>,
     selected: Option<AgentId>,
     tabs_list: Vec<AgentId>,
@@ -1016,6 +1149,7 @@ impl WorkspaceAgentsState {
         );
         Self {
             agents: Vec::new(),
+            turns_ended: HashMap::new(),
             repos: Vec::new(),
             selected: None,
             tabs_list: Vec::new(),
@@ -1049,10 +1183,48 @@ impl WorkspaceAgentsState {
         self.compat = Some(compat);
     }
 
+    /// The agents in the order the person gave the list: those the saved order names, in its
+    /// order, then the rest by when they were created. An agent the order names twice comes
+    /// where it is first named; an id of no present agent is passed over.
     pub fn agents(&self) -> Vec<&Agent> {
-        let mut agents: Vec<&Agent> = self.agents.iter().collect();
-        agents.sort_by_key(|a| (a.created_at, a.id.0));
+        let mut rest: Vec<&Agent> = self.agents.iter().collect();
+        rest.sort_by_key(|a| (a.created_at, a.id.0));
+        let holder = self.app_state.borrow();
+        let Some(order) = &holder.state.agent_order else {
+            return rest;
+        };
+        let mut agents = Vec::with_capacity(rest.len());
+        for id in order {
+            if let Some(at) = rest.iter().position(|a| a.id == *id) {
+                agents.push(rest.remove(at));
+            }
+        }
+        agents.extend(rest);
         agents
+    }
+
+    /// Moves `agent` to place `to` of the list (the last place at most), and saves the whole
+    /// list as it then is, so an agent that has closed leaves the saved order. Nothing changes
+    /// when the agent is not in the list or is already there. Only a move writes the order: a
+    /// snapshot never does, since the list is empty before the first one.
+    pub fn move_agent(&mut self, agent: AgentId, to: usize, cx: &mut Context<Self>) {
+        let mut order: Vec<AgentId> = self.agents().into_iter().map(|a| a.id).collect();
+        let Some(from) = order.iter().position(|id| *id == agent) else {
+            return;
+        };
+        let to = to.min(order.len() - 1);
+        if from == to {
+            return;
+        }
+        order.remove(from);
+        order.insert(to, agent);
+        tracing::debug!(%agent, from, to, "agent moved in the list");
+        {
+            let mut holder = self.app_state.borrow_mut();
+            holder.state.agent_order = Some(order);
+            holder.save(AppStateKey::AgentOrder);
+        }
+        cx.notify();
     }
 
     pub fn agent(&self, id: AgentId) -> Option<&Agent> {
@@ -1075,8 +1247,36 @@ impl WorkspaceAgentsState {
         &self.tabs_list
     }
 
-    pub fn active_tab(&self) -> Option<AgentId> {
+    /// The active agent: the shown tab of the group of tabs the person last used. The agent
+    /// bar's actions, ⌘W, the tab cycling and the rail's agent tools act on it.
+    pub fn active_agent(&self) -> Option<AgentId> {
         self.active_tab
+    }
+
+    /// How many of `agent`'s turns the app has seen end: its state left `Working` or
+    /// `Quiet` ([`turn_ended`]). Counted as each change arrives, so a turn's end told
+    /// together with the next turn's start still moves it.
+    pub fn turns_ended(&self, agent: AgentId) -> u64 {
+        self.turns_ended.get(&agent).copied().unwrap_or(0)
+    }
+
+    /// Counts a turn of `agent`'s ended when its state goes from `before` to `after`.
+    fn count_turn(&mut self, agent: AgentId, before: AgentState, after: AgentState) {
+        if turn_ended(before, after) {
+            *self.turns_ended.entry(agent).or_insert(0) += 1;
+        }
+    }
+
+    /// Counts the turns that ended between the agents held and `agents`, the whole list
+    /// told again (a turn may end while the link is away), and forgets the agents gone.
+    fn count_snapshot_turns(&mut self, agents: &[Agent]) {
+        for agent in agents {
+            if let Some(before) = self.agent(agent.id).map(|a| a.state) {
+                self.count_turn(agent.id, before, agent.state);
+            }
+        }
+        self.turns_ended
+            .retain(|id, _| agents.iter().any(|a| a.id == *id));
     }
 
     pub fn tab_id(&self, agent: AgentId) -> Option<TabId> {
@@ -1098,6 +1298,21 @@ impl WorkspaceAgentsState {
         }
         holder.state.last_repo_id = Some(id);
         holder.save(AppStateKey::LastRepoId);
+    }
+
+    /// How this runtime's tabs were arranged when last saved, as the tabs' area saved it.
+    pub fn tab_layout(&self) -> Option<serde_json::Value> {
+        self.app_state.borrow().state.tab_layout.clone()
+    }
+
+    /// Keeps `layout` as this runtime's arrangement of tabs, and saves it when it changed.
+    pub fn set_tab_layout(&mut self, layout: serde_json::Value) {
+        let mut holder = self.app_state.borrow_mut();
+        if holder.state.tab_layout.as_ref() == Some(&layout) {
+            return;
+        }
+        holder.state.tab_layout = Some(layout);
+        holder.save(AppStateKey::TabLayout);
     }
 
     pub fn set_center_bounds_listener(
@@ -1196,13 +1411,16 @@ impl WorkspaceAgentsState {
         let mut changed = false;
         match action {
             Action::Snapshot { agents, repos, .. } => {
-                self.agents = agents
+                let agents: Vec<Agent> = agents
                     .into_iter()
                     .filter(|a| a.closed_at.is_none())
                     .collect();
+                self.count_snapshot_turns(&agents);
+                self.agents = agents;
                 self.repos = repos;
                 self.drop_missing_tabs(&mut effects);
                 self.fix_selection();
+                cx.emit(WorkspaceAgentsEvent::SnapshotApplied);
                 changed = true;
             }
             Action::SelectAgent(id) => {
@@ -1255,6 +1473,17 @@ impl WorkspaceAgentsState {
                     }
                 }
             }
+            // Only the answer's model and thinking are taken: the rest may be older than an event that came first.
+            Action::AgentAnswered(answered) => {
+                if let Some(held) = self.agent(answered.id) {
+                    let agent = Agent {
+                        model: answered.model,
+                        effort: answered.effort,
+                        ..held.clone()
+                    };
+                    changed = self.agent_updated(agent, &mut effects);
+                }
+            }
             Action::Event(event) => match event.kind {
                 EventKind::AgentCreated(agent) => {
                     if agent.closed_at.is_some() {
@@ -1265,31 +1494,11 @@ impl WorkspaceAgentsState {
                     }
                 }
                 EventKind::AgentUpdated(agent) => {
-                    if agent.closed_at.is_some() {
-                        changed = self.remove_agent(agent.id, &mut effects);
-                    } else {
-                        let tab_event = TabEvent::AgentUpdated(agent.clone());
-                        let id = agent.id;
-                        self.tabs.push_event(id, &tab_event);
-                        match self.agents.iter_mut().find(|a| a.id == id) {
-                            Some(existing) if *existing == agent => {}
-                            Some(existing) => {
-                                let recolored = existing.color != agent.color;
-                                *existing = agent;
-                                if recolored && self.tabs_list.contains(&id) {
-                                    effects.push(Effect::UpdateTabAccent(id));
-                                }
-                                changed = true;
-                            }
-                            None => {
-                                self.agents.push(agent);
-                                changed = true;
-                            }
-                        }
-                    }
+                    changed = self.agent_updated(agent, &mut effects);
                 }
                 EventKind::MessageAppended(msg) => {
                     let agent_id = msg.agent_id;
+                    cx.emit(WorkspaceAgentsEvent::MessageAppended(msg.clone()));
                     self.tabs
                         .push_event(agent_id, &TabEvent::MessageAppended(msg));
                 }
@@ -1304,6 +1513,35 @@ impl WorkspaceAgentsState {
         self.run_effects(cx);
         self.opening = None;
         changed
+    }
+
+    /// An agent as the daemon sent it: a closed one leaves, and an open one is told to its tab and replaces the
+    /// copy held (or is added). Whether what is held changed.
+    fn agent_updated(&mut self, agent: Agent, effects: &mut Vec<Effect>) -> bool {
+        if agent.closed_at.is_some() {
+            return self.remove_agent(agent.id, effects);
+        }
+        let tab_event = TabEvent::AgentUpdated(agent.clone());
+        let id = agent.id;
+        self.tabs.push_event(id, &tab_event);
+        if let Some(before) = self.agent(id).map(|a| a.state) {
+            self.count_turn(id, before, agent.state);
+        }
+        match self.agents.iter_mut().find(|a| a.id == id) {
+            Some(existing) if *existing == agent => false,
+            Some(existing) => {
+                let recolored = existing.color != agent.color;
+                *existing = agent;
+                if recolored && self.tabs_list.contains(&id) {
+                    effects.push(Effect::UpdateTabAccent(id));
+                }
+                true
+            }
+            None => {
+                self.agents.push(agent);
+                true
+            }
+        }
     }
 
     fn run_effects(&mut self, cx: &mut Context<Self>) {
@@ -1406,6 +1644,7 @@ impl WorkspaceAgentsState {
     fn remove_agent(&mut self, id: AgentId, effects: &mut Vec<Effect>) -> bool {
         let had = self.has_agent(id);
         self.agents.retain(|a| a.id != id);
+        self.turns_ended.remove(&id);
         self.close_tab(id, effects);
         self.fix_selection();
         had
@@ -1640,11 +1879,13 @@ impl IntentsState {
                 usage,
                 plan,
                 holds,
+                plan_notes,
             } = old;
             *machine != status.machine
                 || *usage != status.usage
                 || *plan != status.plan
                 || *holds != status.holds
+                || *plan_notes != status.plan_notes
         });
         self.limits = Some(status);
         changed
@@ -2539,6 +2780,7 @@ pub struct ShellServices {
     pub secrets: Entity<SecretsState>,
     pub sign_ins: Entity<SignInsState>,
     pub hosts: Entity<HostsState>,
+    pub chats: Entity<ChatsState>,
     pub chrome: Entity<ChromeState>,
     pub command_host: Entity<ShellCommandHost>,
     pub(crate) hooks: Rc<SharedHooks>,
@@ -2639,7 +2881,8 @@ impl ShellDispatcher {
                             plugins_changed = true;
                         }
                     }
-                    EventKind::TurnDelta { .. }
+                    EventKind::MessageUpdated(_)
+                    | EventKind::TurnDelta { .. }
                     | EventKind::SecretsUpdated {}
                     | EventKind::SignInsUpdated {}
                     | EventKind::PromptOperationsUpdated {}
@@ -2679,6 +2922,7 @@ impl ShellDispatcher {
                     }
                 }
                 Action::Snapshot { .. }
+                | Action::AgentAnswered(_)
                 | Action::SelectAgent(_)
                 | Action::OpenTab(_)
                 | Action::CloseTab(_)

@@ -11,10 +11,11 @@
 
 use std::ffi::OsStr;
 
-use smithagents_core::agent::AgentProgram;
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
+use smithagents_core::program::ModelOption;
 use smithagents_core::secrets::ProgramSignIn;
 use smithagents_plugin_host::CommandFinder;
-use smithagents_plugin_protocol::{AgentCommand, AgentRole, CommandDecl, Manifest};
+use smithagents_plugin_protocol::{AgentCommand, AgentRole, CommandDecl, Manifest, PlanWindows};
 
 use super::LoadedPlugin;
 use crate::child_env::NO_MISE_INSTALL_ON_RUN;
@@ -79,6 +80,40 @@ impl AgentProvider {
         self.role.default_model.as_deref()
     }
 
+    /// The modes its turns can run in, in [`TurnMode::ALL`]'s order: those
+    /// its manifest's `modes` names, Agent alone when it names none.
+    pub fn modes(&self) -> Vec<TurnMode> {
+        let words = self.role.mode_words();
+        TurnMode::ALL
+            .into_iter()
+            .filter(|mode| words.contains(&mode.word()))
+            .collect()
+    }
+
+    /// The models its manifest lists (`[[provides.agent.models]]`), in its
+    /// order.
+    pub fn models(&self) -> Vec<ModelOption> {
+        self.role
+            .models
+            .iter()
+            .map(|model| ModelOption {
+                id: model.id.clone(),
+                label: model.label.clone(),
+                note: model.note.clone(),
+            })
+            .collect()
+    }
+
+    /// Its thinking levels, from least to most: those its manifest's
+    /// `efforts` names, none when it names none.
+    pub fn efforts(&self) -> Vec<Effort> {
+        let words = self.role.effort_words();
+        Effort::ALL
+            .into_iter()
+            .filter(|effort| words.contains(&effort.word()))
+            .collect()
+    }
+
     /// Its sign-in variables and folder, for its program.
     pub fn sign_in(&self) -> Option<ProgramSignIn> {
         Some(ProgramSignIn {
@@ -86,6 +121,17 @@ impl AgentProvider {
             variables: self.role.sign_in_variables.clone(),
             folder: self.role.sign_in_folder.clone(),
         })
+    }
+
+    /// How its plan windows are read: its role's `plan_windows`.
+    pub fn plan_windows(&self) -> PlanWindows {
+        self.role.windows()
+    }
+
+    /// The arguments of its plan run, after the folders the daemon gives:
+    /// its binding's `plan_windows_args`.
+    pub fn plan_windows_args(&self) -> Option<&[String]> {
+        self.binding.plan_windows_args.as_deref()
     }
 }
 

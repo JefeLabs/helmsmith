@@ -20,8 +20,9 @@ use smithagents_app::app_root::ShowWorkspaces;
 use smithagents_app::layout_store::{saved_left_pane, LayoutStore};
 use smithagents_app::model::{Action as ModelAction, Connection, ShellModel};
 use smithagents_app::shell::{
-    app_menus, CloseActiveTab, NextTab, PreviousTab, Quit, ShellOptions, ToggleAgentsPane,
-    ToggleFeedbackPane, ToggleIntentsPane, ToggleSettingsPane,
+    app_menus, ActualTextSize, CloseActiveTab, LargerText, NextTab, PreviousTab, Quit,
+    ShellOptions, SmallerText, ToggleAgentsPane, ToggleFeedbackPane, ToggleIntentsPane,
+    ToggleSettingsPane,
 };
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::tabs::SharedHost;
@@ -152,6 +153,9 @@ fn the_menu_bar_has_quit_view_and_window_entries(cx: &mut TestAppContext) {
                     item("Toggle Settings", &ToggleSettingsPane),
                     item("Toggle Feedback", &ToggleFeedbackPane),
                     item("Toggle Intents", &ToggleIntentsPane),
+                    item("Larger Text", &LargerText),
+                    item("Smaller Text", &SmallerText),
+                    item("Actual Size", &ActualTextSize),
                 ]
             ),
             (
@@ -186,6 +190,10 @@ fn every_menu_action_has_its_key(cx: &mut TestAppContext) {
         assert!(bound(&CloseActiveTab, "cmd-w"), "cmd-w");
         assert!(bound(&NextTab, "ctrl-tab"), "ctrl-tab");
         assert!(bound(&PreviousTab, "ctrl-shift-tab"), "ctrl-shift-tab");
+        assert!(bound(&LargerText, "cmd-+"), "cmd-+");
+        assert!(bound(&LargerText, "cmd-="), "cmd-=");
+        assert!(bound(&SmallerText, "cmd--"), "cmd--");
+        assert!(bound(&ActualTextSize, "cmd-0"), "cmd-0");
     });
 }
 
@@ -297,10 +305,11 @@ fn quit_leaves_the_daemon_running(cx: &mut TestAppContext) {
         common::daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
     );
-    *link.spawn_mut().unwrap() = SpawnOptions {
+    // No key of the shell that runs the tests reaches the daemon.
+    *link.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec!["--claude-bin".into(), common::fake_claude().into()],
         ..SpawnOptions::default()
-    };
+    });
     let spawn = link.spawn_mut().unwrap();
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     let (_window, shell) = open_shell_options(

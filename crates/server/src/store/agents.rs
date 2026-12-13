@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Delivery, Effort};
+use smithagents_core::agent::{Agent, AgentPatch, AgentProgram, AgentState, Delivery, Effort};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::sandbox::SandboxKind;
@@ -58,6 +58,11 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
             .map(serde_json::from_str)
             .transpose()
             .map_err(corrupt)?,
+        model: r.try_get("model")?,
+        // A thinking level this build does not know reads as none.
+        effort: r
+            .try_get::<Option<String>, _>("effort")?
+            .and_then(|word| enum_from_str::<Effort>(&word).ok()),
     })
 }
 
@@ -97,6 +102,44 @@ impl Store {
             .execute(self.state.writer())
             .await?;
         Ok(())
+    }
+
+    /// Writes the members `patch` names to the agent's own model and thinking
+    /// level (`null`: none, so the runtime's), keeps the others, and does so
+    /// in one statement and only to an agent that is not closed. So two
+    /// patches at once never undo each other's member, and a closed agent is
+    /// never written. Whether a row was written: `false` for an agent that is
+    /// closed or not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on a database failure and
+    /// [`StoreError::Corrupt`] if the thinking level cannot be written.
+    pub async fn patch_agent_turn_settings(
+        &self,
+        id: AgentId,
+        patch: &AgentPatch,
+    ) -> Result<bool, StoreError> {
+        let effort = patch
+            .effort
+            .flatten()
+            .as_ref()
+            .map(enum_to_str)
+            .transpose()?;
+        let written = sqlx::query(
+            "UPDATE agents SET model = CASE WHEN ?1 THEN ?2 ELSE model END, \
+             effort = CASE WHEN ?3 THEN ?4 ELSE effort END \
+             WHERE id = ?5 AND closed_at IS NULL",
+        )
+        .bind(patch.model.is_some())
+        .bind(patch.model.clone().flatten())
+        .bind(patch.effort.is_some())
+        .bind(effort)
+        .bind(id.to_string())
+        .execute(self.state.writer())
+        .await?
+        .rows_affected();
+        Ok(written > 0)
     }
 
     /// The agent's own model and thinking level; both `None` for an agent
@@ -182,6 +225,10 @@ impl Store {
         Ok(programs)
     }
 
+    /// Inserts the agent row. The agent's own `model` and `effort` are not
+    /// written: only [`Store::patch_agent_turn_settings`] and
+    /// [`Store::set_agent_turn_settings`] write them.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
@@ -190,6 +237,8 @@ impl Store {
     }
 
     /// Inserts the agent row together with its system prompt append, atomically.
+    /// As in [`Store::insert_agent`], the agent's own `model` and `effort` are
+    /// not written.
     ///
     /// # Errors
     ///
@@ -589,7 +638,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use smithagents_core::agent::{Agent, AgentState, Delivery, Isolation, Repo};
+    use smithagents_core::agent::{Agent, AgentState, Delivery, Effort, Isolation, Repo};
     use smithagents_core::ids::AgentId;
     use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
@@ -993,6 +1042,136 @@ mod tests {
                 ("Earth".to_owned(), Some("sess".to_owned())),
                 ("Mars".to_owned(), Some("sess".to_owned())),
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_s_own_turn_settings_round_trip() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings::default()
+        );
+        let own = AgentTurnSettings {
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+        };
+        store.set_agent_turn_settings(a.id, &own).await.unwrap();
+        assert_eq!(store.agent_turn_settings(a.id).await.unwrap(), own);
+    }
+
+    #[tokio::test]
+    async fn a_patch_writes_only_what_it_names_and_only_to_an_open_agent() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        let high = AgentPatch {
+            effort: Some(Some(Effort::High)),
+            ..AgentPatch::default()
+        };
+        assert!(store.patch_agent_turn_settings(a.id, &high).await.unwrap());
+        let sonnet = AgentPatch {
+            model: Some(Some("sonnet".into())),
+            ..AgentPatch::default()
+        };
+        assert!(store
+            .patch_agent_turn_settings(a.id, &sonnet)
+            .await
+            .unwrap());
+        let both = AgentTurnSettings {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::High),
+        };
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            both,
+            "a model-only patch keeps the effort written before it"
+        );
+
+        store.close_agent(a.id, Utc::now()).await.unwrap();
+        let clear = AgentPatch {
+            model: Some(None),
+            effort: Some(None),
+        };
+        assert!(
+            !store.patch_agent_turn_settings(a.id, &clear).await.unwrap(),
+            "a closed agent is not written"
+        );
+        assert_eq!(store.agent_turn_settings(a.id).await.unwrap(), both);
+    }
+
+    #[tokio::test]
+    async fn an_agent_reads_with_its_own_model_and_effort() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        let own = AgentTurnSettings {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::High),
+        };
+        store.set_agent_turn_settings(a.id, &own).await.unwrap();
+        let with_own = Agent {
+            model: Some("sonnet".into()),
+            effort: Some(Effort::High),
+            ..a.clone()
+        };
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(with_own.clone()));
+        let listed = std::slice::from_ref(&with_own);
+        assert_eq!(store.list_agents(true).await.unwrap(), listed);
+        assert_eq!(
+            store.list_agents_page(false, None, 10).await.unwrap(),
+            listed
+        );
+        assert_eq!(
+            store
+                .open_agents_of(AgentProgram::ClaudeCode)
+                .await
+                .unwrap(),
+            listed
+        );
+        // The default settings clear both.
+        store
+            .set_agent_turn_settings(a.id, &AgentTurnSettings::default())
+            .await
+            .unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.list_agents(true).await.unwrap(), [a]);
+    }
+
+    #[tokio::test]
+    async fn an_effort_word_this_build_does_not_know_reads_as_none() {
+        let (store, r) = store_with_repo().await;
+        let a = agent(r.id, "Earth");
+        store.insert_agent(&a).await.unwrap();
+        // As a newer build might write them.
+        sqlx::query("UPDATE agents SET model = 'opus', effort = 'ultra' WHERE id = ?")
+            .bind(a.id.to_string())
+            .execute(store.state.writer())
+            .await
+            .unwrap();
+        let stored = Agent {
+            model: Some("opus".into()),
+            effort: None,
+            ..a.clone()
+        };
+        let read = store.get_agent(a.id).await;
+        assert!(
+            matches!(&read, Ok(Some(got)) if *got == stored),
+            "the agent reads with no effort: {read:?}"
+        );
+        let listed = store.list_agents(true).await;
+        assert!(
+            matches!(&listed, Ok(all) if *all == [stored.clone()]),
+            "the list reads it so too: {listed:?}"
+        );
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings {
+                model: Some("opus".into()),
+                effort: None
+            }
         );
     }
 }

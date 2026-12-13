@@ -31,6 +31,8 @@ pub use action_runs::{PlanToSend, RunRecord};
 pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
+pub(crate) use messages::logged_word;
+pub use messages::{NewMessage, OpenPart};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
 pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
 pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
@@ -388,9 +390,10 @@ pub(super) mod tests {
     use super::repos::source_control_json;
     use super::*;
     use smithagents_core::agent::{
-        Agent, AgentProgram, AgentState, Delivery, Isolation, Repo, SourceControl,
+        Agent, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
+        SourceControl,
     };
-    use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+    use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
     use smithagents_core::intent::{
         AgentDefaults, Answer, Content, Intent, IntentKind, IntentState, IntentVersion,
         IsolationSettings, Item, ItemStatus, Phase, Question, QuestionOption, Seed, SeedSource,
@@ -432,6 +435,8 @@ pub(super) mod tests {
             isolation: Isolation::Worktree,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 
@@ -750,6 +755,23 @@ pub(super) mod tests {
         .unwrap();
     }
 
+    /// A message's row as a build before migration 0020 wrote it: no `mode`.
+    async fn insert_message_before_mode(pool: &SqlitePool, m: &ChatMessage) {
+        sqlx::query(
+            "INSERT INTO messages (id, agent_id, seq, role, text, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(m.id.to_string())
+        .bind(m.agent_id.to_string())
+        .bind(i64::try_from(m.seq).unwrap())
+        .bind(enum_to_str(&m.role).unwrap())
+        .bind(&m.text)
+        .bind(ts(m.created_at))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn a_database_from_before_0014_gains_the_tables_and_loses_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -919,12 +941,117 @@ pub(super) mod tests {
         }
     }
 
+    /// A message's row as a build before migration 0021 wrote it.
+    async fn insert_message_as_before(
+        pool: &SqlitePool,
+        agent: AgentId,
+        seq: i64,
+        role: &str,
+        text: &str,
+    ) {
+        sqlx::query(
+            "INSERT INTO messages (id, agent_id, seq, role, text, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(MessageId::new().to_string())
+        .bind(agent.to_string())
+        .bind(seq)
+        .bind(role)
+        .bind(text)
+        .bind(ts(Utc::now()))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
-    async fn a_database_from_before_0020_gains_the_tables_and_loses_nothing() {
+    async fn a_database_from_before_0021_reads_its_messages_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0021.db");
+        let r = repo("/repos/before-parts");
+        let agent = agent(r.id, "Before parts");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 21)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &agent).await;
+            for (seq, role, text) in [
+                (1, "user", "hi"),
+                (2, "assistant", "hello"),
+                (3, "tool", "Bash: ls"),
+            ] {
+                insert_message_as_before(&pool, agent.id, seq, role, text).await;
+            }
+            // The filter held: this migration's columns are not there yet.
+            assert!(sqlx::query("SELECT kind FROM messages")
+                .fetch_all(&pool)
+                .await
+                .is_err());
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        let messages = store.list_messages(agent.id, 0, 10).await.unwrap();
+        let texts = |messages: &[ChatMessage]| {
+            messages
+                .iter()
+                .map(|m| (m.role, m.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            texts(&messages),
+            [
+                (Role::User, "hi".to_owned()),
+                (Role::Assistant, "hello".to_owned()),
+                (Role::Tool, "Bash: ls".to_owned())
+            ]
+        );
+        assert!(messages.iter().all(
+            |m| (m.kind, &m.part, m.open, m.rev, m.updated_at) == (None, &None, false, 0, None)
+        ));
+        // The columns are there now, every row at its defaults.
+        let at_defaults: Result<i64, _> = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM messages WHERE kind IS NULL AND part IS NULL \
+             AND open = 0 AND rev = 0 AND updated_at IS NULL",
+        )
+        .fetch_one(store.state.reader())
+        .await;
+        assert!(at_defaults.is_ok(), "the columns are there");
+        assert_eq!(at_defaults.unwrap(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0020_gains_the_mode_and_loses_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("before-0020.db");
-        let r = repo("/repos/before-operations");
-        let a = agent(r.id, "Before operations");
+        let r = repo("/repos/before-modes");
+        let a = agent(r.id, "Before modes");
+        let msg = ChatMessage {
+            id: MessageId::new(),
+            agent_id: a.id,
+            seq: 1,
+            role: Role::User,
+            text: "hi".into(),
+            created_at: Utc::now(),
+            mode: None,
+            kind: None,
+            part: None,
+            open: false,
+            rev: 0,
+            updated_at: None,
+        };
         {
             let opts = SqliteConnectOptions::new()
                 .filename(&db)
@@ -943,15 +1070,76 @@ pub(super) mod tests {
             m.run(&pool).await.unwrap();
             insert_repo_as_before(&pool, &r).await;
             insert_agent_as_before(&pool, &a).await;
-            // The filter held: this migration's tables and columns are not there yet.
-            assert!(sqlx::query("SELECT id FROM prompt_operations")
+            insert_message_before_mode(&pool, &msg).await;
+            // The filter held: this migration's column is not there yet.
+            let missing = sqlx::query("SELECT mode FROM messages")
                 .fetch_all(&pool)
                 .await
-                .is_err());
-            assert!(sqlx::query("SELECT model FROM agents")
-                .fetch_all(&pool)
-                .await
-                .is_err());
+                .unwrap_err()
+                .to_string();
+            assert!(
+                missing.contains("no such column: mode"),
+                "the column is not there yet: {missing}"
+            );
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        assert_eq!(
+            store.list_messages(a.id, 0, 10).await.unwrap(),
+            vec![msg.clone()]
+        );
+        let mode: Result<Option<String>, _> =
+            sqlx::query_scalar("SELECT mode FROM messages WHERE id = ?")
+                .bind(msg.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(mode, Ok(None)),
+            "the mode is there, and empty: {mode:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0022_gains_the_columns_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0022.db");
+        let r = repo("/repos/before-turn-settings");
+        let a = agent(r.id, "Before turn settings");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 22)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            // The filter held: this migration's columns are not there yet.
+            for (column, select) in [
+                ("model", "SELECT model FROM agents"),
+                ("effort", "SELECT effort FROM agents"),
+            ] {
+                let missing = sqlx::query(select)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    missing.contains(&format!("no such column: {column}")),
+                    "the {column} column is not there yet: {missing}"
+                );
+            }
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
@@ -961,6 +1149,51 @@ pub(super) mod tests {
             store.agent_turn_settings(a.id).await.unwrap(),
             AgentTurnSettings::default()
         );
+        let columns: Result<(Option<String>, Option<String>), _> =
+            sqlx::query_as("SELECT model, effort FROM agents WHERE id = ?")
+                .bind(a.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(columns, Ok((None, None))),
+            "the columns are there, and empty: {columns:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0023_gains_the_tables_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0023.db");
+        let r = repo("/repos/before-operations");
+        let a = agent(r.id, "Before operations");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 23)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            // The filter held: this migration's tables are not there yet.
+            assert!(sqlx::query("SELECT id FROM prompt_operations")
+                .fetch_all(&pool)
+                .await
+                .is_err());
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         for (table, count_sql) in [
             (
                 "prompt_operations",

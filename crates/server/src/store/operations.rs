@@ -1,5 +1,5 @@
 //! A person's prompt-based operations, the operation a monitor runs when it
-//! alerts, and each call of an operation (migration `0020`).
+//! alerts, and each call of an operation (migration `0023`).
 //!
 //! A person's operation is kept whole as JSON beside its id and times, as a
 //! person's monitor is. A row that cannot be read (edited by hand, or written

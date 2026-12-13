@@ -55,6 +55,9 @@ pub enum HostError {
 }
 
 /// Real-time daemon events delivered to an open chat tab (`window.__smithagentsOnEvent`).
+// Made from one daemon event at a time, and the app's queue boxes it: the size
+// of `AgentUpdated` costs a copy per event.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum TabEvent {

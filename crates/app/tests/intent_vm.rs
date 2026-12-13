@@ -787,6 +787,7 @@ fn holding(holds: Vec<Hold>) -> LimitsStatus {
         },
         plan: Vec::new(),
         holds,
+        plan_notes: Vec::new(),
     }
 }
 
@@ -832,15 +833,15 @@ fn a_queued_intent_of_a_held_program_says_how_to_fix_it() {
         ),
         (
             SignInHoldReason::Refused,
-            "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins.",
+            "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
         ),
         (
             SignInHoldReason::AccountOnHold,
-            "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins.",
+            "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
         ),
         (
             SignInHoldReason::Organization,
-            "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins.",
+            "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
         ),
         (
             SignInHoldReason::OtherSignIn,
@@ -890,6 +891,33 @@ fn a_queued_intent_of_a_held_program_says_how_to_fix_it() {
         reason_now(&signed_out_of(model, SignInHoldReason::SignedOut), &me),
         HOLDER_TEXT
     );
+}
+
+#[test]
+fn a_queued_agy_intent_of_a_refused_agy_names_try_again() {
+    let mut me = intent("me", IntentState::Queued, Phase::Review);
+    me.program = Some(AgentProgram::Agy);
+    let mut row = common::sign_ins::claude_row(SignInChoice::Machine, &[]);
+    row.id = "agents:agy".into();
+    row.program = Some(AgentProgram::Agy);
+    row.name = "agy".into();
+    for reason in [
+        SignInHoldReason::Refused,
+        SignInHoldReason::AccountOnHold,
+        SignInHoldReason::Organization,
+    ] {
+        let mut overview = common::sign_ins::overview(15);
+        overview
+            .sign_ins
+            .push(common::sign_ins::held(row.clone(), reason));
+        let mut model = model_with(vec![me.clone()], vec![], vec![]);
+        model.apply(Action::SignInsLoaded(overview));
+        assert_eq!(
+            reason_now(&model, &me),
+            "Waiting: agy's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
+            "{reason:?}"
+        );
+    }
 }
 
 #[test]
@@ -961,6 +989,44 @@ fn a_queued_intent_names_the_first_hold_that_applies_to_it() {
         reason_now(&model_with(vec![me.clone()], vec![], vec![]), &me),
         SLOT_TEXT
     );
+}
+
+#[test]
+fn a_claude_code_intent_does_not_wait_for_agys_plan() {
+    const AGY_PLAN_TEXT: &str = "Waiting: the plan's usage limit is reached. It resets at 1:10 PM.";
+    let (now, zone) = local(NOW);
+    let status = holding(vec![Hold::Plan {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".to_owned(),
+        resets_at: Some(utc("2026-11-28T18:10:00Z")),
+        until: utc("2026-11-28T18:10:00Z"),
+    }]);
+    let claude_code = Holds {
+        limits: Some(&status),
+        sign_ins: None,
+        default_program: AgentProgram::ClaudeCode,
+    };
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mut agy = me.clone();
+    agy.program = Some(AgentProgram::Agy);
+    let reason = |holds: Holds<'_>, intent: &Intent| {
+        queued_reason_for(&[intent], &[], &[], holds, intent, now, &zone)
+    };
+
+    // An intent of no program is the defaults' program's, Claude Code's:
+    // agy's plan does not hold it.
+    assert_eq!(reason(claude_code, &me), SLOT_TEXT);
+    // agy's own intent waits for its plan.
+    assert_eq!(reason(claude_code, &agy), AGY_PLAN_TEXT);
+    // Where the defaults' program is agy, an intent of no program is agy's.
+    let agy_default = Holds {
+        default_program: AgentProgram::Agy,
+        ..claude_code
+    };
+    assert_eq!(reason(agy_default, &me), AGY_PLAN_TEXT);
+    let mut claude = me.clone();
+    claude.program = Some(AgentProgram::ClaudeCode);
+    assert_eq!(reason(agy_default, &claude), SLOT_TEXT);
 }
 
 #[test]

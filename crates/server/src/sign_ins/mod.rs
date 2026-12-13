@@ -95,8 +95,10 @@ pub struct RowPlan {
 /// What a check of one row runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowCheck {
-    /// Nothing runs: the agents row of a program this daemon cannot run
-    /// (agy and Codex).
+    /// Nothing runs: the agents row of a program that has no check yet (agy,
+    /// which this daemon runs) or that this daemon cannot run (Codex). Check
+    /// now lifts no hold of such a program; a turn's refusal of it is ended
+    /// by Try again on its row.
     None,
     /// `claude auth status --json`.
     ClaudeCode,

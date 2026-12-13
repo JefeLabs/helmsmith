@@ -298,7 +298,14 @@ where = { status = ["open"] }                # optional: a preset filter
 # sign_in_variables = ["EXAMPLE_API_KEY"]   # optional (none by default): what picks its account or where its requests go
 # sign_in_folder = "EXAMPLE_HOME"           # optional: the variable that names its own folder
 # default_model = "example-1.5-fast"        # optional
+# modes = ["agent"]                         # optional: of "ask", "plan" and "agent", always with "agent"; ["agent"] by default
+# efforts = ["low", "high"]                 # optional: 1 to 8 of "low", "medium", "high", "xhigh" and "max"; none when left out
 # plan_windows = "none"                     # "in_turn", "own_run" or "none" (the default)
+#
+# [[provides.agent.models]]                 # optional, once for each model a person may choose, in order
+# id = "example-1.5-fast"                   # the name the program is given
+# label = "Example Fast"                    # what a person reads
+# note = "fast"                             # optional: read after the label
 #
 # [provides.agent.command]                  # the binding: how it is fulfilled
 # adapter = "codex"                         # one of the daemon's adapters
@@ -348,6 +355,9 @@ plugin does not load; where the reason goes is said below):
 | a secret's `hosts` | each must be one of the manifest's `hosts`; may be left out when the manifest has exactly one host, which the secret is then bound to, or when a command's `env` names the secret, which then has none, whatever the manifest's hosts (see [a command's secrets](#secrets)) |
 | an agent provider's sign-in variable, its folder variable (`sign_in_folder`), a `fixed_env` name | `^[A-Za-z_][A-Za-z0-9_]{0,127}$`, and not reserved: none that starts with `SMITHAGENTS_`, `LD_` or `DYLD_`, nor `PATH` or `HOME`. At most 32 sign-in variables and 8 `fixed_env` variables. The sign-in variables and the folder variable are each named once, and a `fixed_env` name is none of them |
 | `default_model` | 1 to 100 ASCII letters, digits and `. _ : / @ [ ] -`, not starting with `-` |
+| an agent provider's `modes` | 1 to 8 words, one of them `agent`, and each of `ask`, `plan` and `agent` at most once |
+| an agent provider's `[[provides.agent.models]]` | at most 32; each `id` a model name, as `default_model`'s rule says, and named once; each `label` 1 to 60 characters and each `note` 1 to 30, not blank, no hidden character (below) |
+| an agent provider's `efforts` | 1 to 8 words, and each of `low`, `medium`, `high`, `xhigh` and `max` at most once |
 | `[provides.agent.command] command` | must name one of the manifest's `[[commands]]`, and not one that has `env` |
 | `plan_windows_args` | given when `plan_windows` is `own_run`, and only then: 1 to 16 arguments, each 1 to 128 characters with no control character |
 | a `fixed_env` value | 1 to 256 characters, no control character |
@@ -458,7 +468,15 @@ the manifest can be judged from its own text.
   newer contract`); a sign-in or folder variable that breaks its rule
   above (`an agent provider's sign-in variable is not a valid, unreserved
   name, or is named twice`); a `default_model` that is not a model name
-  (`an agent provider's default_model is not a model name`); a binding's
+  (`an agent provider's default_model is not a model name`); `modes` that
+  break their rule (`an agent provider's modes must be 1 to 8 words, name
+  agent, and name each of ask, plan and agent at most once`); models that
+  break their rule (`an agent provider's models must be at most 32, each a
+  model name with a label of 1 to 60 characters and any note of 1 to 30,
+  neither blank nor with a hidden character, and each model named once`);
+  `efforts` that break their rule (`an agent provider's efforts must be 1
+  to 8 words and name each of low, medium, high, xhigh and max at most
+  once`); a binding's
   `command` that is not one of the manifest's commands, or is one with
   `env` (`[provides.agent.command] names a command the manifest does not
   declare, or one with env`); `plan_windows_args` that break their rule
@@ -498,7 +516,12 @@ the manifest can be judged from its own text.
   does not have, so it is unsupported here and provides no agent
   program`); a `plan_windows` word this build does not know is read as
   `none` (`[provides.agent] plan_windows is "WORD", which this build does
-  not know, so no plan windows are read`); and an adapter, or a sign-in or
+  not know, so no plan windows are read`); a `modes` word this build does
+  not know is skipped, and its note keeps at most 32 characters of it
+  (`[provides.agent] modes holds "WORD", which this build does not know, so
+  it is ignored`); an `efforts` word this build does not know is skipped in
+  the same way (`[provides.agent] efforts holds "WORD", which this build
+  does not know, so it is ignored`); and an adapter, or a sign-in or
   folder variable, that another agent provider already has makes this one
   provide no agent program (`[provides.agent.command] names the adapter
   "NAME", which another plugin provides, so this one provides no agent
@@ -4257,7 +4280,9 @@ HTTPS through the host.
   compares the first version in the first line. Without `min_version` the
   command is not run to check it. An agent provider's command is run with
   its binding's `fixed_env` (agy's `AGY_CLI_DISABLE_AUTO_UPDATE=true`), for
-  its version and for the check after an install, never for mise. A version
+  its version, for the check after an install and for agy's plan run
+  (`agy -p /usage`, [agent programs](agent-programs.md#agy)), never for
+  mise. A version
   line that cannot be read makes the plugin `needs_setup`
   (`could not read its version`), except for the command an agent
   provider's binding names: its plugin stays `ready`, because a program's
@@ -4809,9 +4834,10 @@ command-line program that runs an agent's turns. Three are compiled into
 the daemon: Claude Code, agy and Codex.
 
 **The declaration and its binding.** `[provides.agent]` says what is
-provided: an agent program, its sign-in rule, its default model and how its
-plan windows are read. `[provides.agent.command]` says how it is fulfilled:
-by one of the plugin's `[[commands]]`, run by one of the daemon's adapters.
+provided: an agent program, its sign-in rule, its default model, the models
+and thinking levels a person may choose, and how its plan windows are
+read. `[provides.agent.command]` says how it is fulfilled: by one of the
+plugin's `[[commands]]`, run by one of the daemon's adapters.
 This is the form of `[provides.secrets]` and its
 `[provides.secrets.command]` (see [secrets](#secrets)); a command is the
 only binding built. The keys (their rules are under
@@ -4823,6 +4849,20 @@ only binding built. The keys (their rules are under
   folder of sign-in and settings.
 - `default_model`, optional: the model the program is given when none is
   chosen.
+- `modes`, optional: the modes the program's turns can run in, among `ask`
+  (answers without changing files), `plan` (writes a plan and changes no
+  other file; the plan file itself can land in the agent's folder, as
+  Claude Code's does when the project's own settings set `plansDirectory`
+  there) and `agent` (works in the agent's folder). It always names
+  `agent`, and is `["agent"]` when left out.
+- `efforts`, optional: the program's thinking levels, among `low`,
+  `medium`, `high`, `xhigh` and `max`. The program's status lists them from
+  `low` to `max`, whatever the manifest's order; left out, the program has
+  none.
+- `[[provides.agent.models]]`, optional, once for each model a person may
+  choose for the program's agents, in the order they are listed: `id`, the
+  name the program is given as its model; `label`, what a person reads; and
+  `note`, optional, read after the label. Left out, the program lists none.
 - `plan_windows`: how the program's plan windows are read: `in_turn`, from
   what each turn gives back; `own_run`, by a run of their own, whose
   arguments the binding's `plan_windows_args` gives; or `none`, not read
@@ -4835,7 +4875,8 @@ only binding built. The keys (their rules are under
 - `fixed_env`, optional: variables set on every process the daemon starts
   of the command, its version check included.
 
-Claude Code's manifest, as embedded:
+Claude Code's manifest, as embedded, its last four models said in a
+comment:
 
 ```toml
 id = "claude-code"
@@ -4862,8 +4903,18 @@ sign_in_variables = [                    # the 19 of the agent's environment, in
   "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
 ]
 sign_in_folder = "CLAUDE_CONFIG_DIR"
+modes = ["ask", "plan", "agent"]         # the modes its turns can run in
+efforts = ["low", "medium", "high", "xhigh", "max"]   # its thinking levels
 plan_windows = "in_turn"                 # read from each turn's own output
                                          # no default_model: the program's own
+
+[[provides.agent.models]]                # the models a person may choose, in this order
+id = "opus"                              # an alias, which names no version
+label = "Claude Opus"
+
+# Then sonnet ("Claude Sonnet") and haiku ("Claude Haiku"), then opus[1m]
+# ("Claude Opus") and sonnet[1m] ("Claude Sonnet"), the last two each with
+# the note "1M context".
 
 [provides.agent.command]                 # the binding: how it is fulfilled
 adapter = "claude_code"                  # one of the daemon's adapters
@@ -4880,11 +4931,19 @@ The three:
 
 agy's manifest also names the sign-in variables `AGY_ADC_AUTH`,
 `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`, and no folder (agy keeps its
-login in the keyring); the default model `gemini-3.8-flash-medium`;
-`plan_windows = "own_run"`, with `plan_windows_args = ["-p", "/usage"]`;
-and `fixed_env = { AGY_CLI_DISABLE_AUTO_UPDATE = "true" }`. Codex's names
+login in the keyring); the default model `gemini-4-carbon-medium`;
+`modes = ["agent"]`; its 24 models under agy's own names (such as
+`gemini-4-carbon-medium`, "Gemini 4 Carbon (Medium)"), and no `efforts`,
+since agy has no thinking levels; `plan_windows = "own_run"`, with
+`plan_windows_args = ["-p", "/usage"]`; and
+`fixed_env = { AGY_CLI_DISABLE_AUTO_UPDATE = "true" }`. Codex's names
 `CODEX_API_KEY`, `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN` and
-`OPENAI_BASE_URL`, the folder `CODEX_HOME`, and `plan_windows = "none"`.
+`OPENAI_BASE_URL`, the folder `CODEX_HOME`, `modes = ["agent"]` and
+`plan_windows = "none"`, and lists no models and no `efforts`. So only
+Claude Code's turns run in Ask and Plan,
+and not for an agent in a Strands Box (see
+[agent programs](agent-programs.md#a-messages-mode)); agy's and Codex's
+run in Agent alone.
 Each `install.mise` is mise's own name for the program, which installs a
 native program that needs no Node.js.
 
@@ -4933,9 +4992,13 @@ only, and a run with no model named is given the provider's
 `default_model` (see [the agent's environment](#the-agents-environment),
 under [secrets](#secrets)); the sign-in variables of Claude Code's
 manifest are the 19 the app's copy of its rule lists, held equal by a test.
-The plan windows of a manifest are not applied yet. agy and Codex are still
-not run: a turn or a pass that would run either says `This daemon cannot
-run agy yet.` (`Codex`). The guide [agent programs](agent-programs.md) says
+agy's `plan_windows = "own_run"` with its `plan_windows_args` is applied:
+its plan run is `agy -p /usage`, with its `--gemini_dir` and `--log-file`
+put first by the adapter (see [agy](agent-programs.md#agy) and
+[the plan's windows](limits.md#the-plans-windows)); the run is agy's alone,
+so another provider's `own_run` makes none. Codex is still not
+run: a turn or a pass that would run it says `This daemon cannot run Codex
+yet.`. The guide [agent programs](agent-programs.md) says
 the rest: where each program is found, its versions, its model and effort,
 and its sign-in. An Install through the route
 (`POST /v1/plugins/claude-code/commands/claude/install`, and the same for
@@ -4943,8 +5006,9 @@ and its sign-in. An Install through the route
 [commands](#commands)), then runs `mise use --global claude` (or `agy`, or
 `codex`): mise's own name for the program, a native program that needs no
 Node.js. The route's `GET` names beforehand what it would install.
-Running an agent with agy or Codex, and choosing a program in the app, are
-planned; the API to choose a new agent's program is built.
+An agent runs with agy ([agy](agent-programs.md#agy)); running one with
+Codex, and choosing a program in the app, are planned; the API to choose a
+new agent's program is built.
 
 ## Host modes and discovery
 
@@ -5096,6 +5160,8 @@ HTTPS on that address too: the same routes on both, each with the header
 | `GET /v1/repos/hosts` | Each repository with source control, its git host and the plugin that serves it; see [routes](hosts.md#routes). |
 | `GET /v1/agents/{id}/pull-request` | The pull request the daemon would ask the host's plugin for, as a draft; see [routes](hosts.md#routes). |
 | `POST /v1/agents/{id}/pull-request` | Asks the host's plugin to plan the pull request as the person left it; see [routes](hosts.md#routes). |
+| `GET /v1/agents/{id}/files?path=<rel>` | One folder of the agent's folder, `path` relative to it (empty or absent: the agent's folder itself): `{"entries": [{"name", "kind", "size"}], "truncated"}` (below). |
+| `GET /v1/agents/{id}/changes` | The files the agent's branch changes since it left its base: `{"git", "base", "files": [{"path", "status", "from", "added", "removed", "binary"}], "truncated"}` (below). |
 | `POST /v1/agents` with `{"repo_id", "base"}` | An idle agent cut from the local branch `base` as it is now (nothing is fetched), in a new worktree on the daemon's machine, as **Start an agent from this branch…** under [in the app](#in-the-app) says; 200 and the agent. Its refusals: 400 `invalid_branch`, 404 `repo_not_found`, 409 `needs_source_control`, `branch_not_found`, `branch_not_fetched` (`some of the branch's files are not in the repository (a partial clone), and nothing is downloaded for a start`), `checkout_not_safe` (`the daemon could not make sure that no git hook would run on that branch's files, so nothing was checked out`), and 500 `git_error` with its one fixed sentence, each message the daemon's fixed one, quoting nothing of the branch. A refused or failed start takes back what it made; a folder under the daemon's home and a branch `agent/<name>-<id>` can remain only when the daemon is stopped in the middle or git holds a lock, and nothing of them has run. |
 | `POST /v1/plugins/{id}/actions/{action}/runs` with `{"resource", "targets", "inputs"}` | Starts a run of the [action](#actions) on each record named (one for an action that applies to no record): 200 and the batch, `{"id", "runs"}`, its runs in the order named and without their inputs. A remote run is `proposed` with `awaits_decision`, its plan and its `plan_digest`; a local one is `proposed` with `approved_at` until one of its plugin's four places is free. `resource` may be left out when the action applies to one; `inputs` is `{}` when left out. |
 | `GET /v1/action-runs?state=&plugin=&action=&resource=&target=&batch=&approved=&before=&limit=` | One page of runs, newest proposal first, without their inputs (below). |
@@ -5496,6 +5562,77 @@ runs of a plugin's [actions](#actions):
   without its inputs.
   The daemon's lines about a run name its id, plugin, action and state,
   and the routes log nothing of what was sent.
+
+**An agent's files and changes.** The app's Files and Changed files panels
+read these two routes on the daemon the agent runs on; the app never reads an
+agent's folder itself. Both only read, run nothing but git, and log nothing
+of what they read: a refusal is logged by its code alone. The agent's folder
+is found by its path; below it, nothing is followed.
+
+`GET /v1/agents/{id}/files?path=<rel>` answers one folder: its folders first,
+then its files and links, each by its name in lower case, then exactly.
+`kind` is `file`, `folder` or `link`; `size`, in bytes, is given for a file
+alone. A link is listed and never followed.
+
+```json
+{ "entries": [ { "name": "src", "kind": "folder" },
+               { "name": "Cargo.toml", "kind": "file", "size": 412 } ],
+  "truncated": false }
+```
+
+`GET /v1/agents/{id}/changes` answers the files the agent's branch changes
+since it left its base (`git merge-base`), against its folder as it is now:
+committed, uncommitted and untracked, in path order. `base` is the base
+branch of the agent's intent when it names one, else the repository's default
+branch; when it does not resolve there, or shares no commit with the folder's
+`HEAD`, the changes are counted from `HEAD` and `base` is still named.
+`status` is `added`, `modified`, `deleted` or `renamed`, and `from` is a
+renamed file's path before. `added` and `removed` count lines, and are left
+out for a binary file and a nested repository. A repository added without
+source control answers `{"git": false, "base": null, "files": [],
+"truncated": false}` and runs no git.
+
+```json
+{ "git": true, "base": "main", "truncated": false,
+  "files": [
+    { "path": "a.txt", "status": "modified", "added": 1, "removed": 0, "binary": false },
+    { "path": "img.bin", "status": "modified", "binary": true },
+    { "path": "new.txt", "status": "renamed", "from": "old.txt", "added": 0, "removed": 0, "binary": false } ] }
+```
+
+- **Left out:** `.git`, in any case, and on a repository with source control
+  every path git ignores (so `target/`, `node_modules/` and the like). A
+  folder also leaves out a name that is not UTF-8 and an entry that is
+  neither a file, a folder nor a link (a socket, a pipe).
+- **Bounds:** a folder answers at most 2,000 entries and `changes` at most
+  1,000 files; past either, the first are answered with `truncated: true`.
+  An untracked file's lines are counted from at most 16 MiB of it and 64 MiB
+  of all the untracked files of one answer; past those, it has no counts.
+  Each whole read, git included, answers within the time of a local git
+  command (60 seconds); past it, 504 `agent_files_timeout`, and a git still
+  running is stopped with the read.
+- **Refusals:** 404 `agent_not_found`; 409 `agent_closed`; 409
+  `agent_files_unavailable` (`the daemon does not read the folder of an agent
+  in a container or a sandbox`); 400 `invalid_path` (`a path is relative to
+  the agent's folder, separated by /, and stays inside it`) for a `path`
+  holding a NUL, a backslash, an empty segment (an absolute path, `a//b`, a
+  trailing `/`), `.`, `..` or `.git`, and for one that is not there, is not a
+  folder, passes through a link or cannot be listed, the agent's folder
+  included, also when the agent removes it before one of the read's git
+  commands starts; 504
+  `agent_files_timeout` (`reading the agent's folder took too long`); 400
+  `git_not_installed` when git cannot be started; 500 `git_error` when it
+  fails otherwise (a folder removed while a git command runs in it, too); and
+  400 `bad_request` (`a key of the query is given
+  twice`) for `path` given twice.
+- **When the app reads:** only while a panel is shown, and for the active
+  agent alone: when the panel is shown, when another agent becomes active, at
+  the end of the agent's turn, when `↻` is pressed, and each time the app
+  connects to the daemon again. Files then reads the agent's folder and each
+  open folder (a closed one is not read), and a folder when it is opened;
+  Changed files reads `changes`. Nothing watches the folder, and a read the
+  panel gave up (the dock closed, or another agent became active) is never
+  drawn.
 
 ## The GitHub plugin
 
@@ -6213,8 +6350,8 @@ Be aware before relying on these; they do not exist today.
   own, planned.
 - More agent providers: an agent provider fulfilled by a plugin's own code
   (it needs a newer contract) or from a third party (an installed plugin).
-- An agent run by agy or Codex, and choosing a program in the app: planned
+- An agent run by Codex, and choosing a program in the app: planned
   (the API to choose a new agent's program is built).
-  Today every agent runs Claude Code (see
+  Today an agent runs Claude Code or agy (see
   [agent providers](#agent-providers) and
   [agent programs](agent-programs.md)).

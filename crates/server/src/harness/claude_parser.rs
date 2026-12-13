@@ -13,7 +13,6 @@ pub enum ParseError {
     InvalidJson(#[from] serde_json::Error),
 }
 
-const SUMMARY_MAX_CHARS: usize = 80;
 /// The longest plan window name kept as written.
 const WINDOW_MAX_CHARS: usize = 40;
 /// A reset time of this many or more is in milliseconds, not seconds (in
@@ -31,32 +30,42 @@ const RESET_MILLIS_BEFORE: f64 = 253_402_300_800_000.0;
 /// `--include-partial-messages`); mapping both would double-count. The start
 /// of each text block is reported, so separate blocks can be kept apart.
 /// Stream events of sub-agents (a non-null `parent_tool_use_id`) are ignored.
-/// If one
-/// `assistant` message holds several `tool_use` blocks only the first is
-/// returned here; use [`parse_events`] to get all of them.
+/// A tool call gives no event here: the turn's mapper makes it a part.
 ///
 /// The event is the first that [`parse_events`] yields, so a `result` line
 /// that reports its usage gives its [`HarnessEvent::Usage`] and its
 /// `TurnCompleted` is dropped. Only tests call this; the harness reads every
-/// line with [`parse_events`].
+/// line with [`parse_value`].
+///
+/// # Errors
+/// [`ParseError::InvalidJson`]: the line is not JSON.
 pub fn parse_line(line: &str) -> Result<Option<HarnessEvent>, ParseError> {
     Ok(parse_events(line)?.into_iter().next())
 }
 
-/// Like [`parse_line`] but returns every event the line yields. A `result`
-/// line yields its [`HarnessEvent::Usage`] (when it has one) before its
+/// Like [`parse_line`] but returns every event the line yields: those of
+/// [`parse_value`], for the tests that read a line alone. A `result` line
+/// yields its [`HarnessEvent::Usage`] (when it has one) before its
 /// [`HarnessEvent::TurnCompleted`].
+///
+/// # Errors
+/// [`ParseError::InvalidJson`]: the line is not JSON.
 pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
-    let v: Value = serde_json::from_str(line)?;
+    Ok(parse_value(&serde_json::from_str(line)?))
+}
+
+/// The events of one parsed line that need no turn state, in the order
+/// [`parse_events`] gives them. A part's events, a tool call's among them,
+/// are the turn's mapper's ([`super::claude_cards::Cards`]).
+pub fn parse_value(v: &Value) -> Vec<HarnessEvent> {
     let str_at = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
-    let events = match v.get("type").and_then(Value::as_str) {
+    match v.get("type").and_then(Value::as_str) {
         Some("system") if v.get("subtype").and_then(Value::as_str) == Some("init") => {
-            str_at(&v, "session_id")
+            str_at(v, "session_id")
                 .map(|session_id| HarnessEvent::SessionStarted { session_id })
                 .into_iter()
                 .chain(
-                    key_source_of(&v)
-                        .map(|key| HarnessEvent::SignIn(SignInReading::KeySource(key))),
+                    key_source_of(v).map(|key| HarnessEvent::SignIn(SignInReading::KeySource(key))),
                 )
                 .collect()
         }
@@ -85,50 +94,30 @@ pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
                 _ => Vec::new(),
             }
         }
-        // A refusal comes before the line's tool calls (a refused turn has none).
-        Some("assistant") => refusal_of(&v)
+        // The line's tool calls are the turn's cards', given after its
+        // refusal (a refused turn has none).
+        Some("assistant") => refusal_of(v)
             .map(HarnessEvent::Refusal)
             .into_iter()
-            .chain(
-                v.get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(Value::as_array)
-                    .map(|blocks| {
-                        blocks
-                            .iter()
-                            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
-                            .filter_map(|b| {
-                                Some(HarnessEvent::ToolUse {
-                                    name: str_at(b, "name")?,
-                                    summary: b
-                                        .get("input")
-                                        .map(summarize_input)
-                                        .unwrap_or_default(),
-                                })
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default(),
-            )
             .collect(),
         // The usage is reported whether or not the turn can complete, and a
         // refusal comes before the completion it ends.
-        Some("result") => usage_of(&v)
+        Some("result") => usage_of(v)
             .map(HarnessEvent::Usage)
             .into_iter()
-            .chain(refusal_of(&v).map(HarnessEvent::Refusal))
-            .chain(result_readings(&v).map(HarnessEvent::SignIn))
+            .chain(refusal_of(v).map(HarnessEvent::Refusal))
+            .chain(result_readings(v).map(HarnessEvent::SignIn))
             .chain(
-                str_at(&v, "session_id").map(|session_id| HarnessEvent::TurnCompleted {
+                str_at(v, "session_id").map(|session_id| HarnessEvent::TurnCompleted {
                     session_id,
                     is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(false),
-                    result_text: str_at(&v, "result"),
+                    result_text: str_at(v, "result"),
                 }),
             )
             .collect(),
         // The spelling of this line is not documented: one that cannot be
         // read is skipped, never failing the turn.
-        Some("rate_limit_event") => match rate_limit_of(&v) {
+        Some("rate_limit_event") => match rate_limit_of(v) {
             Some(reading) => vec![HarnessEvent::RateLimit(reading)],
             None => {
                 // Only the status is logged, cut to a window name's length:
@@ -142,8 +131,7 @@ pub fn parse_events(line: &str) -> Result<Vec<HarnessEvent>, ParseError> {
             }
         },
         _ => Vec::new(),
-    };
-    Ok(events)
+    }
 }
 
 /// What an `assistant` or a `result` line says about the program's sign-in,
@@ -296,29 +284,6 @@ fn reset_time(v: &Value) -> Option<DateTime<Utc>> {
 /// The `type` field of an optional JSON object.
 fn type_of(v: Option<&Value>) -> Option<&str> {
     v.and_then(|v| v.get("type")).and_then(Value::as_str)
-}
-
-/// Short human-readable description of a tool call's input.
-fn summarize_input(input: &Value) -> String {
-    const KEYS: [&str; 6] = [
-        "command",
-        "file_path",
-        "path",
-        "pattern",
-        "url",
-        "description",
-    ];
-    let text = KEYS
-        .iter()
-        .find_map(|k| input.get(k).and_then(Value::as_str))
-        .unwrap_or_default();
-    let mut chars = text.chars();
-    let head: String = chars.by_ref().take(SUMMARY_MAX_CHARS).collect();
-    if chars.next().is_some() {
-        format!("{head}…")
-    } else {
-        head
-    }
 }
 
 #[cfg(test)]
@@ -656,42 +621,17 @@ mod tests {
     }
 
     #[test]
-    fn parses_tool_use_block_to_tool_use() {
-        let line = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"ok"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls -la","description":"list"}}]}}"#;
-        assert_eq!(
-            parse_line(line).unwrap(),
-            Some(HarnessEvent::ToolUse {
-                name: "Bash".into(),
-                summary: "ls -la".into()
-            })
+    fn a_tool_use_block_is_left_to_the_cards() {
+        let blocks = r#"[{"type":"text","text":"ok"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls -la","description":"list"}},{"type":"tool_use","id":"t2","name":"Task"}]"#;
+        let line = format!(r#"{{"type":"assistant","message":{{"content":{blocks}}}}}"#);
+        assert_eq!(parse_events(&line).unwrap(), []);
+        // A refusal on the same line still comes.
+        let refused = format!(
+            r#"{{"type":"assistant","message":{{"content":{blocks}}},"error":"authentication_failed"}}"#
         );
-    }
-
-    #[test]
-    fn tool_use_summary_is_truncated() {
-        let long = "x".repeat(500);
-        let line = format!(
-            r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Bash","input":{{"command":"{long}"}}}}]}}}}"#
-        );
-        match parse_line(&line).unwrap() {
-            Some(HarnessEvent::ToolUse { summary, .. }) => {
-                assert!(summary.chars().count() <= 81, "{}", summary.len());
-                assert!(summary.starts_with("xxx"));
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-    }
-
-    #[test]
-    fn tool_use_without_input_has_empty_summary() {
-        let line =
-            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Task"}]}}"#;
         assert_eq!(
-            parse_line(line).unwrap(),
-            Some(HarnessEvent::ToolUse {
-                name: "Task".into(),
-                summary: String::new()
-            })
+            parse_events(&refused).unwrap(),
+            [HarnessEvent::Refusal(Refusal::AuthenticationFailed)]
         );
     }
 
@@ -788,10 +728,7 @@ mod tests {
                 HarnessEvent::TextBlockStarted,
                 text("I'll check "),
                 text("the file."),
-                HarnessEvent::ToolUse {
-                    name: "Read".into(),
-                    summary: "README.md".into()
-                },
+                // The Read call is the turn's cards'.
                 HarnessEvent::TextBlockStarted,
                 text("The file is "),
                 text("a short README."),
@@ -923,14 +860,9 @@ mod tests {
 
     #[test]
     fn an_assistant_line_without_error_is_as_before() {
+        // No refusal; its tool call is the turn's cards'.
         let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a.md"}}]}}"#;
-        assert_eq!(
-            parse_events(line).unwrap(),
-            [HarnessEvent::ToolUse {
-                name: "Read".into(),
-                summary: "a.md".into()
-            }]
-        );
+        assert_eq!(parse_events(line).unwrap(), []);
     }
 
     #[test]

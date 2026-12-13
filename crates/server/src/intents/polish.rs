@@ -290,20 +290,16 @@ impl IntentService {
     }
 
     /// Tells the program status how a pass ended, as soon as its run returns
-    /// and before its output is read. A pass has no stream, so it shows only
-    /// a refusal (`Refused`), a completion (`Answered`) or nothing: every
-    /// other failure counts nothing, as its output cannot show whether the
-    /// program began. No agent is named: the pass is no agent's run.
+    /// and before its output is read, as [`pass_run_end`] counts it. A pass
+    /// has no stream, so it shows only a refusal, a completion, a run that
+    /// never began its first step, or nothing. No agent is named: the pass is
+    /// no agent's run.
     async fn record_pass_end(
         &self,
         program: AgentProgram,
         result: &Result<StructuredResult, HarnessError>,
     ) {
-        let end = match result {
-            Ok(_) => RunEnd::Answered,
-            Err(HarnessError::Refused(_)) => RunEnd::Refused,
-            Err(_) => RunEnd::NotCounted,
-        };
+        let end = pass_run_end(result);
         if let Some(programs) = self.inner.agents.programs() {
             programs.record_run(program, end, None).await;
         }
@@ -544,6 +540,8 @@ impl PassFailure {
             PassFailure::Harness(HarnessError::Failed(_)) => {
                 Cow::Borrowed("the program's run failed")
             }
+            // Its own fixed words, which name no path.
+            PassFailure::Harness(e @ HarnessError::NoFirstStep) => Cow::Owned(e.to_string()),
             // By name, so that a new variant is logged only once someone
             // decides how; the caller masks these with the pass's masker.
             PassFailure::Harness(_)
@@ -568,9 +566,9 @@ impl PassFailure {
             PassFailure::Harness(HarnessError::MissingCwd(_)) => format!(
                 "polish pass {pass} could not find the repository's folder; check that it is still there, then retry"
             ),
-            PassFailure::Harness(HarnessError::Failed(_) | HarnessError::Refused(_)) => {
-                format!("polish pass {pass} failed in {}; retry", program.name())
-            }
+            PassFailure::Harness(
+                HarnessError::Failed(_) | HarnessError::Refused(_) | HarnessError::NoFirstStep,
+            ) => format!("polish pass {pass} failed in {}; retry", program.name()),
             PassFailure::Harness(HarnessError::InvalidOutput(_)) => {
                 format!("polish pass {pass} got unreadable output from the model; retry")
             }
@@ -587,6 +585,9 @@ impl PassFailure {
             PassFailure::Harness(HarnessError::ProgramUnavailable { sentence, .. }) => {
                 format!("polish pass {pass} could not start: {sentence}")
             }
+            PassFailure::Harness(HarnessError::ModeRefused { sentence }) => {
+                format!("polish pass {pass} could not start: {sentence}")
+            }
             PassFailure::Output(_) => {
                 format!("polish pass {pass} got output from the model that could not be used; retry")
             }
@@ -599,6 +600,19 @@ impl PassFailure {
             }
             PassFailure::Service(_) => format!("polish pass {pass} could not start; retry"),
         }
+    }
+}
+
+/// How a pass's result counts for its program's hold: an answer is
+/// `Answered`, a refused sign-in `Refused`, and a run stopped at its first
+/// step's limit `BeforeBegan` (it never began); any other failure counts
+/// nothing, as its output cannot show whether the program began.
+fn pass_run_end(result: &Result<StructuredResult, HarnessError>) -> RunEnd {
+    match result {
+        Ok(_) => RunEnd::Answered,
+        Err(HarnessError::Refused(_)) => RunEnd::Refused,
+        Err(HarnessError::NoFirstStep) => RunEnd::BeforeBegan,
+        Err(_) => RunEnd::NotCounted,
     }
 }
 
@@ -633,5 +647,44 @@ impl Drop for PolishGuard {
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(async move { svc.fail_polish(id, pass, stopped_message(pass)).await });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_ended_by_the_first_step_limit_counts_before_it_began() {
+        let answered = Ok(StructuredResult {
+            value: serde_json::json!({}),
+            usage: None,
+        });
+        assert_eq!(pass_run_end(&answered), RunEnd::Answered);
+        assert_eq!(
+            pass_run_end(&Err(HarnessError::NoFirstStep)),
+            RunEnd::BeforeBegan
+        );
+        assert_eq!(
+            pass_run_end(&Err(HarnessError::Refused("made-up".into()))),
+            RunEnd::Refused
+        );
+        for other in [
+            HarnessError::Timeout,
+            HarnessError::Failed("made-up".into()),
+            HarnessError::InvalidOutput("made-up".into()),
+        ] {
+            assert_eq!(pass_run_end(&Err(other)), RunEnd::NotCounted);
+        }
+    }
+
+    #[test]
+    fn no_first_step_reads_as_a_failed_pass() {
+        let failure = PassFailure::Harness(HarnessError::NoFirstStep);
+        assert_eq!(
+            failure.user_message(2, AgentProgram::Agy),
+            "polish pass 2 failed in agy; retry"
+        );
+        assert_eq!(failure.logged(), "the program started no step in time");
     }
 }

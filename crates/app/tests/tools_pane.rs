@@ -23,7 +23,10 @@ use common::tools::{
     auth_rejected, github_status, item, needs_auth, page, right_tool_status, with_state, FakeTools,
     ToolCall, AUTH_REJECTED_ERROR,
 };
-use common::ui::{dark_native, open_shell_options, painted_at, token_background};
+use common::ui::{
+    applied_selected_tile, dark_native, open_shell_options, painted_at, painted_at_centre_of,
+    token_background,
+};
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
@@ -169,6 +172,21 @@ fn bottom_pane_height(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Pi
 }
 
 #[gpui_kit::test]
+fn a_tool_button_shown_paints_the_selected_tile(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    load(cx, &opened, vec![github_status()]);
+    let tile = applied_selected_tile(cx, &opened.shell);
+    let issues = tool_button_id("github:issues");
+    assert_ne!(
+        painted_at_centre_of(cx, opened.window, issues.clone()),
+        tile
+    );
+    click(cx, opened.window, issues.clone());
+    assert_eq!(shown_tools(cx, &opened.shell), ["github:issues"]);
+    assert_eq!(painted_at_centre_of(cx, opened.window, issues), tile);
+}
+
+#[gpui_kit::test]
 fn a_bottom_tool_opens_under_the_center_and_the_right_pane(cx: &mut TestAppContext) {
     let opened = open(cx);
     let (window, shell, state) = (opened.window, opened.shell.clone(), opened.state.clone());
@@ -256,6 +274,25 @@ fn a_bottom_tool_opens_under_the_center_and_the_right_pane(cx: &mut TestAppConte
         Some(RailEntry::Settings),
         "the right dock is untouched"
     );
+}
+
+#[gpui_kit::test]
+fn the_bottom_pane_draws_no_line_on_its_top_edge(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    load(cx, &opened, vec![github_status()]);
+    click(cx, opened.window, tool_button_id("github:issues"));
+    let native = dark_native();
+    with_window(cx, opened.window, |window, _| {
+        let pane = window.find(BOTTOM_PANE_ID).bounds();
+        // A border is a quad masked to its edge, filled with the border
+        // color: the top row shows the pane's own surface when there is none.
+        let at = point(pane.left() + pane.size.width / 2., pane.top() + px(0.5));
+        assert_eq!(
+            painted_at(window, at),
+            token_background(&native, "card"),
+            "a line on the bottom pane's top edge"
+        );
+    });
 }
 
 #[gpui_kit::test]

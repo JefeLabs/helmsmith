@@ -1,6 +1,7 @@
 //! The Limits section, the last of the pane: the limits that hold the queue,
 //! captioned "Hold the queue while", their two help lines, and what the
-//! daemon measures now.
+//! daemon measures now, where a plan that could not be read has a Check again
+//! beside its line.
 
 use chrono::Utc;
 use gpui_kit::component::button::Button;
@@ -18,12 +19,15 @@ use smithagents_core::limits::Limits;
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::radio_group::{caption, Paint};
+use crate::intent_vm::intent_error_text;
 use crate::limits_vm::{
     now_lines, LimitField, NowLine, BUDGETS_HELP, LIMITS_CAPTION, LIMITS_HELP, NOW_CAPTION,
+    PLAN_NOTE_CHECK_LABEL,
 };
 use crate::model::Connection;
-use crate::shell_state::{AppearanceState, ConnectionState, IntentsState};
-use crate::view_models::NOT_CONNECTED_TEXT;
+use crate::shell_state::{AppearanceState, ConnectionEvent, ConnectionState, IntentsState};
+use crate::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use crate::views::command_slot::{CommandOutcome, CommandSlot};
 
 /// Element id of the limits' caption, "Hold the queue while".
 pub const LIMITS_CAPTION_ID: &str = "limits-caption";
@@ -61,6 +65,11 @@ pub(super) struct LimitsSection {
     intents: Entity<IntentsState>,
     connection: Entity<ConnectionState>,
     coordinator: Entity<DefaultsCoordinator>,
+    /// A plan note's Check again, while its call is in flight.
+    slot: CommandSlot<()>,
+    /// Why the last Check again failed, under each plan note's line, until
+    /// the status has no note left.
+    check_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -74,16 +83,164 @@ impl LimitsSection {
     ) -> Self {
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
-            cx.observe(&intents, |_, _, cx| cx.notify()),
+            cx.observe(&intents, |this, intents, cx| {
+                // A Check again's failure is said under the notes it was
+                // pressed beside: once none is in the status, it goes, so a
+                // note that comes back has no stale failure under it.
+                if !has_plan_note(intents.read(cx)) {
+                    this.check_error = None;
+                }
+                cx.notify();
+            }),
             cx.observe(&connection, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
+            cx.subscribe(&connection, |this, _, event: &ConnectionEvent, cx| {
+                if matches!(event, ConnectionEvent::Dropped) && this.slot.give_up() {
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             appearance,
             intents,
             connection,
             coordinator,
+            slot: CommandSlot::new(),
+            check_error: None,
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// A plan note's Check again: the daemon checks its programs again and
+    /// runs their plan runs. Its answer reaches the view as `ProgramsLoaded`,
+    /// and the daemon publishes `limits_updated` without the note once a run
+    /// reads the plan, so only a failure is kept here.
+    fn check_programs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.slot.is_busy() {
+            tracing::debug!("a plan note's Check again is already in flight");
+            return;
+        }
+        let (command, timeout) = {
+            let conn = self.connection.read(cx);
+            (
+                conn.program_commands()
+                    .map(|commands| commands.check_programs()),
+                conn.command_timeout(),
+            )
+        };
+        let Some(command) = command else {
+            self.check_error = Some(NOT_CONNECTED_TEXT.to_owned());
+            cx.notify();
+            return;
+        };
+        self.check_error = None;
+        self.slot.spawn_in(
+            |this| &mut this.slot,
+            (),
+            timeout,
+            command,
+            window,
+            cx,
+            |this, (), outcome, _, cx| {
+                // A failure that ends after its note left is not kept.
+                let noted = has_plan_note(this.intents.read(cx));
+                this.check_error = check_failure(&outcome).filter(|_| noted);
+                cx.notify();
+            },
+        );
+    }
+
+    /// The `Now` block: each line a label; a plan note's line has a Check
+    /// again beside it.
+    fn now_block(
+        &self,
+        lines: Vec<NowLine>,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        v_flex()
+            .id(LIMITS_NOW_ID)
+            .role(Role::Group)
+            .test_support()
+            .aria_label(NOW_CAPTION)
+            .w_full()
+            .gap_1()
+            .mt_2()
+            .child(caption(NOW_CAPTION, paint))
+            .children(lines.into_iter().map(|line| {
+                if line.check_again {
+                    self.note_line(line, paint, cx).into_any_element()
+                } else {
+                    now_label(line, paint).into_any_element()
+                }
+            }))
+    }
+
+    /// A plan note's line, its Check again ("<line id>-check") beside it,
+    /// disabled while one is in flight, and under it the last one's failure
+    /// ("<line id>-error").
+    fn note_line(&self, line: NowLine, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
+        let busy = self.slot.is_busy();
+        let check_id = ElementId::Name(format!("{}-check", line.id).into());
+        let error_id = ElementId::Name(format!("{}-error", line.id).into());
+        let error = self.check_error.clone().map(|text| {
+            div()
+                .id(error_id)
+                .role(Role::Status)
+                .test_support()
+                .aria_label(text.clone())
+                .text_xs()
+                .text_color(paint.destructive)
+                .child(text)
+        });
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .items_center()
+                    .child(now_label(line, paint).flex_1().min_w_0())
+                    .child(
+                        Button::new(check_id)
+                            .label(PLAN_NOTE_CHECK_LABEL)
+                            .outline()
+                            .small()
+                            .flex_none()
+                            .loading(busy)
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.check_programs(window, cx);
+                            })),
+                    ),
+            )
+            .children(error)
+    }
+}
+
+/// Whether the limits status `intents` has holds a plan note.
+fn has_plan_note(intents: &IntentsState) -> bool {
+    intents
+        .limits()
+        .is_some_and(|status| !status.plan_notes.is_empty())
+}
+
+/// What a plan note's Check again keeps of its end: nothing once it
+/// answered, else the failure's text. Logged by its kind only.
+fn check_failure<T>(outcome: &CommandOutcome<T>) -> Option<String> {
+    match outcome {
+        CommandOutcome::Answered(_) => {
+            tracing::debug!("a plan note's Check again answered");
+            None
+        }
+        CommandOutcome::Error(e) => {
+            tracing::warn!(error = %e.logged(), "a plan note's Check again failed");
+            Some(intent_error_text(e))
+        }
+        CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
+            tracing::warn!("the daemon did not answer a plan note's Check again in time");
+            Some(DAEMON_SILENT_TEXT.to_owned())
         }
     }
 }
@@ -138,7 +295,9 @@ impl Render for LimitsSection {
                     .text_xs()
                     .text_color(paint.muted_foreground),
             )
-            .when_some(now, |this, lines| this.child(now_block(lines, &paint)))
+            .when_some(now, |this, lines| {
+                this.child(self.now_block(lines, &paint, cx))
+            })
     }
 }
 
@@ -193,22 +352,12 @@ fn limit_row(
         .children(error)
 }
 
-fn now_block(lines: Vec<NowLine>, paint: &Paint) -> impl IntoElement {
-    v_flex()
-        .id(LIMITS_NOW_ID)
-        .role(Role::Group)
-        .test_support()
-        .aria_label(NOW_CAPTION)
-        .w_full()
-        .gap_1()
-        .mt_2()
-        .child(caption(NOW_CAPTION, paint))
-        .children(lines.into_iter().map(|line| {
-            Label::new(line.text)
-                .id(ElementId::Name(line.id.into()))
-                .text_xs()
-                .text_color(paint.foreground)
-        }))
+/// A line of the `Now` block: a label with its [`NowLine`] id.
+fn now_label(line: NowLine, paint: &Paint) -> Label {
+    Label::new(line.text)
+        .id(ElementId::Name(line.id.into()))
+        .text_xs()
+        .text_color(paint.foreground)
 }
 
 fn limit_menu(

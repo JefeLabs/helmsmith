@@ -1,0 +1,28 @@
+data: {"type":"start","messageId":"msg_cards"}
+
+data: {"type":"start-step"}
+
+data: {"type":"reasoning-start","id":"m1"}
+
+data: {"type":"reasoning-delta","id":"m1","delta":"Reading the tests first."}
+
+data: {"type":"data-thinking","id":"m1","data":{"estimatedTokens":240},"transient":true}
+
+data: {"type":"reasoning-end","id":"m1"}
+
+data: {"type":"text-start","id":"m2"}
+
+data: {"type":"text-delta","id":"m2","delta":"All 12 tests pass."}
+
+data: {"type":"text-end","id":"m2"}
+
+data: {"type":"data-part","id":"m3","data":{"seq":4,"rev":0,"kind":"tool_call","part":{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"status":"pending","title":"cargo test","toolCallId":"toolu_01"}}}
+
+data: {"type":"data-part","id":"m3","data":{"seq":4,"rev":1,"kind":"tool_call","part":{"_meta":{"more":false,"tool":"Bash"},"content":[{"content":{"text":"test result: ok. 12 passed","type":"text"},"type":"content"}],"kind":"execute","locations":[],"status":"completed","title":"cargo test","toolCallId":"toolu_01"}}}
+
+data: {"type":"finish-step"}
+
+data: {"type":"finish"}
+
+data: [DONE]
+

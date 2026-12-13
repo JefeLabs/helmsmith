@@ -20,7 +20,7 @@ use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, IntentId, ItemId};
 use smithagents_core::intent::{
     AgentDefaults, Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item,
-    ItemStatus, Phase, Seed, SeedSource, VersionAuthor,
+    ItemStatus, Phase, ProgramDefaults, ProgramSettings, Seed, SeedSource, VersionAuthor,
 };
 use smithagents_core::limits::{
     DiskReading, Hold, Limits, MemoryReading, PlanStatus, PlanWindow, RateLimitReading, TurnUsage,
@@ -32,6 +32,7 @@ use smithagents_plugin_host::{CommandFinder, StaticSecrets};
 use smithagents_server::brief::{compose, DepSummary, Place, OUTSIDE_TICKET_MARK};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git::GitError;
+use smithagents_server::harness::agy::AgyKeyUse;
 use smithagents_server::harness::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
 };
@@ -200,7 +201,7 @@ struct Fx {
     agents: AgentService,
     svc: IntentService,
     sched: Option<SchedulerHandle>,
-    _program_handle: Option<ProgramServiceHandle>,
+    program_handle: Option<ProgramServiceHandle>,
     repo: Repo,
     repo_dir: PathBuf,
     /// The limits monitor connected to `agents`, the machine it reads and
@@ -209,6 +210,8 @@ struct Fx {
     probe: ScriptedProbe,
     clock: Arc<FixedClock>,
     limits: LimitsMonitor,
+    /// Whether agy runs on a key, as the monitor reads it: not known.
+    agy_key: AgyKeyUse,
 }
 
 async fn fx() -> Fx {
@@ -241,6 +244,7 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
         now(),
         FixedOffset::west_opt(5 * 3600).unwrap(),
     ));
+    let agy_key = AgyKeyUse::default();
     let limits = LimitsMonitor::new(
         store.clone(),
         bus.clone(),
@@ -248,7 +252,8 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
         Arc::new(probe.clone()),
         clock.clone(),
         Some(kicker.clone()),
-    );
+    )
+    .with_agy_key_use(agy_key.clone());
     let agents = AgentService::new(AgentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
@@ -302,12 +307,13 @@ async fn fx_build(quiet_after: Duration, programs: Option<ProgramService>) -> Fx
         agents,
         svc,
         sched: Some(sched),
-        _program_handle: None,
+        program_handle: None,
         repo,
         repo_dir,
         probe,
         clock,
         limits,
+        agy_key,
     }
 }
 
@@ -363,7 +369,8 @@ async fn programs_fx_with(
         Arc::new(base.probe.clone()),
         base.clock.clone(),
         Some(kicker.clone()),
-    );
+    )
+    .with_agy_key_use(base.agy_key.clone());
     let repo_coord = RepoCoordinator::new(base.store.clone(), base.paths.clone());
     let agents = AgentService::new(AgentServiceConfig {
         store: base.store.clone(),
@@ -400,7 +407,7 @@ async fn programs_fx_with(
     base.svc = svc;
     base.limits = limits;
     base.sched = Some(sched);
-    base._program_handle = Some(handle);
+    base.program_handle = Some(handle);
     (base, plugins)
 }
 
@@ -2086,6 +2093,186 @@ async fn a_rejected_claude_code_reading_holds_a_claude_code_intent_and_not_a_cod
     );
     assert!(f.agents_for(other.id).await.is_empty());
     assert_eq!(f.limits.waiting(), 1, "the held intent counts as waiting");
+}
+
+/// agy's Gemini five-hour window, spent for another hour.
+fn gemini_spent() -> PlanWindow {
+    PlanWindow {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".into(),
+        status: PlanStatus::Rejected,
+        utilization: Some(1.0),
+        resets_at: Some(now() + TimeDelta::hours(1)),
+        seen_at: now(),
+    }
+}
+
+impl Fx {
+    /// The plan hold on, and `model` agy's model.
+    async fn set_agy_model(&self, model: &str) {
+        self.svc
+            .set_agent_defaults(AgentDefaults {
+                queue_limit: None,
+                limits: Limits {
+                    hold_on_plan_limit: true,
+                    ..Limits::default()
+                },
+                programs: ProgramSettings {
+                    agy: ProgramDefaults {
+                        model: Some(model.into()),
+                        ..ProgramDefaults::default()
+                    },
+                    ..ProgramSettings::default()
+                },
+                ..AgentDefaults::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("could not set the defaults: {e}"));
+    }
+
+    /// Whether `id` waits untried: queued, with no start error and no agent.
+    async fn untried(&self, id: IntentId) -> bool {
+        let stored = self.get(id).await;
+        stored.state == IntentState::Queued
+            && stored.last_start_error.is_none()
+            && self.agents_for(id).await.is_empty()
+    }
+
+    /// Whether `id` was tried and is queued again: its start was refused.
+    async fn tried(&self, id: IntentId) -> bool {
+        let stored = self.get(id).await;
+        stored.state == IntentState::Queued
+            && stored
+                .last_start_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("could not start the agent:"))
+    }
+
+    /// Why `id`'s last start failed, if it did.
+    async fn start_error(&self, id: IntentId) -> Option<String> {
+        self.get(id).await.last_start_error
+    }
+}
+
+#[tokio::test]
+async fn a_spent_gemini_window_holds_an_agy_intent_and_not_a_codex_one() {
+    let (f, _plugins) = fx_with_programs().await;
+    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.store
+        .save_plan_window(&gemini_spent())
+        .await
+        .unwrap_or_else(|e| panic!("could not save the reading: {e}"));
+    // Two queued intents, one under agy, one under Codex; both wait on a
+    // dependency so Send starts neither.
+    let base = f.intent("base", &[]).await;
+    let held = f.intent("held", &[base.id]).await;
+    let other = f.intent("other", &[base.id]).await;
+    for id in [held.id, other.id] {
+        assert_eq!(f.svc.send(id).await.unwrap().state, IntentState::Queued);
+    }
+    f.set_intent_program(held.id, AgentProgram::Agy).await;
+    f.set_intent_program(other.id, AgentProgram::Codex).await;
+    f.mark_resolved(base.id).await;
+    f.sched().run_pass().await;
+    assert!(
+        f.untried(held.id).await,
+        "{:?}",
+        f.start_error(held.id).await
+    );
+    assert!(
+        f.tried(other.id).await,
+        "{:?}",
+        f.start_error(other.id).await
+    );
+
+    // A Claude model of agy is in the other group, which is not spent.
+    f.set_agy_model("claude-opus-5-5-high").await;
+    f.sched().run_pass().await;
+    assert!(f.tried(held.id).await, "{:?}", f.start_error(held.id).await);
+}
+
+#[tokio::test]
+async fn a_plan_reading_with_room_releases_a_held_agy_intent_by_itself() {
+    let (mut f, _plugins) = fx_with_programs().await;
+    // A `programs_updated` of the program service's start would wake the
+    // queue too, at any time: its tasks are stopped first, so that after the
+    // pass below only the reading can.
+    if let Some(handle) = f.program_handle.take() {
+        handle.shutdown().await;
+    }
+    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.store
+        .save_plan_window(&gemini_spent())
+        .await
+        .unwrap_or_else(|e| panic!("could not save the reading: {e}"));
+    let base = f.intent("base", &[]).await;
+    let held = f.intent("held", &[base.id]).await;
+    assert_eq!(
+        f.svc.send(held.id).await.unwrap().state,
+        IntentState::Queued
+    );
+    f.set_intent_program(held.id, AgentProgram::Agy).await;
+    f.mark_resolved(base.id).await;
+    f.sched().run_pass().await;
+    assert!(
+        f.untried(held.id).await,
+        "{:?}",
+        f.start_error(held.id).await
+    );
+
+    // A plan run reads the window with room again; no test asks for a pass:
+    // the reading wakes the queue, which tries the intent.
+    let room = RateLimitReading {
+        status: PlanStatus::Allowed,
+        window: "gemini_models.five_hour".into(),
+        resets_at: Some(now() + TimeDelta::hours(5)),
+        utilization: Some(0.01),
+    };
+    f.limits
+        .record_plan_readings(AgentProgram::Agy, &[room], now())
+        .await
+        .unwrap_or_else(|e| panic!("could not record the reading: {e}"));
+    let error = f.wait_start_error(held.id).await;
+    assert!(error.starts_with("could not start the agent:"), "{error}");
+}
+
+#[tokio::test]
+async fn a_spent_gemini_window_holds_agy_on_its_login_and_not_on_a_key() {
+    let (f, _plugins) = fx_with_programs().await;
+    f.set_agy_model("gemini-3.8-flash-medium").await;
+    f.store
+        .save_plan_window(&gemini_spent())
+        .await
+        .unwrap_or_else(|e| panic!("could not save the reading: {e}"));
+    let base = f.intent("base", &[]).await;
+    let held = f.intent("held", &[base.id]).await;
+    assert_eq!(
+        f.svc.send(held.id).await.unwrap().state,
+        IntentState::Queued
+    );
+    f.set_intent_program(held.id, AgentProgram::Agy).await;
+    f.mark_resolved(base.id).await;
+
+    // On its login the spent window holds it.
+    f.agy_key.record(false);
+    f.sched().run_pass().await;
+    assert!(
+        f.untried(held.id).await,
+        "{:?}",
+        f.start_error(held.id).await
+    );
+
+    // On a key it does not, and the window is still shown.
+    f.agy_key.record(true);
+    f.sched().run_pass().await;
+    assert!(f.tried(held.id).await, "{:?}", f.start_error(held.id).await);
+    let shown = f.limits.status().await.unwrap().plan;
+    assert!(
+        shown
+            .iter()
+            .any(|w| w.program == AgentProgram::Agy && w.window == "gemini_models.five_hour"),
+        "{shown:?}"
+    );
 }
 
 #[tokio::test]

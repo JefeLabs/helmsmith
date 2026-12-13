@@ -564,10 +564,46 @@ const MAX_PLAN_WINDOWS_ARGS: usize = 16;
 const MAX_PLAN_WINDOWS_ARG_CHARS: usize = 128;
 /// The most characters of a model's name.
 const MAX_MODEL_CHARS: usize = 100;
+/// The most words of an agent provider's `modes`.
+const MAX_AGENT_MODES: usize = 8;
+/// The mode words this build knows, in the order a composer lists them.
+/// They are the words of the daemon's `TurnMode::ALL` (`TurnMode::word`), and
+/// the daemon's tests hold the two lists equal, each way.
+pub const MODE_WORDS: [&str; 3] = ["ask", "plan", "agent"];
+/// The mode every agent provider's turns can run in, and the only one when
+/// `modes` is left out.
+const AGENT_MODE: &str = "agent";
+/// The most characters of a mode or effort word a note keeps.
+const MAX_WORD_NOTE_CHARS: usize = 32;
+/// The most models an agent provider lists.
+const MAX_AGENT_MODELS: usize = 32;
+/// The most characters of a model's label.
+const MAX_MODEL_LABEL_CHARS: usize = 60;
+/// The most characters of a model's note.
+const MAX_MODEL_NOTE_CHARS: usize = 30;
+/// The most words of an agent provider's `efforts`.
+const MAX_AGENT_EFFORTS: usize = 8;
+/// The effort words this build knows, from least to most. They are the words
+/// of the daemon's `Effort` (`Effort::word`), and the daemon's tests hold
+/// the two lists equal, each way.
+pub const EFFORT_WORDS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// One of the models an agent provider lists (`[[provides.agent.models]]`):
+/// the model's name as the program is given it, and what a person reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelDecl {
+    /// A name [`AgentRole::is_model_name`] accepts.
+    pub id: String,
+    /// 1 to 60 characters, not blank, no hidden character.
+    pub label: String,
+    /// 1 to 30 characters, not blank, no hidden character.
+    #[serde(default)]
+    pub note: Option<String>,
+}
 
 /// The agent role, the declaration: what is provided (an agent program, its
-/// sign-in rule, its default model, how its plan windows are read), never
-/// how. Only a built-in plugin may declare it.
+/// sign-in rule, its default model, the modes its turns can run in, how its
+/// plan windows are read), never how. Only a built-in plugin may declare it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AgentRole {
@@ -586,6 +622,22 @@ pub struct AgentRole {
     /// [`Manifest::parse`], a name [`AgentRole::is_model_name`] accepts.
     #[serde(default)]
     pub default_model: Option<String>,
+    /// The modes its turns can run in, as words (`ask`, `plan`, `agent`);
+    /// see [`AgentRole::mode_words`]. After [`Manifest::parse`], 1 to 8
+    /// words that name `agent` and name each of `ask`, `plan` and `agent` at
+    /// most once.
+    #[serde(default)]
+    pub modes: Option<Vec<String>>,
+    /// The models a person may choose for the program's agents
+    /// (`[[provides.agent.models]]`), in order. After [`Manifest::parse`], at
+    /// most 32, each id named once.
+    #[serde(default)]
+    pub models: Vec<ModelDecl>,
+    /// The program's thinking levels, as words (`low`, `medium`, `high`,
+    /// `xhigh`, `max`); see [`AgentRole::effort_words`]. After
+    /// [`Manifest::parse`], each word this build knows is named at most once.
+    #[serde(default)]
+    pub efforts: Option<Vec<String>>,
     /// `in_turn`, `own_run` or `none` (the default); see [`AgentRole::windows`].
     #[serde(default)]
     pub plan_windows: Option<String>,
@@ -603,6 +655,32 @@ impl AgentRole {
             .as_deref()
             .and_then(PlanWindows::parse)
             .unwrap_or(PlanWindows::NotRead)
+    }
+
+    /// The words this build knows, in the manifest's order; `["agent"]` when
+    /// `modes` is left out. A word this build does not know is skipped
+    /// (which `Manifest::notes` names).
+    pub fn mode_words(&self) -> Vec<&str> {
+        match &self.modes {
+            None => vec![AGENT_MODE],
+            Some(words) => words
+                .iter()
+                .map(String::as_str)
+                .filter(|word| MODE_WORDS.contains(word))
+                .collect(),
+        }
+    }
+
+    /// The effort words this build knows, in the manifest's order; none when
+    /// `efforts` is left out. A word this build does not know is skipped
+    /// (which `Manifest::notes` names).
+    pub fn effort_words(&self) -> Vec<&str> {
+        self.efforts
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|word| EFFORT_WORDS.contains(word))
+            .collect()
     }
 
     /// Its sign-in variables in order, then its folder variable.
@@ -951,6 +1029,16 @@ pub enum ManifestNote {
     UnknownPlanWindows {
         word: String,
     },
+    /// A word of `[provides.agent]`'s `modes` that this build does not know,
+    /// skipped; at most 32 characters of it, as one line.
+    UnknownAgentMode {
+        word: String,
+    },
+    /// A word of `[provides.agent]`'s `efforts` that this build does not
+    /// know, skipped; at most 32 characters of it, as one line.
+    UnknownAgentEffort {
+        word: String,
+    },
     /// An optional TOML key that this build does not recognise, tolerated under
     /// [`Manifest::parse`] for forward compatibility.
     UnknownField {
@@ -984,6 +1072,14 @@ impl fmt::Display for ManifestNote {
             ManifestNote::UnknownPlanWindows { word } => write!(
                 f,
                 "[provides.agent] plan_windows is {word:?}, which this build does not know, so no plan windows are read"
+            ),
+            ManifestNote::UnknownAgentMode { word } => write!(
+                f,
+                "[provides.agent] modes holds {word:?}, which this build does not know, so it is ignored"
+            ),
+            ManifestNote::UnknownAgentEffort { word } => write!(
+                f,
+                "[provides.agent] efforts holds {word:?}, which this build does not know, so it is ignored"
             ),
             ManifestNote::UnknownField { path } => write!(
                 f,
@@ -1195,7 +1291,7 @@ pub enum ManifestError {
     ProviderExitCodes,
     #[error("[provides.secrets.command] args holds more than {max} arguments", max = MAX_PROVIDER_ARGS)]
     ProviderTooManyArgs,
-    /// This variant and the five below quote nothing from the file: each
+    /// This variant and the eight below quote nothing from the file: each
     /// `Display` is its [`rule`](ManifestError::rule).
     #[error("an agent provider fulfilled by code needs a newer contract")]
     AgentNeedsCommand,
@@ -1205,6 +1301,12 @@ pub enum ManifestError {
     AgentSignInVariable,
     #[error("an agent provider's default_model is not a model name")]
     AgentDefaultModel,
+    #[error("an agent provider's modes must be 1 to 8 words, name agent, and name each of ask, plan and agent at most once")]
+    AgentModes,
+    #[error("an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once")]
+    AgentModels,
+    #[error("an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once")]
+    AgentEfforts,
     #[error(
         "[provides.agent.command] names a command the manifest does not declare, or one with env"
     )]
@@ -1504,6 +1606,15 @@ impl ManifestError {
             ManifestError::AgentDefaultModel => {
                 "an agent provider's default_model is not a model name"
             }
+            ManifestError::AgentModes => {
+                "an agent provider's modes must be 1 to 8 words, name agent, and name each of ask, plan and agent at most once"
+            }
+            ManifestError::AgentModels => {
+                "an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once"
+            }
+            ManifestError::AgentEfforts => {
+                "an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once"
+            }
             ManifestError::AgentUnknownCommand => {
                 "[provides.agent.command] names a command the manifest does not declare, or one with env"
             }
@@ -1796,9 +1907,9 @@ impl Manifest {
     /// So has each rule `[[actions]]`, their inputs and bindings break, and
     /// each rule `[[monitors]]` breaks.
     ///
-    /// A role, shape, category or `plan_windows` word this build does not
-    /// know is not an error: the manifest loads, and [`Manifest::notes`]
-    /// says what was ignored.
+    /// A role, shape, category, `plan_windows` word, `modes` word or
+    /// `efforts` word this build does not know is not an error: the manifest
+    /// loads, and [`Manifest::notes`] says what was ignored.
     /// Parses and checks a `plugin.toml`, rejecting any unknown field with
     /// [`ManifestError::UnknownField`]. Intended for authoring, CI, and
     /// plugin packing.
@@ -2063,12 +2174,7 @@ impl Manifest {
         }
         if let Some(role) = &m.provides.agent {
             check_agent_role(role, &m.commands)?;
-            if let Some(word) = &role.plan_windows {
-                if PlanWindows::parse(word).is_none() {
-                    let word = word.clone();
-                    add_note(&mut m.notes, ManifestNote::UnknownPlanWindows { word });
-                }
-            }
+            note_agent_words(role, &mut m.notes);
         }
         if let Some(role) = &m.provides.isolation {
             check_isolation_role(role, &m.commands)?;
@@ -2363,10 +2469,14 @@ fn check_secrets_role(role: &SecretsRole, commands: &[CommandDecl]) -> Result<()
 /// The checks of `[provides.agent]`, given the manifest's commands, in this
 /// order and stopping at the first that fails: a binding is there; the
 /// sign-in variables and the folder are at most 32 valid, unreserved names,
-/// each once; the default model is a model name; the binding names a
-/// declared command without `env`; `plan_windows_args` is given with
-/// `own_run` only and is bounded; `fixed_env` is bounded and names none of
-/// the role's sign-in variables. No refusal quotes the file.
+/// each once; the default model is a model name; `modes`, when given, is 1
+/// to 8 words that name `agent` and name each word this build knows at most
+/// once; the models are bounded and each named once; `efforts`, when given,
+/// names each word this build knows at most once; the binding names a
+/// declared command without `env`;
+/// `plan_windows_args` is given with `own_run` only and is bounded;
+/// `fixed_env` is bounded and names none of the role's sign-in variables. No
+/// refusal quotes the file.
 fn check_agent_role(role: &AgentRole, commands: &[CommandDecl]) -> Result<(), ManifestError> {
     let Some(binding) = &role.command else {
         return Err(ManifestError::AgentNeedsCommand);
@@ -2387,6 +2497,19 @@ fn check_agent_role(role: &AgentRole, commands: &[CommandDecl]) -> Result<(), Ma
         .is_some_and(|model| !AgentRole::is_model_name(model))
     {
         return Err(ManifestError::AgentDefaultModel);
+    }
+    if role.modes.as_deref().is_some_and(|words| !modes_ok(words)) {
+        return Err(ManifestError::AgentModes);
+    }
+    if !models_ok(&role.models) {
+        return Err(ManifestError::AgentModels);
+    }
+    if role
+        .efforts
+        .as_deref()
+        .is_some_and(|words| !efforts_ok(words))
+    {
+        return Err(ManifestError::AgentEfforts);
     }
     if !commands
         .iter()
@@ -2420,6 +2543,74 @@ fn check_agent_role(role: &AgentRole, commands: &[CommandDecl]) -> Result<(), Ma
         return Err(ManifestError::AgentFixedEnv);
     }
     Ok(())
+}
+
+/// Whether `words`, an agent provider's `modes`, are 1 to 8 words that name
+/// `agent` and name each word this build knows at most once. A word it does
+/// not know may be written twice: it is skipped either way.
+fn modes_ok(words: &[String]) -> bool {
+    (1..=MAX_AGENT_MODES).contains(&words.len())
+        && words.iter().any(|word| word == AGENT_MODE)
+        && MODE_WORDS
+            .iter()
+            .all(|known| words.iter().filter(|word| word == known).count() <= 1)
+}
+
+/// Whether `models`, an agent provider's, are at most 32, each a model name
+/// with a label of 1 to 60 characters and any note of 1 to 30, each shown
+/// text ([`is_shown_text`]: not blank, no hidden character), and each id
+/// named once.
+fn models_ok(models: &[ModelDecl]) -> bool {
+    let mut seen = HashSet::new();
+    models.len() <= MAX_AGENT_MODELS
+        && models.iter().all(|model| {
+            AgentRole::is_model_name(&model.id)
+                && is_shown_text(&model.label, MAX_MODEL_LABEL_CHARS)
+                && model
+                    .note
+                    .as_deref()
+                    .is_none_or(|note| is_shown_text(note, MAX_MODEL_NOTE_CHARS))
+                && seen.insert(model.id.as_str())
+        })
+}
+
+/// Whether `words`, an agent provider's `efforts`, are 1 to 8 words that name
+/// each word this build knows at most once. A word it does not know may be
+/// written twice: it is skipped either way.
+fn efforts_ok(words: &[String]) -> bool {
+    (1..=MAX_AGENT_EFFORTS).contains(&words.len())
+        && EFFORT_WORDS
+            .iter()
+            .all(|known| words.iter().filter(|word| word == known).count() <= 1)
+}
+
+/// Notes what `role` names that this build does not know: its `plan_windows`
+/// word, and each word of its `modes` and of its `efforts`, as one line of
+/// at most 32 characters.
+fn note_agent_words(role: &AgentRole, notes: &mut Vec<ManifestNote>) {
+    if let Some(word) = &role.plan_windows {
+        if PlanWindows::parse(word).is_none() {
+            let word = word.clone();
+            add_note(notes, ManifestNote::UnknownPlanWindows { word });
+        }
+    }
+    for word in unknown_words(role.modes.as_deref(), &MODE_WORDS) {
+        add_note(notes, ManifestNote::UnknownAgentMode { word });
+    }
+    for word in unknown_words(role.efforts.as_deref(), &EFFORT_WORDS) {
+        add_note(notes, ManifestNote::UnknownAgentEffort { word });
+    }
+}
+
+/// Each of `words` that is not one of `known`, as one line of at most 32
+/// characters.
+fn unknown_words(words: Option<&[String]>, known: &[&str]) -> Vec<String> {
+    words
+        .into_iter()
+        .flatten()
+        .filter(|word| !known.contains(&word.as_str()))
+        .map(|word| smithagents_plugin_sdk::text::line(word, MAX_WORD_NOTE_CHARS))
+        .collect()
 }
 
 /// The checks of `[provides.isolation]`, given the manifest's commands, in
@@ -3102,11 +3293,25 @@ fn collect_unknown_fields(table: &toml::Table, out: &mut Vec<String>) {
                                         "sign_in_variables",
                                         "sign_in_folder",
                                         "default_model",
+                                        "modes",
+                                        "models",
+                                        "efforts",
                                         "plan_windows",
                                         "command",
                                     ],
                                     out,
                                     |ak, asub, av, out| {
+                                        if ak == "models" {
+                                            inspect_array(av, asub, out, |mt, mp, out| {
+                                                inspect_table(
+                                                    mt,
+                                                    mp,
+                                                    &["id", "label", "note"],
+                                                    out,
+                                                    |_, _, _, _| {},
+                                                );
+                                            });
+                                        }
                                         if ak == "command" {
                                             if let Some(ct) = av.as_table() {
                                                 inspect_table(
@@ -3279,6 +3484,8 @@ mod tests {
                 *PROVIDER_TIMEOUT_SECS.end() as usize,
             ),
             (ManifestError::AgentPlanWindowsArgs, MAX_PLAN_WINDOWS_ARGS),
+            (ManifestError::AgentModes, MAX_AGENT_MODES),
+            (ManifestError::AgentEfforts, MAX_AGENT_EFFORTS),
             (ManifestError::TooManyActions, MAX_ACTIONS),
             (
                 ManifestError::TooManyInputs {

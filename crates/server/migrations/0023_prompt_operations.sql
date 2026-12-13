@@ -57,7 +57,3 @@ CREATE TABLE operation_call_records (
     PRIMARY KEY (call_id, ord)
 );
 CREATE INDEX operation_call_records_item ON operation_call_records (plugin_id, resource, item_id);
-
--- An agent's own model and thinking level (an operation's); NULL: its program's defaults.
-ALTER TABLE agents ADD COLUMN model TEXT;
-ALTER TABLE agents ADD COLUMN effort TEXT;

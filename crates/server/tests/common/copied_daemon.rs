@@ -63,7 +63,8 @@ impl CopiedDaemon {
         let home = tmp.path().join("home");
         let no_work = tmp.path().join("no-work");
         let work: PathBuf = work.map_or(no_work, Path::to_path_buf);
-        let options = SpawnOptions {
+        // No key of the shell that runs the tests reaches it.
+        let options = smithagents_test_support::without_shell_keys(&SpawnOptions {
             args: vec![
                 "--claude-bin".into(),
                 tmp.path().join("no-claude").into(),
@@ -80,7 +81,7 @@ impl CopiedDaemon {
                 ("SMITHAGENTS_NO_ENGINE_LOOKUP".into(), "1".into()),
                 ("SMITHAGENTS_NO_SANDBOX_LOOKUP".into(), "1".into()),
             ],
-        };
+        });
         // `ensure_daemon_with` gives up after a deadline of its own, and
         // leaves the daemon it started to finish starting, for a later call
         // to find. A daemon just copied can take longer than that on a busy
