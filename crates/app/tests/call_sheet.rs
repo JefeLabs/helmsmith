@@ -39,24 +39,28 @@ use gpui_kit::{
     WindowHandle,
 };
 use smithagents_app::call_vm::{
-    start_silent_text, start_text, FILE_TEXT, HIDDEN_MESSAGE_TEXT, OPERATION_CHANGED_TEXT,
-    OPERATION_GONE_TEXT, READ_AGAIN_TEXT,
+    preview_failed_text, start_silent_text, start_text, FILE_TEXT, HIDDEN_MESSAGE_TEXT,
+    OPERATION_CHANGED_TEXT, OPERATION_GONE_TEXT, READ_AGAIN_TEXT,
 };
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operations::OperationsRead;
 use smithagents_app::operations_vm::{records_target, CalledOn};
-use smithagents_app::record_actions_vm::AGENT_STARTED_TEXT;
+use smithagents_app::record_actions_vm::{
+    AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
+};
 use smithagents_app::sheet_vm::CLOSE_LABEL;
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::{ChromeEvent, ShellServices, ShellState};
 use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT};
+use smithagents_app::view_models::{
+    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+};
 use smithagents_app::views::alerts_watch::REREAD_GAP;
 use smithagents_app::views::call_sheet::{
     self, message_line_id, CallRequest, CALL_CANCEL_ID, CALL_FILE_ID, CALL_HIDDEN_ID,
-    CALL_LEFT_OUT_ID, CALL_MESSAGE_ID, CALL_NOTICE_ID, CALL_ON_ID, CALL_READ_AGAIN_ID,
-    CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID, CALL_SHEET_TITLE_ID,
-    CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
+    CALL_LEFT_OUT_ID, CALL_MESSAGE_ID, CALL_NOTICE_ID, CALL_NOTICE_TITLE_ID, CALL_ON_ID,
+    CALL_READ_AGAIN_ID, CALL_RECORDS_ID, CALL_REPOSITORY_ID, CALL_SAID_ID, CALL_SHEET_ID,
+    CALL_SHEET_TITLE_ID, CALL_START_ID, CALL_START_TEXT_ID, CALL_TRY_AGAIN_ID,
 };
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, IntentId};
@@ -763,6 +767,10 @@ fn a_sheet_closed_while_start_waits_tells_the_answer(cx: &mut TestAppContext) {
     opened.fake.release();
     frame(cx, opened.window);
     assert_eq!(
+        text(cx, opened.window, CALL_NOTICE_TITLE_ID).as_deref(),
+        Some(AGENT_STARTED_TITLE)
+    );
+    assert_eq!(
         text(cx, opened.window, CALL_NOTICE_ID).as_deref(),
         Some(AGENT_STARTED_TEXT)
     );
@@ -776,6 +784,85 @@ fn a_sheet_closed_while_start_waits_tells_the_answer(cx: &mut TestAppContext) {
         !tabs(cx, &opened).contains(&venus.id),
         "nothing opens by itself"
     );
+}
+
+/// An intent made after the sheet closed is told in a notice, and nothing opens by itself.
+#[gpui_kit::test]
+fn a_sheet_closed_while_an_intent_is_made_tells_it(cx: &mut TestAppContext) {
+    let mut seed = triage();
+    seed.outcome = OperationOutcome::Intent;
+    let fake = FakeOperations::default();
+    answer_connect(&fake, vec![seed.clone()]);
+    let opened = open_shell(cx, fake, |_| {});
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    cx.update(|cx| {
+        cx.subscribe(&opened.services.chrome, move |_, event: &ChromeEvent, _| {
+            if let ChromeEvent::OpenIntent(id) = event {
+                sink.borrow_mut().push(*id);
+            }
+        })
+        .detach();
+    });
+    let mut made = started(None);
+    made.outcome = OperationOutcome::Intent;
+    made.intent_id = Some(IntentId::new());
+    let mut previewed = preview(1, 0, false);
+    previewed.outcome = OperationOutcome::Intent;
+    opened.fake.answer_preview(Ok(previewed));
+    open_sheet(cx, &opened, request_of(seed));
+    assert!(start_on(cx, &opened));
+    opened.fake.hold_answers();
+    opened.fake.answer_start(Ok(made));
+    click(cx, opened.window, CALL_START_ID);
+    click(cx, opened.window, CALL_CANCEL_ID);
+    assert!(!drawn(cx, opened.window, CALL_SHEET_ID));
+    opened.fake.release();
+    frame(cx, opened.window);
+    assert_eq!(
+        text(cx, opened.window, CALL_NOTICE_TITLE_ID).as_deref(),
+        Some(INTENT_CREATED_TITLE)
+    );
+    assert_eq!(
+        text(cx, opened.window, CALL_NOTICE_ID).as_deref(),
+        Some(INTENT_CREATED_TEXT)
+    );
+    assert!(seen.borrow().is_empty(), "nothing opens by itself");
+}
+
+/// A preview cut off by a drop says, once the link is back, that the daemon did not answer,
+/// with Try again, which reads it again.
+#[gpui_kit::test]
+fn a_preview_cut_off_by_a_drop_is_read_again_after_the_reconnect(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    opened.fake.hold_answers();
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    open_sheet(cx, &opened, request());
+    assert_eq!(said(cx, &opened).as_deref(), Some(LOADING_TEXT));
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert_eq!(said(cx, &opened).as_deref(), Some(NOT_CONNECTED_TEXT));
+    answer_connect(&opened.fake, vec![triage()]);
+    opened.fake.release();
+    dispatch(
+        cx,
+        &opened,
+        Action::ConnectionChanged(Connection::Connected),
+    );
+    assert_eq!(
+        said(cx, &opened),
+        Some(preview_failed_text(DAEMON_SILENT_TEXT))
+    );
+    assert!(drawn(cx, opened.window, CALL_TRY_AGAIN_ID));
+    assert!(!start_on(cx, &opened));
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    click(cx, opened.window, CALL_TRY_AGAIN_ID);
+    assert_eq!(previews(&opened.fake).len(), 2, "Try again reads it again");
+    assert!(start_on(cx, &opened));
+    assert_eq!(said(cx, &opened), None);
 }
 
 /// With motion on, a closed sheet is still drawn while it leaves: a Start answered then is
@@ -909,6 +996,10 @@ fn a_sheet_closed_before_a_refusal_or_no_answer_tells_it(cx: &mut TestAppContext
     click(cx, opened.window, CALL_CANCEL_ID);
     opened.fake.release();
     frame(cx, opened.window);
+    assert_eq!(
+        text(cx, opened.window, CALL_NOTICE_TITLE_ID).as_deref(),
+        Some("Could not start Triage triage")
+    );
     assert_eq!(
         text(cx, opened.window, CALL_NOTICE_ID).as_deref(),
         Some(NO_REPOSITORY)

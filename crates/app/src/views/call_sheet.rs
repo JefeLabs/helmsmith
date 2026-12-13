@@ -125,6 +125,8 @@ pub const CALL_START_ID: &str = "call-start";
 pub const CALL_CANCEL_ID: &str = "call-cancel";
 /// The text of a notification, after the sheet closed.
 pub const CALL_NOTICE_ID: &str = "call-notice";
+/// A notice's title, above its text.
+pub const CALL_NOTICE_TITLE_ID: &str = "call-notice-title";
 
 /// The message's box's height, as a share of the window's.
 const MESSAGE_SHARE: f32 = 0.45;
@@ -1067,17 +1069,28 @@ fn tell_closed(
             true,
         ),
     };
-    let text = SharedString::from(text);
+    let (title, text) = (SharedString::from(title), SharedString::from(text));
+    // The title is drawn in the content, as the kit draws its own, so that it can be found.
     window.push_notification(
         Notification::new()
             .with_type(kind)
-            .title(title)
             .autohide(!stays)
             .content(move |_, _, cx| {
-                Label::new(text.clone())
-                    .id(CALL_NOTICE_ID)
-                    .text_sm()
-                    .text_color(cx.theme().popover_foreground)
+                let color = cx.theme().popover_foreground;
+                v_flex()
+                    .child(
+                        Label::new(title.clone())
+                            .id(CALL_NOTICE_TITLE_ID)
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color),
+                    )
+                    .child(
+                        Label::new(text.clone())
+                            .id(CALL_NOTICE_ID)
+                            .text_sm()
+                            .text_color(color),
+                    )
                     .into_any_element()
             }),
         cx,
