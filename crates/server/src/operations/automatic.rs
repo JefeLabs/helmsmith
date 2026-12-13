@@ -8,11 +8,14 @@
 //! too, a failure once something is made `failed`. No log line holds a
 //! record's text, a prompt or a label.
 
+use std::convert::Infallible;
+use std::future::Future;
+
 use async_trait::async_trait;
 use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::{OperationCallId, RepoId};
+use smithagents_core::ids::{AlertId, OperationCallId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Phase};
 use smithagents_core::limits::Hold;
 use smithagents_core::monitor::{Alert, Monitor};
@@ -464,14 +467,54 @@ impl AutomaticRuns {
             call = %call.id,
             "a monitor's operation started"
         );
+        let (monitor_id, alert_id, id) = (monitor.id.clone(), alert.id, call.id);
         let claimed = Claimed {
             monitor: monitor.clone(),
             alert: alert.clone(),
             op,
             now,
         };
-        self.tasks.spawn(self.clone().run(claimed, call));
+        let run = self.clone().run(claimed, call);
+        self.tasks
+            .spawn(self.clone().supervise(monitor_id, alert_id, id, run));
         Ok(())
+    }
+
+    /// Runs the claimed call `call`'s `run` in the daemon's task scope and
+    /// waits for it. However it ended, by a panic or by a return that left
+    /// its call `starting` (a write of its outcome that failed), a call
+    /// still `starting` is then written failed with [`RUN_UNRECORDED`], any
+    /// agent it names closed, so its slot is free again. A call that cannot
+    /// be read back is warned by its monitor's and alert's ids.
+    async fn supervise<F>(self, monitor: String, alert: AlertId, call: OperationCallId, run: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let ended = self
+            .tasks
+            .run_detached(async move {
+                run.await;
+                Ok::<(), Infallible>(())
+            })
+            .await;
+        match ended {
+            // A panic is logged there, never its payload.
+            Ok(()) | Err(_) => {}
+        }
+        match self.svc.store.call(call).await {
+            Ok(Some(left)) if left.state == CallState::Starting => {
+                runner::fail_unrecorded(&self.svc, left).await;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    monitor = %monitor,
+                    alert = %alert,
+                    reason = e.class(),
+                    "a monitor's operation could not be recorded"
+                );
+            }
+        }
     }
 
     /// The run of a claimed `call`. Every way it ends writes the call:
@@ -700,4 +743,213 @@ fn limit_words(hold: &Hold) -> String {
 
 fn plan_words(program: AgentProgram) -> String {
     format!("{}'s plan limit is reached", program.name())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use smithagents_core::agent::{AddSourceControl, Repo};
+    use smithagents_core::ids::AgentId;
+    use smithagents_plugin_host::StaticSecrets;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::events::{DeltaHub, EventBus};
+    use crate::harness::fake::FakeHarness;
+    use crate::intents::{IntentService, IntentServiceConfig};
+    use crate::paths::Paths;
+    use crate::plugins::{ManagerConfig, PluginManager};
+    use crate::repo_coord::RepoCoordinator;
+    use crate::service::{AgentService, AgentServiceConfig};
+    use crate::store::Store;
+
+    const UNRECORDED: &str = "the operation's run ended without recording its outcome";
+
+    /// Automatic runs over a store in memory, with no plugin, no program
+    /// status and no limits, and a repository with no source control in the
+    /// test's folder, whose new agents work in a folder of it.
+    async fn runs() -> (TempDir, AutomaticRuns, Repo) {
+        let tmp = TempDir::new().unwrap_or_else(|e| panic!("no folder: {e}"));
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("the store did not open: {e}"));
+        let bus = EventBus::new(64);
+        let tasks = TaskScope::new();
+        let paths = Paths {
+            home: tmp.path().join("home"),
+        };
+        let harness = Arc::new(FakeHarness::scripted(Vec::new()));
+        let agents = AgentService::new(AgentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            deltas: DeltaHub::new(),
+            harness: harness.clone(),
+            paths: paths.clone(),
+            quiet_after: Duration::from_secs(60),
+            tasks: tasks.clone(),
+            repo_coord: RepoCoordinator::new(store.clone(), paths.clone()),
+            limits: None,
+            programs: None,
+            agent_env: None,
+        });
+        let intents = IntentService::new(IntentServiceConfig {
+            store: store.clone(),
+            bus: bus.clone(),
+            harness,
+            agents: agents.clone(),
+            paths,
+            kicker: None,
+            tasks: tasks.clone(),
+        });
+        let plugins = PluginManager::start(
+            store.clone(),
+            bus.clone(),
+            Arc::new(StaticSecrets(Default::default())),
+            Vec::new(),
+            ManagerConfig::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the manager did not start: {e}"));
+        let dir = tmp.path().join("notes");
+        std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("no repository folder: {e}"));
+        let repo = agents
+            .add_repo(&dir, AddSourceControl::None)
+            .await
+            .unwrap_or_else(|e| panic!("the repository was not added: {e}"));
+        let svc = OperationService::new(store, bus, plugins, agents, intents, None);
+        (tmp, AutomaticRuns::new(svc, tasks), repo)
+    }
+
+    /// An automatic `chat` call of monitor `m1`, claimed `starting`, naming
+    /// `agent` when one is given.
+    async fn claimed(runs: &AutomaticRuns, agent: Option<AgentId>) -> OperationCall {
+        let now = Utc::now();
+        let call = OperationCall {
+            id: OperationCallId::new(),
+            operation_id: "made-up:op".to_owned(),
+            label: "Triage".to_owned(),
+            started_by: CallStarter::Alert {
+                alert_id: AlertId::new(),
+                monitor_id: "m1".to_owned(),
+                automatic: true,
+            },
+            state: CallState::Starting,
+            outcome: OperationOutcome::Chat,
+            agent_id: agent,
+            intent_id: None,
+            records: Vec::new(),
+            record_count: 0,
+            left_out: 0,
+            reason: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let inserted = runs
+            .svc
+            .store
+            .insert_call(&call, &[], true)
+            .await
+            .unwrap_or_else(|e| panic!("the call was not written: {e}"));
+        assert!(inserted);
+        call
+    }
+
+    async fn call_of(runs: &AutomaticRuns, id: OperationCallId) -> OperationCall {
+        runs.svc
+            .store
+            .call(id)
+            .await
+            .unwrap_or_else(|e| panic!("the call did not read: {e}"))
+            .unwrap_or_else(|| panic!("no call {id}"))
+    }
+
+    /// The automatic `chat` calls holding a slot.
+    async fn starting(runs: &AutomaticRuns) -> u32 {
+        runs.svc
+            .store
+            .automatic_in_flight(Utc::now() - TimeDelta::hours(24))
+            .await
+            .unwrap_or_else(|e| panic!("the slots did not read: {e}"))
+            .starting_chat
+    }
+
+    fn supervised(
+        runs: &AutomaticRuns,
+        call: &OperationCall,
+        run: impl Future<Output = ()> + Send + 'static,
+    ) -> impl Future<Output = ()> {
+        runs.clone()
+            .supervise("m1".to_owned(), AlertId::new(), call.id, run)
+    }
+
+    #[tokio::test]
+    async fn a_run_that_panics_ends_its_call_failed_its_agent_closed_and_its_slot_free() {
+        let (_tmp, runs, repo) = runs().await;
+        let agent = runs
+            .svc
+            .agents
+            .create_agent(repo.id)
+            .await
+            .unwrap_or_else(|e| panic!("no agent: {e}"));
+        let call = claimed(&runs, Some(agent.id)).await;
+        let dir = runs.svc.intents.paths().operation_call_dir(call.id);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("no records folder: {e}"));
+        assert_eq!(starting(&runs).await, 1);
+        supervised(&runs, &call, async {
+            panic!("a made-up failure of the run")
+        })
+        .await;
+        let settled = call_of(&runs, call.id).await;
+        assert_eq!(
+            (settled.state, settled.reason.as_deref()),
+            (CallState::Failed, Some(UNRECORDED))
+        );
+        assert_eq!(starting(&runs).await, 0);
+        let closed = runs
+            .svc
+            .store
+            .get_agent(agent.id)
+            .await
+            .unwrap_or_else(|e| panic!("the agent did not read: {e}"))
+            .and_then(|a| a.closed_at);
+        assert!(closed.is_some(), "the run's agent is closed");
+        assert!(!dir.exists(), "the call's records folder is removed");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_returns_leaving_its_call_starting_ends_it_failed() {
+        let (_tmp, runs, _repo) = runs().await;
+        let call = claimed(&runs, None).await;
+        supervised(&runs, &call, async {}).await;
+        let settled = call_of(&runs, call.id).await;
+        assert_eq!(
+            (settled.state, settled.reason.as_deref()),
+            (CallState::Failed, Some(UNRECORDED))
+        );
+        assert_eq!(starting(&runs).await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_wrote_its_call_is_left_as_it_wrote_it() {
+        let (_tmp, runs, _repo) = runs().await;
+        let call = claimed(&runs, None).await;
+        let store = runs.svc.store.clone();
+        let mut written = call.clone();
+        written.state = CallState::NotRun;
+        written.reason = Some("not run: a made-up refusal".to_owned());
+        supervised(&runs, &call, async move {
+            store
+                .update_call(&written)
+                .await
+                .unwrap_or_else(|e| panic!("the call was not written: {e}"));
+        })
+        .await;
+        let settled = call_of(&runs, call.id).await;
+        assert_eq!(
+            (settled.state, settled.reason.as_deref()),
+            (CallState::NotRun, Some("not run: a made-up refusal"))
+        );
+    }
 }

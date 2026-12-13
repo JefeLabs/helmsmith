@@ -35,6 +35,9 @@ pub const STOPPED_BEFORE_START: &str =
     "the daemon stopped before the operation's agent was started";
 /// The same for an `intent` call whose intent was not made.
 pub const STOPPED_BEFORE_INTENT: &str = "the daemon stopped before the operation's intent was made";
+/// The reason of an automatic call whose run ended, by a panic or a write
+/// that failed, leaving it `starting`.
+pub const RUN_UNRECORDED: &str = "the operation's run ended without recording its outcome";
 
 const NOT_FOUND: &str = "no such prompt-based operation";
 const NOT_EDITABLE: &str = "a prompt-based operation a plugin ships cannot be changed or deleted";

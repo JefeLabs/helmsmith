@@ -28,7 +28,7 @@ use super::files::{remove_call_dir, write_records};
 use super::records::{gather, Gather, Gathered};
 use super::rules::automatic_place;
 use super::service::OperationService;
-use super::OperationError;
+use super::{OperationError, RUN_UNRECORDED};
 use crate::intents::{CreateExtras, IntentError};
 use crate::programs::{ProgramService, Use};
 use crate::repo_identity::source_repo_for;
@@ -562,24 +562,48 @@ async fn fail(
     fail_as(svc, call, made, dir, e, reason).await
 }
 
-/// Closes the agent `made` (if one was), removes the call's folder, marks
-/// the call failed with `reason`, publishes it and logs it by its id and
-/// `e`'s fixed code; `e` back. An intent the call names is kept.
+/// [`write_failed`] by `e`'s fixed code; `e` back.
 async fn fail_as(
     svc: &OperationService,
-    mut call: OperationCall,
+    call: OperationCall,
     made: Option<AgentId>,
     dir: &std::path::Path,
     e: OperationError,
     reason: String,
 ) -> OperationError {
+    write_failed(svc, call, made, dir, e.reason(), reason).await;
+    e
+}
+
+/// Writes an automatic call its run left `starting` failed with
+/// [`RUN_UNRECORDED`], as [`write_failed`] does: the agent it names closed,
+/// its folder removed.
+pub(super) async fn fail_unrecorded(svc: &OperationService, call: OperationCall) {
+    let dir = svc.intents.paths().operation_call_dir(call.id);
+    let made = call.agent_id;
+    let reason = RUN_UNRECORDED.to_owned();
+    write_failed(svc, call, made, &dir, "run_unrecorded", reason).await;
+}
+
+/// Closes the agent `made` (if one was), removes the call's folder, marks
+/// the call failed with `reason`, publishes it and logs it by its id and
+/// the fixed `code`. An intent the call names is kept. A write that fails
+/// is logged by its class.
+async fn write_failed(
+    svc: &OperationService,
+    mut call: OperationCall,
+    made: Option<AgentId>,
+    dir: &std::path::Path,
+    code: &'static str,
+    reason: String,
+) {
     if let Some(agent) = made {
         svc.intents.discard_agent(agent).await;
     }
     if let Err(removed) = remove_call_dir(dir) {
         not_removed(Some(call.id), removed.kind());
     }
-    failed(call.id, e.reason());
+    failed(call.id, code);
     call.state = CallState::Failed;
     call.agent_id = made;
     call.reason = Some(reason);
@@ -590,7 +614,6 @@ async fn fail_as(
         }
         Err(stored) => failed(call.id, stored.class()),
     }
-    e
 }
 
 /// A failed call's reason: [`NOT_STARTED`] and the agent service's
