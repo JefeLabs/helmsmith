@@ -510,6 +510,65 @@ describe('retireWorktree: refusals change nothing', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
+  it.for([['`git worktree prune`'], ['a rename and `git worktree repair`']] as const)(
+    'NAME_NOT_UTF8: a worktree whose path, as git lists its bytes, is not valid UTF-8 is refused before anything, never taken for one whose folder is gone; the way forward through %s runs to its end',
+    async ([way]) => {
+      push();
+      const registration = join(repo.main, '.git', 'worktrees', basename(wt));
+      // the folder above the worktree named with the byte 0xff, in the `gitdir` file git lists it
+      // from: APFS takes those bytes in a file's content, never in a name, so no such folder stands
+      const above = Buffer.concat([Buffer.from(`${dirname(wt)}/bad-`), Buffer.from([0xff])]);
+      writeFileSync(
+        join(registration, 'gitdir'),
+        Buffer.concat([above, Buffer.from(`/${basename(wt)}/.git\n`)]),
+      );
+      const lossy = join(dirname(wt), 'bad-�', basename(wt));
+      expect(listed()).toContain(lossy);
+      const err = await retire({ path: lossy }).catch((e: unknown) => e);
+      expect(err).toMatchObject({
+        code: 'NAME_NOT_UTF8',
+        details: {
+          worktree: lossy,
+          path: join(dirname(wt), 'bad-�'),
+          registration: realpathSync(registration),
+        },
+      });
+      const { message } = err as Error;
+      expect(message).toMatch(
+        /Rename that folder to a valid name, run `git worktree repair <the worktree's new path>`, then retire again; if the worktree's folder no longer exists, `git worktree prune` removes the registration .+; the branch feat\/x stays, for you to keep or delete; or remove the worktree with git yourself/,
+      );
+      expect(message).not.toMatch(/commit the rename/);
+      // nothing was done: no mark (a first retire has none), the registration and the branch kept
+      expect(marks()).toEqual([]);
+      expect(existsSync(registration)).toBe(true);
+      expect(branchExists('feat/x')).toBe(true);
+      expect(existsSync(wt)).toBe(true);
+      if (way === '`git worktree prune`') {
+        // no folder stands at the path git lists, so the prune removes the registration; the branch
+        // stays, and the path is no worktree any more
+        gitIn(repo.main, 'worktree', 'prune');
+        expect(existsSync(registration)).toBe(false);
+        expect(branchExists('feat/x')).toBe(true);
+        await expect(retire({ path: lossy })).rejects.toMatchObject({ code: 'WORKTREE_INVALID' });
+        return;
+      }
+      // the folder renamed to a valid name: the worktree stands at `wt`, which git is then told
+      gitIn(repo.main, 'worktree', 'repair', wt);
+      expect(listed()).toContain(wt);
+      expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+      expect(existsSync(registration)).toBe(false);
+    },
+  );
+
+  it('…but a worktree under a folder really named with U+FFFD, its folder deleted by hand, is retired as any gone one', async () => {
+    const at = addWorktree(join(dirname(wt), 'real-�', 'wt-y'), 'feat/y');
+    gitIn(at, 'push', '-q', 'origin', 'feat/y');
+    rmSync(at, { recursive: true });
+    expect(listed()).toContain(at);
+    expect(await retire({ path: at })).toMatchObject({ removed: at, branchDeleted: true });
+    expect(listed()).not.toContain(at);
+  });
+
   it('…but a name that really holds U+FFFD, which is valid UTF-8, is retired as any other', async () => {
     commitFile(wt, 'real-�.txt', 'x', 'a name holding U+FFFD');
     push();

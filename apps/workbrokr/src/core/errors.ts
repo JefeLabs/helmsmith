@@ -55,9 +55,9 @@ export type ErrorCode =
   /** A folder in the worktree on another file system (a mount), which the removal would cross into. */
   | 'MOUNT_POINT'
   /**
-   * A folder in the worktree holding a name that is not valid UTF-8, which retire reads as UTF-8
-   * and cannot look up, so a retire cut off part way could not be run again past it: refused before
-   * anything is marked.
+   * A name that is not valid UTF-8, which retire reads as UTF-8 and cannot look up, refused before
+   * anything is marked: in the worktree, as a retire cut off part way could not be run again past
+   * it; or in a folder above it, on the path git lists, which would be taken for a gone folder.
    */
   | 'NAME_NOT_UTF8'
   /**

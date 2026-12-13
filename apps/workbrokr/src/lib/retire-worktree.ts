@@ -1760,7 +1760,44 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
  * deletes in a later pass. `branchStays`: --keep-branch, or a branch never deleted, whose commits
  * are kept with it.
  */
+/**
+ * Refuses a worktree whose path, as git lists it, is not valid UTF-8: decided from the bytes of
+ * the `gitdir` file git lists it from, in each registration that names it as read. Read as UTF-8,
+ * such a path is one no folder has, which every later step would take for a gone folder: git
+ * given that spelling would remove no worktree, and the registration would be removed by hand. A
+ * path that really holds U+FFFD is valid UTF-8, and its gone folder is retired as any other.
+ */
+function utf8Listed(s: Scene, e: Listed): void {
+  const dir = join(s.common, 'worktrees');
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const admin = join(dir, name);
+    if (folderOf(admin) !== e.real) continue;
+    const raw = readFileSync(join(admin, 'gitdir'));
+    if (isUtf8(raw)) continue;
+    // the first folder on the path whose name is not valid UTF-8, as read: a `/` byte is never
+    // part of a longer UTF-8 sequence, so the path splits there whole
+    let folder = e.path;
+    for (let at = 0, start = 0; at <= raw.length; at++)
+      if (at === raw.length || raw[at] === 0x2f) {
+        if (!isUtf8(raw.subarray(start, at))) {
+          folder = resolve(admin, raw.subarray(0, at).toString());
+          break;
+        }
+        start = at + 1;
+      }
+    const branch = e.branch ? `; the branch ${e.branch} stays, for you to keep or delete` : '';
+    throw new WorkkitError(
+      'NAME_NOT_UTF8',
+      `git lists the worktree at ${e.path}, but the folder ${folder} on its path has a name that is not valid UTF-8 (U+FFFD stands for its bytes), which workbrokr reads as UTF-8 and cannot look up, so it would take the worktree for one whose folder is gone. Rename that folder to a valid name, run \`git worktree repair <the worktree's new path>\`, then retire again; if the worktree's folder no longer exists, \`git worktree prune\` removes the registration ${admin}${branch}; or remove the worktree with git yourself (\`git worktree remove\`)`,
+      { worktree: e.path, path: folder, registration: admin },
+    );
+  }
+}
+
 function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last: string[] } {
+  // before anything else: read as UTF-8, such a path would be taken for a gone folder
+  utf8Listed(s, e);
   // a worktree moved away and linked back: the marker would be written through the link and never
   // found at the path, and moving the link away would read as a finished removal
   if (lstatSync(e.path, { throwIfNoEntry: false })?.isSymbolicLink())
