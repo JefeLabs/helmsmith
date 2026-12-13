@@ -407,12 +407,21 @@ pub fn tool_call(agent: AgentId, seq: u64) -> ChatMessage {
     part_message(agent, seq, "Read src/lib.rs", &part)
 }
 
+/// The daemon's own sentence for a message sent while the agent's turn runs.
+pub const TURN_IN_PROGRESS: &str = "a turn is already in progress for this agent";
+
 /// What the daemon answers a message sent while the agent's turn runs, with
 /// the daemon's own sentence.
 pub fn turn_in_progress() -> LinkError {
+    turn_refused(TURN_IN_PROGRESS)
+}
+
+/// What the daemon answers a message it refuses for a turn in progress
+/// (409 `turn_in_progress`), with `sentence` as its own.
+pub fn turn_refused(sentence: &str) -> LinkError {
     LinkError::Client(ClientError::Api {
         status: 409,
         code: "turn_in_progress".to_owned(),
-        message: "a turn is already in progress for this agent".to_owned(),
+        message: sentence.to_owned(),
     })
 }

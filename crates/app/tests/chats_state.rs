@@ -17,7 +17,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use chrono::Utc;
-use common::chat::{message, message_as, turn_in_progress, FakeChat};
+use common::chat::{
+    message, message_as, turn_in_progress, turn_refused, FakeChat, TURN_IN_PROGRESS,
+};
 use common::steps::{frame, type_into};
 use common::ui::{agent, fake_connection, open_shell_options};
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -44,6 +46,10 @@ use smithagents_core::sandbox::SandboxChoice;
 
 /// The sentence an error chunk carries in these tests.
 const STOPPED: &str = "The agent stopped unexpectedly.";
+
+/// What the daemon answers a message while it clears up an agent's sandbox after its last turn.
+const CLEARING_UP: &str =
+    "This agent's sandbox is being cleared up after its last turn; try again in a moment.";
 
 /// One drawn row of a chat, owned, so a test can keep it past a read.
 #[derive(Debug, PartialEq, Eq)]
@@ -1050,19 +1056,6 @@ fn a_busy_agent_refuses_and_gives_the_text_back(cx: &mut TestAppContext) {
     assert_eq!(h.items(cx, earth.id), Vec::<Row>::new());
 }
 
-/// A refusal of a message because a turn is in progress, with `sentence` as the daemon's own.
-fn turn_refused(sentence: &str) -> LinkError {
-    LinkError::Client(ClientError::Api {
-        status: 409,
-        code: "turn_in_progress".to_owned(),
-        message: sentence.to_owned(),
-    })
-}
-
-/// What the daemon answers a message while it clears up an agent's sandbox after its last turn.
-const CLEARING_UP: &str =
-    "This agent's sandbox is being cleared up after its last turn; try again in a moment.";
-
 #[gpui_kit::test]
 fn a_turn_refused_while_the_agent_is_done_says_the_daemons_sentence_until_the_next_send(
     cx: &mut TestAppContext,
@@ -1090,16 +1083,42 @@ fn a_turn_refused_while_the_agent_is_done_says_the_daemons_sentence_until_the_ne
 }
 
 #[gpui_kit::test]
+fn a_read_that_brings_only_rows_of_a_turn_already_held_keeps_the_refusals_sentence(
+    cx: &mut TestAppContext,
+) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    // Row 2 comes with a gap before it, so the next read starts from the first row again.
+    h.append(cx, message(earth.id, 2, Role::User, "other client"));
+    h.fake.refuse(turn_in_progress());
+    assert!(h.send(cx, earth.id, "mine"), "not sent");
+    let sentence = Some(ChatNotice::Daemon(TURN_IN_PROGRESS.to_owned()));
+    assert_eq!(h.notice(cx, earth.id), sentence, "the daemon's sentence");
+    h.fake.store(
+        earth.id,
+        vec![
+            message(earth.id, 1, Role::Tool, "a tool ran"),
+            message(earth.id, 2, Role::User, "other client"),
+        ],
+    );
+    h.reconnect(cx);
+    assert_eq!(h.reads_of(earth.id), [0, 0], "the next read");
+    let held = |chats: &ChatsState| chats.transcript(earth.id).map(|t| t.whole_through());
+    assert_eq!(h.read(cx, held), Some(2), "the read took row 1");
+    assert_eq!(h.notice(cx, earth.id), sentence, "no new row of a turn");
+}
+
+#[gpui_kit::test]
 fn a_turn_another_client_ran_between_two_reads_clears_the_refusals_sentence(
     cx: &mut TestAppContext,
 ) {
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);
-    h.fake.refuse(turn_refused("busy"));
+    h.fake.refuse(turn_in_progress());
     assert!(h.send(cx, earth.id, "mine"), "not sent");
     assert_eq!(
         h.notice(cx, earth.id),
-        Some(ChatNotice::Daemon("busy".to_owned()))
+        Some(ChatNotice::Daemon(TURN_IN_PROGRESS.to_owned()))
     );
     h.fake.store(
         earth.id,
@@ -1208,9 +1227,9 @@ fn the_rows_of_another_clients_turn_clear_the_refusals_sentence_with_no_read(
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);
     // Another client's turn began, and its refusal came before the event that shows it working.
-    h.fake.refuse(turn_refused("busy"));
+    h.fake.refuse(turn_in_progress());
     assert!(h.send(cx, earth.id, "mine"), "not sent");
-    let sentence = Some(ChatNotice::Daemon("busy".to_owned()));
+    let sentence = Some(ChatNotice::Daemon(TURN_IN_PROGRESS.to_owned()));
     h.set_state(cx, &earth, AgentState::Working);
     assert_eq!(h.notice(cx, earth.id), sentence, "while it works");
     h.append(cx, message(earth.id, 1, Role::Tool, "a tool ran"));
@@ -1226,10 +1245,10 @@ fn the_rows_of_another_clients_turn_clear_the_refusals_sentence_with_no_read(
 fn a_turn_seen_working_then_not_clears_the_refusals_sentence(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);
-    h.fake.refuse(turn_refused("busy"));
+    h.fake.refuse(turn_in_progress());
     assert!(h.send(cx, earth.id, "mine"), "not sent");
     h.set_state(cx, &earth, AgentState::Working);
-    let sentence = Some(ChatNotice::Daemon("busy".to_owned()));
+    let sentence = Some(ChatNotice::Daemon(TURN_IN_PROGRESS.to_owned()));
     assert_eq!(h.notice(cx, earth.id), sentence, "while it works");
     let redrawn = Rc::new(Cell::new(0_u32));
     let count = redrawn.clone();

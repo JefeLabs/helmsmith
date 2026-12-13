@@ -21,7 +21,7 @@ mod common;
 use std::rc::Rc;
 
 use chrono::Utc;
-use common::chat::{message, turn_in_progress, FakeChat};
+use common::chat::{message, turn_in_progress, FakeChat, TURN_IN_PROGRESS};
 use common::page::choose_in_menu;
 use common::programs::{programs_with_models, programs_with_modes};
 use common::steps::{click, disabled, drawn, frame, label_of, name_of, type_into, with_window};
@@ -549,7 +549,7 @@ fn a_refused_message_is_added_to_new_typing(cx: &mut TestAppContext) {
     assert_eq!(box_text(cx, h.window), "new\nhello");
     assert_eq!(
         label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
-        Some("a turn is already in progress for this agent"),
+        Some(TURN_IN_PROGRESS),
         "no turn was seen: the daemon's sentence"
     );
     input(cx, h.window, "!");
@@ -567,11 +567,10 @@ fn the_refusals_sentence_goes_once_a_turn_is_seen_working_and_then_not(cx: &mut 
     h.fake.refuse(turn_in_progress());
     type_text(cx, h.window, "hello");
     press(cx, h.window, "enter");
-    let sentence = "a turn is already in progress for this agent";
     h.set_state(cx, &earth, AgentState::Working, 2);
     assert_eq!(
         label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
-        Some(sentence),
+        Some(TURN_IN_PROGRESS),
         "while it works"
     );
     h.set_state(cx, &earth, AgentState::Idle, 3);
