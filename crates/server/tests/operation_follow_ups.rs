@@ -11,6 +11,8 @@ mod common;
 #[path = "common/operations.rs"]
 mod operations_support;
 
+use std::time::{Duration, Instant};
+
 use chrono::{TimeDelta, Utc};
 use common::logs::logs;
 use operations_support::{
@@ -18,9 +20,11 @@ use operations_support::{
     ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_on,
     ops_fixture_with_follow_ups_sandboxed, ops_fixture_with_follow_ups_sandboxed_refused,
     records_call, row_op, shape_row_op, ticket_monitor, wait_for_requests, wait_until_calls,
-    wait_until_settled, REFUSED_ENV,
+    wait_until_settled, REFUSED_ENV, WAIT,
 };
 use smithagents_core::agent::{AgentProgram, Isolation};
+use smithagents_core::event::EventKind;
+use smithagents_core::ids::OperationCallId;
 use smithagents_core::intent::{CreateIntentRequest, IntentFilter, Phase, SeedInput};
 use smithagents_core::limits::{DiskReading, MemoryReading, PlanStatus, PlanWindow, GIB};
 use smithagents_core::monitor::MonitorKind;
@@ -1611,6 +1615,29 @@ async fn an_automatic_intent_run_under_a_program_that_cannot_polish_is_not_run()
     // No polish pass ran, and, refused before the claim, nothing counts toward the run cap.
     assert!(fx.harness.structured_calls().is_empty());
     assert_eq!(read().await.runs_last_day, 0);
+    // Refused before the claim, no call was ever written `starting`: a claim publishes its call
+    // so, as the refusal publishes each call `not_run`.
+    let ids: Vec<OperationCallId> = calls.iter().map(|c| c.id).collect();
+    let published = |state: CallState| {
+        let events = fx.published();
+        ids.iter()
+            .filter(|id| {
+                events.iter().any(|e| {
+                    matches!(&e.kind, EventKind::OperationCallUpdated(c)
+                        if c.id == **id && c.state == state)
+                })
+            })
+            .count()
+    };
+    let began = Instant::now();
+    while published(CallState::NotRun) < ids.len() {
+        assert!(
+            began.elapsed() < WAIT,
+            "the calls were not published not_run within {WAIT:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(published(CallState::Starting), 0, "a call was claimed");
 }
 
 /// Operation `new` made `monitor`'s, with no run cap.
