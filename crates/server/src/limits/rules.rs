@@ -1456,7 +1456,7 @@ mod tests {
         assert_eq!(due, [1, 7, 13]);
     }
 
-    /// agy's default model, and one of its Claude models.
+    /// One of agy's Gemini models, and one of its Claude models.
     const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
     const CLAUDE_MODEL: &str = "claude-opus-5-5-high";
 
@@ -1507,6 +1507,22 @@ mod tests {
             Some("claude_and_gpt_models")
         );
         assert_eq!(agy_model_group("made-up-model"), None);
+    }
+
+    #[test]
+    fn every_model_agys_manifest_names_has_a_group() {
+        // A model of no group is never held by agy's plan: one the manifest
+        // adds with a prefix the rule does not know fails here, not quietly.
+        let agent = crate::plugins::embedded_plugins()
+            .into_iter()
+            .find(|plugin| plugin.manifest.id().as_ref() == crate::plugins::AGY_PLUGIN_ID)
+            .and_then(|plugin| plugin.manifest.provides().agent.clone())
+            .unwrap();
+        assert!(!agent.models.is_empty(), "agy's manifest lists its models");
+        let listed = agent.models.iter().map(|model| model.id.as_str());
+        for model in listed.chain(agent.default_model.as_deref()) {
+            assert!(agy_model_group(model).is_some(), "{model} has no group");
+        }
     }
 
     #[test]

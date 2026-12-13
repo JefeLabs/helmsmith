@@ -1077,7 +1077,7 @@ async fn the_sampler_shuts_down_while_a_disk_read_hangs() {
     assert!(task.is_finished());
 }
 
-/// agy's default model.
+/// One of agy's Gemini models, given as the runtime's agy model.
 const GEMINI_MODEL: &str = "gemini-3.8-flash-medium";
 /// One of agy's Claude models.
 const CLAUDE_MODEL: &str = "claude-opus-5-5-high";

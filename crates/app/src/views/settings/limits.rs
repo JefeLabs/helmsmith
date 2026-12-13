@@ -238,12 +238,8 @@ fn check_failure<T>(outcome: &CommandOutcome<T>) -> Option<String> {
             tracing::warn!(error = %e.logged(), "a plan note's Check again failed");
             Some(intent_error_text(e))
         }
-        CommandOutcome::TimedOut => {
-            tracing::warn!("the daemon did not answer a plan note's Check again");
-            Some(DAEMON_SILENT_TEXT.to_owned())
-        }
-        CommandOutcome::Disconnected => {
-            tracing::warn!("the connection dropped during a plan note's Check again");
+        CommandOutcome::TimedOut | CommandOutcome::Disconnected => {
+            tracing::warn!("the daemon did not answer a plan note's Check again in time");
             Some(DAEMON_SILENT_TEXT.to_owned())
         }
     }

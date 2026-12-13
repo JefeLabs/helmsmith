@@ -2153,10 +2153,16 @@ mod tests {
         .await
         .unwrap();
         let programs = ProgramService::new(manager);
-        assert_eq!(
-            programs.default_model(AgentProgram::Agy).as_deref(),
-            Some("gemini-3.8-flash-medium")
-        );
+        // The embedded manifest's own, read from it rather than written here,
+        // so a new default in the manifest needs no change of this test.
+        let manifests = embedded_plugins();
+        let agy = manifests
+            .iter()
+            .find(|plugin| plugin.manifest.id().as_ref() == crate::plugins::AGY_PLUGIN_ID)
+            .and_then(|plugin| plugin.manifest.provides().agent.as_ref())
+            .unwrap();
+        assert!(agy.default_model.is_some());
+        assert_eq!(programs.default_model(AgentProgram::Agy), agy.default_model);
         assert_eq!(programs.default_model(AgentProgram::ClaudeCode), None);
         // Each call hands out the same cell: a run's note is the monitor's.
         let (run, monitor) = (programs.agy_key_use(), programs.agy_key_use());

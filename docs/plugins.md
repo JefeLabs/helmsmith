@@ -3753,7 +3753,9 @@ HTTPS through the host.
   compares the first version in the first line. Without `min_version` the
   command is not run to check it. An agent provider's command is run with
   its binding's `fixed_env` (agy's `AGY_CLI_DISABLE_AUTO_UPDATE=true`), for
-  its version and for the check after an install, never for mise. A version
+  its version, for the check after an install and for agy's plan run
+  (`agy -p /usage`, [agent programs](agent-programs.md#agy)), never for
+  mise. A version
   line that cannot be read makes the plugin `needs_setup`
   (`could not read its version`), except for the command an agent
   provider's binding names: its plugin stays `ready`, because a program's

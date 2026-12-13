@@ -2470,6 +2470,19 @@ fn is_agy_log_name(name: &str) -> bool {
         && &bytes[25..] == b".log"
 }
 
+/// agy's model when the runtime names none: its embedded manifest's, read
+/// from the manifest, so a new default there needs no change here.
+#[cfg(unix)]
+fn agy_default_model() -> String {
+    use smithagents_server::plugins::{embedded_plugins, AGY_PLUGIN_ID};
+    embedded_plugins()
+        .into_iter()
+        .find(|plugin| plugin.manifest.id().as_ref() == AGY_PLUGIN_ID)
+        .and_then(|plugin| plugin.manifest.provides().agent.clone())
+        .and_then(|agent| agent.default_model)
+        .unwrap_or_else(|| panic!("agy's embedded manifest names no default model"))
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agy_agent_answers_on_a_real_daemon() {
@@ -2499,7 +2512,7 @@ async fn an_agy_agent_answers_on_a_real_daemon() {
         at.and_then(|at| args.get(at + 1)).cloned()
     };
     assert_eq!(after("--gemini_dir"), Some(own.display().to_string()));
-    assert_eq!(after("--model").as_deref(), Some("gemini-3.8-flash-medium"));
+    assert_eq!(after("--model"), Some(agy_default_model()));
     for folder in [&own, &logs] {
         let meta = std::fs::metadata(folder).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(meta.permissions().mode() & 0o777, 0o700, "{folder:?}");

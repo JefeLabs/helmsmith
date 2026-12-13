@@ -42,6 +42,7 @@ use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallC
 use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
+    AGY_PLUGIN_ID,
 };
 use smithagents_server::program_hold::RunEnd;
 use smithagents_server::programs::{
@@ -1686,8 +1687,16 @@ async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn_and_a_pa
 // ---------------------------------------------------------------------------
 // agy, given its folders
 
-/// agy's model when the runtime names none: its embedded manifest's.
-const AGY_DEFAULT_MODEL: &str = "gemini-3.8-flash-medium";
+/// agy's model when the runtime names none: its embedded manifest's, read
+/// from the manifest, so a new default there needs no change here.
+fn agy_default_model() -> String {
+    embedded_plugins()
+        .into_iter()
+        .find(|plugin| plugin.manifest.id().as_ref() == AGY_PLUGIN_ID)
+        .and_then(|plugin| plugin.manifest.provides().agent.clone())
+        .and_then(|agent| agent.default_model)
+        .unwrap_or_else(|| panic!("agy's embedded manifest names no default model"))
+}
 
 /// A temp folder holding `bin/agy` (a guarded wrapper of fake-agy that
 /// replays the hello stream and records each run's arguments in
@@ -1889,8 +1898,9 @@ async fn agy_gets_the_default_model_when_the_stored_one_is_not_a_name() {
     );
     let fx = AgyFx::new();
     let programs = fx.programs(fx.service(true).await);
+    let default = agy_default_model();
     for (stored, given) in [
-        ("-p rm", AGY_DEFAULT_MODEL),
+        ("-p rm", default.as_str()),
         ("gemini-3.8-flash-high", "gemini-3.8-flash-high"),
     ] {
         let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
