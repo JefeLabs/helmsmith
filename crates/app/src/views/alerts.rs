@@ -15,8 +15,9 @@
 //! Only when the model knows its lists do the sections say `No open alerts.`
 //! and `No monitors yet. …`, each under its own heading.
 //!
-//! The rows' buttons ([`buttons`]) mute, turn on and off and delete; what
-//! they send and what comes of it is [`commands`]'s. `Show recovered` reads
+//! The rows' buttons ([`buttons`]) mute, turn on and off and delete, and an
+//! open alert's row offers its prompt-based operations; what the commands
+//! send and what comes of it is [`commands`]'s. `Show recovered` reads
 //! the newest recovered alerts into this view and draws them under the open
 //! ones.
 
@@ -177,6 +178,9 @@ pub struct AlertsView {
     /// The read of the recovered alerts, and what it gave.
     recovered_read: CommandSlot<()>,
     recovered: Recovered,
+    /// A focus handle for each operation's button of an open alert's row, by
+    /// the alert and the operation's id.
+    operation_focus: HashMap<AlertId, HashMap<String, FocusHandle>>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
@@ -201,6 +205,7 @@ impl AlertsView {
             ),
             cx.observe(&services.plugins, |this, _, cx| {
                 this.prune_failures(cx);
+                this.keep_operation_focus(cx);
                 cx.notify()
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
@@ -208,7 +213,7 @@ impl AlertsView {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&watch, |_, _, cx| cx.notify()),
         ];
-        Self {
+        let mut view = Self {
             services,
             watch,
             focus: cx.focus_handle(),
@@ -216,8 +221,11 @@ impl AlertsView {
             failures: HashMap::new(),
             recovered_read: CommandSlot::new(),
             recovered: Recovered::Hidden,
+            operation_focus: HashMap::new(),
             _subscriptions: subscriptions,
-        }
+        };
+        view.keep_operation_focus(cx);
+        view
     }
 }
 

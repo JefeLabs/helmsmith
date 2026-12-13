@@ -537,7 +537,7 @@ fn the_fifty_first_mark_is_refused_and_said(cx: &mut TestAppContext) {
     frame(cx, window);
     assert_eq!(
         text(cx, window, TOOL_SELECTION_COUNT_ID).as_deref(),
-        Some("50 selected, the most one action takes")
+        Some("50 selected, the most a selection takes")
     );
     let table = view.read_with(cx, |view, _| view.table().clone());
     table.update(cx, |table, cx| table.scroll_to_row(50, cx));

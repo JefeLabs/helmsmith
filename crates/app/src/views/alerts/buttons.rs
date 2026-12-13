@@ -3,22 +3,31 @@
 //!
 //! An alert's row has `Mute` (a menu of three spans) or `Unmute`, none at all
 //! while its monitor is muted (that mute covers it, and the monitor's row has
-//! the `Unmute` that ends it). A monitor's row has the same mute, `Turn on` or
+//! the `Unmute` that ends it). After it, the alert's prompt-based operations
+//! ([`alert_operations`]), offered as every place offers them
+//! ([`crate::views::operation_buttons`]) and drawn even while its monitor is
+//! muted: that mute covers telling, not acting. A press opens the call sheet
+//! on the alert, or nothing when the operation is no longer offered for it.
+//! A monitor's row has the same mute, `Turn on` or
 //! `Turn off`, and `Delete…` for a person's monitor. A button is disabled
 //! while its command is out. `Edit…` opens the monitor's sheet
 //! ([`crate::views::monitor_sheet`]); a person's monitor has it, a plugin's
 //! has not.
+
+use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{v_flex, Disableable as _, Sizable as _};
 use gpui_kit::{
-    div, Anchor, AnyElement, App, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, WeakEntity, Window,
+    div, Anchor, AnyElement, App, Context, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
+use smithagents_core::ids::AlertId;
 use smithagents_core::monitor::MonitorTarget;
+use smithagents_core::prompt_operation::{CallTarget, PromptOperation};
 
 use super::commands::{Change, Recovered, Request, Row, RowKey};
 use super::{
@@ -32,21 +41,141 @@ use crate::alerts_vm::{
     TURN_OFF_LABEL, TURN_ON_LABEL, UNMUTE_LABEL,
 };
 use crate::monitor_form_vm::draft_from_monitor;
+use crate::operations_vm::{alert_operations, placed, CalledOn};
+use crate::shell_state::PluginsState;
 use crate::table_vm::LOADING_TEXT;
+use crate::views::call_sheet::CallRequest;
 use crate::views::changes::{cut, line};
+use crate::views::operation_buttons::{
+    focus_keys, operation_buttons, operations_offered, sync_operation_focus, Place, Press,
+};
+
+/// The operations an open alert offers, as the model holds it and its
+/// monitor; none while the model lacks either.
+fn operations_of(state: &PluginsState, alert: AlertId) -> Vec<&PromptOperation> {
+    let monitors = state.monitors();
+    let Some(alert) = monitors.alerts().iter().find(|held| held.id == alert) else {
+        return Vec::new();
+    };
+    match monitors.monitor(&alert.monitor_id) {
+        Some(monitor) => alert_operations(
+            state.operations().operations(),
+            monitor,
+            alert,
+            state.plugins(),
+        ),
+        None => Vec::new(),
+    }
+}
 
 impl AlertsView {
-    /// An open alert's buttons: its mute, unless its monitor is muted.
+    /// An open alert's buttons: its mute, unless its monitor is muted, then
+    /// its operations.
     pub(super) fn alert_buttons(
         &self,
         row: &AlertRowVm,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if row.monitor_muted {
+        let mute = (!row.monitor_muted)
+            .then(|| self.mute_button(Row::Alert(row.id), alert_mute_id(row.id), row.muted, cx));
+        let operations = self.alert_operation_buttons(row.id, cx);
+        if mute.is_none() && operations.is_empty() {
             return None;
         }
-        let mute = self.mute_button(Row::Alert(row.id), alert_mute_id(row.id), row.muted, cx);
-        Some(h_flex().gap_2().child(mute).into_any_element())
+        Some(
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .children(mute)
+                .children(operations)
+                .into_any_element(),
+        )
+    }
+
+    /// Keeps a focus handle for each operation's button an open alert's row
+    /// can draw, outside `render`.
+    pub(super) fn keep_operation_focus(&mut self, cx: &mut Context<Self>) {
+        let wanted: Vec<(AlertId, Vec<String>)> = {
+            let state = self.services.plugins.read(cx);
+            state
+                .monitors()
+                .alerts()
+                .iter()
+                .map(|alert| {
+                    (
+                        alert.id,
+                        focus_keys(&placed(operations_of(state, alert.id))),
+                    )
+                })
+                .collect()
+        };
+        self.operation_focus
+            .retain(|id, _| wanted.iter().any(|(kept, _)| kept == id));
+        for (id, keys) in wanted {
+            let focus = self.operation_focus.entry(id).or_default();
+            sync_operation_focus(&keys, focus, cx);
+        }
+    }
+
+    /// The operation buttons of the open alert `id`.
+    fn alert_operation_buttons(&self, id: AlertId, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(focus) = self.operation_focus.get(&id) else {
+            return Vec::new();
+        };
+        if !operations_offered(&self.services, cx) {
+            return Vec::new();
+        }
+        let view = cx.entity().downgrade();
+        let press: Press = Rc::new(move |operation, focus, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.press_alert_operation(id, operation, focus, window, cx)
+            });
+        });
+        let placed = placed(operations_of(self.services.plugins.read(cx), id));
+        operation_buttons(Place::Alert(id), placed, false, focus, press)
+    }
+
+    /// The call of operation `id` on the open alert `alert`, as the model
+    /// holds them now; `None` when it is no longer offered for it.
+    fn alert_request(&self, alert: AlertId, id: &str, cx: &App) -> Option<CallRequest> {
+        if !operations_offered(&self.services, cx) {
+            return None;
+        }
+        let state = self.services.plugins.read(cx);
+        let operation = operations_of(state, alert)
+            .into_iter()
+            .find(|operation| operation.id == id)?;
+        let monitor = state
+            .monitors()
+            .alerts()
+            .iter()
+            .find(|held| held.id == alert)
+            .and_then(|held| state.monitors().monitor(&held.monitor_id))
+            .map(|monitor| monitor.label.clone());
+        Some(CallRequest {
+            operation: operation.clone(),
+            target: CallTarget::Alert { alert_id: alert },
+            on: CalledOn::Alert { monitor },
+            on_started: None,
+        })
+    }
+
+    /// An alert's operation button pressed: its button takes the keyboard
+    /// and the call sheet opens, or nothing.
+    fn press_alert_operation(
+        &mut self,
+        alert: AlertId,
+        id: &str,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = self.alert_request(alert, id, cx) else {
+            tracing::debug!("an operation's button was pressed after it was no longer offered");
+            return;
+        };
+        focus.focus(window, cx);
+        crate::views::call_sheet::open(self.services.clone(), request, window, cx);
     }
 
     /// A monitor's buttons.

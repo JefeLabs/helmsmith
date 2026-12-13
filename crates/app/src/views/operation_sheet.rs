@@ -19,7 +19,9 @@
 //!
 //! The sheet opens only after a connect's snapshot has given the
 //! repositories: each place that opens it waits for a connect's reads
-//! (`Edit…` in Settings for the operations to be known). That is what makes
+//! (`Edit…` in Settings for the operations to be known, a table's
+//! `New prompt-based operation…` for the plugins to be known, which a connect
+//! reads after its snapshot). That is what makes
 //! `A repository no longer added` true of a repository the list lacks.
 //!
 //! - **Save checks first.** Every problem is drawn under its box and nothing
