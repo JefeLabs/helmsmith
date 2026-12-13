@@ -45,6 +45,7 @@ use crate::views::rail::RailEntry;
 use crate::workspace_vm::THIS_COMPUTER_IN_SENTENCE;
 use crate::workspaces::BUILT_IN_NAME;
 
+use super::chats::ChatsState;
 use super::domains::{
     AppStateHolder, AppearanceState, ChromeState, ConnectionState, FacadeGuard, HostsState,
     IntentsState, PluginsState, SecretsState, SharedHooks, ShellDispatcher, ShellServices,
@@ -199,6 +200,7 @@ impl ShellState {
         secrets.update(cx, |s, _| s.seed_from_model(&model));
         sign_ins.update(cx, |s, _| s.seed_from_model(&model));
         hosts.update(cx, |h, _| h.seed_from_model(&model));
+        let chats = cx.new(|cx| ChatsState::new(&connection, &agents, cx));
 
         let services = ShellServices {
             meta,
@@ -210,6 +212,7 @@ impl ShellState {
             secrets,
             sign_ins,
             hosts,
+            chats,
             chrome,
             command_host,
             hooks: hooks.clone(),
@@ -955,10 +958,16 @@ impl ShellState {
             .appearance
             .update(cx, |a, cx| a.set_appearance(settings, cx));
         let app = self.services.appearance.read(cx);
-        let theme_changed = *app.theme_state() != self.theme_state;
+        // The side pane text changes the native theme alone.
+        let native_theme = app.shared_native_theme();
+        let native_changed = match (&native_theme, &self.native_theme) {
+            (Some(new), Some(old)) => !Rc::ptr_eq(new, old),
+            (new, old) => new.is_some() != old.is_some(),
+        };
+        let theme_changed = *app.theme_state() != self.theme_state || native_changed;
         self.appearance_settings = app.appearance_settings().clone();
         self.theme_state = app.theme_state().clone();
-        self.native_theme = app.shared_native_theme();
+        self.native_theme = native_theme;
         self.status = self.services.chrome.read(cx).status().cloned();
         if theme_changed {
             cx.emit(ShellEvent::ThemeChanged);

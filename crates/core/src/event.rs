@@ -34,6 +34,9 @@ pub enum EventKind {
         agent_id: AgentId,
     },
     MessageAppended(ChatMessage),
+    /// A message's part changed (its `rev` is one more), or the message was
+    /// closed. It carries the message with its part folded.
+    MessageUpdated(ChatMessage),
     TurnDelta {
         agent_id: AgentId,
         text: String,
@@ -96,11 +99,12 @@ impl EventKind {
     /// The `type` of every kind this version knows. A client meeting another
     /// one (sent by a newer daemon) can skip that event. Tests check that it
     /// matches [`EventKind::type_name`] of every kind.
-    pub const TYPES: [&'static str; 17] = [
+    pub const TYPES: [&'static str; 18] = [
         "agent_created",
         "agent_updated",
         "agent_closed",
         "message_appended",
+        "message_updated",
         "turn_delta",
         "intent_created",
         "intent_updated",
@@ -123,6 +127,7 @@ impl EventKind {
             EventKind::AgentUpdated(_) => "agent_updated",
             EventKind::AgentClosed { .. } => "agent_closed",
             EventKind::MessageAppended(_) => "message_appended",
+            EventKind::MessageUpdated(_) => "message_updated",
             EventKind::TurnDelta { .. } => "turn_delta",
             EventKind::IntentCreated(_) => "intent_created",
             EventKind::IntentUpdated(_) => "intent_updated",
@@ -163,6 +168,7 @@ mod tests {
         MonitorState, MonitorTarget,
     };
     use crate::palette::AgentColor;
+    use crate::parts::PartKind;
     use crate::plugin::{PluginState, ResourceStatus, SettingField};
 
     const AGENT_ID: &str = "6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10";
@@ -194,10 +200,12 @@ mod tests {
             isolation: Isolation::Worktree,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 
-    const AGENT_JSON: &str = r#"{"id":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10","name":"Mercury","color":{"l":0.5,"c":0.25,"h":180.0},"repo_id":"2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35","worktree_path":"/tmp/wt/agent-mercury","branch":"agent/mercury-6f1d3a52","harness_session_id":"s1","state":"working","created_at":"2026-11-24T09:00:00Z","closed_at":null,"intent_id":null,"program":"claude_code","isolation":"worktree","delivery":null,"sandbox":null}"#;
+    const AGENT_JSON: &str = r#"{"id":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10","name":"Mercury","color":{"l":0.5,"c":0.25,"h":180.0},"repo_id":"2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35","worktree_path":"/tmp/wt/agent-mercury","branch":"agent/mercury-6f1d3a52","harness_session_id":"s1","state":"working","created_at":"2026-11-24T09:00:00Z","closed_at":null,"intent_id":null,"program":"claude_code","isolation":"worktree","delivery":null,"sandbox":null,"model":null,"effort":null}"#;
 
     const INTENT_ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
 
@@ -462,16 +470,45 @@ mod tests {
 
     const MONITOR_JSON: &str = r#"{"id":"github:review-waiting","origin":{"kind":"plugin","plugin_id":"github"},"label":"Reviews waiting","target":{"by":"resource","plugin_id":"github","resource":"pulls"},"filter":{"state":"open"},"kind":"each","level":"warn","warn_at":null,"alert_at":null,"compare":"at_least","hold_secs":600,"renotify_secs":null,"message":null,"enabled":false,"muted":false,"muted_until":null,"state":"no_data","state_since":null,"stale":true,"open_alerts":0,"notes":[],"evaluated_at":null}"#;
 
-    /// One event of every kind, with the exact JSON the daemon sends for it.
-    fn every_kind() -> Vec<(EventKind, String)> {
-        let message = ChatMessage {
+    /// A folded tool call, its keys in order at every level: a `Value` writes
+    /// them sorted, or in the order read when serde_json keeps that order.
+    const TOOL_CALL_PART: &str = r#"{"_meta":{"more":false,"tool":"Bash"},"content":[],"kind":"execute","locations":[],"status":"in_progress","title":"cargo test","toolCallId":"toolu_01"}"#;
+
+    /// An assistant's text, stored before parts.
+    fn message() -> ChatMessage {
+        ChatMessage {
             id: MESSAGE_ID.parse::<MessageId>().unwrap(),
             agent_id: AGENT_ID.parse().unwrap(),
             seq: 3,
             role: Role::Assistant,
             text: "Hi".into(),
             created_at: time("2026-11-24T09:30:00Z"),
-        };
+            mode: None,
+            kind: None,
+            part: None,
+            open: false,
+            rev: 0,
+            updated_at: None,
+        }
+    }
+
+    /// A running tool call's row, changed once.
+    fn updated_message() -> ChatMessage {
+        ChatMessage {
+            seq: 4,
+            role: Role::Tool,
+            text: "Bash: cargo test".into(),
+            kind: Some(PartKind::ToolCall),
+            part: Some(serde_json::from_str(TOOL_CALL_PART).unwrap()),
+            open: true,
+            rev: 1,
+            updated_at: Some(time("2026-11-24T09:31:00Z")),
+            ..message()
+        }
+    }
+
+    /// One event of every kind, with the exact JSON the daemon sends for it.
+    fn every_kind() -> Vec<(EventKind, String)> {
         vec![
             (
                 EventKind::AgentCreated(agent()),
@@ -488,9 +525,15 @@ mod tests {
                 format!(r#"{{"type":"agent_closed","data":{{"agent_id":"{AGENT_ID}"}}}}"#),
             ),
             (
-                EventKind::MessageAppended(message),
+                EventKind::MessageAppended(message()),
                 format!(
-                    r#"{{"type":"message_appended","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":3,"role":"assistant","text":"Hi","created_at":"2026-11-24T09:30:00Z"}}}}"#
+                    r#"{{"type":"message_appended","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":3,"role":"assistant","text":"Hi","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":null,"part":null,"open":false,"rev":0,"updated_at":null}}}}"#
+                ),
+            ),
+            (
+                EventKind::MessageUpdated(updated_message()),
+                format!(
+                    r#"{{"type":"message_updated","data":{{"id":"{MESSAGE_ID}","agent_id":"{AGENT_ID}","seq":4,"role":"tool","text":"Bash: cargo test","created_at":"2026-11-24T09:30:00Z","mode":null,"kind":"tool_call","part":{TOOL_CALL_PART},"open":true,"rev":1,"updated_at":"2026-11-24T09:31:00Z"}}}}"#
                 ),
             ),
             (

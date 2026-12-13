@@ -3,12 +3,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use smithagents_core::agent::AgentProgram;
+use smithagents_core::agent::{AgentProgram, TurnMode};
 use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
+use smithagents_core::parts::ToolStatus;
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::{
-    Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
+    Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnPlace, TurnRequest,
 };
 use smithagents_server::secrets::AgentEnv;
 
@@ -26,6 +27,11 @@ const RATE_LIMITED: &str = concat!(
 const TOOL_USE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/claude_stream_tool_use.jsonl"
+);
+/// A recorded turn that thinks, then answers.
+const THINKING: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/claude_cards_thinking.jsonl"
 );
 
 /// How long a test waits for what it is about to happen: a file the fake
@@ -91,11 +97,70 @@ fn req(cwd: &Path, resume: Option<&str>) -> TurnRequest {
         system_prompt_append: None,
         env: AgentEnv::default(),
         place: TurnPlace::Host,
+        mode: TurnMode::Agent,
     }
 }
 
 async fn collect(env: &Env, r: TurnRequest) -> Vec<HarnessEvent> {
     env.harness.run_turn(r).await.unwrap().collect().await
+}
+
+/// The events of an Ask turn whose program printed `stderr` and exited 1,
+/// and the arguments it was given, one a line.
+async fn an_ask_turn_refused_with(stderr: &str) -> (Vec<HarnessEvent>, String) {
+    let env = setup(&[("FAKE_CLAUDE_STDERR", stderr), ("FAKE_CLAUDE_EXIT", "1")]);
+    let r = TurnRequest {
+        mode: TurnMode::Ask,
+        ..req(env.dir.path(), None)
+    };
+    let events = collect(&env, r).await;
+    let args = std::fs::read_to_string(env.args_file())
+        .unwrap_or_else(|e| panic!("the program was not given its arguments: {e}"));
+    (events, args)
+}
+
+/// Whether the arguments, one a line, hold Ask's tools and not the bypass.
+fn holds_ask_s_line(args: &str) -> bool {
+    args.lines().any(|arg| arg == "--tools")
+        && !args
+            .lines()
+            .any(|arg| arg == "--dangerously-skip-permissions")
+}
+
+#[tokio::test]
+async fn a_refused_option_of_a_mode_fails_the_turn_with_the_daemon_s_sentence() {
+    let (events, args) = an_ask_turn_refused_with("error: unknown option '--tools'").await;
+    let sentence = HarnessError::ProgramLacksOption {
+        program: "Claude Code",
+        option: "--tools",
+    }
+    .to_string();
+    assert_eq!(
+        events[events.len().saturating_sub(2)..],
+        [
+            HarnessEvent::OptionRefused,
+            HarnessEvent::Failed { message: sentence }
+        ],
+        "{events:?}"
+    );
+    assert!(holds_ask_s_line(&args), "{args:?}");
+}
+
+#[tokio::test]
+async fn an_unknown_option_the_turn_did_not_give_is_left_as_it_was() {
+    let (events, args) = an_ask_turn_refused_with("error: unknown option '--frobnicate'").await;
+    assert!(!events.contains(&HarnessEvent::OptionRefused), "{events:?}");
+    match events.last() {
+        Some(HarnessEvent::Failed { message }) => {
+            assert!(message.starts_with("claude exited with"), "{message}");
+            assert!(
+                message.ends_with("; stderr: error: unknown option '--frobnicate'"),
+                "{message}"
+            );
+        }
+        other => panic!("expected Failed, got {other:?}"),
+    }
+    assert!(holds_ask_s_line(&args), "{args:?}");
 }
 
 #[tokio::test]
@@ -1374,29 +1439,47 @@ async fn the_agent_program_is_told_that_mise_installs_nothing() {
     }
 }
 
+/// The events of `text`'s lines that are not blank, each parsed once: the
+/// parser's, then the part events of one turn's cards.
+fn what_the_lines_give(text: &str) -> Vec<HarnessEvent> {
+    use smithagents_server::harness::claude_cards::{Cards, TurnFacts};
+    use smithagents_server::harness::claude_parser::parse_value;
+    let mut cards = Cards::new(TurnFacts::default());
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .flat_map(|line| {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}"));
+            let mut events = parse_value(&v);
+            events.extend(cards.line(&v));
+            events
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_turn_gives_the_parser_s_events_of_each_line_in_order() {
-    use smithagents_server::harness::claude_parser::parse_events;
-    for fixture in [FIXTURE, TOOL_USE] {
+    for fixture in [FIXTURE, TOOL_USE, THINKING] {
+        let name = fixture.rsplit('/').next().unwrap_or_default();
         let env = setup(&[("FAKE_CLAUDE_FIXTURE", fixture)]);
         let events = collect(&env, req(env.dir.path(), None)).await;
-        let want: Vec<HarnessEvent> = std::fs::read_to_string(fixture)
-            .unwrap()
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .flat_map(|line| parse_events(line).unwrap_or_default())
-            .collect();
-        assert!(want.len() > 3, "{fixture}: {want:?}");
-        assert_eq!(events, want, "{fixture}");
+        let want = what_the_lines_give(&std::fs::read_to_string(fixture).unwrap());
+        assert!(want.len() > 3, "{name}: {want:?}");
+        assert_eq!(events, want, "{name}");
+        if fixture == TOOL_USE {
+            // Its call comes as a tool call part, and as no `ToolUse`.
+            assert!(events
+                .iter()
+                .any(|e| matches!(e, HarnessEvent::Part(PartEvent::ToolCall(_)))));
+            assert!(!events
+                .iter()
+                .any(|e| matches!(e, HarnessEvent::ToolUse { .. })));
+        }
     }
 
     // A blank line and one of blanks only, between events, give no event
     // and end nothing: the events are those of the fixture without them.
     let hello = std::fs::read_to_string(FIXTURE).unwrap();
-    let want: Vec<HarnessEvent> = hello
-        .lines()
-        .flat_map(|line| parse_events(line).unwrap())
-        .collect();
+    let want = what_the_lines_give(&hello);
     let mut lines: Vec<&str> = hello.lines().collect();
     assert!(lines.iter().all(|line| !line.trim().is_empty()));
     lines.insert(2, "   ");
@@ -1408,6 +1491,45 @@ async fn a_turn_gives_the_parser_s_events_of_each_line_in_order() {
     let env = setup(&[("FAKE_CLAUDE_FIXTURE", blanks.to_str().unwrap())]);
     let events = collect(&env, req(env.dir.path(), None)).await;
     assert_eq!(events, want, "with blank lines");
+
+    // A line that gives events of both kinds gives the parser's first, then
+    // its cards'. Written here: no recorded line gives both, so the
+    // tool-using turn's call line is given a refusal's word.
+    let tool_use = std::fs::read_to_string(TOOL_USE).unwrap();
+    let refused: Vec<String> = tool_use
+        .lines()
+        .map(|line| {
+            let call = r#""type":"tool_use","id""#;
+            if line.starts_with(r#"{"type":"assistant","#) && line.contains(call) {
+                line.replacen(
+                    r#"{"type":"assistant","#,
+                    r#"{"type":"assistant","error":"authentication_failed","#,
+                    1,
+                )
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    let refused = format!("{}\n", refused.join("\n"));
+    assert_eq!(refused.matches("authentication_failed").count(), 1);
+    let refused_file = dir.path().join("refused-call.jsonl");
+    std::fs::write(&refused_file, &refused).unwrap();
+    let env = setup(&[("FAKE_CLAUDE_FIXTURE", refused_file.to_str().unwrap())]);
+    let events = collect(&env, req(env.dir.path(), None)).await;
+    assert_eq!(events, what_the_lines_give(&refused), "with a refused call");
+    let refusal = events
+        .iter()
+        .position(|e| matches!(e, HarnessEvent::Refusal(_)));
+    let input = events.iter().position(|e| {
+        matches!(e, HarnessEvent::Part(PartEvent::ToolCall(call)) if call.status == ToolStatus::InProgress)
+    });
+    assert!(refusal.is_some(), "the line's refusal");
+    assert_eq!(
+        refusal.map(|at| at + 1),
+        input,
+        "the line's own events, then its cards'"
+    );
 }
 
 /// What the move of the spawn (Task 6) could change and no other test reads:
@@ -1660,5 +1782,174 @@ async fn a_turn_and_a_structured_run_get_the_daemon_s_names_and_the_given_one_an
         ],
         &names,
         "a structured run",
+    );
+}
+
+// ---- the two options of a known version, and the configuration folder ----
+
+/// A recorded Plan turn whose plan goes into `/config/plans/`.
+const PLAN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/claude_cards_plan.jsonl"
+);
+
+#[tokio::test]
+async fn a_turn_of_a_version_read_at_the_floor_is_given_both_and_one_unread_neither() {
+    // The turn's environment starts from this process's: a switch set here would reach both
+    // halves, whatever the version.
+    assert!(
+        std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_none(),
+        "unset it to run this test"
+    );
+    let records = tempfile::tempdir().unwrap();
+    let values = records.path().join("values");
+    let env = setup(&[
+        ("FAKE_CLAUDE_FIXTURE", FIXTURE),
+        ("FAKE_CLAUDE_ENV_VALUES", "CLAUDE_CODE_ENABLE_TODO_TOOLS"),
+        ("FAKE_CLAUDE_ENV_VALUES_FILE", values.to_str().unwrap()),
+    ]);
+    let args = || std::fs::read_to_string(env.args_file()).unwrap();
+
+    let known = ClaudeCodeHarness {
+        version: Some(semver::Version::new(2, 1, 341)),
+        ..env.harness.clone()
+    };
+    let events: Vec<HarnessEvent> = known
+        .run_turn(req(env.dir.path(), None))
+        .await
+        .unwrap()
+        .collect()
+        .await;
+    assert!(matches!(
+        events.last(),
+        Some(HarnessEvent::TurnCompleted { .. })
+    ));
+    let given = args();
+    let given: Vec<&str> = given.lines().collect();
+    assert_eq!(
+        given[given.len() - 2..],
+        ["--thinking-display", "summarized"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&values).unwrap(),
+        "CLAUDE_CODE_ENABLE_TODO_TOOLS=1\n"
+    );
+
+    // `ClaudeCodeHarness::new` reads no version.
+    collect(&env, req(env.dir.path(), None)).await;
+    assert!(!args().lines().any(|arg| arg == "--thinking-display"));
+    assert_eq!(std::fs::read_to_string(&values).unwrap(), "");
+}
+
+#[tokio::test]
+async fn an_ask_turn_gets_no_to_do_switch() {
+    // The turn's environment starts from this process's: a switch set here would reach every
+    // turn, whatever its mode.
+    assert!(
+        std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_none(),
+        "unset it to run this test"
+    );
+    let records = tempfile::tempdir().unwrap();
+    let values = records.path().join("values");
+    let env = setup(&[
+        ("FAKE_CLAUDE_FIXTURE", FIXTURE),
+        ("FAKE_CLAUDE_ENV_VALUES", "CLAUDE_CODE_ENABLE_TODO_TOOLS"),
+        ("FAKE_CLAUDE_ENV_VALUES_FILE", values.to_str().unwrap()),
+    ]);
+    let known = ClaudeCodeHarness {
+        version: Some(semver::Version::new(2, 1, 341)),
+        ..env.harness.clone()
+    };
+    let ask = known.turn_options(&TurnPlace::Host, TurnMode::Ask);
+    assert!(!ask.todo_tools, "{ask:?}");
+    assert!(
+        ask.thinking_display,
+        "Ask keeps the thinking's text: {ask:?}"
+    );
+
+    // The command each mode's turn is given, Agent and Plan the control: the same harness
+    // gives them the switch.
+    for (mode, want) in [
+        (TurnMode::Agent, "CLAUDE_CODE_ENABLE_TODO_TOOLS=1\n"),
+        (TurnMode::Ask, ""),
+        (TurnMode::Plan, "CLAUDE_CODE_ENABLE_TODO_TOOLS=1\n"),
+    ] {
+        let turn = TurnRequest {
+            mode,
+            ..req(env.dir.path(), None)
+        };
+        let events: Vec<HarnessEvent> = known.run_turn(turn).await.unwrap().collect().await;
+        assert!(
+            matches!(events.last(), Some(HarnessEvent::TurnCompleted { .. })),
+            "{mode:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&values).unwrap(), want, "{mode:?}");
+    }
+}
+
+/// `req` with `vars` in the agent's environment (every value made up).
+fn req_with_env(cwd: &Path, vars: &[(&str, &str)]) -> TurnRequest {
+    let mut r = req(cwd, None);
+    r.env = AgentEnv::new(
+        vars.iter()
+            .map(|&(k, v)| (k.to_owned(), Secret::new(v)))
+            .collect(),
+    );
+    r
+}
+
+/// The part events of `events`, in order.
+fn parts_of(events: &[HarnessEvent]) -> Vec<PartEvent> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            HarnessEvent::Part(part) => Some(part.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A part event's words as JSON, every field as it would be stored; `null`
+/// for an event that holds none.
+fn part_json(part: &PartEvent) -> serde_json::Value {
+    use smithagents_server::harness::TodoChange;
+    match part {
+        PartEvent::ToolCall(call) => serde_json::to_value(call),
+        PartEvent::Plan(plan) => serde_json::to_value(plan),
+        PartEvent::Artifact(link) => serde_json::to_value(link),
+        PartEvent::Todo(TodoChange::Replaced(entries) | TodoChange::Resync(entries)) => {
+            serde_json::to_value(entries)
+        }
+        PartEvent::Todo(TodoChange::Added {
+            task_id,
+            content,
+            active_form,
+        }) => Ok(serde_json::json!([task_id, content, active_form])),
+        PartEvent::Todo(TodoChange::Status { task_id, .. }) => Ok(serde_json::json!(task_id)),
+        PartEvent::ThoughtText { text } => Ok(serde_json::json!(text)),
+        PartEvent::ThoughtStarted
+        | PartEvent::ThinkingTokens { .. }
+        | PartEvent::ThoughtEnded { .. } => Ok(serde_json::Value::Null),
+    }
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[tokio::test]
+async fn a_plan_turn_s_plan_reaches_the_events_without_its_folder() {
+    // the plan fixture replayed, the request's env holding CLAUDE_CONFIG_DIR=/config
+    let env = setup(&[("FAKE_CLAUDE_FIXTURE", PLAN)]);
+    let parts = parts_of(
+        &collect(
+            &env,
+            req_with_env(env.dir.path(), &[("CLAUDE_CONFIG_DIR", "/config")]),
+        )
+        .await,
+    );
+    assert!(parts.iter().any(|p| matches!(p, PartEvent::Plan(_))));
+    assert!(
+        parts
+            .iter()
+            .all(|p| !format!("{}", part_json(p)).contains("/config")),
+        "a part holds the configuration folder"
     );
 }

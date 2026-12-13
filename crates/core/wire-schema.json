@@ -1,5 +1,5 @@
 {
-  "protocol": 17,
+  "protocol": 21,
   "routes": [
     {
       "method": "POST",
@@ -38,6 +38,14 @@
       "path": "/v1/agents/{id}"
     },
     {
+      "method": "PATCH",
+      "path": "/v1/agents/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/changes"
+    },
+    {
       "method": "POST",
       "path": "/v1/agents/{id}/chat"
     },
@@ -51,11 +59,19 @@
     },
     {
       "method": "GET",
+      "path": "/v1/agents/{id}/files"
+    },
+    {
+      "method": "GET",
       "path": "/v1/agents/{id}/messages"
     },
     {
       "method": "POST",
       "path": "/v1/agents/{id}/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/agents/{id}/messages/{seq}"
     },
     {
       "method": "GET",
@@ -1487,6 +1503,17 @@
           ],
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "IntentId": {
           "description": "Identifies an intent.",
           "type": "string"
@@ -1566,6 +1593,18 @@
           "default": null,
           "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
         },
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+        },
         "harness_session_id": {
           "type": [
             "string",
@@ -1591,6 +1630,14 @@
           "$ref": "#/$defs/Isolation",
           "default": "worktree",
           "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+        },
+        "model": {
+          "default": null,
+          "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "name": {
           "type": "string"
@@ -2127,6 +2174,43 @@
         }
       },
       "title": "AgentDefaults",
+      "type": "object"
+    },
+    "AgentPatch": {
+      "$defs": {
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Body of `PATCH /v1/agents/{id}`: the agent's own model and thinking\nlevel, which its turns use over the runtime's. A member left out keeps\nwhat is stored, `null` returns the agent to the runtime's, and a value\nsets it.",
+      "properties": {
+        "effort": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Effort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "AgentPatch",
       "type": "object"
     },
     "AgentProgram": {
@@ -3632,6 +3716,166 @@
       "title": "Catalog",
       "type": "object"
     },
+    "ChangeStatus": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "How a file changed since the point the agent's branch left its base.",
+      "enum": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed"
+      ],
+      "title": "ChangeStatus",
+      "type": "string"
+    },
+    "ChangedFile": {
+      "$defs": {
+        "ChangeStatus": {
+          "description": "How a file changed since the point the agent's branch left its base.",
+          "enum": [
+            "added",
+            "modified",
+            "deleted",
+            "renamed"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One changed file: its path from the agent's folder, exactly as on disk, how it changed,\nand its lines added and removed.",
+      "properties": {
+        "added": {
+          "description": "Lines added; left out for a binary file and a nested repository.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "from": {
+          "description": "A renamed file's path before.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "description": "Lines removed; left out as `added` is.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/ChangeStatus"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "binary"
+      ],
+      "title": "ChangedFile",
+      "type": "object"
+    },
+    "ChangesListing": {
+      "$defs": {
+        "ChangeStatus": {
+          "description": "How a file changed since the point the agent's branch left its base.",
+          "enum": [
+            "added",
+            "modified",
+            "deleted",
+            "renamed"
+          ],
+          "type": "string"
+        },
+        "ChangedFile": {
+          "description": "One changed file: its path from the agent's folder, exactly as on disk, how it changed,\nand its lines added and removed.",
+          "properties": {
+            "added": {
+              "description": "Lines added; left out for a binary file and a nested repository.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "binary": {
+              "type": "boolean"
+            },
+            "from": {
+              "description": "A renamed file's path before.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "removed": {
+              "description": "Lines removed; left out as `added` is.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/ChangeStatus"
+            }
+          },
+          "required": [
+            "path",
+            "status",
+            "binary"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What the agent's branch changes since it left its base: committed, uncommitted and\nuntracked files, in path order. `git` false (and `base` none): the repository was added\nwithout source control, and nothing was read. `truncated`: there were more than\n[`MAX_CHANGED_FILES`], and only the first are here.",
+      "properties": {
+        "base": {
+          "description": "The branch the changes are counted against; named also when it no longer resolves,\nand they are counted from the folder's `HEAD`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "git": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "git",
+        "files",
+        "truncated"
+      ],
+      "title": "ChangesListing",
+      "type": "object"
+    },
     "ChatMessage": {
       "$defs": {
         "AgentId": {
@@ -3642,6 +3886,19 @@
           "description": "Identifies a chat message.",
           "type": "string"
         },
+        "PartKind": {
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "enum": [
+            "text",
+            "thought",
+            "tool_call",
+            "plan",
+            "todo",
+            "artifact",
+            "notice"
+          ],
+          "type": "string"
+        },
         "Role": {
           "enum": [
             "user",
@@ -3649,6 +3906,26 @@
             "tool"
           ],
           "type": "string"
+        },
+        "TurnMode": {
+          "description": "What a turn of the person's may do: answer, write a plan, or work.",
+          "oneOf": [
+            {
+              "const": "ask",
+              "description": "Answers without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "Writes a plan without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "Works in the agent's folder.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3663,6 +3940,46 @@
         "id": {
           "$ref": "#/$defs/MessageId"
         },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the message is; `None` for a row stored before parts."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
+        },
+        "open": {
+          "default": false,
+          "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+          "type": "boolean"
+        },
+        "part": {
+          "default": null,
+          "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+        },
+        "rev": {
+          "default": 0,
+          "description": "The part's revision: 0 when it is stored, one more with each change.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "role": {
           "$ref": "#/$defs/Role"
         },
@@ -3673,6 +3990,15 @@
         },
         "text": {
           "type": "string"
+        },
+        "updated_at": {
+          "default": null,
+          "description": "When the part last changed.",
+          "format": "date-time",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -4195,6 +4521,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -4220,6 +4558,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -4384,6 +4730,17 @@
           ],
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "IntentId": {
           "description": "Identifies an intent.",
           "type": "string"
@@ -4545,6 +4902,17 @@
         }
       ],
       "title": "EngineState"
+    },
+    "EntryKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an entry of a folder is. A link is never followed: it is listed as a link, whatever\nit points at.",
+      "enum": [
+        "file",
+        "folder",
+        "link"
+      ],
+      "title": "EntryKind",
+      "type": "string"
     },
     "ErrorBody": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4807,6 +5175,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -4832,6 +5212,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -5149,6 +5537,46 @@
             "id": {
               "$ref": "#/$defs/MessageId"
             },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "What the message is; `None` for a row stored before parts."
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
+            },
+            "open": {
+              "default": false,
+              "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+              "type": "boolean"
+            },
+            "part": {
+              "default": null,
+              "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+            },
+            "rev": {
+              "default": 0,
+              "description": "The part's revision: 0 when it is stored, one more with each change.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "role": {
               "$ref": "#/$defs/Role"
             },
@@ -5159,6 +5587,15 @@
             },
             "text": {
               "type": "string"
+            },
+            "updated_at": {
+              "default": null,
+              "description": "When the part last changed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -5347,6 +5784,17 @@
           },
           "type": "object"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
           "properties": {
@@ -5443,6 +5891,23 @@
                 },
                 "type": {
                   "const": "message_appended",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "data"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "A message's part changed (its `rev` is one more), or the message was\nclosed. It carries the message with its part folded.",
+              "properties": {
+                "data": {
+                  "$ref": "#/$defs/ChatMessage"
+                },
+                "type": {
+                  "const": "message_updated",
                   "type": "string"
                 }
               },
@@ -6752,6 +7217,19 @@
             }
           ]
         },
+        "PartKind": {
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "enum": [
+            "text",
+            "thought",
+            "tool_call",
+            "plan",
+            "todo",
+            "artifact",
+            "notice"
+          ],
+          "type": "string"
+        },
         "PeriodUsage": {
           "description": "The runs of one period, from `from` to `to`.",
           "properties": {
@@ -7788,6 +8266,26 @@
           ],
           "type": "object"
         },
+        "TurnMode": {
+          "description": "What a turn of the person's may do: answer, write a plan, or work.",
+          "oneOf": [
+            {
+              "const": "ask",
+              "description": "Answers without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "Writes a plan without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "Works in the agent's folder.",
+              "type": "string"
+            }
+          ]
+        },
         "UsageStatus": {
           "description": "The usage of the current day and week.",
           "properties": {
@@ -8122,6 +8620,18 @@
               "default": null,
               "description": "Its last delivery; `null` until it delivers, and for every agent that\nis not a container one."
             },
+            "effort": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The thinking level its turns use, over the runtime's; `None`: the\nruntime's for its program."
+            },
             "harness_session_id": {
               "type": [
                 "string",
@@ -8147,6 +8657,14 @@
               "$ref": "#/$defs/Isolation",
               "default": "worktree",
               "description": "How the agent is kept apart, for its whole life; a record without it\nis a worktree agent's."
+            },
+            "model": {
+              "default": null,
+              "description": "The model its turns use, over the runtime's; `None`: the runtime's\nmodel for its program.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -8464,6 +8982,46 @@
             "id": {
               "$ref": "#/$defs/MessageId"
             },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PartKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "What the message is; `None` for a row stored before parts."
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TurnMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The mode the person sent the message in; on the person's messages\nonly. `None` on a message stored before modes, which ran as `agent`."
+            },
+            "open": {
+              "default": false,
+              "description": "The part may still change: a running tool call, or the to-do list or\nan artifact of a running turn.",
+              "type": "boolean"
+            },
+            "part": {
+              "default": null,
+              "description": "Its part, for every kind but `text`: folded in lists and events,\nwhole from the route of one message. Read it typed with\n[`ChatMessage::decoded_part`]."
+            },
+            "rev": {
+              "default": 0,
+              "description": "The part's revision: 0 when it is stored, one more with each change.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "role": {
               "$ref": "#/$defs/Role"
             },
@@ -8474,6 +9032,15 @@
             },
             "text": {
               "type": "string"
+            },
+            "updated_at": {
+              "default": null,
+              "description": "When the part last changed.",
+              "format": "date-time",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "required": [
@@ -8661,6 +9228,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EnumValueInfo": {
           "description": "A value an `enum` field is known to take.",
@@ -9732,6 +10310,19 @@
             }
           ]
         },
+        "PartKind": {
+          "description": "What a chat message is: its `kind` on the wire. A `text` message, a\nuser's or an assistant's, has no part; a `notice` is the daemon's own\nsentence during a turn.",
+          "enum": [
+            "text",
+            "thought",
+            "tool_call",
+            "plan",
+            "todo",
+            "artifact",
+            "notice"
+          ],
+          "type": "string"
+        },
         "PeriodUsage": {
           "description": "The runs of one period, from `from` to `to`.",
           "properties": {
@@ -10768,6 +11359,26 @@
           ],
           "type": "object"
         },
+        "TurnMode": {
+          "description": "What a turn of the person's may do: answer, write a plan, or work.",
+          "oneOf": [
+            {
+              "const": "ask",
+              "description": "Answers without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "Writes a plan without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "Works in the agent's folder.",
+              "type": "string"
+            }
+          ]
+        },
         "UsageStatus": {
           "description": "The usage of the current day and week.",
           "properties": {
@@ -10902,6 +11513,23 @@
             },
             "type": {
               "const": "message_appended",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A message's part changed (its `rev` is one more), or the message was\nclosed. It carries the message with its part folded.",
+          "properties": {
+            "data": {
+              "$ref": "#/$defs/ChatMessage"
+            },
+            "type": {
+              "const": "message_updated",
               "type": "string"
             }
           },
@@ -12243,6 +12871,101 @@
         "agent_browser"
       ],
       "title": "FeedbackTargets",
+      "type": "object"
+    },
+    "FolderEntry": {
+      "$defs": {
+        "EntryKind": {
+          "description": "What an entry of a folder is. A link is never followed: it is listed as a link, whatever\nit points at.",
+          "enum": [
+            "file",
+            "folder",
+            "link"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One entry of a folder: its name exactly as on disk, its kind, and for a file its size in\nbytes.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EntryKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "description": "A file's size in bytes; left out for a folder and a link.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "title": "FolderEntry",
+      "type": "object"
+    },
+    "FolderListing": {
+      "$defs": {
+        "EntryKind": {
+          "description": "What an entry of a folder is. A link is never followed: it is listed as a link, whatever\nit points at.",
+          "enum": [
+            "file",
+            "folder",
+            "link"
+          ],
+          "type": "string"
+        },
+        "FolderEntry": {
+          "description": "One entry of a folder: its name exactly as on disk, its kind, and for a file its size in\nbytes.",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/EntryKind"
+            },
+            "name": {
+              "type": "string"
+            },
+            "size": {
+              "description": "A file's size in bytes; left out for a folder and a link.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "kind"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One folder of an agent's folder: its folders first, then its files and links, each by its\nname in lower case, then exactly. `truncated`: there were more than\n[`MAX_FOLDER_ENTRIES`], and only the first are here.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/FolderEntry"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "truncated"
+      ],
+      "title": "FolderListing",
       "type": "object"
     },
     "Health": {
@@ -16739,6 +17462,17 @@
           ],
           "type": "string"
         },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
+        },
         "HoldReason": {
           "description": "Why a program is held.",
           "oneOf": [
@@ -16781,6 +17515,29 @@
               "type": "string"
             }
           ]
+        },
+        "ModelOption": {
+          "description": "One model a person may choose: the name the program is given, and what\nthe person reads, a label and an optional note (`Claude Opus`, `1M\ncontext`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "label"
+          ],
+          "type": "object"
         },
         "ProgramHold": {
           "description": "A program held on this runtime: new turns of it are refused and its\nqueued intents wait.",
@@ -16826,10 +17583,30 @@
             "ok"
           ],
           "type": "string"
+        },
+        "TurnMode": {
+          "description": "What a turn of the person's may do: answer, write a plan, or work.",
+          "oneOf": [
+            {
+              "const": "ask",
+              "description": "Answers without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "Writes a plan without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "Works in the agent's folder.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed); the other members as they are.",
+      "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed), `models` as their count and `efforts` as\ntheir words; the other members as they are.",
       "properties": {
         "checked_at": {
           "format": "date-time",
@@ -16843,6 +17620,14 @@
             "string",
             "null"
           ]
+        },
+        "efforts": {
+          "default": [],
+          "description": "The thinking levels the program takes, from least to most; empty for\na program that has none, and from a daemon that does not list them.",
+          "items": {
+            "$ref": "#/$defs/Effort"
+          },
+          "type": "array"
         },
         "hold": {
           "anyOf": [
@@ -16877,6 +17662,22 @@
             "string",
             "null"
           ]
+        },
+        "models": {
+          "default": [],
+          "description": "The models a person may choose for the program's agents, in its agent\nprovider's order; empty from a daemon that does not list them.",
+          "items": {
+            "$ref": "#/$defs/ModelOption"
+          },
+          "type": "array"
+        },
+        "modes": {
+          "default": [],
+          "description": "The modes the program's turns can run in; empty from a daemon that\ndoes not list modes.",
+          "items": {
+            "$ref": "#/$defs/TurnMode"
+          },
+          "type": "array"
         },
         "name": {
           "type": "string"
@@ -16972,6 +17773,17 @@
             }
           },
           "type": "object"
+        },
+        "Effort": {
+          "description": "How much effort a program is asked to spend on a run.",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "type": "string"
         },
         "EngineState": {
           "description": "Whether the container engine (`docker`) runs on a runtime, and if not,\nwhy.",
@@ -17116,6 +17928,29 @@
           ],
           "type": "object"
         },
+        "ModelOption": {
+          "description": "One model a person may choose: the name the program is given, and what\nthe person reads, a label and an optional note (`Claude Opus`, `1M\ncontext`).",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "label"
+          ],
+          "type": "object"
+        },
         "ProgramHold": {
           "description": "A program held on this runtime: new turns of it are refused and its\nqueued intents wait.",
           "properties": {
@@ -17162,7 +17997,7 @@
           "type": "string"
         },
         "ProgramStatus": {
-          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed); the other members as they are.",
+          "description": "One agent program's status. `Debug` prints `command`, `path`,\n`install_url` and `message` as `Some(..)` or `None` (a file, a link or a\nsentence a program printed), `models` as their count and `efforts` as\ntheir words; the other members as they are.",
           "properties": {
             "checked_at": {
               "format": "date-time",
@@ -17176,6 +18011,14 @@
                 "string",
                 "null"
               ]
+            },
+            "efforts": {
+              "default": [],
+              "description": "The thinking levels the program takes, from least to most; empty for\na program that has none, and from a daemon that does not list them.",
+              "items": {
+                "$ref": "#/$defs/Effort"
+              },
+              "type": "array"
             },
             "hold": {
               "anyOf": [
@@ -17210,6 +18053,22 @@
                 "string",
                 "null"
               ]
+            },
+            "models": {
+              "default": [],
+              "description": "The models a person may choose for the program's agents, in its agent\nprovider's order; empty from a daemon that does not list them.",
+              "items": {
+                "$ref": "#/$defs/ModelOption"
+              },
+              "type": "array"
+            },
+            "modes": {
+              "default": [],
+              "description": "The modes the program's turns can run in; empty from a daemon that\ndoes not list modes.",
+              "items": {
+                "$ref": "#/$defs/TurnMode"
+              },
+              "type": "array"
             },
             "name": {
               "type": "string"
@@ -17364,6 +18223,26 @@
             "provider"
           ],
           "type": "object"
+        },
+        "TurnMode": {
+          "description": "What a turn of the person's may do: answer, write a plan, or work.",
+          "oneOf": [
+            {
+              "const": "ask",
+              "description": "Answers without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "Writes a plan without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "Works in the agent's folder.",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -19553,9 +20432,42 @@
       "type": "object"
     },
     "SendMessageRequest": {
+      "$defs": {
+        "TurnMode": {
+          "description": "What a turn of the person's may do: answer, write a plan, or work.",
+          "oneOf": [
+            {
+              "const": "ask",
+              "description": "Answers without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "plan",
+              "description": "Writes a plan without changing files.",
+              "type": "string"
+            },
+            {
+              "const": "agent",
+              "description": "Works in the agent's folder.",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "Body of `POST /v1/agents/{id}/messages` and `POST /v1/agents/{id}/chat`.",
       "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The turn's mode; absent or `null`: `agent`."
+        },
         "text": {
           "type": "string"
         }

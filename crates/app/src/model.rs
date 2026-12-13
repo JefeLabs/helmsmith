@@ -50,6 +50,12 @@ pub enum Action {
         latest_seq: u64,
     },
     Event(Event),
+    /// An agent the daemon answered a choice of its model or thinking with
+    /// (it has no seq). Only its `model` and `effort` are taken, into the
+    /// agent of that id the model holds: the rest of the answer may be older
+    /// than an `agent_updated` event that came first. One the model does not
+    /// hold is not added.
+    AgentAnswered(Agent),
     ConnectionChanged(Connection),
     SelectAgent(AgentId),
     OpenTab(AgentId),
@@ -412,6 +418,7 @@ impl ShellModel {
                 true
             }
             Action::Event(event) => self.apply_event(event, &mut effects),
+            Action::AgentAnswered(answered) => self.take_answer(answered),
             Action::ConnectionChanged(connection) => {
                 std::mem::replace(&mut self.connection, connection) != connection
             }
@@ -543,6 +550,19 @@ impl ShellModel {
         effects
     }
 
+    /// Takes the model and thinking of an agent the daemon answered a choice
+    /// with into the agent of that id held; whether they changed.
+    fn take_answer(&mut self, answered: Agent) -> bool {
+        match self.agents.iter_mut().find(|a| a.id == answered.id) {
+            Some(held) if held.model != answered.model || held.effort != answered.effort => {
+                held.model = answered.model;
+                held.effort = answered.effort;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Applies one daemon event; returns whether anything the shell draws
     /// changed.
     fn apply_event(&mut self, event: Event, effects: &mut Vec<Effect>) -> bool {
@@ -584,8 +604,9 @@ impl ShellModel {
                 deleted,
                 ..
             } => self.plugins.apply_synced(&plugin_id, &resource, deleted),
-            // Chat content belongs to the web tab.
+            // Chat content belongs to the chats domain, which takes it from the agents domain.
             EventKind::MessageAppended(_)
+            | EventKind::MessageUpdated(_)
             | EventKind::TurnDelta { .. }
             | EventKind::SecretsUpdated {} => false,
             EventKind::ActionRunUpdated(run) => self.action_runs.upsert(vec![run]),

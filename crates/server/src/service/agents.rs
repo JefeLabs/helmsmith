@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use smithagents_core::agent::{is_model_name, AgentPatch};
 use smithagents_core::sandbox::SandboxChoice;
 
 use super::sandboxes::new_agent_sandbox;
@@ -207,6 +208,8 @@ impl AgentService {
                     program: opts.program,
                     delivery: None,
                     sandbox: None,
+                    model: None,
+                    effort: None,
                 };
                 let inserted = store
                     .insert_agent_with_append(&agent, opts.system_prompt_append.as_deref())
@@ -427,6 +430,7 @@ impl AgentService {
         self.sandbox_undelivered(&agent, discard_undelivered)
             .await?;
         self.inner.store.close_agent(id, Utc::now()).await?;
+        self.inner.key_sources().forget(id);
         self.inner
             .bus
             .publish(EventKind::AgentClosed { agent_id: id });
@@ -497,8 +501,67 @@ impl AgentService {
         })
     }
 
+    /// Sets the agent's own model and thinking level, which its turns use
+    /// over the runtime's: a member `patch` leaves out keeps what is stored,
+    /// and `null` returns it to the runtime's. Only the members it names are
+    /// written, in one step, so two patches at once never undo each other's.
+    /// Publishes the agent as it is then (`agent_updated`) and answers it. A
+    /// turn in flight is not refused: the next turn uses the choice. Logs
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// In this order, each before anything is written: `agent_not_found`;
+    /// `agent_closed`; `invalid_model`, a model that is not a model name;
+    /// `effort_unsupported`, a thinking level for a program that lists none
+    /// (with no program status connected, every level passes). An agent
+    /// closed or removed between those checks and the write is refused as
+    /// `agent_closed` or `agent_not_found`, with nothing written. Then the
+    /// store's.
+    pub async fn update_agent(
+        &self,
+        id: AgentId,
+        patch: AgentPatch,
+    ) -> Result<Agent, ServiceError> {
+        let agent = self.open_agent(id).await?;
+        if let Some(Some(model)) = &patch.model {
+            if !is_model_name(model) {
+                return Err(ServiceError::InvalidModel);
+            }
+        }
+        if matches!(patch.effort, Some(Some(_)))
+            && self
+                .programs()
+                .is_some_and(|programs| programs.efforts_of(agent.program).is_empty())
+        {
+            return Err(ServiceError::EffortUnsupported);
+        }
+        if !self
+            .inner
+            .store
+            .patch_agent_turn_settings(id, &patch)
+            .await?
+        {
+            // Closed or removed since it was read: refused as such.
+            return Err(match self.open_agent(id).await {
+                Err(refused) => refused,
+                Ok(_) => ServiceError::AgentNotFound,
+            });
+        }
+        let agent = self
+            .inner
+            .store
+            .get_agent(id)
+            .await?
+            .ok_or(ServiceError::AgentNotFound)?;
+        self.inner
+            .bus
+            .publish(EventKind::AgentUpdated(agent.clone()));
+        Ok(agent)
+    }
+
     /// Loads an agent that exists and is not closed.
-    pub(super) async fn open_agent(&self, id: AgentId) -> Result<Agent, ServiceError> {
+    pub(crate) async fn open_agent(&self, id: AgentId) -> Result<Agent, ServiceError> {
         let agent = self
             .inner
             .store

@@ -3,12 +3,14 @@
 use std::path::Path;
 
 use smithagents_core::agent::{
-    AddRepoRequest, AddSourceControl, Agent, AgentProgram, ChatMessage, CloseAgentRequest,
-    CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
-    SetSourceControlRequest, SwitchSourceControl,
+    AddRepoRequest, AddSourceControl, Agent, AgentPatch, AgentProgram, ChatMessage,
+    CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
+    SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
+use smithagents_core::agent_files::{ChangesListing, FolderListing};
 use smithagents_core::ids::{AgentId, RepoId};
 
+use super::chat::{keep_last, MAX_TAIL_PAGES, TAIL_PAGE};
 use super::{Client, MAX_ANSWER_BYTES, MAX_MESSAGE_PAGES, MESSAGE_PAGE};
 use crate::error::ClientError;
 
@@ -145,6 +147,21 @@ impl Client {
         self.fetch_read(self.http.get(url)).await
     }
 
+    /// Sets the agent's own model and thinking level: `PATCH /v1/agents/{id}`
+    /// with `patch`, whose member left out is kept and whose `null` returns
+    /// it to the runtime's. Answered with the agent as it then is; its next
+    /// turn uses the choice.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`ClientError::Api`: 404 `agent_not_found`, 409
+    /// `agent_closed`, 400 `invalid_model`, 400 `effort_unsupported`), or the
+    /// transport's.
+    pub async fn patch_agent(&self, id: AgentId, patch: &AgentPatch) -> Result<Agent, ClientError> {
+        let url = self.url(&format!("/v1/agents/{id}"));
+        self.fetch_mutation(self.http.patch(url).json(patch)).await
+    }
+
     pub async fn close_agent(&self, id: AgentId) -> Result<(), ClientError> {
         let url = self.url(&format!("/v1/agents/{id}/close"));
         self.send_mutation(self.http.post(url)).await
@@ -175,12 +192,71 @@ impl Client {
         self.fetch_long_op(self.http.post(url)).await
     }
 
+    /// One folder of the agent's folder: `path` is relative to it, separated by `/`; empty
+    /// for the folder itself.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
+    /// `invalid_path`, `agent_files_timeout`), or the transport's.
+    pub async fn agent_files(&self, id: AgentId, path: &str) -> Result<FolderListing, ClientError> {
+        let params: &[(&str, &str)] = if path.is_empty() {
+            &[]
+        } else {
+            &[("path", path)]
+        };
+        let url = self.segments_url(&format!("/v1/agents/{id}/files"), &[], params)?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// What the agent's branch changes since it left its base: committed, uncommitted and
+    /// untracked files. For a repository added without source control, `git` is false and
+    /// nothing is listed.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
+    /// `invalid_path` when the agent's folder is gone or a file stands in its place,
+    /// `agent_files_timeout`), or the transport's.
+    pub async fn agent_changes(&self, id: AgentId) -> Result<ChangesListing, ClientError> {
+        let url = self.url(&format!("/v1/agents/{id}/changes"));
+        self.fetch_read(self.http.get(url)).await
+    }
+
     /// Queues `text` for the agent and returns the stored user message; the
     /// turn runs in the daemon and reports through [`Client::events`].
     pub async fn send_message(&self, id: AgentId, text: &str) -> Result<ChatMessage, ClientError> {
+        self.post_message(id, text, None).await
+    }
+
+    /// As [`Client::send_message`], its turn to run in `mode`; the stored
+    /// user message carries it.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`ClientError::Api`, e.g. 409 `turn_in_progress`,
+    /// 400 `mode_unsupported`, 409 `mode_unavailable`), or no connection.
+    pub async fn send_message_as(
+        &self,
+        id: AgentId,
+        text: &str,
+        mode: TurnMode,
+    ) -> Result<ChatMessage, ClientError> {
+        self.post_message(id, text, Some(mode)).await
+    }
+
+    /// Posts `text` to the agent's messages, with `mode` when one is given
+    /// (none: the body has no `mode`, so the daemon runs Agent).
+    async fn post_message(
+        &self,
+        id: AgentId,
+        text: &str,
+        mode: Option<TurnMode>,
+    ) -> Result<ChatMessage, ClientError> {
         let url = self.url(&format!("/v1/agents/{id}/messages"));
         let body = SendMessageRequest {
             text: text.to_owned(),
+            mode,
         };
         self.fetch_mutation(self.http.post(url).json(&body)).await
     }
@@ -196,6 +272,25 @@ impl Client {
             "/v1/agents/{id}/messages?after={after_seq}&limit={limit}"
         ));
         self.fetch_read(self.http.get(url)).await
+    }
+
+    /// The last `keep` messages of the agent, oldest first: every page is read, only the tail is kept.
+    ///
+    /// # Errors
+    ///
+    /// A failed page read; more than `MAX_TAIL_PAGES` pages.
+    pub async fn last_messages(
+        &self,
+        id: AgentId,
+        keep: usize,
+    ) -> Result<Vec<ChatMessage>, ClientError> {
+        keep_last(
+            |after| self.messages_page(id, after, TAIL_PAGE as u32),
+            TAIL_PAGE,
+            keep,
+            MAX_TAIL_PAGES,
+        )
+        .await
     }
 
     /// Every message of the agent with `seq > after_seq`, oldest first,

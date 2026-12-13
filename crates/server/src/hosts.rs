@@ -439,6 +439,15 @@ fn refused(code: HostCode, sentence: impl Into<String>) -> ServiceError {
     ServiceError::Host(HostRefusal::new(code, sentence))
 }
 
+/// The branch an agent's work goes into, and its changes are counted against: its intent's
+/// base branch, else the repository's default branch (empty for a repository added without
+/// source control).
+pub(crate) fn base_branch(intent: Option<&Intent>, repo: &Repo) -> String {
+    intent
+        .and_then(|intent| intent.base_branch.clone())
+        .unwrap_or_else(|| repo.default_branch().unwrap_or_default().to_owned())
+}
+
 /// Agent `agent`'s pull request drafted, after the checks in this order: `agent_not_found`,
 /// `no_branch`, `idea_pull_request`, `not_delivered`, the repository's host (`host_of`'s
 /// states but `ready`), `host_opens_no_pull_requests`, `host_signed_out` (the holder's row
@@ -483,10 +492,7 @@ pub async fn check_pull_request(
         .ok_or(ServiceError::RepoNotFound)?;
     let read = host_read_until(plugins, &repo, Instant::now() + REMOTE_READ_TIMEOUT).await;
     let target = ready_target(sign_ins, read).map_err(ServiceError::Host)?;
-    let base = intent
-        .as_ref()
-        .and_then(|intent| intent.base_branch.clone())
-        .unwrap_or_else(|| repo.default_branch().unwrap_or_default().to_owned());
+    let base = base_branch(intent.as_ref(), &repo);
     let criteria: Vec<&str> = intent
         .iter()
         .flat_map(|intent| &intent.content.criteria)

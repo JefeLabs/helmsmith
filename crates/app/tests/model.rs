@@ -8,7 +8,9 @@ use chrono::{DateTime, Utc};
 use sign_ins_fixture::{one_row, overview, PRIVATE_VALUES};
 use smithagents_app::model::{Action, Connection, Effect, ShellModel};
 use smithagents_client::remote::{ForwardReason, PathInUse};
-use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{
+    Agent, AgentProgram, AgentState, Effort, Isolation, Repo, SourceControl,
+};
 use smithagents_core::daemon::HostInfo;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -44,6 +46,8 @@ fn agent(name: &str, min: u32) -> Agent {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     }
 }
 
@@ -294,6 +298,50 @@ fn updated_with_closed_at_acts_like_closed() {
 }
 
 #[test]
+fn an_answered_agent_changes_only_its_model_and_thinking() {
+    let earth = agent("Earth", 1);
+    let mut m = with(&[&earth]);
+    let mut working = earth.clone();
+    working.state = AgentState::Working;
+    m.apply(ev(2, EventKind::AgentUpdated(working)));
+    let revision = m.revision();
+
+    // An older copy of the agent, with the choice the daemon took.
+    let mut answered = earth.clone();
+    answered.name = "Mars".into();
+    answered.model = Some("sonnet".into());
+    answered.effort = Some(Effort::High);
+    let fx = m.apply(Action::AgentAnswered(answered.clone()));
+    assert!(fx.is_empty());
+    let held = m.agent(earth.id).unwrap();
+    assert_eq!(
+        (
+            held.model.as_deref(),
+            held.effort,
+            held.state,
+            held.name.as_str()
+        ),
+        (
+            Some("sonnet"),
+            Some(Effort::High),
+            AgentState::Working,
+            "Earth"
+        )
+    );
+    assert_eq!(m.revision(), revision + 1);
+    assert_eq!(m.last_seq(), Some(2), "an answer has no seq");
+
+    m.apply(Action::AgentAnswered(answered));
+    assert_eq!(m.revision(), revision + 1, "the same answer again");
+    m.apply(Action::AgentAnswered(agent("Venus", 3)));
+    assert_eq!(
+        names(&m),
+        ["Earth"],
+        "an answer for an agent the model does not hold adds none"
+    );
+}
+
+#[test]
 fn ignored_kinds_advance_seq_only() {
     use smithagents_core::agent::{ChatMessage, Role};
     let a = agent("A", 1);
@@ -305,15 +353,25 @@ fn ignored_kinds_advance_seq_only() {
         role: Role::User,
         text: "hi".into(),
         created_at: t(3),
+        mode: None,
+        kind: None,
+        part: None,
+        open: false,
+        rev: 0,
+        updated_at: None,
     };
-    assert!(m.apply(ev(2, EventKind::MessageAppended(msg))).is_empty());
+    assert!(m
+        .apply(ev(2, EventKind::MessageAppended(msg.clone())))
+        .is_empty());
     assert_eq!(m.last_seq(), Some(2));
+    assert!(m.apply(ev(3, EventKind::MessageUpdated(msg))).is_empty());
+    assert_eq!(m.last_seq(), Some(3));
     let delta = EventKind::TurnDelta {
         agent_id: a.id,
         text: "x".into(),
     };
-    assert!(m.apply(ev(3, delta)).is_empty());
-    assert_eq!(m.last_seq(), Some(3));
+    assert!(m.apply(ev(4, delta)).is_empty());
+    assert_eq!(m.last_seq(), Some(4));
     assert_eq!(names(&m), ["A"]);
 }
 

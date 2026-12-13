@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use axum::http::StatusCode;
+use futures::StreamExt;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role,
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, TurnMode,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
@@ -31,8 +32,9 @@ use smithagents_plugin_protocol::Manifest;
 use smithagents_server::engine::container::{DEFAULT_EMAIL, DEFAULT_NAME};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git::GIT_OWN_ENV;
+use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::Harness;
+use smithagents_server::harness::{Harness, HarnessError, HarnessEvent, TurnPlace, TurnRequest};
 use smithagents_server::limits::{MachineProbe, ScriptedProbe};
 use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
@@ -3312,6 +3314,63 @@ impl Made {
     }
 }
 
+#[tokio::test]
+async fn docker_sandboxes_leaves_a_refused_option_to_the_program() {
+    let t = T::with_made_sandbox().await;
+    // fake-sbx gives the program inside only PATH, HOME and the `-e`
+    // variables, so a stand-in of its own refuses Ask's tools as an older
+    // Claude Code would.
+    let older = shell_script(
+        &t.dir().join("older-claude"),
+        "echo \"error: unknown option '--tools'\" >&2\nexit 1",
+    );
+    t.sbx.with_claude(&older);
+    let (_adapter, run) = t.adapter_and_run();
+    let request = TurnRequest {
+        program: AgentProgram::ClaudeCode,
+        prompt: "hello there".into(),
+        cwd: t.agent.folder.clone(),
+        resume_session_id: None,
+        model: None,
+        effort: None,
+        system_prompt_append: None,
+        env: AgentEnv::default(),
+        place: TurnPlace::Sandboxed(Arc::new(run)),
+        mode: TurnMode::Ask,
+    };
+    // The kit runs the word `claude` inside: no version of it is read.
+    let harness = ClaudeCodeHarness::new(PathBuf::from("claude"));
+    let turn = async {
+        match harness.run_turn(request).await {
+            Ok(events) => events.collect::<Vec<_>>().await,
+            Err(e) => panic!("the turn did not start: {e}"),
+        }
+    };
+    let events = tokio::time::timeout(PATIENCE, turn)
+        .await
+        .unwrap_or_else(|_| panic!("the turn did not end"));
+    let failures: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::Failed { message } => Some(message.as_str()),
+            _ => None,
+        })
+        .collect();
+    let sentence = HarnessError::ProgramLacksOption {
+        program: "Claude Code",
+        option: "--tools",
+    }
+    .to_string();
+    assert_eq!(failures, [sentence.as_str()]);
+    assert_eq!(
+        events[events.len().saturating_sub(2)..],
+        [
+            HarnessEvent::OptionRefused,
+            HarnessEvent::Failed { message: sentence }
+        ]
+    );
+}
+
 // The longest Docker Sandboxes' own work holds an agent in one run is another
 // clearing up again (`clean_again_for`) and then a turn refused for the
 // repository's lock (`repo_wait`) that began as it ended: a retry keeps
@@ -4840,24 +4899,25 @@ async fn a_retry_made_while_a_turn_waits_for_the_repository_s_lock_stops_the_san
 // keeps trying through both holds, and stops the sandbox once the lock is
 // let go.
 //
-// With a wait of 2 s, `repo_wait` and `clean_again_for` 4 s each, t0 the
-// first turn's end and d the second turn's length (about a second, sent 0.2 s
-// after t0): the first retry takes the agent at 2 s and lets it go at 6 s; the
-// second retry's tries are at d + 2 s, d + 4 s and so on, and its first finds
-// the first retry; the third turn is sent as the first retry lets go and is
-// refused at 10 s; a retry that gave up at the larger of the two holds (its
-// deadline d + 2 + 4 + 2 s, so its try at d + 8 s) did so with about a second
-// to spare before that, and one that keeps on (deadline d + 2 + 8 + 2 s) takes
-// the agent at its try at d + 10 s. The test says so itself when the second
+// With a wait of 4 s, `repo_wait` and `clean_again_for` 8 s each (room for a
+// loaded machine), t0 the first turn's end and d the second turn's length
+// (about a second, sent 0.2 s after t0): the first retry takes the agent at 4 s
+// and lets it go at 12 s; the second retry's tries are at d + 4 s, d + 8 s and
+// so on, and its first finds the first retry; the third turn is sent as the
+// first retry lets go and is refused at 20 s; a retry that gave up at the larger
+// of the two holds (its deadline d + 4 + 8 + 4 s, so its try at d + 16 s) did
+// so with about three seconds to spare before that, and one that keeps on
+// (deadline d + 4 + 16 + 4 s) takes the agent at its try at d + 20 s, about a
+// second after the lock is let go. The test says so itself when the second
 // turn was not over before the first retry's try, or the third turn met no
 // clearing up: it did not run the sequence it describes.
 #[tokio::test]
 async fn a_retry_that_meets_a_clearing_up_and_then_a_turn_waiting_for_the_lock_stops_the_sandbox() {
-    let wait = Duration::from_secs(2);
+    let wait = Duration::from_secs(4);
     let dx = Dx::tuned(|config| {
         config.clean_again_after = wait;
-        config.repo_wait = Duration::from_secs(4);
-        config.clean_again_for = Duration::from_secs(4);
+        config.repo_wait = Duration::from_secs(8);
+        config.clean_again_for = Duration::from_secs(8);
     })
     .await;
     let agent = dx
@@ -4914,7 +4974,9 @@ async fn a_retry_that_meets_a_clearing_up_and_then_a_turn_waiting_for_the_lock_s
         "a stop or a run came while the lock was held: {words:?}"
     );
     drop(held);
-    let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+    // The retry's tries are a `wait` apart, so its next try after the lock is let go comes within
+    // one `wait`; the bound allows two and a second for the stop itself.
+    let stopped = tokio::time::timeout(wait * 2 + Duration::from_secs(1), async {
         while !words_since(before).iter().any(|w| w == "stop") {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }

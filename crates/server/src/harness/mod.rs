@@ -4,6 +4,7 @@ pub mod agy;
 pub(crate) mod agy_parser;
 pub mod agy_usage;
 pub mod claude;
+pub mod claude_cards;
 pub mod claude_parser;
 #[cfg(feature = "test-util")]
 pub mod fake;
@@ -18,8 +19,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::limits::{RateLimitReading, TurnUsage};
+use smithagents_core::parts::{EntryStatus, PlanEntry, PlanPart, ResourceLink, ToolCall};
 
 use crate::engine::container::{InFlight, Labels, Limits};
 use crate::sandbox::SandboxRun;
@@ -43,6 +45,10 @@ pub struct TurnRequest {
     pub env: AgentEnv,
     /// Where the program runs.
     pub place: TurnPlace,
+    /// What the turn may do: answer, write a plan, or work. Only a program
+    /// with a line for the mode runs it; any other is refused before it
+    /// starts.
+    pub mode: TurnMode,
 }
 
 /// Where a turn's program runs.
@@ -58,6 +64,17 @@ pub enum TurnPlace {
     /// adapter's spawn `cwd` are the only sources of the turn's environment
     /// and folder: the request's `env` and `cwd` are not read for it.
     Sandboxed(Arc<SandboxRun>),
+}
+
+impl TurnPlace {
+    /// Whether the turn signs in with what a container or a sandbox carries,
+    /// not as this computer's program does: its sign-in readings are
+    /// another's, so they never hold this computer's program and never
+    /// count for the key-source notice.
+    #[must_use]
+    pub fn signs_in_inside(&self) -> bool {
+        matches!(self, TurnPlace::Container(_) | TurnPlace::Sandboxed(_))
+    }
 }
 
 /// A turn in a container. `Debug` prints the agent and the limits only: no
@@ -123,6 +140,108 @@ pub enum HarnessEvent {
     /// before the run's `TurnCompleted`. Internal: it is never stored or
     /// published.
     Stopped,
+    /// The program refused one of the turn's own options as unknown: the
+    /// program hold does not count it, unless the run began before it (text
+    /// or a tool use first), which then reads as any run's. Just before the
+    /// run's `Failed`, whose message is then the daemon's sentence. Internal:
+    /// it is never stored or published.
+    OptionRefused,
+    /// The program called a tool whose input gives no part (a call that
+    /// makes no card, such as a tool search or a Plan turn's call of its
+    /// plans folder, or one kept for its result, such as a task's): the
+    /// program at work, for the program hold, as a card is. It holds
+    /// nothing. Internal: it is never stored or published.
+    CallNotShown,
+    /// A part of the reply beside its text: a thought, a tool call, the
+    /// to-do list, a plan or an artifact. What the program wrote in it is
+    /// masked on its way, as text is.
+    Part(PartEvent),
+}
+
+/// A part of the reply as the run gives it. Its `Debug` names the variant,
+/// ids, counts and lengths: never what the program wrote.
+#[derive(Clone, PartialEq)]
+pub enum PartEvent {
+    /// A thought begins.
+    ThoughtStarted,
+    /// More of the running thought's text.
+    ThoughtText { text: String },
+    /// The program's estimate of the running thought's tokens so far.
+    ThinkingTokens { estimated: u64 },
+    /// The running thought ends; its length, when the program measures it.
+    ThoughtEnded { duration_ms: Option<u64> },
+    /// A tool call, whole, each time it changes.
+    ToolCall(Box<ToolCall>),
+    /// A change of the to-do list.
+    Todo(TodoChange),
+    /// A plan written in the turn, whole.
+    Plan(Box<PlanPart>),
+    /// An artifact the turn wrote, each time it writes it.
+    Artifact(Box<ResourceLink>),
+}
+
+/// A change of the turn's to-do list. Its `Debug` names the variant, task
+/// ids and counts: never an entry's words.
+#[derive(Clone, PartialEq)]
+pub enum TodoChange {
+    /// An entry, `pending`, put in place of the one with its task id or
+    /// after the others.
+    Added {
+        task_id: String,
+        content: String,
+        active_form: Option<String>,
+    },
+    /// The status of the entry with its task id.
+    Status {
+        task_id: String,
+        status: EntryStatus,
+    },
+    /// The whole list, in place of the one kept.
+    Replaced(Vec<PlanEntry>),
+    /// The program's whole list, keyed by each entry's `_meta.taskId`.
+    Resync(Vec<PlanEntry>),
+}
+
+impl fmt::Debug for PartEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PartEvent::ThoughtStarted => f.write_str("ThoughtStarted"),
+            PartEvent::ThoughtText { text } => f
+                .debug_struct("ThoughtText")
+                .field("text", &text.len())
+                .finish(),
+            PartEvent::ThinkingTokens { estimated } => f
+                .debug_struct("ThinkingTokens")
+                .field("estimated", estimated)
+                .finish(),
+            PartEvent::ThoughtEnded { duration_ms } => f
+                .debug_struct("ThoughtEnded")
+                .field("duration_ms", duration_ms)
+                .finish(),
+            PartEvent::ToolCall(call) => f.debug_tuple("ToolCall").field(call).finish(),
+            PartEvent::Todo(change) => f.debug_tuple("Todo").field(change).finish(),
+            PartEvent::Plan(plan) => f.debug_tuple("Plan").field(plan).finish(),
+            PartEvent::Artifact(link) => f.debug_tuple("Artifact").field(link).finish(),
+        }
+    }
+}
+
+impl fmt::Debug for TodoChange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TodoChange::Added { task_id, .. } => f
+                .debug_struct("Added")
+                .field("task_id", task_id)
+                .finish_non_exhaustive(),
+            TodoChange::Status { task_id, status } => f
+                .debug_struct("Status")
+                .field("task_id", task_id)
+                .field("status", status)
+                .finish(),
+            TodoChange::Replaced(entries) => f.debug_tuple("Replaced").field(entries).finish(),
+            TodoChange::Resync(entries) => f.debug_tuple("Resync").field(entries).finish(),
+        }
+    }
 }
 
 /// One thing a run's lines say of the sign-in it ran under. Fixed words, a
@@ -224,6 +343,11 @@ pub enum HarnessError {
     /// The program started no step within its limit (agy's first step); the run was stopped.
     #[error("the program started no step in time")]
     NoFirstStep,
+    /// The turn's mode is not one its program can run here, so nothing was
+    /// started: the sentence that says why (`MODE_UNSUPPORTED` or
+    /// `MODE_UNAVAILABLE`), a fixed text.
+    #[error("{sentence}")]
+    ModeRefused { sentence: &'static str },
 }
 
 /// A single non-streaming run whose answer must match a JSON schema. Its

@@ -13,10 +13,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use common::intents::{intent, model_with};
 use common::programs::programs_status;
 use common::ui::{
     agent, dark_native, fake_connection, open_shell, open_shell_options, painted_at, quad_at,
-    theme_state, token_background,
+    theme_state, todays_surface, token_background,
 };
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
@@ -35,28 +36,32 @@ use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
 use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::{agent_accent, region_tokens, srgb_to_hsla, Region};
+use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
     AgentMark, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_row_id, repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID,
-    AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID,
-    CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
-    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NOTICE_ID, NO_AGENTS_TEXT, STATUS_DOT_ID, SWATCH_ID,
+    AGENT_CARD_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL,
+    CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID,
+    DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NOTICE_ID,
+    NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_app::views::tabs::TOGGLE_AGENTS_ID;
+use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
+use smithagents_app::workspace_vm::THIS_COMPUTER;
+use smithagents_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentState, DeliverAnswer, Isolation, Repo, SourceControl,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
-use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{EngineState, ProgramsStatus};
+use smithagents_theme::regions::Part;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
 use smithagents_theme::tokens::{Appearance, ThemeSet};
 
@@ -330,8 +335,158 @@ fn an_empty_pane_says_no_agents_yet(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// The text painted in the last frame on the second line of the row `row`.
+fn second_line(window: &gpui_kit::Window, row: &ElementId) -> Vec<String> {
+    let detail = ElementId::from(ROW_DETAIL_ID);
+    test_support::texts(window)
+        .into_iter()
+        .filter(|text| text.path().contains(row) && text.path().contains(&detail))
+        .map(|text| text.text().to_owned())
+        .collect()
+}
+
+/// `agent` started for `intent`.
+fn working_on(agent: Agent, intent: &Intent) -> Agent {
+    Agent {
+        intent_id: Some(intent.id),
+        ..agent
+    }
+}
+
 #[gpui_kit::test]
-fn a_click_selects_a_row_and_a_double_click_opens_its_tab(cx: &mut TestAppContext) {
+fn the_status_dot_sits_left_of_the_name(cx: &mut TestAppContext) {
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let mercury = working_on(agent_with("Mercury", 0, 200.0, AgentState::Working), &zoom);
+    let fake = Rc::new(FakeCommands::default());
+    let model = model_with(vec![zoom], vec![mercury.clone()], vec![]);
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    cx.update_window(window.into(), |_, window, _| {
+        let row = agent_row_id(mercury.id);
+        let dot = window.within(row.clone()).find(STATUS_DOT_ID).bounds();
+        let texts = texts_within(window, &row);
+        let (name, line) = &texts[0];
+        assert_eq!(name, "Mercury");
+        assert!(
+            dot.right() <= line.left(),
+            "the dot {dot:?} ends left of the name {line:?}"
+        );
+        let middle = dot.center().y;
+        assert!(
+            line.top() <= middle && middle <= line.bottom(),
+            "the dot's centre {middle:?} lies within the name's line {line:?}"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn the_second_line_shows_the_intent_title_under_the_name(cx: &mut TestAppContext) {
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let mercury = working_on(agent_with("Mercury", 0, 200.0, AgentState::Working), &zoom);
+    let fake = Rc::new(FakeCommands::default());
+    let model = model_with(vec![zoom], vec![mercury.clone()], vec![]);
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    cx.update_window(window.into(), |_, window, _| {
+        let row = agent_row_id(mercury.id);
+        let texts = texts_within(window, &row);
+        let shown: Vec<&str> = texts.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(shown, ["Mercury", "Fix zoom"], "the name, then the title");
+        let name = texts[0].1;
+        let detail = window.within(row).find(ROW_DETAIL_ID).bounds();
+        assert!(
+            detail.left() >= name.left(),
+            "the second line {detail:?} starts under the name {name:?}, not under the dot"
+        );
+        assert!(
+            detail.top() >= name.bottom(),
+            "the second line {detail:?} is below the name {name:?}"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn without_an_intent_the_second_line_shows_the_state_words(cx: &mut TestAppContext) {
+    // The intents are loaded; Mars was started for none of them.
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let mars = agent_with("Mars", 0, 260.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    let model = model_with(vec![zoom], vec![mars.clone()], vec![]);
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    cx.update_window(window.into(), |_, window, _| {
+        let row = agent_row_id(mars.id);
+        let shown: Vec<String> = texts_within(window, &row)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(shown, ["Mars", "idle"]);
+        assert_eq!(second_line(window, &row), ["idle"], "on the second line");
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn the_title_appears_when_the_intents_arrive_and_follows_an_edit(cx: &mut TestAppContext) {
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let mercury = working_on(agent_with("Mercury", 0, 200.0, AgentState::Working), &zoom);
+    let fake = Rc::new(FakeCommands::default());
+    // The agents arrive before the intents.
+    let (window, state) =
+        open_with_commands(cx, connected(vec![mercury.clone()], vec![]), &fake, None);
+    let row = agent_row_id(mercury.id);
+    let after_a_frame = |cx: &mut TestAppContext| {
+        let mut shown = Vec::new();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            shown = texts_within(window, &row)
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect();
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+        shown
+    };
+    assert_eq!(
+        after_a_frame(cx),
+        ["Mercury", "working"],
+        "before the intents"
+    );
+
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::IntentsLoaded(vec![zoom.clone()]), cx)
+    });
+    assert_eq!(
+        after_a_frame(cx),
+        ["Mercury", "Fix zoom"],
+        "once they arrive"
+    );
+
+    // Edited in the Intents pane: the daemon sends the intent again.
+    let mut edited = zoom.clone();
+    edited.content.title = "Fix zoom again".into();
+    edited.updated_at += chrono::Duration::minutes(1);
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::IntentUpserted(edited), cx)
+    });
+    assert_eq!(
+        after_a_frame(cx),
+        ["Mercury", "Fix zoom again"],
+        "after the edit"
+    );
+
+    // The intents are read again without it: the state's words come back.
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::IntentsLoaded(vec![]), cx)
+    });
+    assert_eq!(
+        after_a_frame(cx),
+        ["Mercury", "working"],
+        "once the intent is gone"
+    );
+}
+
+#[gpui_kit::test]
+fn a_click_opens_a_row_s_tab_and_a_click_on_another_makes_its_tab_active(cx: &mut TestAppContext) {
     let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
     let venus = agent_with("Venus", 1, 260.0, AgentState::Idle);
     let fake = Rc::new(FakeCommands::default());
@@ -348,8 +503,8 @@ fn a_click_selects_a_row_and_a_double_click_opens_its_tab(cx: &mut TestAppContex
     .unwrap();
     assert_eq!(selected(cx, &state), Some(venus.id));
     state.read_with(cx, |state, _| {
-        assert!(state.model().tabs().is_empty(), "a click only selects");
-        assert_eq!(state.model().active_tab(), None);
+        assert_eq!(state.model().tabs(), [venus.id]);
+        assert_eq!(state.model().active_tab(), Some(venus.id));
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -358,12 +513,30 @@ fn a_click_selects_a_row_and_a_double_click_opens_its_tab(cx: &mut TestAppContex
             window.find(agent_row_id(mercury.id)).selected(),
             Some(false)
         );
-        window.double_click(agent_row_id(mercury.id), cx);
+        window.click(agent_row_id(mercury.id), cx);
     })
     .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(mercury.id));
-        assert_eq!(state.model().tabs(), [mercury.id]);
+        assert_eq!(state.model().tabs(), [venus.id, mercury.id]);
+        assert_eq!(state.model().active_tab(), Some(mercury.id));
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(agent_row_id(venus.id), cx)
+    })
+    .unwrap();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().selected(), Some(venus.id));
+        assert_eq!(state.model().tabs(), [venus.id, mercury.id]);
+        assert_eq!(state.model().active_tab(), Some(venus.id));
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.double_click(agent_row_id(mercury.id), cx)
+    })
+    .unwrap();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().selected(), Some(mercury.id));
+        assert_eq!(state.model().tabs(), [venus.id, mercury.id]);
         assert_eq!(state.model().active_tab(), Some(mercury.id));
     });
 }
@@ -401,7 +574,11 @@ fn arrows_move_the_selection_and_enter_opens_the_selected_row(cx: &mut TestAppCo
     .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(venus.id));
-        assert_eq!(state.model().tabs(), [venus.id], "Enter opened Venus");
+        assert_eq!(
+            state.model().tabs(),
+            [mercury.id, venus.id],
+            "Enter opened Venus"
+        );
         assert_eq!(state.model().active_tab(), Some(venus.id));
     });
 }
@@ -557,7 +734,7 @@ fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn a_marker_selects_on_click_and_opens_on_double_click_or_enter(cx: &mut TestAppContext) {
+fn a_marker_opens_its_tab_on_click_or_enter(cx: &mut TestAppContext) {
     let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
     let mars = agent_with("Mars", 1, 260.0, AgentState::Idle);
     let fake = Rc::new(FakeCommands::default());
@@ -579,70 +756,182 @@ fn a_marker_selects_on_click_and_opens_on_double_click_or_enter(cx: &mut TestApp
     })
     .unwrap();
     assert_eq!(selected(cx, &state), Some(mars.id));
-    assert!(state.read_with(cx, |state, _| state.model().tabs().is_empty()));
-
-    cx.update_window(window.into(), |_, window, cx| {
-        window.double_click(agent_marker_id(mercury.id), cx);
-    })
-    .unwrap();
     state.read_with(cx, |state, _| {
-        assert_eq!(state.model().tabs(), [mercury.id]);
-        assert_eq!(state.model().selected(), Some(mercury.id));
+        assert_eq!(state.model().tabs(), [mars.id]);
+        assert_eq!(state.model().active_tab(), Some(mars.id));
     });
 
     cx.update_window(window.into(), |_, window, cx| {
-        window.press("down", cx);
-        assert_eq!(window.find(agent_marker_id(mars.id)).focused(), Some(true));
+        window.click(agent_marker_id(mercury.id), cx);
+    })
+    .unwrap();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().tabs(), [mars.id, mercury.id]);
+        assert_eq!(state.model().selected(), Some(mercury.id));
+        assert_eq!(state.model().active_tab(), Some(mercury.id));
+    });
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(agent_marker_id(mars.id), cx);
+    })
+    .unwrap();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().tabs(), [mars.id, mercury.id]);
+        assert_eq!(state.model().active_tab(), Some(mars.id));
+    });
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.press("up", cx);
+        assert_eq!(
+            window.find(agent_marker_id(mercury.id)).focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().selected(), Some(mercury.id));
+        assert_eq!(
+            state.model().active_tab(),
+            Some(mars.id),
+            "an arrow only selects"
+        );
+    });
+    cx.update_window(window.into(), |_, window, cx| {
         window.press("enter", cx);
     })
     .unwrap();
     state.read_with(cx, |state, _| {
+        assert_eq!(state.model().tabs(), [mars.id, mercury.id]);
         assert_eq!(
-            state.model().tabs(),
-            [mercury.id, mars.id],
-            "Enter opened Mars"
+            state.model().active_tab(),
+            Some(mercury.id),
+            "Enter opened Mercury"
         );
-        assert_eq!(state.model().active_tab(), Some(mars.id));
     });
 }
 
+/// Rests the pointer on the element `id` past the tooltip's delay.
+fn rest_on(cx: &mut TestAppContext, window: WindowHandle<Root>, id: ElementId) {
+    cx.update_window(window.into(), |_, window, cx| window.hover(id, cx))
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+/// The text painted in the agent card in a new frame; `None` when no card
+/// shows.
+fn card_texts(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Option<Vec<String>> {
+    let mut texts = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        texts = window.try_find(AGENT_CARD_ID).map(|_| {
+            texts_within(window, &ElementId::from(AGENT_CARD_ID))
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect()
+        });
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    texts
+}
+
 #[gpui_kit::test]
-fn hovering_a_marker_shows_its_name_and_state(cx: &mut TestAppContext) {
-    // Same initial: the tooltips tell them apart.
-    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Working);
+fn hovering_a_row_shows_its_card(cx: &mut TestAppContext) {
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let mercury = working_on(agent_with("Mercury", 0, 200.0, AgentState::Working), &zoom);
+    let fake = Rc::new(FakeCommands::default());
+    let model = model_with(vec![zoom], vec![mercury.clone()], vec![]);
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    assert_eq!(card_texts(cx, window), None, "no card before hovering");
+
+    rest_on(cx, window, agent_row_id(mercury.id));
+    let card = card_texts(cx, window).expect("the card shows");
+    for text in ["Mercury · working", "Fix zoom", "Runtime", THIS_COMPUTER] {
+        assert!(
+            card.iter().any(|shown| shown == text),
+            "the card holds {text:?}: {card:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_card_without_a_description_draws_no_empty_line(cx: &mut TestAppContext) {
+    let mut zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    zoom.content.current_behavior = " ".to_owned();
+    zoom.seed.text = " ".to_owned();
+    let mercury = working_on(agent_with("Mercury", 0, 200.0, AgentState::Working), &zoom);
+    let fake = Rc::new(FakeCommands::default());
+    let model = model_with(vec![zoom], vec![mercury.clone()], vec![]);
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+
+    rest_on(cx, window, agent_row_id(mercury.id));
+    let card = card_texts(cx, window).expect("the card shows");
+    assert!(
+        card.iter().any(|shown| shown == "Fix zoom"),
+        "the card holds the title: {card:?}"
+    );
+    assert!(
+        card.iter().all(|shown| !shown.trim().is_empty()),
+        "the card draws no empty text: {card:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn hovering_a_row_shows_its_runtime_s_name(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) =
+        open_with_commands(cx, connected(vec![mercury.clone()], vec![]), &fake, None);
+    let meta = state.read_with(cx, |state, _| state.services().meta.clone());
+    let id = WorkspaceId::random();
+    let mut runtime = Runtime::first_of(&id, Place::ThisComputer);
+    runtime.name = Some("Build box".into());
+    let workspace = Workspace::new(id, "Studio".into(), runtime.clone());
+    meta.update(cx, |meta, cx| {
+        meta.set_workspace(workspace, &runtime.id, cx)
+    });
+
+    rest_on(cx, window, agent_row_id(mercury.id));
+    let card = card_texts(cx, window).expect("the card shows");
+    assert!(
+        card.iter().any(|shown| shown == "Build box"),
+        "the card names the runtime: {card:?}"
+    );
+    assert!(
+        !card.iter().any(|shown| shown == THIS_COMPUTER),
+        "the card holds the fallback: {card:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn hovering_a_marker_shows_its_card(cx: &mut TestAppContext) {
+    // Same initial: the cards tell them apart.
+    let zoom = intent("fix-zoom", IntentState::Sent, Phase::Review);
+    let mercury = working_on(agent_with("Mercury", 0, 200.0, AgentState::Working), &zoom);
     let mars = agent_with("Mars", 1, 260.0, AgentState::Idle);
     let fake = Rc::new(FakeCommands::default());
-    let (window, state) = open_with_commands(
-        cx,
-        connected(vec![mercury.clone(), mars.clone()], vec![]),
-        &fake,
-        None,
-    );
+    let model = model_with(vec![zoom], vec![mercury.clone(), mars.clone()], vec![]);
+    let (window, state) = open_with_commands(cx, model, &fake, None);
     compact(cx, window, &state);
-    let shown = |window: &gpui_kit::Window, tooltip: &str| {
-        test_support::texts(window)
-            .iter()
-            .any(|text| text.text() == tooltip)
-    };
-    cx.update_window(window.into(), |_, window, _| {
+    assert_eq!(card_texts(cx, window), None, "no card before hovering");
+    for (agent, shows, never) in [
+        (&mercury, ["Mercury · working", "Fix zoom"], "Mars"),
+        (&mars, ["Mars", "idle"], "Fix zoom"),
+    ] {
+        rest_on(cx, window, agent_marker_id(agent.id));
+        let card = card_texts(cx, window).expect("the card shows");
+        for text in shows {
+            assert!(
+                card.iter().any(|shown| shown == text),
+                "{}'s card holds {text:?}: {card:?}",
+                agent.name
+            );
+        }
         assert!(
-            !shown(window, "Mercury, working"),
-            "no tooltip before hovering"
+            !card.iter().any(|shown| shown == never),
+            "{}'s card holds {never:?}: {card:?}",
+            agent.name
         );
-    })
-    .unwrap();
-    for (agent, tooltip) in [(&mercury, "Mercury, working"), (&mars, "Mars, idle")] {
-        cx.update_window(window.into(), |_, window, cx| {
-            window.hover(agent_marker_id(agent.id), cx)
-        })
-        .unwrap();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            assert!(shown(window, tooltip), "the tooltip says {tooltip:?}");
-        })
-        .unwrap();
     }
 }
 
@@ -769,6 +1058,67 @@ fn a_created_agent_does_not_take_the_selection_from_the_users_choice(cx: &mut Te
     agent_created(cx, &state, &venus, 2);
     cx.run_until_parked();
     assert_eq!(selected(cx, &state), Some(mercury.id));
+}
+
+#[gpui_kit::test]
+fn new_agent_opens_the_created_agent_s_tab(cx: &mut TestAppContext) {
+    let only = repo("/src/app", 0);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) =
+        open_with_commands(cx, connected(vec![], vec![only.clone()]), &fake, None);
+    let created = agent_with("Mercury", 5, 200.0, AgentState::Idle);
+    fake.create_results
+        .borrow_mut()
+        .push_back(Ok(created.clone()));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(NEW_AGENT_ID, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| {
+        assert!(state.model().tabs().is_empty(), "not before it appears");
+    });
+
+    agent_created(cx, &state, &created, 2);
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().tabs(), [created.id]);
+        assert_eq!(state.model().active_tab(), Some(created.id));
+        assert_eq!(state.model().selected(), Some(created.id));
+    });
+}
+
+#[gpui_kit::test]
+fn new_agent_leaves_the_tabs_when_another_agent_was_chosen_meanwhile(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
+    let only = repo("/src/app", 0);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(
+        cx,
+        connected(vec![mercury.clone()], vec![only.clone()]),
+        &fake,
+        None,
+    );
+    let venus = agent_with("Venus", 5, 260.0, AgentState::Idle);
+    fake.create_results
+        .borrow_mut()
+        .push_back(Ok(venus.clone()));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(NEW_AGENT_ID, cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(agent_row_id(mercury.id), cx)
+    })
+    .unwrap();
+    agent_created(cx, &state, &venus, 2);
+    cx.run_until_parked();
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.model().tabs(), [mercury.id]);
+        assert_eq!(state.model().active_tab(), Some(mercury.id));
+        assert_eq!(state.model().selected(), Some(mercury.id));
+    });
 }
 
 #[gpui_kit::test]
@@ -1176,7 +1526,7 @@ fn idle_is_a_hollow_ring_and_working_a_filled_dot(cx: &mut TestAppContext) {
     let info = token_background(&native, "status-info");
     // Neither row is selected and a marker's dot sits on a surface-colored
     // disc, so a hole shows the pane's surface.
-    let surface = token_background(&native, region_tokens(Region::LeftPane).0);
+    let surface = todays_surface(&native, Region::LeftPane);
     let check = |window: &mut gpui_kit::Window, idle_item: ElementId, working_item: ElementId| {
         let (center, edge) = dot_quads(window, idle_item);
         assert_eq!(
@@ -1208,6 +1558,40 @@ fn idle_is_a_hollow_ring_and_working_a_filled_dot(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_selected_row_paints_the_selected_row_part(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
+    let venus = agent_with("Venus", 1, 260.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(
+        cx,
+        connected(vec![mercury.clone(), venus.clone()], vec![]),
+        &fake,
+        None,
+    );
+    let native = dark_native();
+    let selected_row = native.regions.get(Part::SidebarSelectedRow).unwrap();
+    assert_eq!(selected_row, native.colors["accent"], "today's accent");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(agent_row_id(mercury.id), cx);
+        window.render_frame(cx);
+        // Past the text, inside the row's one-pixel border.
+        let at = |row: Bounds<Pixels>| point(row.right() - px(6.), row.center().y);
+        let chosen = window.find(agent_row_id(mercury.id)).bounds();
+        let other = window.find(agent_row_id(venus.id)).bounds();
+        assert_eq!(
+            painted_at(window, at(chosen)),
+            Background::from(srgb_to_hsla(selected_row))
+        );
+        assert_eq!(
+            painted_at(window, at(other)),
+            todays_surface(&native, Region::LeftPane)
+        );
+    })
+    .unwrap();
+    assert_eq!(selected(cx, &state), Some(mercury.id));
+}
+
+#[gpui_kit::test]
 fn space_selects_the_focused_row_and_enter_opens_it(cx: &mut TestAppContext) {
     let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
     let venus = agent_with("Venus", 1, 260.0, AgentState::Idle);
@@ -1231,15 +1615,19 @@ fn space_selects_the_focused_row_and_enter_opens_it(cx: &mut TestAppContext) {
         .unwrap();
     state.read_with(cx, |state, _| {
         assert_eq!(state.model().selected(), Some(venus.id), "Space selected");
-        assert!(state.model().tabs().is_empty(), "Space opens nothing");
+        assert_eq!(state.model().tabs(), [mercury.id], "Space opens nothing");
+        assert_eq!(state.model().active_tab(), Some(mercury.id));
     });
     cx.update_window(window.into(), |_, window, cx| window.press("enter", cx))
         .unwrap();
-    assert_eq!(
-        state.read_with(cx, |state, _| state.model().tabs().to_vec()),
-        [venus.id],
-        "Enter opened it"
-    );
+    state.read_with(cx, |state, _| {
+        assert_eq!(
+            state.model().tabs(),
+            [mercury.id, venus.id],
+            "Enter opened it"
+        );
+        assert_eq!(state.model().active_tab(), Some(venus.id));
+    });
 }
 
 /// `count` idle agents, a minute apart.

@@ -10,7 +10,7 @@ use smithagents_core::limits::PlanStatus;
 use smithagents_core::program::HoldReason;
 
 use crate::engine::container::is_engine_failure;
-use crate::harness::{HarnessEvent, KeySource, SignInReading};
+use crate::harness::{HarnessEvent, KeySource, Refusal, SignInReading};
 use crate::limits::rules::believed_reset_at;
 use crate::sign_ins::turn::{TurnEnded, TurnRefusal, TurnSignal};
 
@@ -42,22 +42,29 @@ pub enum RunEnd {
     /// Failed before it began.
     BeforeBegan,
     /// Ended without the program's fault (a stop, a timeout, a missing folder,
-    /// a program that would not start).
+    /// a program that would not start, an option of the turn's it refused
+    /// before the run began).
     NotCounted,
 }
 
 /// What one run's events say, kept as they pass: whether its stream started,
 /// the strongest refusal reading, a `rejected` plan reading, whether the run
 /// began (non-blank assistant text, a tool use, or a result without an
-/// error), and the sign-in readings the run carried. Nothing of the events'
-/// text is kept. One watch gives the hold its [`RunEnd`] and the agents'
-/// source its [`TurnSignal`].
+/// error), whether the program refused one of the turn's own options, and
+/// the sign-in readings the run carried. Nothing of the events' text is
+/// kept. One watch gives the hold its [`RunEnd`] and the agents' source its
+/// [`TurnSignal`].
 #[derive(Debug, Default)]
 pub struct RunWatch {
     streaming: bool,
     /// The strongest category of refusal seen: one that says more (an
     /// account on hold) is not replaced by one that says less.
     refusal: Option<TurnRefusal>,
+    /// A refusal reading said the program has no sign-in at all
+    /// ([`Refusal::NotSignedIn`]), which `refusal` keeps as a plain refusal.
+    no_sign_in: bool,
+    /// A refusal reading of any other kind was seen.
+    other_refusal: bool,
     key_source: Option<KeySource>,
     /// A `result` line had an `api_error_status` member.
     status_key: bool,
@@ -79,6 +86,9 @@ pub struct RunWatch {
     /// The program said the run was stopped from outside: a stop is no
     /// fault of its.
     stopped: bool,
+    /// The program refused one of the turn's own options: an option the
+    /// daemon gave is no fault of the program's, unless the run began first.
+    option_refused: bool,
 }
 
 impl RunWatch {
@@ -113,12 +123,31 @@ impl RunWatch {
         self.ran_out
     }
 
+    /// Where the run's init line said its key came from, once it said so.
+    #[must_use]
+    pub fn key_source(&self) -> Option<KeySource> {
+        self.key_source
+    }
+
+    /// Whether every refusal the run showed said it has no sign-in at all
+    /// ([`Refusal::NotSignedIn`]): at least one did, and none of another
+    /// kind was seen.
+    #[must_use]
+    pub fn not_signed_in(&self) -> bool {
+        self.no_sign_in && !self.other_refusal
+    }
+
     /// Reads one event of the run. A turn's refusal shows in two lines (the
     /// message's and the result's): the watch keeps it once.
     pub fn see(&mut self, event: &HarnessEvent) {
         match event {
             HarnessEvent::AssistantText { text } if !text.trim().is_empty() => self.began = true,
-            HarnessEvent::ToolUse { .. } => self.began = true,
+            // A part (a thought, a tool call, a to-do, a plan or an
+            // artifact) is the program at work, as a tool line is, and so is
+            // a call the reply shows no card of.
+            HarnessEvent::ToolUse { .. } | HarnessEvent::Part(_) | HarnessEvent::CallNotShown => {
+                self.began = true;
+            }
             HarnessEvent::TurnCompleted {
                 is_error: false, ..
             } => {
@@ -131,6 +160,11 @@ impl RunWatch {
                 self.rejected = Some(reading.resets_at.or(earlier));
             }
             HarnessEvent::Refusal(refusal) => {
+                if *refusal == Refusal::NotSignedIn {
+                    self.no_sign_in = true;
+                } else {
+                    self.other_refusal = true;
+                }
                 let seen = TurnRefusal::from(*refusal);
                 if self.refusal.is_none_or(|kept| seen.beats(kept)) {
                     self.refusal = Some(seen);
@@ -138,6 +172,7 @@ impl RunWatch {
             }
             HarnessEvent::SignIn(reading) => self.see_sign_in(*reading),
             HarnessEvent::Stopped => self.stopped = true,
+            HarnessEvent::OptionRefused => self.option_refused = true,
             HarnessEvent::Failed { message } if self.in_container && is_engine_failure(message) => {
                 self.engine_failed = true;
             }
@@ -182,9 +217,12 @@ impl RunWatch {
 
     /// The run failed (an error result, `Failed`, a stream that ended):
     /// readings first, then whether it began, else `BeforeBegan`;
-    /// `NotCounted` when its stream never started. A run that saw a result
-    /// without an error before it failed (the program answered, then exited
-    /// badly) answers what [`Self::completed`] answers.
+    /// `NotCounted` when its stream never started, or when the program
+    /// refused one of the turn's options ([`HarnessEvent::OptionRefused`])
+    /// before the run began. A run that saw a result without an error before
+    /// it failed (the program answered, then exited badly) answers what
+    /// [`Self::completed`] answers, and a run that began before a refused
+    /// option reads as any run's.
     pub fn failed(&self) -> RunEnd {
         if !self.streaming {
             return RunEnd::NotCounted;
@@ -196,6 +234,11 @@ impl RunWatch {
         }
         if self.answered {
             return self.completed();
+        }
+        // A refused option is not counted: the daemon gave it, and the
+        // runtime's other turns still run.
+        if self.option_refused && !self.began {
+            return RunEnd::NotCounted;
         }
         if self.sandboxed {
             return self.sandboxed_failed();
@@ -1391,6 +1434,28 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_is_not_signed_in_only_when_no_other_refusal_was_seen() {
+        let not_signed_in = |refusals: &[Refusal]| {
+            let events = refusals.iter().map(|r| HarnessEvent::Refusal(*r)).collect();
+            watching(events).not_signed_in()
+        };
+        use Refusal::*;
+        assert!(!not_signed_in(&[]));
+        assert!(not_signed_in(&[NotSignedIn]));
+        assert!(not_signed_in(&[NotSignedIn, NotSignedIn]));
+        for other in [
+            AuthenticationFailed,
+            AccountOnHold,
+            OrganizationNotAllowed,
+            Unauthorized,
+        ] {
+            assert!(!not_signed_in(&[other]), "{other:?}");
+            assert!(!not_signed_in(&[NotSignedIn, other]), "{other:?}");
+            assert!(!not_signed_in(&[other, NotSignedIn]), "{other:?}");
+        }
+    }
+
+    #[test]
     fn a_signal_says_whether_the_turn_answered_and_what_it_read() {
         let ends = now() + TimeDelta::days(3);
         let answered = watching(vec![
@@ -1439,6 +1504,33 @@ mod tests {
     }
 
     #[test]
+    fn an_option_refused_run_is_not_counted() {
+        let failed = || HarnessEvent::Failed {
+            message: "this version of Claude Code lacks an option this daemon needs: --tools"
+                .into(),
+        };
+        let refused = watching(vec![HarnessEvent::OptionRefused, failed()]);
+        assert_eq!(refused.failed(), RunEnd::NotCounted);
+        // The same failure without the refusal is a run that failed before it
+        // began, as ever.
+        assert_eq!(watching(vec![failed()]).failed(), RunEnd::BeforeBegan);
+    }
+
+    #[test]
+    fn a_refused_option_after_the_run_began_reads_as_any_run_s() {
+        let failed = HarnessEvent::Failed {
+            message: "this version of Claude Code lacks an option this daemon needs: --tools"
+                .into(),
+        };
+        let began = watching(vec![text("hi"), HarnessEvent::OptionRefused, failed]);
+        assert_eq!(
+            began.failed(),
+            RunEnd::Answered,
+            "a run that printed text before the refusal answered"
+        );
+    }
+
+    #[test]
     fn a_refused_fixture_turn_reads_as_one_refusal() {
         let fixtures = [
             include_str!("../tests/fixtures/claude_stream_not_signed_in.jsonl"),
@@ -1476,5 +1568,24 @@ mod tests {
             hold_sentence(codex, HoldReason::Unrecognised, false),
             "Codex is held, so its agents wait."
         );
+    }
+
+    #[test]
+    fn a_turn_whose_only_events_are_parts_began() {
+        let call = crate::parts::fixtures::call("Bash", smithagents_core::parts::ToolKind::Execute);
+        let part = HarnessEvent::Part(crate::harness::PartEvent::ToolCall(Box::new(call)));
+        let failed = HarnessEvent::Failed {
+            message: "boom".into(),
+        };
+        let tool = HarnessEvent::ToolUse {
+            name: "Read".into(),
+            summary: String::new(),
+        };
+        assert_eq!(
+            watching(vec![part, failed.clone()]).failed(),
+            watching(vec![tool, failed]).failed()
+        );
+        let thought = HarnessEvent::Part(crate::harness::PartEvent::ThoughtStarted);
+        assert_eq!(watching(vec![thought]).failed(), RunEnd::Answered);
     }
 }

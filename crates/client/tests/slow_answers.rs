@@ -44,6 +44,8 @@ fn agent_json() -> serde_json::Value {
         isolation: Isolation::Container,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     serde_json::to_value(agent).unwrap_or_else(|e| panic!("an agent as JSON: {e}"))
 }

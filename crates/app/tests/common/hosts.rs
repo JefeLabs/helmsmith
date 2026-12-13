@@ -31,8 +31,8 @@ pub enum HostCall {
 }
 
 /// The answers of one command: queued ones first, then the senders of the calls held.
-struct Replies<T> {
-    queued: RefCell<VecDeque<Result<T, LinkError>>>,
+pub struct Replies<T> {
+    pub queued: RefCell<VecDeque<Result<T, LinkError>>>,
     held: RefCell<Vec<oneshot::Sender<Result<T, LinkError>>>>,
 }
 
@@ -47,7 +47,7 @@ impl<T> Default for Replies<T> {
 
 impl<T: 'static> Replies<T> {
     /// The next queued answer at once, else a call held until `release` (or for ever).
-    fn reply(&self) -> LocalBoxFuture<'static, Result<T, LinkError>> {
+    pub fn reply(&self) -> LocalBoxFuture<'static, Result<T, LinkError>> {
         if let Some(answer) = self.queued.borrow_mut().pop_front() {
             return async move { answer }.boxed_local();
         }
@@ -57,7 +57,7 @@ impl<T: 'static> Replies<T> {
     }
 
     /// Answers the oldest call held; one given up meanwhile takes nothing.
-    fn release(&self, answer: Result<T, LinkError>) {
+    pub fn release(&self, answer: Result<T, LinkError>) {
         let mut held = self.held.borrow_mut();
         assert!(!held.is_empty(), "no call is held");
         let _ = held.remove(0).send(answer);

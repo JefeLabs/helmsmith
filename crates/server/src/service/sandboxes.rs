@@ -9,11 +9,12 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use futures::FutureExt;
 use smithagents_core::agent::{
-    next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo, Role,
+    next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
     MAX_BRANCH_BYTES, PLANETS,
 };
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, MessageId, RepoId};
+use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
 use super::agents::{agent_branch, Placed};
@@ -464,6 +465,8 @@ impl AgentService {
                     program: opts.program,
                     delivery: None,
                     sandbox: Some(new.sandbox),
+                    model: None,
+                    effort: None,
                 };
                 Ok(Made {
                     agent,
@@ -721,7 +724,11 @@ impl AgentService {
         }
         // After the turn's own messages and before its end state is published.
         if let Some(said) = said {
-            if let Err(e) = self.append(agent, Role::Tool, &masker.mask(&said)).await {
+            let said = masker.mask(&said);
+            if let Err(e) = self
+                .append_notice(agent, message_id, &said, NoticeSeverity::Info, "sandbox")
+                .await
+            {
                 tracing::error!(
                     agent_id = %agent,
                     "what a sandbox said after a turn could not be kept: {}",

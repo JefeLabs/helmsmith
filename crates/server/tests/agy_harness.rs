@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use serde_json::json;
-use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::limits::TurnUsage;
 use smithagents_core::secrets::{ProgramSignIn, SignInRules};
 use smithagents_plugin_host::Secret;
@@ -155,6 +155,7 @@ fn req(env: &Env, prompt: &str) -> TurnRequest {
         system_prompt_append: None,
         env: AgentEnv::default(),
         place: TurnPlace::Host,
+        mode: TurnMode::Agent,
     }
 }
 
