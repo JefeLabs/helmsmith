@@ -2277,6 +2277,28 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     expect(r.removed).toBe(real);
     expect(existsSync(at)).toBe(false);
     expect(listed()).not.toContain(real);
+    // its branch has no ref: nothing was deleted, and the result says why
+    expect(r.branchDeleted).toBe(false);
+    expect(r.keptBecause).toBeUndefined();
+    expect(r.message).toBe(
+      `Removed the worktree ${real}; its branch fresh had no commit, so there was no branch to delete.`,
+    );
+  });
+
+  it('…and keeps one given a commit while the folder was being deleted, which moved after the checks', async () => {
+    const at = join(dirname(repo.main), 'wt-orphan');
+    gitIn(repo.main, 'worktree', 'add', '-q', '--orphan', '-b', 'fresh', at);
+    let first = true;
+    const r = await retire({
+      path: at,
+      removeEntry: (entry) => {
+        if (first) gitIn(repo.main, 'update-ref', 'refs/heads/fresh', 'develop');
+        first = false;
+        rmSync(entry, { recursive: true, force: true });
+      },
+    });
+    expect(r).toMatchObject({ branchDeleted: false, keptBecause: 'which moved after the checks' });
+    expect(branchExists('fresh')).toBe(true);
   });
 
   it('keeps the branch a bare main repository’s HEAD names, which git lists for no worktree', async () => {

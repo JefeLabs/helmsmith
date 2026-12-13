@@ -1472,10 +1472,15 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   let keptBecause: string | undefined;
   let gitError: string | undefined;
   let branchDeleted = false;
+  // an unborn branch (`worktree add --orphan`, listed with the zero id) has no ref to delete or
+  // keep, unless a commit made it one since the checks
+  const unborn =
+    /^0+$/.test(mark.head) &&
+    git.tryRun(['rev-parse', '--verify', '-q', `refs/heads/${mark.branch}`]).code !== 0;
   // judged again here, for a rerun of an older mark and a checkout made since
-  const stays = baseBranch(s, mark.branch, o.manifest, target);
+  const stays = unborn ? undefined : baseBranch(s, mark.branch, o.manifest, target);
   if (stays) keptBecause = stays;
-  else if (mark.deleteBranch && !o.keepBranch) {
+  else if (!unborn && mark.deleteBranch && !o.keepBranch) {
     const tip = git.tryRun(['rev-parse', '--verify', '-q', `refs/heads/${mark.branch}`]);
     if (tip.code !== 0) branchDeleted = true;
     else if (tip.out.trim() !== mark.head || unheldCount(git, mark.branch, mark.head) > 0)
@@ -1491,9 +1496,11 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   }
   rmSync(markFile, { force: true });
 
-  const what = branchDeleted
-    ? `Removed the worktree ${mark.path} and deleted its branch ${mark.branch}: every commit on it is on another branch, tag or remote-tracking branch`
-    : `Removed the worktree ${mark.path} and kept its branch ${mark.branch}${keptBecause ? `, ${keptBecause}` : ''}`;
+  const what = unborn
+    ? `Removed the worktree ${mark.path}; its branch ${mark.branch} had no commit, so there was no branch to delete`
+    : branchDeleted
+      ? `Removed the worktree ${mark.path} and deleted its branch ${mark.branch}: every commit on it is on another branch, tag or remote-tracking branch`
+      : `Removed the worktree ${mark.path} and kept its branch ${mark.branch}${keptBecause ? `, ${keptBecause}` : ''}`;
   return {
     removed: mark.path,
     branch: mark.branch,
