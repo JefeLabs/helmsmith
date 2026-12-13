@@ -1032,6 +1032,65 @@ fn an_answer_for_a_row_no_longer_chosen_is_never_drawn(cx: &mut TestAppContext) 
     assert_eq!(label_of(cx, window, record_entry_id(1)), None);
 }
 
+/// A record of row 8's own, one entry at `OWN_TIME`.
+const OWN_TIME: &str = "2026-12-08T09:00:00Z";
+
+fn row_8_s_own() -> SandboxRecord {
+    let own = json!({"time": OWN_TIME, "result": "permit", "action": "shell:exec", "resource": "cargo build"});
+    record_of(box_row(8, 4, 0), vec![own])
+}
+
+#[gpui_kit::test]
+fn a_record_drawn_is_hidden_once_another_row_is_chosen(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 1, 1),
+        vec![box_row(9, 1, 1), box_row(8, 4, 0)],
+        Ok(record_of(box_row(9, 1, 1), box_entries())),
+    );
+    assert!(label_of(cx, window, record_entry_id(0)).is_some());
+    let _eighth = fake.hold_record();
+    click(cx, window, record_row_id(8));
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_RECORDS_ID),
+        None,
+        "row 9's record is not drawn while row 8's is read"
+    );
+    assert_eq!(label_of(cx, window, record_entry_id(0)), None);
+}
+
+#[gpui_kit::test]
+fn a_late_answer_for_a_row_no_longer_chosen_leaves_the_chosen_one_drawn(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(Ok(vec![box_row(9, 1, 1), box_row(8, 4, 0)]));
+    let ninth = fake.hold_record();
+    let eighth = fake.hold_record();
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    click(cx, window, record_row_id(8));
+    assert!(eighth.send(Ok(row_8_s_own())).is_ok(), "row 8's read waits");
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, record_entry_id(0)).as_deref(),
+        Some(OWN_TIME)
+    );
+    // Row 9's read may have been given up: whether it still listens is not what this test is
+    // about.
+    let _ = ninth.send(Ok(record_of(box_row(9, 1, 1), box_entries())));
+    cx.run_until_parked();
+    assert_eq!(
+        label_of(cx, window, record_entry_id(0)).as_deref(),
+        Some(OWN_TIME),
+        "row 8 stays drawn after row 9's late answer"
+    );
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
 #[gpui_kit::test]
 fn a_sheet_opened_again_draws_only_its_own_answers(cx: &mut TestAppContext) {
     let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
