@@ -24,7 +24,7 @@ use gpui_kit::base::{test_support, Placement, Root};
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    px, AppContext as _, Axis, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
+    px, AppContext as _, Axis, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
 };
 use serde_json::{json, Value};
 use smithagents_app::app_state::AppStateStore;
@@ -45,9 +45,9 @@ use smithagents_app::views::chat_panel::chat_panel_id;
 use smithagents_app::views::record_sheet::{
     entry_builds, record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id,
     record_unplaced_id, DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID,
-    RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_ID, RECORD_SHEET_NOTE_ID,
-    RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID, RECORD_SHEET_TITLE_ID,
-    RECORD_SHEET_TRUNCATED_ID,
+    RECORD_SHEET_ENTRIES_ID, RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_ID,
+    RECORD_SHEET_NOTE_ID, RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID,
+    RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
 };
 use smithagents_core::agent::{Agent, AgentState, Repo};
 use smithagents_core::event::{Event, EventKind};
@@ -968,6 +968,137 @@ fn painted(cx: &mut TestAppContext, window: WindowHandle<Root>, text: &str) -> b
             .iter()
             .any(|painted| painted.text() == text)
     })
+}
+
+/// Where `id` is laid out in a fresh frame; it is drawn.
+fn bounds_of(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Bounds<Pixels> {
+    let id = id.into();
+    let bounds = with_window(cx, window, |window, _| {
+        window.try_find(id).map(|found| found.bounds())
+    });
+    bounds.unwrap_or_else(|| panic!("a part the test reads is not drawn"))
+}
+
+/// The entries' box's height in the bar's 800 px window: 45% of it.
+const ENTRIES_HEIGHT: f32 = 360.;
+
+#[gpui_kit::test]
+fn the_entries_box_holds_a_wrapped_entry_whole(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 1, 1),
+        vec![docker_row(5, 1, 1)],
+        Ok(record_of(docker_row(5, 1, 1), vec![blocked_entry()])),
+    );
+    let entries = bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID);
+    let sentence = bounds_of(cx, window, record_blocked_id(0));
+    assert!(
+        sentence.size.height > px(20.),
+        "the blocked sentence wraps at the sheet's width: {sentence:?}"
+    );
+    for part in [
+        bounds_of(cx, window, record_entry_id(0)),
+        sentence,
+        bounds_of(cx, window, record_blocked_copy_id(0)),
+    ] {
+        assert!(
+            part.top() >= entries.top() && part.bottom() <= entries.bottom(),
+            "the entry is whole in its box: {part:?} in {entries:?}"
+        );
+    }
+    assert_eq!(entries.size.height, px(ENTRIES_HEIGHT));
+    click(cx, window, DENIED_ONLY_ID);
+    click(cx, window, DENIED_ONLY_ID);
+    assert_eq!(
+        bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID).size.height,
+        px(ENTRIES_HEIGHT),
+        "the box keeps its height when the filter changes"
+    );
+}
+
+#[gpui_kit::test]
+fn a_full_sheet_keeps_close_in_the_dialog(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let head = row(
+        12,
+        SandboxKind::DockerSandboxes,
+        RecordState::Read,
+        json!({
+            "counts": {"hosts": {"allowed": 0, "blocked": 50}},
+            "held_back": ["LOG_LEVEL"],
+            "said": "Its branch agent/Venus is on this computer.",
+            "unplaced": [{"variable": "NPM_TOKEN", "reason": "header"}],
+            "truncated": true,
+            "note": "A note of the tool's.",
+        }),
+    );
+    let mut rows = vec![head.clone()];
+    rows.extend((1..12).rev().map(|id| docker_row(id, 1, 0)));
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        head.clone(),
+        rows,
+        Ok(record_of(head, vec![blocked_entry(); 50])),
+    );
+    let surface = bounds_of(cx, window, "surface");
+    let close = bounds_of(cx, window, RECORD_SHEET_CLOSE_ID);
+    assert!(
+        close.bottom() <= surface.bottom(),
+        "Close is in the dialog: {close:?} in {surface:?}"
+    );
+    let entries = bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID);
+    assert!(
+        entries.size.height > px(0.) && entries.size.height < px(ENTRIES_HEIGHT),
+        "the entries' box gives way, and fills what the dialog leaves: {entries:?}"
+    );
+    assert!(
+        entries.bottom() <= close.top(),
+        "the entries end above Close: {entries:?}, {close:?}"
+    );
+    let first_row = bounds_of(cx, window, record_row_id(12));
+    let head_line = bounds_of(cx, window, RECORD_SHEET_RECORDS_ID);
+    assert!(
+        head_line.top() - first_row.top() >= px(160.),
+        "the rows keep their height: {first_row:?}, then {head_line:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_entries_of_a_record_at_the_cap_are_each_drawn_whole(cx: &mut TestAppContext) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let (window, _fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 0, 5_000),
+        vec![docker_row(5, 0, 5_000)],
+        Ok(record_of(
+            docker_row(5, 0, 5_000),
+            vec![blocked_entry(); 5_000],
+        )),
+    );
+    let entries = bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID);
+    assert_eq!(entries.size.height, px(ENTRIES_HEIGHT));
+    let drawn_rows: Vec<usize> = (0..50)
+        .filter(|&n| drawn(cx, window, record_entry_id(n)))
+        .collect();
+    assert!(drawn_rows.len() >= 2, "rows are drawn: {drawn_rows:?}");
+    for pair in drawn_rows.windows(2) {
+        let sentence = bounds_of(cx, window, record_blocked_id(pair[0]));
+        let next = bounds_of(cx, window, record_entry_id(pair[1]));
+        assert!(
+            sentence.bottom() <= next.top(),
+            "entry {} is whole above entry {}: {sentence:?}, {next:?}",
+            pair[0],
+            pair[1]
+        );
+    }
 }
 
 #[gpui_kit::test]

@@ -8,7 +8,10 @@
 //! command alone. The newest record is chosen when the list comes.
 //!
 //! A record's entries, up to the daemon's 5,000, are built once, when its answer comes, and
-//! only those in view are drawn.
+//! only those in view are drawn. Their box is as tall as 45% of the window, whatever the number
+//! of entries, so each entry is laid out at the box's own width; in a window too short for the
+//! whole sheet, the box gives up what the rest of the sheet needs, so `Close` stays in the
+//! dialog.
 //!
 //! One record is read at a time: a new choice replaces the read in flight. An answer is kept
 //! with the record it was asked for and drawn only while that record is still the chosen one,
@@ -31,9 +34,9 @@ use gpui_kit::component::{h_flex, v_flex, Selectable as _, Sizable as _, WindowE
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, list, px, AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId,
-    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ListAlignment, ListSizingBehavior,
-    ListState, ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window,
+    FocusHandle, Hsla, InteractiveElement as _, IntoElement, ListAlignment, ListState,
+    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window,
 };
 use smithagents_core::ids::AgentId;
 use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
@@ -75,15 +78,17 @@ pub const RECORD_SHEET_NOTE_ID: &str = "record-sheet-note";
 pub const DENIED_ONLY_ID: &str = "record-sheet-denied-only";
 pub const RECORD_SHEET_CLOSE_ID: &str = "record-sheet-close";
 const RECORD_SHEET_ROWS_ID: &str = "record-sheet-rows";
-const RECORD_SHEET_ENTRIES_ID: &str = "record-sheet-entries";
+/// The box of the chosen record's entries.
+pub const RECORD_SHEET_ENTRIES_ID: &str = "record-sheet-entries";
 
 /// The most rows the sheet asks for: the daemon's most.
 const MOST_ROWS: u32 = 100;
 /// How tall the list of rows grows before it scrolls.
 const ROWS_HEIGHT: f32 = 160.;
-/// How far past the entries in view the entries are laid out, so the list knows its height in
-/// its first frame: at least half the tallest it grows.
+/// How far past the entries in view the entries are laid out.
 const ENTRIES_OVERDRAW: f32 = 640.;
+/// The entries' box's height, as a share of the window's.
+const ENTRIES_SHARE: f32 = 0.45;
 
 /// Record `id`'s row, a button named by its line.
 pub fn record_row_id(id: i64) -> ElementId {
@@ -126,7 +131,8 @@ pub fn open(services: ShellServices, agent: AgentId, window: &mut Window, cx: &m
         dialog
             .width(px(SHEET_WIDTH))
             .close_button(false)
-            .content(move |body, _, _| body.child(content.clone()))
+            // The sheet may be shorter than its content: its entries' box gives way.
+            .content(move |body, _, _| body.min_h_0().child(content.clone()))
     });
 }
 
@@ -337,14 +343,19 @@ impl ShownRecord {
         self.list.reset(self.shown.len());
     }
 
-    /// The entries shown, those in view drawn, at most `max_height` tall.
-    fn entries_element(&self, max_height: Pixels, paint: Paint) -> AnyElement {
+    /// The entries shown, those in view drawn, in a box `height` tall, or less when the dialog
+    /// has less room. The box's height never comes from the entries: the list lays each entry
+    /// out at the box's width only once it has the box, so a height it measured would be of
+    /// entries laid out on one line.
+    fn entries_element(&self, height: Pixels, paint: Paint) -> AnyElement {
         let entries = self.entries.clone();
         let shown = self.shown.clone();
         div()
             .id(RECORD_SHEET_ENTRIES_ID)
+            .test_support()
             .w_full()
             .min_w_0()
+            .h(height)
             .child(
                 list(self.list.clone(), move |n, _, _| {
                     match shown.get(n).and_then(|&place| entries.get(place)) {
@@ -352,9 +363,7 @@ impl ShownRecord {
                         None => div().into_any_element(),
                     }
                 })
-                .with_sizing_behavior(ListSizingBehavior::Infer)
-                .w_full()
-                .max_h(max_height),
+                .size_full(),
             )
             .into_any_element()
     }
@@ -549,6 +558,8 @@ impl RecordSheet {
             .id(RECORD_SHEET_ROWS_ID)
             .w_full()
             .max_h(px(ROWS_HEIGHT))
+            // Only the entries' box gives way to a short window.
+            .flex_shrink_0()
             .overflow_y_scroll()
             .children(rows.iter().map(|row| {
                 let id = row.id;
@@ -562,10 +573,11 @@ impl RecordSheet {
             .into_any_element()
     }
 
-    /// The chosen record whole, once its own answer came.
+    /// The chosen record whole, once its own answer came, its entries' box `entries_height`
+    /// tall at most.
     fn chosen_record(
         &self,
-        max_height: Pixels,
+        entries_height: Pixels,
         paint: &Paint,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -581,6 +593,7 @@ impl RecordSheet {
             v_flex()
                 .w_full()
                 .min_w_0()
+                .min_h_0()
                 .gap_1()
                 .children(
                     record
@@ -598,13 +611,13 @@ impl RecordSheet {
                         })),
                 )
                 .child(captions(paint))
-                .child(record.entries_element(max_height, *paint))
+                .child(record.entries_element(entries_height, *paint))
                 .into_any_element(),
         )
     }
 
     /// Under the title: the list's failure, its emptiness, or the rows and the chosen record.
-    fn body(&self, max_height: Pixels, paint: &Paint, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn body(&self, entries_height: Pixels, paint: &Paint, cx: &Context<Self>) -> Vec<AnyElement> {
         match &self.rows {
             None => Vec::new(),
             Some(Err(failure)) => failure_line(failure, paint).into_iter().collect(),
@@ -613,7 +626,7 @@ impl RecordSheet {
             }
             Some(Ok(rows)) => {
                 let mut body = vec![self.row_list(rows, cx)];
-                body.extend(self.chosen_record(max_height, paint, cx));
+                body.extend(self.chosen_record(entries_height, paint, cx));
                 body
             }
         }
@@ -653,7 +666,7 @@ fn head_lines(record: &SandboxRecord) -> Vec<(ElementId, String)> {
 impl Render for RecordSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paint = self.paint(cx);
-        let max_height = window.viewport_size().height * 0.45;
+        let entries_height = window.viewport_size().height * ENTRIES_SHARE;
         let close = Button::new(RECORD_SHEET_CLOSE_ID)
             .label(CLOSE_LABEL)
             .outline()
@@ -664,6 +677,7 @@ impl Render for RecordSheet {
             .test_support()
             .w_full()
             .min_w_0()
+            .min_h_0()
             .gap_2()
             .child(
                 pane_heading(RECORD_SHEET_TITLE_ID, SHEET_TITLE, paint.foreground)
@@ -677,7 +691,7 @@ impl Render for RecordSheet {
                     paint.warn,
                 ))
             })
-            .children(self.body(max_height, &paint, cx))
+            .children(self.body(entries_height, &paint, cx))
             .child(h_flex().w_full().justify_end().child(close))
     }
 }
