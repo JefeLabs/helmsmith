@@ -210,28 +210,52 @@ function moduleRepos(gitDir: string): string[] {
 }
 
 /**
- * Commits a repository that is about to be deleted holds that none of its remote-tracking
- * branches hold: on its HEAD or any of its branches, which go with it. The reason, when git cannot
- * tell.
+ * Commits a repository that is about to be deleted holds and nothing that stays holds: on its
+ * HEAD, its branches or its stash, which go with it, and on none of its remote-tracking branches
+ * nor any ref of `survivor` (the main checkout's copy of the same submodule, which stays; `work
+ * start` clones a worktree's submodules from it, so their remote-tracking branches are its local
+ * ones). The reason, when git cannot tell.
  */
-function unpushedIn(git: Git, gitDir: string): number | string {
-  const head =
-    git.tryRun(['--git-dir', gitDir, 'rev-parse', '--verify', '-q', 'HEAD']).code === 0
-      ? ['HEAD']
-      : [];
-  const r = git.tryRun([
-    '--git-dir',
-    gitDir,
-    'rev-list',
-    '--count',
-    ...head,
-    '--branches',
-    '--not',
-    '--remotes',
-  ]);
-  const n = Number(r.out.trim());
-  if (r.code === 0 && r.out.trim() !== '' && Number.isInteger(n)) return n;
-  return r.err.trim().split('\n')[0] || `git rev-list printed "${r.out.trim()}"`;
+function unpushedIn(git: Git, gitDir: string, survivor: string | undefined): number | string {
+  const g = (args: string[]) => git.tryRun(['--git-dir', gitDir, ...args]);
+  const why = (r: { out: string; err: string }) =>
+    r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;
+  const count = (revs: string[]): number | string => {
+    const r = g(['rev-list', '--count', ...revs]);
+    const n = Number(r.out.trim());
+    return r.code === 0 && r.out.trim() !== '' && Number.isInteger(n) ? n : why(r);
+  };
+  const tips = new Set<string>();
+  const add = (out: string) => {
+    for (const t of out.split('\n')) if (t.trim()) tips.add(t.trim());
+  };
+  const head = g(['rev-parse', '--verify', '-q', 'HEAD']);
+  if (head.code === 0) add(head.out);
+  const branches = g(['for-each-ref', '--format=%(objectname)', 'refs/heads']);
+  if (branches.code !== 0) return why(branches);
+  add(branches.out);
+  if (g(['rev-parse', '--verify', '-q', 'refs/stash']).code === 0) {
+    const stash = g(['log', '-g', '--format=%H', 'refs/stash']);
+    if (stash.code !== 0) return why(stash);
+    add(stash.out);
+  }
+  const unheld: string[] = [];
+  for (const t of tips) {
+    const n = count([t, '--not', '--remotes']);
+    if (typeof n === 'string') return n;
+    if (n > 0) unheld.push(t);
+  }
+  // a commit the survivor lacks, or holds on no ref, makes `for-each-ref --contains` print nothing
+  // or fail: either way it is not held there
+  const heldThere = unheld.filter(
+    (t) =>
+      survivor !== undefined &&
+      git
+        .tryRun(['--git-dir', survivor, 'for-each-ref', '--count=1', '--contains', t])
+        .out.trim() !== '',
+  );
+  const lost = unheld.filter((t) => !heldThere.includes(t));
+  return lost.length === 0 ? 0 : count([...lost, '--not', '--remotes', ...heldThere]);
 }
 
 /**
@@ -300,12 +324,18 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): void {
     dying.set(key, { gitDir, shown });
   }
   for (const { gitDir, shown } of dying.values()) {
-    const n = unpushedIn(s.git, gitDir);
+    // the main checkout keeps its copy of a submodule at the same place under the common folder
+    const real = canonical(gitDir);
+    const mirror = within(canonical(admin), real)
+      ? join(s.common, relative(canonical(admin), real))
+      : undefined;
+    const survivor = mirror && existsSync(join(mirror, 'HEAD')) ? mirror : undefined;
+    const n = unpushedIn(s.git, gitDir, survivor);
     if (typeof n === 'string') cannotTell(shown, n);
     else if (n > 0)
       throw new WorkkitError(
         'SUBMODULE_UNPUSHED',
-        `the submodule ${shown} of ${e.path} has ${n} commit${n === 1 ? '' : 's'} that none of its remote-tracking branches hold, and its repository goes with the worktree; push ${n === 1 ? 'it' : 'them'} first`,
+        `the submodule ${shown} of ${e.path} has ${n} commit${n === 1 ? '' : 's'} (a stash counts) that none of its remote-tracking branches${survivor ? " nor the main checkout's copy of it" : ''} hold, and its repository goes with the worktree; push ${n === 1 ? 'it' : 'them'} first, or fetch there if already pushed`,
         { worktree: e.path, submodule: shown, commits: n },
       );
   }

@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type Effort, Registry, readRegistry, validateManifest } from '../core/index.js';
+import { type Effort, Git, Registry, readRegistry, validateManifest } from '../core/index.js';
 import { commitFile, gitIn, makeRepo, minimal } from '../core/testing/index.js';
 import { type RetireWorktreeOptions, retireWorktree } from './retire-worktree.js';
 
@@ -582,6 +582,18 @@ describe('retireWorktree: a base branch is never deleted', () => {
     await kept(at, 'release', "which is origin's default branch");
   });
 
+  it("…judged again where it would be deleted: one made origin's default after a cut-off is kept", async () => {
+    const at = onPushed('release');
+    await cutOff(() => {}, { path: at });
+    gitIn(repo.main, 'remote', 'set-head', 'origin', 'release');
+    const r = await retire({ path: at });
+    expect(r.branchDeleted).toBe(false);
+    expect(r.message).toBe(
+      `Removed the worktree ${at} and kept its branch release, which is origin's default branch; this finished a removal that was cut off.`,
+    );
+    expect(branchExists('release')).toBe(true);
+  });
+
   it("keeps the manifest's base branch and the branches it protects, with a manifest only", async () => {
     expect((await retire({ path: onPushed('staging') })).branchDeleted).toBe(true);
     await kept(onPushed('staging'), 'staging', "which is the manifest's base branch", {
@@ -717,6 +729,49 @@ describe('retireWorktree: submodules', () => {
       submodule: 'lib',
       files: 1,
     });
+  });
+
+  it('retires a worktree that `work start` made, whose submodule was cloned from the main checkout’s and is pinned past its local branch', async () => {
+    // upstream moves on; the main checkout's lib follows it detached, its local main left behind
+    const seed = join(dirname(repo.main), 'lib-seed');
+    commitFile(seed, 'g.txt', 'g', 'upstream work');
+    gitIn(seed, 'push', '-q', 'origin', 'HEAD:main');
+    const mainLib = join(repo.main, 'lib');
+    gitIn(mainLib, 'fetch', '-q', 'origin');
+    gitIn(mainLib, 'checkout', '-q', '--detach', 'origin/main');
+    gitIn(repo.main, 'commit', '-q', '-am', 'pin lib upstream');
+    gitIn(repo.main, 'push', '-q', 'origin', 'develop');
+    const at = join(dirname(repo.main), 'wt-started');
+    gitIn(repo.main, 'worktree', 'add', '-q', '-b', 'feat/started', at);
+    new Git(at).repairSubmodules(repo.main);
+    expect(gitIn(join(at, 'lib'), 'rev-parse', 'HEAD')).toBe(gitIn(mainLib, 'rev-parse', 'HEAD'));
+    gitIn(at, 'push', '-q', 'origin', 'feat/started');
+    const r = await retire({ path: realpathSync(at) });
+    expect(r).toMatchObject({ branchDeleted: true });
+    expect(existsSync(at)).toBe(false);
+  });
+
+  it('SUBMODULE_UNPUSHED: …though the main checkout’s copy holds nothing of a commit made only in the worktree’s', async () => {
+    const at = join(dirname(repo.main), 'wt-started');
+    gitIn(repo.main, 'worktree', 'add', '-q', '-b', 'feat/started', at);
+    new Git(at).repairSubmodules(repo.main);
+    commitFile(join(at, 'lib'), 'c.txt', 'c', 'lib work');
+    gitIn(at, 'add', 'lib');
+    gitIn(at, 'commit', '-q', '-m', 'bump lib');
+    gitIn(at, 'push', '-q', 'origin', 'feat/started');
+    await expect(retire({ path: realpathSync(at) })).rejects.toMatchObject({
+      code: 'SUBMODULE_UNPUSHED',
+      details: { submodule: 'lib', commits: 1 },
+    });
+    expect(existsSync(at)).toBe(true);
+  });
+
+  it('SUBMODULE_UNPUSHED: a stash in a submodule, which goes with its repository', async () => {
+    push();
+    writeFileSync(join(lib, 'f.txt'), 'changed, then stashed');
+    gitIn(lib, 'stash', '-q');
+    expect(gitIn(wt, 'status', '--porcelain', '--ignore-submodules=none')).toBe('');
+    await refused(retire(), 'SUBMODULE_UNPUSHED', { submodule: 'lib' });
   });
 
   it('DIRTY_WORKTREE: uncommitted changes in a submodule, which git status lists', async () => {
