@@ -2,6 +2,9 @@
 
 mod common;
 
+use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use common::sandboxes::{
     inject, plain_route, sandbox_default, tool_status, with_agy_rule, with_tools,
 };
@@ -577,6 +580,71 @@ fn a_loaded_program_s_declared_sign_ins_are_owned_by_the_status_s_rules() {
     assert!(
         !unplaced_lines(&names, &routes, &SignInNames::default()).is_empty(),
         "the same routes on names no rule owns are unplaced"
+    );
+}
+
+/// The names are the owner's: the `Debug` counts the programs with a rule
+/// and the names the agents rows give, and prints none of them.
+#[test]
+fn the_sign_in_names_debug_counts_and_names_none() {
+    let status = with_agy_rule(&["SA_OCTO_AGENT_KEY"], Some("SA_OCTO_AGENT_HOME"));
+    let names = SignInNames::new(Some(&status), Some(&agents_rows(&["SA_OCTO_ROW_KEY"])));
+    let shown = format!("{names:?}");
+    for name in ["SA_OCTO_AGENT_KEY", "SA_OCTO_AGENT_HOME", "SA_OCTO_ROW_KEY"] {
+        assert!(!shown.contains(name), "the Debug prints a name");
+    }
+    assert_eq!(shown, "SignInNames { rules: 1, named: 1, .. }");
+}
+
+/// A log writer that keeps everything written to it.
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl Captured {
+    fn text(&self) -> String {
+        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A status whose rows share a name, which no daemon sends, gives no rules,
+/// and one line of the log says so without the name.
+#[test]
+fn a_status_whose_rules_share_a_name_gives_none_and_says_so_without_it() {
+    let mut status = with_agy_rule(&["SA_OCTO_SHARED_KEY"], None);
+    let mut twin = status.programs[0].clone();
+    twin.program = AgentProgram::Codex;
+    status.programs.push(twin);
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let names =
+        tracing::subscriber::with_default(subscriber, || SignInNames::new(Some(&status), None));
+    assert!(!names.owns("SA_OCTO_SHARED_KEY"), "no rule is kept");
+    let log = captured.text();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 1, "one line says the rules were left out");
+    assert!(lines[0].contains("DEBUG"), "at debug");
+    assert!(
+        !log.contains("SA_OCTO_SHARED_KEY"),
+        "the line names a variable"
     );
 }
 

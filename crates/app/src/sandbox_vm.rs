@@ -458,16 +458,40 @@ pub struct SignInNames {
     named: Vec<String>,
 }
 
+/// The names are the owner's: only how many programs have a rule and how
+/// many names the agents rows give is printed.
+impl std::fmt::Debug for SignInNames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let rules = AgentProgram::ALL
+            .into_iter()
+            .filter(|program| self.rules.rule(*program).is_some())
+            .count();
+        f.debug_struct("SignInNames")
+            .field("rules", &rules)
+            .field("named", &self.named.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl SignInNames {
     /// From the programs status and the sign-ins overview the app holds. A
-    /// status whose rows share a name, which no daemon sends, gives no rules.
+    /// status whose rows share a name, which no daemon sends, gives no rules;
+    /// the log says so without the name.
     pub fn new(
         programs: Option<&ProgramsStatus>,
         overview: Option<&SignInsOverview>,
     ) -> SignInNames {
-        let rules = programs
-            .and_then(|status| SignInRules::from_programs(&status.programs).ok())
-            .unwrap_or_default();
+        let rules = match programs.map(|status| SignInRules::from_programs(&status.programs)) {
+            Some(Ok(rules)) => rules,
+            // The error is the shared name: it stays out of the log.
+            Some(Err(_)) => {
+                tracing::debug!(
+                    "the programs status names a sign-in twice: its rules are not used"
+                );
+                SignInRules::default()
+            }
+            None => SignInRules::default(),
+        };
         let named = overview
             .into_iter()
             .flat_map(|overview| &overview.sign_ins)

@@ -131,6 +131,17 @@ struct ProgramFailure {
     status: Option<ProgramsStatus>,
 }
 
+/// The sentence is the daemon's and the status holds paths: only the
+/// control and whether a status is held are printed.
+impl std::fmt::Debug for ProgramFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgramFailure")
+            .field("control", &self.control)
+            .field("has_status", &self.status.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The Isolation group.
 pub struct IsolationGroup {
     appearance: Entity<AppearanceState>,
@@ -805,4 +816,24 @@ fn confirm_build(group: WeakEntity<IsolationGroup>, window: &mut Window, cx: &mu
                     ),
             )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProgramControl, ProgramFailure};
+
+    #[test]
+    fn a_failure_s_debug_says_its_control_and_never_its_sentence() {
+        let failure = ProgramFailure {
+            control: ProgramControl::Build,
+            text: "A refusal of the test's.".to_owned(),
+            status: None,
+        };
+        let shown = format!("{failure:?}");
+        assert!(!shown.contains("refusal"), "the Debug prints the sentence");
+        assert_eq!(
+            shown,
+            "ProgramFailure { control: Build, has_status: false, .. }"
+        );
+    }
 }
