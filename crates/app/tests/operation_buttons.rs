@@ -1075,9 +1075,40 @@ fn the_selection_bar_holds_the_count_the_actions_the_operations_then_clear(
 }
 
 /// Whether `first` reads before `then`: on a line above it, or on the same
-/// line and to its left.
+/// line (the two overlap in height) and to its left.
 fn reads_before(first: Bounds<Pixels>, then: Bounds<Pixels>) -> bool {
-    then.top() >= first.bottom() || (then.top() < first.bottom() && then.left() >= first.right())
+    let same_line = then.top() < first.bottom() && then.bottom() > first.top();
+    then.top() >= first.bottom() || (same_line && then.left() >= first.right())
+}
+
+/// A part 24 px high and `width` wide at `x` on line `line` of a bar whose
+/// lines are 32 px apart.
+fn part(x: f32, line: f32, width: f32) -> Bounds<Pixels> {
+    Bounds {
+        origin: Point {
+            x: px(x),
+            y: px(line * 32.),
+        },
+        size: gpui_kit::Size {
+            width: px(width),
+            height: px(24.),
+        },
+    }
+}
+
+#[test]
+fn a_part_reads_after_one_only_on_its_line_or_below() {
+    assert!(reads_before(part(0., 0., 60.), part(70., 0., 60.)));
+    assert!(reads_before(part(70., 0., 60.), part(0., 1., 60.)));
+    assert!(
+        !reads_before(part(70., 0., 60.), part(0., 0., 60.)),
+        "left of it on its line"
+    );
+    // A wrapped bar: the second part is on the line above, to the right.
+    assert!(
+        !reads_before(part(0., 1., 60.), part(70., 0., 60.)),
+        "on the line above"
+    );
 }
 
 #[gpui_kit::test]
