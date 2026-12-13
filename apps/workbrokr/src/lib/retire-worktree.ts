@@ -211,7 +211,7 @@ function deletableIn(dir: string): void {
     if (code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') throw err;
     throw new WorkkitError(
       'FOLDER_UNWRITABLE',
-      `${dir} cannot be written or entered by this user (${code}), so retiring the worktree could not delete what it holds and would stop part way; give it back to this user (a container build leaves root-owned folders: \`sudo chown -R "$(id -u)" <folder>\`), or delete it yourself, then retire again`,
+      `${dir} cannot be written or entered by this user (${code}), so retiring the worktree could not delete what it holds and would stop part way; give it back to this user (a container build leaves root-owned folders: \`sudo chown -R "$(id -u)" <folder>\`) or, if this user owns it, make it writable (\`chmod -R u+w <folder>\`), or delete it yourself, then retire again`,
       { path: dir },
     );
   }
