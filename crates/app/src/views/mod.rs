@@ -40,6 +40,7 @@ pub mod record_pane;
 pub mod record_sheet;
 pub mod run_sheet;
 pub mod settings;
+mod sheet_menu;
 pub mod sign_ins;
 pub mod status_bar;
 pub(crate) mod tab_layout;

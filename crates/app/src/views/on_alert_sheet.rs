@@ -61,10 +61,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, ElementId, FocusHandle, FontWeight, Hsla,
+    div, px, AnyElement, App, AppContext as _, Context, ElementId, FocusHandle, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
-    Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::monitor::Monitor;
 use smithagents_core::prompt_operation::{CapSetting, MonitorFollowUp, OnAlert};
@@ -82,14 +81,14 @@ use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::token_paint;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
     command_error_text, StatusMessage, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
-use crate::views::input_form::menu_entry;
 use crate::views::keys::without_enter;
 use crate::views::run_sheet::SHEET_WIDTH;
+use crate::views::sheet_menu::{self, captioned};
 use crate::views::{close_own_dialog, pane_heading};
 
 /// The sheet's content, drawn while it is open.
@@ -112,7 +111,7 @@ pub const ON_ALERT_CANCEL_ID: &str = "on-alert-cancel";
 
 /// Entry `index` of the menu `menu` (one of the two ids above).
 pub fn on_alert_choice_id(menu: &str, index: usize) -> ElementId {
-    ElementId::Name(format!("{menu}-{index}").into())
+    sheet_menu::choice_id(menu, index)
 }
 
 /// Opens the sheet of what monitor `monitor_id` runs when it alerts over the
@@ -200,21 +199,6 @@ fn line(id: &'static str, text: impl Into<SharedString>, color: Hsla) -> AnyElem
         .id(id)
         .text_sm()
         .text_color(color)
-        .into_any_element()
-}
-
-/// A caption above its control.
-fn captioned(caption: &'static str, control: impl IntoElement, muted: Hsla) -> AnyElement {
-    v_flex()
-        .gap_1p5()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(muted)
-                .child(caption),
-        )
-        .child(div().child(control))
         .into_any_element()
 }
 
@@ -572,82 +556,8 @@ fn save_command(
     }
 }
 
-/// What a pick of a menu's entry does to the sheet.
-type Pick<T> = fn(&mut OnAlertSheet, T, &mut Context<OnAlertSheet>);
-
-/// One of the sheet's menus: each entry's value and text, the value checked,
-/// the button's text, and what a pick does.
-struct Menu<T> {
-    id: &'static str,
-    items: Vec<(T, String)>,
-    chosen: T,
-    shown: String,
-    pick: Pick<T>,
-}
-
-impl<T: Clone + PartialEq + 'static> Menu<T> {
-    /// The button reads the entry of `chosen`, which is checked; one not
-    /// among the items is added, named by `name`.
-    fn new(
-        id: &'static str,
-        mut items: Vec<(T, String)>,
-        chosen: T,
-        name: impl FnOnce(&T) -> String,
-        pick: Pick<T>,
-    ) -> Self {
-        let held = items
-            .iter()
-            .find(|(value, _)| *value == chosen)
-            .map(|(_, text)| text.clone());
-        let shown = held.unwrap_or_else(|| {
-            let text = name(&chosen);
-            items.push((chosen.clone(), text.clone()));
-            text
-        });
-        Self {
-            id,
-            items,
-            chosen,
-            shown,
-            pick,
-        }
-    }
-
-    /// The button that opens the entries; each one's text is shown on one
-    /// line, cut as a label is.
-    fn button(self, off: bool, sheet: WeakEntity<OnAlertSheet>) -> impl IntoElement {
-        let Menu {
-            id,
-            items,
-            chosen,
-            shown,
-            pick,
-        } = self;
-        let trigger = Button::new(id)
-            .label(shown_text(&shown, MAX_SHOWN_LABEL_CHARS))
-            .outline()
-            .small()
-            .dropdown_caret(true)
-            .disabled(off);
-        crate::views::overlay::dropdown_menu(trigger, move |mut menu, _, _| {
-            for (index, (value, text)) in items.iter().enumerate() {
-                let (sheet, value) = (sheet.clone(), value.clone());
-                menu = menu.item(
-                    menu_entry(
-                        on_alert_choice_id(id, index),
-                        shown_text(text, MAX_SHOWN_LABEL_CHARS),
-                    )
-                    .checked(chosen == value)
-                    .on_click(move |_, _, cx| {
-                        let value = value.clone();
-                        let _ = sheet.update(cx, |sheet, cx| pick(sheet, value, cx));
-                    }),
-                );
-            }
-            menu
-        })
-    }
-}
+/// One of the sheet's menus.
+type Menu<T> = sheet_menu::Menu<OnAlertSheet, T>;
 
 impl OnAlertSheet {
     /// `None`, the operations that apply, and the one read; while the
@@ -673,16 +583,16 @@ impl OnAlertSheet {
                 .map_or_else(|| UNLISTED_TEXT.to_owned(), operation_name),
             Some(_) => LOADING_TEXT.to_owned(),
         };
-        Menu::new(
+        Menu::choice(
             ON_ALERT_OPERATION_ID,
             self.named.clone(),
             self.chosen.clone(),
-            name,
-            |sheet, chosen, cx| {
+            |sheet, chosen, _, cx| {
                 sheet.chosen = chosen;
                 cx.notify();
             },
         )
+        .keeping(name)
     }
 
     /// The daemon's default, `No limit`, the choices, and the run cap read.
@@ -698,16 +608,16 @@ impl OnAlertSheet {
             .answered()
             .flatten()
             .map_or(CapSetting::Default, |read| read.run_cap.clone());
-        Menu::new(
+        Menu::choice(
             ON_ALERT_RUN_CAP_ID,
             cap_items(read, &RUN_CAP_CHOICES, default),
             self.run_cap.clone(),
-            |cap| cap_text(cap.clone(), default),
-            |sheet, cap, cx| {
+            |sheet, cap, _, cx| {
                 sheet.run_cap = cap;
                 cx.notify();
             },
         )
+        .keeping(|cap| cap_text(cap.clone(), default))
     }
 
     /// `Operation` and `Run cap`: off until read, while what applies is not

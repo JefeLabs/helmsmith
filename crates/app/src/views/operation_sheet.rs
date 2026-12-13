@@ -57,14 +57,11 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::{
-    h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, WindowExt as _};
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
-    Window,
+    div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::ids::RepoId;
@@ -88,12 +85,13 @@ use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
-use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, StatusMessage, NOT_CONNECTED_TEXT};
 use crate::views::close_own_dialog;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
-use crate::views::input_form::{menu_entry, InputForm};
+use crate::views::input_form::InputForm;
 use crate::views::keys::without_enter;
+use crate::views::sheet_menu;
 
 /// The sheet's content, which holds the parts below.
 pub const OPERATION_SHEET_ID: &str = "operation-sheet";
@@ -123,7 +121,7 @@ const SHEET_WIDTH: f32 = 560.;
 
 /// Entry `index` of menu `menu` (one of the ids above).
 pub fn op_choice_id(menu: &str, index: usize) -> ElementId {
-    ElementId::Name(format!("{menu}-{index}").into())
+    sheet_menu::choice_id(menu, index)
 }
 
 /// Opens the sheet for `draft`: a new operation, or a person's own to edit.
@@ -402,86 +400,8 @@ impl OperationSheet {
     }
 }
 
-/// What a pick of a menu's entry does to the sheet.
-type Pick<T> = fn(&mut OperationSheet, T, &mut Window, &mut Context<OperationSheet>);
-
-/// One of the sheet's menus: each entry's value and text, the value checked,
-/// the button's text, and what a pick does.
-struct Menu<T> {
-    id: &'static str,
-    items: Vec<(T, String)>,
-    chosen: Option<T>,
-    shown: String,
-    pick: Pick<T>,
-}
-
-impl<T: Clone + PartialEq + 'static> Menu<T> {
-    /// A choice: the button reads the entry of `chosen`, which is checked.
-    fn choice(id: &'static str, items: Vec<(T, String)>, chosen: T, pick: Pick<T>) -> Self {
-        let shown = items
-            .iter()
-            .find(|(value, _)| *value == chosen)
-            .map(|(_, text)| text.clone())
-            .unwrap_or_default();
-        Self {
-            id,
-            items,
-            chosen: Some(chosen),
-            shown,
-            pick,
-        }
-    }
-
-    /// Keeps the value chosen offered when the items no longer hold it, named by `name`: a
-    /// value picked that left its list while the sheet is open (a repository no longer added,
-    /// a model or a level no longer listed) still reads on the button, as a stored one does.
-    fn keeping(mut self, name: impl FnOnce(&T) -> String) -> Self {
-        let Some(chosen) = self.chosen.clone() else {
-            return self;
-        };
-        if !self.items.iter().any(|(value, _)| *value == chosen) {
-            let text = name(&chosen);
-            self.shown.clone_from(&text);
-            self.items.push((chosen, text));
-        }
-        self
-    }
-
-    /// The button that opens the entries; each one's text is shown on one
-    /// line, cut as a label is.
-    fn button(self, off: bool, sheet: WeakEntity<OperationSheet>) -> impl IntoElement {
-        let Menu {
-            id,
-            items,
-            chosen,
-            shown,
-            pick,
-        } = self;
-        let trigger = Button::new(id)
-            .label(shown_text(&shown, MAX_SHOWN_LABEL_CHARS))
-            .outline()
-            .small()
-            .dropdown_caret(true)
-            .disabled(off);
-        crate::views::overlay::dropdown_menu(trigger, move |mut menu, _, _| {
-            for (index, (value, text)) in items.iter().enumerate() {
-                let (sheet, value) = (sheet.clone(), value.clone());
-                menu = menu.item(
-                    menu_entry(
-                        op_choice_id(id, index),
-                        shown_text(text, MAX_SHOWN_LABEL_CHARS),
-                    )
-                    .checked(chosen.as_ref() == Some(&value))
-                    .on_click(move |_, window, cx| {
-                        let value = value.clone();
-                        let _ = sheet.update(cx, |sheet, cx| pick(sheet, value, window, cx));
-                    }),
-                );
-            }
-            menu
-        })
-    }
-}
+/// One of the sheet's menus.
+type Menu<T> = sheet_menu::Menu<OperationSheet, T>;
 
 /// The entry of `program` in the daemon's programs status, as the composer
 /// reads it.
@@ -494,19 +414,9 @@ fn program_status(intents: &IntentsState, program: AgentProgram) -> Option<&Prog
     })
 }
 
-/// A caption above its control.
+/// A caption above its control, as wide as the sheet.
 fn captioned(caption: &'static str, control: impl IntoElement, muted: Hsla) -> gpui_kit::Div {
-    v_flex()
-        .w_full()
-        .gap_1p5()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(muted)
-                .child(caption),
-        )
-        .child(div().child(control))
+    sheet_menu::captioned(caption, control, muted).w_full()
 }
 
 /// A line of help under a control.
@@ -569,13 +479,12 @@ impl OperationSheet {
             .into_iter()
             .map(|(text, placeholder)| (placeholder, text))
             .collect();
-        Menu {
-            id: OP_INSERT_ID,
+        Menu::actions(
+            OP_INSERT_ID,
             items,
-            chosen: None,
-            shown: INSERT_LABEL.to_owned(),
-            pick: |sheet, placeholder, window, cx| sheet.insert(&placeholder, window, cx),
-        }
+            INSERT_LABEL.to_owned(),
+            |sheet, placeholder, window, cx| sheet.insert(&placeholder, window, cx),
+        )
     }
 
     fn repository_menu(&self, cx: &App) -> Menu<Option<RepoId>> {

@@ -1548,6 +1548,7 @@ fn only_the_call_sheet_starts_a_call() {
         "views/operations_watch.rs",
         "views/record_pane/operations.rs",
         "views/settings/operations.rs",
+        "views/sheet_menu.rs",
         "views/tool_view.rs",
     ] {
         let text = read(&src.join(file)).to_lowercase();
