@@ -263,13 +263,17 @@ fn open(cx: &mut TestAppContext) -> Opened {
 /// `follow_ups`, the caps 2000 and 5 and no call, and the monitors `m1` and
 /// `p1`; the Alerts entry open, the bottom pane closed so the rows have room.
 fn open_with(cx: &mut TestAppContext, follow_ups: Vec<MonitorFollowUp>) -> Opened {
-    open_sized(cx, follow_ups, (1200., 1600.))
+    open_sized(cx, follow_ups, both_monitors(), WINDOW)
 }
 
-/// [`open_with`] in a window `size` wide and high.
+/// The window of [`open_with`].
+const WINDOW: (f32, f32) = (1200., 1600.);
+
+/// [`open_with`] with the monitors `held`, in a window `size` wide and high.
 fn open_sized(
     cx: &mut TestAppContext,
     follow_ups: Vec<MonitorFollowUp>,
+    held: Vec<Monitor>,
     size: (f32, f32),
 ) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -279,7 +283,7 @@ fn open_sized(
     fake.answer_caps(Ok(caps(Some(2000), Some(5))));
     fake.answer_calls(Ok(Vec::new()));
     let monitors = Rc::new(FakeMonitors::default());
-    monitors.answer_monitors(Ok(both_monitors()));
+    monitors.answer_monitors(Ok(held));
     monitors.answer_open_alerts(Ok(Vec::new()));
     let mut options = ShellOptions {
         operation_commands: Some(Rc::new(fake.clone())),
@@ -1205,7 +1209,7 @@ fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
 #[gpui_kit::test]
 fn a_monitor_s_buttons_fit_its_row_in_the_narrowest_window(cx: &mut TestAppContext) {
     let width = f32::from(MIN_WINDOW_SIZE.width);
-    let opened = open_sized(cx, Vec::new(), (width, 1600.));
+    let opened = open_sized(cx, Vec::new(), both_monitors(), (width, 1600.));
     let window = opened.window;
     // The right dock closed (the rail's Settings, shown) and the left pane
     // as wide as the window lets it be: the bottom pane, under the center at
@@ -1247,4 +1251,46 @@ fn a_monitor_s_buttons_fit_its_row_in_the_narrowest_window(cx: &mut TestAppConte
     opened.fake.answer_on_alert(Ok(None));
     click(cx, window, monitor_on_alert_id("m1"));
     assert!(drawn(cx, window, ON_ALERT_SHEET_ID));
+}
+
+#[gpui_kit::test]
+fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut TestAppContext) {
+    let mut held = both_monitors();
+    held.push(issue_monitor("c1", "Open issues", MonitorKind::Count));
+    let opened = open_sized(cx, Vec::new(), held, WINDOW);
+    let window = opened.window;
+    dispatch(cx, &opened, Action::PluginsUnknown);
+    open_sheet(cx, &opened, "c1", None);
+    for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAVE_ID] {
+        assert!(!enabled(cx, window, control), "{control} is on");
+    }
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID).as_deref(),
+        Some(LOADING_TEXT)
+    );
+    click(cx, window, ON_ALERT_OPERATION_ID);
+    assert!(
+        !drawn(cx, window, on_alert_choice_id(ON_ALERT_OPERATION_ID, 0)),
+        "an operation is offered"
+    );
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert!(writes(&opened.fake).is_empty());
+    assert!(
+        !drawn(cx, window, monitor_follow_up_line_id("c1", 0)),
+        "the row claims an operation"
+    );
+    // The plugins read, the count's own operations are offered.
+    dispatch(
+        cx,
+        &opened,
+        Action::PluginsLoaded {
+            plugins: vec![github_status()],
+            tools: Vec::new(),
+        },
+    );
+    assert!(!drawn(cx, window, ON_ALERT_SAID_ID));
+    assert_eq!(
+        entries(cx, window, ON_ALERT_OPERATION_ID),
+        ["None", "Triage sum"]
+    );
 }
