@@ -4,8 +4,9 @@
 //!
 //! When the model's connection becomes `Connected` (and when the watch is
 //! made while it already is), the watch reads the four lists at once, each
-//! given up after the command timeout; the calls ([`CALLS_READ`] of them,
-//! newest first) are read by the first read after a connect only. The watch
+//! given up after the command timeout. The calls ([`CALLS_READ`] of them,
+//! newest first) are read by every read from a connect until they answer;
+//! after that, until the connection drops, a read leaves them out. The watch
 //! numbers its reads from 1: a read begins with
 //! `Action::OperationsReadStarted`, and when every list has answered or been
 //! given up, one `Action::OperationsRead` with the same number carries each
@@ -21,8 +22,8 @@
 //!
 //! The model asks to be read again when an event may have left its lists
 //! wrong ([`OperationsModel::reread_wanted`](crate::operations::OperationsModel::reread_wanted)).
-//! The watch then reads the operations, the follow-ups and the caps once
-//! more, but only while connected, never while a read is out, and no sooner
+//! The watch then reads the operations, the follow-ups and the caps (and the
+//! calls, while they have not answered) once more, but only while connected, never while a read is out, and no sooner
 //! than [`REREAD_GAP`] after the last read began, so a burst of events is
 //! read once. An event that arrives while a read is out leaves the mark set,
 //! so exactly one more read follows it.
@@ -95,8 +96,8 @@ pub struct OperationsWatch {
     last_start: Option<Instant>,
     /// The number of the last read begun; the first is 1.
     number: u64,
-    /// No read has asked for the calls since the watch was made or the
-    /// connection last dropped: the next read asks for them.
+    /// The calls have not answered since the watch was made or the
+    /// connection last dropped: every read asks for them.
     calls_due: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -182,7 +183,6 @@ impl OperationsWatch {
         );
         self.gap = None;
         self.last_start = Some(executor.now());
-        self.calls_due = false;
         self.number += 1;
         let number = self.number;
         self.read = OperationsReadState::Reading;
@@ -263,6 +263,9 @@ impl OperationsWatch {
         let (follow_ups, _) = kept("follow_ups", follow_ups);
         let (caps, caps_failure) = kept("caps", caps);
         let calls = calls.and_then(|calls| kept("calls", calls).0);
+        if calls.is_some() {
+            self.calls_due = false;
+        }
         tracing::debug!(
             operations = operations.as_ref().map(Vec::len),
             follow_ups = follow_ups.as_ref().map(Vec::len),

@@ -430,6 +430,68 @@ fn the_first_read_after_a_reconnect_reads_the_calls_whatever_begins_it(cx: &mut 
     assert!(model(cx, &opened).operations_current());
 }
 
+#[gpui_kit::test]
+fn a_silent_connect_s_try_again_reads_the_calls(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    fake.hold_answers();
+    let opened = open(cx, fake);
+    advance(cx, &opened, TIMEOUT);
+    assert_eq!(
+        read_state(cx, &opened),
+        OperationsReadState::Failed(DAEMON_SILENT_TEXT.into())
+    );
+    // The reads given up get no answer from the queues filled after this.
+    opened.fake.release();
+    frame(cx, opened.window);
+    opened.fake.answer_connect();
+    read_again(cx, &opened);
+    let sent = opened.fake.sent();
+    assert!(
+        same_commands(&sent[4..], &connect_reads()),
+        "Try again's reads: {sent:?}"
+    );
+    assert!(model(cx, &opened).operations_current());
+    // The calls answered: the next read is the three lists.
+    answer_re_read(&opened.fake, &["op1"]);
+    read_again(cx, &opened);
+    let sent = opened.fake.sent();
+    assert!(
+        same_commands(&sent[8..], &re_reads()),
+        "the next read's commands: {sent:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_calls_read_is_asked_again_by_the_next_read(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    answer_re_read(&fake, &["op1"]);
+    fake.answer_calls(Err(FakeOperations::api_error(
+        500,
+        "internal",
+        "internal error",
+    )));
+    answer_re_read(&fake, &["op1"]);
+    fake.answer_calls(Ok(vec![call(1, CallState::Started, by_hand_on(1))]));
+    answer_re_read(&fake, &["op1"]);
+    let opened = open(cx, fake);
+    assert!(model(cx, &opened).calls().is_empty());
+    dispatch(cx, &opened, updated(1));
+    advance(cx, &opened, REREAD_GAP);
+    let sent = opened.fake.sent();
+    assert!(
+        same_commands(&sent[4..], &connect_reads()),
+        "the re-read's commands: {sent:?}"
+    );
+    assert_eq!(model(cx, &opened).calls().len(), 1);
+    dispatch(cx, &opened, updated(2));
+    advance(cx, &opened, REREAD_GAP);
+    let sent = opened.fake.sent();
+    assert!(
+        same_commands(&sent[8..], &re_reads()),
+        "the next re-read's commands: {sent:?}"
+    );
+}
+
 #[test]
 fn the_watch_reads_and_starts_nothing_else() {
     let path =
