@@ -65,6 +65,9 @@ const NO_ANSWER: &str = "agy's result had no structured_output";
 /// The variable that makes agy run on a Gemini API key.
 const KEY_VARIABLE: &str = "GEMINI_API_KEY";
 
+/// The variable that makes agy use the machine's Google Cloud credentials.
+const ADC_VARIABLE: &str = "AGY_ADC_AUTH";
+
 /// agy's folders in the daemon's home: its `--gemini_dir`, its plan run's
 /// working folder, its logs and the schema files. `Debug` prints no path.
 #[derive(Clone)]
@@ -197,13 +200,53 @@ pub fn on_key_by_names(
     rules: &SignInRules,
     fixed: &[(String, String)],
 ) -> bool {
+    credential_by_names(inherited, names, rules, fixed) == AgyCredential::Key
+}
+
+/// What agy's agents sign in with, read from an agy run's environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgyCredential {
+    /// Its stored login (the keyring's): neither of the others.
+    Login,
+    /// A Gemini API key: `GEMINI_API_KEY` with a value (`runs_on_key`).
+    Key,
+    /// The machine's Google Cloud credentials: `AGY_ADC_AUTH` with any
+    /// value but an empty one, and no key.
+    Adc,
+}
+
+/// What an agy run given `env` (the environment [`agent_process_env`] builds
+/// for it) signs in with: a key when [`runs_on_key`], else the Google Cloud
+/// credentials when `AGY_ADC_AUTH` has a value that is not empty (whatever it
+/// says), else its login.
+pub fn credential_of(env: &[(OsString, OsString)]) -> AgyCredential {
+    if runs_on_key(env) {
+        AgyCredential::Key
+    } else if env
+        .iter()
+        .any(|(name, value)| name == ADC_VARIABLE && !value.is_empty())
+    {
+        AgyCredential::Adc
+    } else {
+        AgyCredential::Login
+    }
+}
+
+/// `credential_of` of `agent_process_env` over `inherited` and `names`, as
+/// `on_key_by_names` reads it; nothing resolved.
+pub fn credential_by_names(
+    inherited: &[(OsString, OsString)],
+    names: &[String],
+    rules: &SignInRules,
+    fixed: &[(String, String)],
+) -> AgyCredential {
     let given = AgentEnv::new(
         names
             .iter()
             .map(|name| (name.clone(), Secret::new("set")))
             .collect(),
     );
-    runs_on_key(&agent_process_env(
+    credential_of(&agent_process_env(
         inherited.iter().cloned(),
         &given,
         AgentProgram::Agy,
@@ -801,6 +844,70 @@ mod tests {
             &codex,
             &fixed()
         ));
+    }
+
+    #[test]
+    fn credential_of_reads_a_key_then_cloud_credentials_then_the_login() {
+        assert_eq!(
+            credential_of(&os(&[("PATH", "/usr/bin")])),
+            AgyCredential::Login
+        );
+        assert_eq!(
+            credential_of(&os(&[("AGY_ADC_AUTH", "true")])),
+            AgyCredential::Adc
+        );
+        assert_eq!(
+            credential_of(&os(&[
+                ("AGY_ADC_AUTH", "true"),
+                ("GEMINI_API_KEY", "made-up-key")
+            ])),
+            AgyCredential::Key
+        );
+        assert_eq!(
+            credential_of(&os(&[("AGY_ADC_AUTH", "false")])),
+            AgyCredential::Adc,
+            "any value but an empty one"
+        );
+        assert_eq!(
+            credential_of(&os(&[("GEMINI_API_KEY", ""), ("AGY_ADC_AUTH", "")])),
+            AgyCredential::Login
+        );
+    }
+
+    #[test]
+    fn credential_by_names_is_the_adapters_answer() {
+        let rules = agy_rules();
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let inherited = os(&[("PATH", "/usr/bin"), ("AGY_ADC_AUTH", "true")]);
+        assert_eq!(
+            credential_by_names(&inherited, &[], &rules, &fixed()),
+            AgyCredential::Adc
+        );
+        assert_eq!(
+            credential_by_names(
+                &os(&[("PATH", "/usr/bin")]),
+                &names(&["AGY_ADC_AUTH"]),
+                &rules,
+                &fixed()
+            ),
+            AgyCredential::Adc
+        );
+        // A variable agy's rule assigns drops the inherited ones.
+        assert_eq!(
+            credential_by_names(
+                &inherited,
+                &names(&["GOOGLE_GEMINI_BASE_URL"]),
+                &rules,
+                &fixed()
+            ),
+            AgyCredential::Login
+        );
+        assert_eq!(
+            credential_by_names(&inherited, &names(&["GEMINI_API_KEY"]), &rules, &fixed()),
+            AgyCredential::Key
+        );
     }
 
     #[test]

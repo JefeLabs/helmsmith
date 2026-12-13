@@ -33,7 +33,7 @@ use smithagents_server::engine::container::{InFlight, Labels, Limits};
 use smithagents_server::engine::lookup::EngineLookup;
 use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::EventBus;
-use smithagents_server::harness::agy::AgyFolders;
+use smithagents_server::harness::agy::{AgyCredential, AgyFolders};
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
     ContainerRun, Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
@@ -2884,6 +2884,46 @@ async fn a_lagging_follower_reads_the_names_again() {
     own.publish(EventKind::SignInsUpdated {});
     own.publish(EventKind::SignInsUpdated {});
     fx.key_use_becomes(Some(true), "after the lag").await;
+}
+
+#[tokio::test]
+async fn agys_credential_is_read_from_the_names_now() {
+    assert_eq!(
+        PlanFx::new(&[]).await.service.agy_credential().await,
+        None,
+        "no names given"
+    );
+    let fx = PlanFx::with_names(&[], &[]).await;
+    assert_eq!(
+        fx.service.agy_credential().await,
+        Some(AgyCredential::Login)
+    );
+    fx.name_the_key().await;
+    assert_eq!(
+        fx.service.agy_credential().await,
+        Some(AgyCredential::Key),
+        "read now, with no event"
+    );
+    assert_eq!(
+        fx.service.agy_key_use().on_key(),
+        None,
+        "read, never written"
+    );
+    let fx = PlanFx::with_names(&[], &[("AGY_ADC_AUTH", "true")]).await;
+    assert_eq!(fx.service.agy_credential().await, Some(AgyCredential::Adc));
+    let fx = PlanFx::with_names(
+        &[],
+        &[
+            ("AGY_ADC_AUTH", "true"),
+            ("GEMINI_API_KEY", "made-up-inherited-key"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        fx.service.agy_credential().await,
+        Some(AgyCredential::Key),
+        "a key wins"
+    );
 }
 
 // ---------------------------------------------------------------------------

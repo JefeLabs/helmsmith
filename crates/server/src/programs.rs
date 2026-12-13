@@ -33,7 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
-use crate::harness::agy::{on_key_by_names, AgyFolders, AgyKeyUse};
+use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders, AgyKeyUse};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
 use crate::harness::Refusal;
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
@@ -736,8 +736,8 @@ impl ProgramService {
         self
     }
 
-    /// agy's key use from the names alone ([`on_key_by_names`]): the names of
-    /// `[agent_env]` and the daemon's variables
+    /// agy's key use from the names alone ([`Self::credential_by_names_now`],
+    /// a key or not): the names of `[agent_env]` and the daemon's variables
     /// [`Self::with_agent_env_names`] gave, written to the service's key
     /// note. The answer publishes the limits and wakes the queue, as a hold
     /// may begin or end, when it differs from the names' answer last
@@ -749,22 +749,11 @@ impl ProgramService {
     /// without those names or agy's provider. Only the answer is logged,
     /// never a name or a value.
     async fn record_key_by_names(&self) {
-        let Some(names) = &self.agent_env_names else {
-            return;
-        };
-        let Some(provider) = self.provider(AgentProgram::Agy) else {
-            return;
-        };
         let mut published = self.key_names.lock().await;
-        let AgentEnvNames { secrets, inherited } = &**names;
-        let named: Vec<String> = secrets
-            .overview()
-            .await
-            .agent_env
-            .into_iter()
-            .map(|variable| variable.name)
-            .collect();
-        let on = on_key_by_names(inherited, &named, &self.rules, &provider.fixed_env());
+        let Some(credential) = self.credential_by_names_now().await else {
+            return;
+        };
+        let on = credential == AgyCredential::Key;
         tracing::debug!(on_key = on, "agy's key use read from its names");
         let note_moved = self.agy_key_use.record_for_holds(on);
         let names_moved = std::mem::replace(&mut *published, on) != on;
@@ -773,6 +762,38 @@ impl ProgramService {
                 limits.recheck_holds().await;
             }
         }
+    }
+
+    /// What agy's agents sign in with now, read from the names of
+    /// `[agent_env]` and the daemon's own variables (`credential_by_names`):
+    /// the reading the key note is written from, made afresh and written
+    /// nowhere. `None` without those names (`with_agent_env_names`) or agy's
+    /// provider.
+    pub async fn agy_credential(&self) -> Option<AgyCredential> {
+        self.credential_by_names_now().await
+    }
+
+    /// [`credential_by_names`] of the names of `[agent_env]` (through
+    /// `secrets.overview()`), the daemon's variables
+    /// [`Self::with_agent_env_names`] gave and agy's provider's fixed
+    /// variables; none without those names or agy's provider. Nothing is
+    /// resolved and nothing is written.
+    async fn credential_by_names_now(&self) -> Option<AgyCredential> {
+        let AgentEnvNames { secrets, inherited } = &**self.agent_env_names.as_ref()?;
+        let provider = self.provider(AgentProgram::Agy)?;
+        let named: Vec<String> = secrets
+            .overview()
+            .await
+            .agent_env
+            .into_iter()
+            .map(|variable| variable.name)
+            .collect();
+        Some(credential_by_names(
+            inherited,
+            &named,
+            &self.rules,
+            &provider.fixed_env(),
+        ))
     }
 
     /// agy's folders [`ProgramService::with_agy`] gave, if any.
