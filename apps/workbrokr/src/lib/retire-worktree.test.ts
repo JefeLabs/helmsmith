@@ -399,6 +399,45 @@ describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot re
   );
 });
 
+// as root every folder can be written
+describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot delete from', () => {
+  /** target/debug, ignored, holding a file and a folder, as a build in a container leaves it. */
+  const build = () => {
+    commitFile(wt, '.gitignore', 'target/\n', 'ignore build output');
+    push();
+    const dir = join(wt, 'target', 'debug');
+    mkdirSync(join(dir, 'deps'), { recursive: true });
+    writeFileSync(join(dir, 'app'), 'app');
+    writeFileSync(join(dir, 'deps', 'app.d'), 'd');
+    return dir;
+  };
+
+  it.each([
+    ['it can enter but not write, as a root-owned build folder is to its user', 0o555],
+    ['it can list but neither enter nor write', 0o444],
+  ])('FOLDER_UNWRITABLE: refuses a folder %s, before its mark', async (_how, mode) => {
+    const dir = build();
+    chmodSync(dir, mode);
+    try {
+      await refused(retire(), 'FOLDER_UNWRITABLE', { path: dir });
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(existsSync(join(dir, 'app'))).toBe(true);
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('FOLDER_UNWRITABLE: an empty folder it cannot write is no refusal, as its parent deletes it', async () => {
+    const dir = build();
+    const empty = join(dir, 'empty');
+    mkdirSync(empty);
+    chmodSync(empty, 0o555);
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+});
+
 describe('retireWorktree: a dependency checkout in an ignored folder is judged like a submodule', () => {
   /**
    * Beside the fixture's repository: main with a commit tagged 1.0.0 and one more after it, as a

@@ -90,6 +90,32 @@ describe('work retire --worktree, through the bin', () => {
     },
   );
 
+  // as root every folder can be written
+  it.skipIf(process.getuid?.() === 0)(
+    'a folder it cannot delete from is a refusal, exit 2, with its --json body',
+    async () => {
+      const owned = join(wt, 'owned');
+      mkdirSync(owned);
+      writeFileSync(join(owned, 'x'), 'x');
+      chmodSync(owned, 0o555);
+      let r: Awaited<ReturnType<typeof runCli>>;
+      try {
+        r = await runCli(['retire', '--worktree', wt, '--json'], { home, cwd: repo.main });
+      } finally {
+        chmodSync(owned, 0o755);
+      }
+      expect(r.code, r.stderr).toBe(2);
+      const body = doc(r.stdout);
+      expect(body).toEqual({
+        code: 'FOLDER_UNWRITABLE',
+        message: expect.stringContaining(owned),
+        details: { path: owned },
+      });
+      expect(lastErrLine(r.stderr)).toEqual(body);
+      expect(existsSync(join(owned, 'x'))).toBe(true);
+    },
+  );
+
   it('without --json a refusal keeps stdout empty, as before', async () => {
     writeFileSync(join(wt, 'new.txt'), 'x');
     const r = await runCli(['retire', '--worktree', wt], { home, cwd: repo.main });

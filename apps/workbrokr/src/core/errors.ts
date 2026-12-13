@@ -46,6 +46,11 @@ export type ErrorCode =
   | 'NESTED_REPOSITORY'
   /** A folder in the worktree that retire's walks cannot read, so what it holds cannot be judged. */
   | 'FOLDER_UNREADABLE'
+  /**
+   * A folder in the worktree that retire can list but not enter or write (root-owned build output),
+   * so its removal would stop part way: refused before anything is marked.
+   */
+  | 'FOLDER_UNWRITABLE'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -83,6 +88,7 @@ const REFUSALS = new Set<ErrorCode>([
   'SUBMODULE_UNPUSHED',
   'NESTED_REPOSITORY',
   'FOLDER_UNREADABLE',
+  'FOLDER_UNWRITABLE',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

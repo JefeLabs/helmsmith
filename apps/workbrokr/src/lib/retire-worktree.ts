@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  accessSync,
   type BigIntStats,
+  constants,
   type Dirent,
   existsSync,
   lstatSync,
@@ -192,6 +194,26 @@ function statIn(dir: string, file: string): BigIntStats {
     return lstatSync(file, { bigint: true });
   } catch (err) {
     throw unreadable(dir, err);
+  }
+}
+
+/**
+ * Refuses a folder whose entries this user cannot delete: deleting one needs its folder writable
+ * and searchable, and a build run in a container as root leaves root-owned folders behind
+ * (`target/`, `node_modules`). Checked by the first walk, before the mark, so a removal never
+ * stops part way for want of permission.
+ */
+function deletableIn(dir: string): void {
+  try {
+    accessSync(dir, constants.W_OK | constants.X_OK);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EACCES' && code !== 'EPERM' && code !== 'EROFS') throw err;
+    throw new WorkkitError(
+      'FOLDER_UNWRITABLE',
+      `${dir} cannot be written or entered by this user (${code}), so retiring the worktree could not delete what it holds and would stop part way; give it back to this user (a container build leaves root-owned folders: \`sudo chown -R "$(id -u)" <folder>\`), or delete it yourself, then retire again`,
+      { path: dir },
+    );
   }
 }
 
@@ -394,10 +416,16 @@ interface Survey {
   ignoreFiles: string[];
 }
 
+/**
+ * Also refuses a folder that holds entries this user cannot delete (an empty one goes by its
+ * parent), the root's parent included; it never enters a `.git` or a bare repository to check.
+ */
 function survey(root: string, own: Set<string>): Survey {
   const found: Survey = { repos: [], ignoreFiles: [] };
+  deletableIn(dirname(root));
   const walk = (dir: string) => {
     const entries = entriesOf(dir);
+    if (entries.length > 0) deletableIn(dir);
     const has = (name: string, folder: boolean) =>
       entries.some((d) => d.name === name && d.isDirectory() === folder);
     if (dir !== root && has('HEAD', false) && has('objects', true) && has('refs', true)) {
