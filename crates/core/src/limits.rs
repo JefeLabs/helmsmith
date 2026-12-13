@@ -542,8 +542,9 @@ mod tests {
 
     #[test]
     fn a_plan_hold_stays_on_every_intent_for_the_app() {
-        // Decision 13: the server routes a plan hold by its program; the
-        // app reads this for its "Queue held:" and "Waiting:" lines.
+        // Nothing reads this for a plan hold: the daemon's queue (`split`)
+        // and the app's "Queue held:" and "Waiting:" lines take a plan hold
+        // by its program before they ask `on_every_intent`.
         let hold = Hold::Plan {
             program: AgentProgram::Codex,
             window: "five_hour".into(),

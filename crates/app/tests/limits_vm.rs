@@ -439,7 +439,7 @@ fn a_time_across_a_clock_change_reads_its_own_hour() {
     );
     assert_eq!(
         runtime_info(&model, saturday, &forward).and_then(|info| info.held),
-        Some("Queue held: the plan's limit is reached until Mar 9 at 12:00 AM".to_owned())
+        Some("Queue held: Claude Code's plan limit is reached until Mar 9 at 12:00 AM".to_owned())
     );
 }
 
@@ -854,11 +854,11 @@ fn a_runtimes_info_holds_the_hold_first_and_then_what_the_machine_reads() {
     for (hold, text) in [
         (
             plan_hold(None, "2026-11-28T17:40:00Z"),
-            "Queue held: the plan's limit is reached until 12:40 PM",
+            "Queue held: Claude Code's plan limit is reached until 12:40 PM",
         ),
         (
             plan_hold(Some("2026-11-30T05:00:00Z"), "2026-11-30T05:00:00Z"),
-            "Queue held: the plan's limit is reached until Nov 30 at 12:00 AM",
+            "Queue held: Claude Code's plan limit is reached until Nov 30 at 12:00 AM",
         ),
         (week_hold(), "Queue held: this week's token budget is used"),
         (day_hold(), "Queue held: today's token budget is used"),
@@ -1268,8 +1268,8 @@ fn claude_held(reason: SignInHoldReason) -> SignInsOverview {
 }
 
 /// A connected model with one Queued intent of `program` (the runtime's
-/// default when `None`), the plan holding the queue, the defaults' program
-/// Claude Code, and `sign_ins` loaded when given.
+/// default when `None`), Claude Code's plan held when `limits`, the
+/// defaults' program Claude Code, and `sign_ins` loaded when given.
 fn queued_for(
     program: Option<AgentProgram>,
     sign_ins: Option<SignInsOverview>,
@@ -1291,7 +1291,7 @@ fn queued_for(
     model
 }
 
-const PLAN_HELD: &str = "Queue held: the plan's limit is reached until 12:40 PM";
+const PLAN_HELD: &str = "Queue held: Claude Code's plan limit is reached until 12:40 PM";
 
 fn held_text(model: &ShellModel) -> Option<String> {
     runtime_info(model, now(), &zone()).and_then(|info| info.held)
@@ -1337,8 +1337,15 @@ fn a_sign_in_hold_comes_before_a_limits_hold_while_its_intent_waits() {
     // neither by Claude Code's sign-in nor by its plan, and a program that
     // is chosen explicitly is held by its own.
     let held = claude_held(SignInHoldReason::SignedOut);
-    let codex = queued_for(Some(AgentProgram::Codex), Some(held.clone()), true);
+    let mut codex = queued_for(Some(AgentProgram::Codex), Some(held.clone()), true);
     assert_eq!(held_text(&codex), None);
+    // A hold on every intent still shows for Codex's intent under Claude
+    // Code's sign-in hold.
+    codex.apply(Action::LimitsLoaded(holding(vec![cpu_hold()])));
+    assert_eq!(
+        held_text(&codex).as_deref(),
+        Some("Queue held: CPU use is at 91%")
+    );
     let claude = queued_for(Some(AgentProgram::ClaudeCode), Some(held.clone()), true);
     assert_eq!(
         held_text(&claude).as_deref(),
@@ -1433,7 +1440,7 @@ fn queued_of(
 #[test]
 fn the_popover_shows_a_plan_hold_only_while_an_intent_of_its_program_is_queued() {
     use AgentProgram::{Agy, ClaudeCode};
-    const AGY_HELD: &str = "Queue held: the plan's limit is reached until 1:10 PM";
+    const AGY_HELD: &str = "Queue held: agy's plan limit is reached until 1:10 PM";
     let held = |default, queued: &[Option<AgentProgram>], holds| {
         held_text(&queued_of(default, queued, holds))
     };
@@ -1476,5 +1483,23 @@ fn the_popover_shows_a_plan_hold_only_while_an_intent_of_its_program_is_queued()
         )
         .as_deref(),
         Some("Queue held: CPU use is at 91%")
+    );
+}
+
+#[test]
+fn a_plan_line_names_its_program_in_a_mixed_queue() {
+    use AgentProgram::{Agy, ClaudeCode};
+    // Claude Code's and agy's intents queued, agy's plan held: Claude Code's
+    // intent still starts, so the line says whose plan it is.
+    let mixed = [Some(ClaudeCode), Some(Agy)];
+    assert_eq!(
+        held_text(&queued_of(ClaudeCode, &mixed, vec![agy_plan_hold()])).as_deref(),
+        Some("Queue held: agy's plan limit is reached until 1:10 PM")
+    );
+    // Claude Code's plan held instead: its own name.
+    let claude_plan = plan_hold(None, "2026-11-28T17:40:00Z");
+    assert_eq!(
+        held_text(&queued_of(ClaudeCode, &mixed, vec![claude_plan])).as_deref(),
+        Some("Queue held: Claude Code's plan limit is reached until 12:40 PM")
     );
 }

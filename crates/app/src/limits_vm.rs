@@ -670,12 +670,14 @@ fn sign_in_queue_hold(model: &ShellModel) -> Option<String> {
     })
 }
 
-/// The popover's sentence for a hold on every intent; `None` for
-/// `spacing`, which it never shows.
+/// The popover's sentence for a hold on every intent, a plan hold naming its
+/// program ("Queue held: agy's plan limit is reached until 1:10 PM"); `None`
+/// for `spacing`, which it never shows.
 fn queue_held_text(hold: &Hold, now: DateTime<Utc>, zone: &dyn LocalZone) -> Option<String> {
     let what = match hold {
-        Hold::Plan { until, .. } => format!(
-            "the plan's limit is reached until {}",
+        Hold::Plan { program, until, .. } => format!(
+            "{}'s plan limit is reached until {}",
+            program.name(),
             moment_text(*until, now, zone)
         ),
         Hold::TokensWeek { .. } => "this week's token budget is used".to_owned(),
