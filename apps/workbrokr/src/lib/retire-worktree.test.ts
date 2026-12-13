@@ -64,6 +64,25 @@ const attempt = (cwd: string, ...args: string[]) => {
   }
 };
 
+/**
+ * Makes the product's git calls that `when` picks return `failing`, for a failure no real git
+ * reaches there; every other call runs. Restore it after.
+ */
+function failGit(
+  when: (args: string[]) => boolean,
+  failing: { code: number; out: string; err: string },
+) {
+  const tryRun = Git.prototype.tryRun;
+  return vi.spyOn(Git.prototype, 'tryRun').mockImplementation(function (
+    this: Git,
+    args,
+    env,
+    input,
+  ) {
+    return when(args) ? failing : tryRun.call(this, args, env, input);
+  });
+}
+
 const retire = (o: Partial<RetireWorktreeOptions> = {}) =>
   retireWorktree({ cwd: repo.main, path: wt, home, ...o });
 
@@ -194,6 +213,24 @@ describe('retireWorktree: a worktree whose work is held elsewhere', () => {
     expect(listed()).not.toContain(wt);
     expect(branchExists('feat/x')).toBe(false);
   });
+
+  it('retires a worktree whose registration and `.git` name each other by relative paths (`worktree add --relative-paths`)', async (ctx) => {
+    const at = join(dirname(repo.main), 'wt-rel');
+    try {
+      gitIn(repo.main, 'worktree', 'add', '-q', '--relative-paths', '-b', 'feat/rel', at);
+    } catch {
+      ctx.skip(); // a git before 2.48, which has no such option
+    }
+    const registration = join(repo.main, '.git', 'worktrees', 'wt-rel');
+    expect(readFileSync(join(registration, 'gitdir'), 'utf8')).toMatch(/^\.\.\//);
+    expect(readFileSync(join(at, '.git'), 'utf8')).toMatch(/^gitdir: \.\.\//);
+    gitIn(at, 'push', '-q', 'origin', 'feat/rel');
+    const real = realpathSync(at);
+    const r = await retire({ path: at });
+    expect(r).toMatchObject({ removed: real, branchDeleted: true });
+    expect(existsSync(at)).toBe(false);
+    expect(existsSync(registration)).toBe(false);
+  });
 });
 
 describe('retireWorktree: --keep-branch', () => {
@@ -282,6 +319,20 @@ describe('retireWorktree: refusals change nothing', () => {
     writeFileSync(join(deep, name(7)), 'a local edit');
     expect(gitIn(wt, 'status', '--porcelain')).toBe('');
     await refused(retire(), 'DIRTY_WORKTREE', { worktree: wt, files: 1, hidden: true });
+  });
+
+  // no real failure of git's comes here once ls-files has read the index, so update-index is made
+  // to fail
+  it('DIRTY_WORKTREE: workbrokr cannot tell whether hidden files were edited when git cannot clear their bits', async () => {
+    push();
+    gitIn(wt, 'update-index', '--skip-worktree', 'README.md');
+    const failing = { code: 128, out: '', err: 'fatal: unable to write new index file' };
+    const spy = failGit((args) => args.includes('update-index'), failing);
+    try {
+      await refused(retire(), 'DIRTY_WORKTREE', { worktree: wt, error: failing.err });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('DIRTY_WORKTREE: counts the hidden edits only, beside an ordinary one', async () => {
@@ -847,6 +898,61 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       expect(existsSync(wt)).toBe(false);
     });
 
+    it('a cache whose remote is a path relative to it, naming a repository outside the worktree that holds its tips, counts its branches as held', async () => {
+      ignoring('.build/\n');
+      const bare = bareCopy('copy');
+      gitIn(bare, 'config', 'remote.origin.url', relative(bare, realpathSync(upstream)));
+      expect(gitIn(bare, 'config', 'remote.origin.url')).toMatch(/^\.\.\//);
+      expect(strictly(bare)).toBeGreaterThan(0);
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    it('a cache whose remote says `mirror = false` is still one', async () => {
+      ignoring('.build/\n');
+      const bare = bareCopy('copy', network);
+      gitIn(bare, 'config', 'remote.origin.mirror', 'false');
+      expect(strictly(bare)).toBeGreaterThan(0);
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    it.skipIf(process.getuid?.() === 0)(
+      'NESTED_REPOSITORY: one whose `worktrees` folder cannot be read, as workbrokr cannot tell whether it has linked worktrees',
+      async () => {
+        ignoring('.build/\n');
+        const bare = bareCopy('copy', network);
+        const worktrees = join(bare, 'worktrees');
+        mkdirSync(worktrees);
+        chmodSync(worktrees, 0o000);
+        try {
+          await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+            path: bare,
+            error: expect.stringContaining('EACCES'),
+          });
+        } finally {
+          chmodSync(worktrees, 0o755);
+        }
+      },
+    );
+
+    // no git command fails here once the earlier ones on the same repository have read its config,
+    // so this one call is made to fail
+    it('NESTED_REPOSITORY: one whose remote config git cannot read, as workbrokr cannot tell whether it is a cache', async () => {
+      ignoring('.build/\n');
+      const bare = bareCopy('copy', network);
+      const failing = { code: 128, out: '', err: 'fatal: bad config line 1 in file config' };
+      const spy = failGit((args) => args.some((a) => a.startsWith('^(core\\.worktree')), failing);
+      try {
+        await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+          path: bare,
+          error: failing.err,
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     // each shape differs from a cache in one way only, and holds what exists nowhere else
     it.each<[string, () => string]>([
       [
@@ -933,6 +1039,15 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
         "a URL workbrokr cannot place (a remote helper's x::)",
         () => bareCopy('helper', 'ext::git %S dep'),
       ],
+      [
+        'a file:// URL naming a host, which is no local path',
+        () => bareCopy('host', 'file://example.invalid/dep.git'),
+      ],
+      [
+        'a URL of a scheme workbrokr does not know',
+        () => bareCopy('svn', 'svn://example.invalid/dep'),
+      ],
+      ['a URL beginning with a colon', () => bareCopy('colon', ':dep.git')],
     ])('NESTED_REPOSITORY: no cache, so judged strictly: %s', async (_habit, make) => {
       ignoring('.build/\n');
       const bare = make();
@@ -1051,6 +1166,23 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       files: 1,
       hidden: true,
     });
+  });
+
+  // as for the worktree's: update-index is made to fail
+  it('NESTED_REPOSITORY: workbrokr cannot tell whether a checkout’s hidden files were edited when git cannot clear their bits', async () => {
+    ignoring('/deps/\n');
+    const at = mix();
+    gitIn(at, 'update-index', '--skip-worktree', 'Package.swift');
+    const failing = { code: 128, out: '', err: 'fatal: unable to write new index file' };
+    const spy = failGit((args) => args.includes('update-index'), failing);
+    try {
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+        path: at,
+        error: failing.err,
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('a checkout whose fetch refspec writes outside refs/remotes counts those refs as remote-tracking', async () => {

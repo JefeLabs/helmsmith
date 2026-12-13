@@ -1312,6 +1312,8 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
       { worktree: main.path },
     );
   const entry = entries.find((e) => e.real === target);
+  // lstat's `dev`. No test reaches this default: only a real mount would show it, and a test may
+  // not mount; the tests give their own (`deviceOf`)
   const deviceOf = o.deviceOf ?? ((p: string) => statIn(dirname(p), p).dev);
   const s: Scene = { git, common, entries, entry, deviceOf };
 
