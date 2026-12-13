@@ -16,6 +16,7 @@ use smithagents_core::monitor::{
 use smithagents_plugin_protocol::{Item, Manifest, SyncPage};
 use smithagents_server::monitors::{evaluate, is_stale, resolve, Change, Evaluation, Watched};
 use smithagents_server::store::{Phase, Store, StoreError, StoredAlert};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
 const PLUGIN: &str = "typed";
 const TYPED: &str = include_str!("../../plugin-protocol/tests/fixtures/typed.toml");
@@ -1301,4 +1302,46 @@ async fn a_shape_monitor_recovers_sources_no_longer_of_the_shape_and_keeps_unloa
     let kept = live(&store, "m1").await;
     assert_eq!(kept.len(), 1);
     assert!(kept[0].key.starts_with("alpha\0"));
+}
+
+#[tokio::test]
+async fn an_unreadable_live_alert_does_not_block_a_new_one() {
+    let (dir, store) = open().await;
+    let all = vec![issues()];
+    let now = time(AT);
+    put(
+        &store,
+        vec![issue("a1", "open", "2026-12-01T00:00:00Z")],
+        &[],
+    )
+    .await;
+    let m = each(json!({"status": ["open"]}));
+    let first = alert_of(&run(&store, &all, &m, now).await.changes[0]).id;
+    // The row made unreadable with a second pool, as `monitor_store.rs` breaks one.
+    let raw =
+        SqlitePool::connect_with(SqliteConnectOptions::new().filename(dir.path().join("s.db")))
+            .await
+            .unwrap_or_else(|e| panic!("the second pool did not open: {e}"));
+    sqlx::query("UPDATE alerts SET alert_json = ? WHERE id = ?")
+        .bind("{not json")
+        .bind(first.to_string())
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not broken: {e}"));
+    // Left out, as before.
+    assert!(live(&store, "m1").await.is_empty());
+
+    let ev = run(&store, &all, &m, now + TimeDelta::minutes(5)).await;
+    // The unreadable row is no change of its own; it no longer holds its record's place.
+    assert_eq!(names(&ev), ["opened"]);
+    let now_live = live(&store, "m1").await;
+    assert_eq!(now_live.len(), 1);
+    assert_ne!(now_live[0].alert.id, first);
+    let (phase, json): (String, String) =
+        sqlx::query_as("SELECT phase, alert_json FROM alerts WHERE id = ?")
+            .bind(first.to_string())
+            .fetch_one(&raw)
+            .await
+            .unwrap_or_else(|e| panic!("the row did not read: {e}"));
+    assert_eq!((phase.as_str(), json.as_str()), ("recovered", "{not json"));
 }

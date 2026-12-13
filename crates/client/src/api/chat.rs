@@ -26,6 +26,8 @@ pub(super) const MAX_TAIL_PAGES: usize = 2_000;
 /// One piece of a reply, as `POST /v1/agents/{id}/chat` streams it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyChunk {
+    /// More of the reply's text. Where the reply's next text begins (after a tool call, a thought or another
+    /// part between them), a `"\n\n"` comes first, so the two stay apart as paragraphs.
     Text(String),
     Error(String),
     Finish,
@@ -51,6 +53,8 @@ struct UiStreamDecoder {
     /// How much of the buffer holds no blank line, so a scan does not start over.
     scanned: usize,
     done: bool,
+    /// The id of the last text given; a delta under another id begins a new paragraph.
+    last_text: Option<String>,
 }
 
 impl UiStreamDecoder {
@@ -73,6 +77,12 @@ impl UiStreamDecoder {
             let event: Vec<u8> = self.buffer.drain(..end + gap).take(end).collect();
             self.scanned = 0;
             match read_event(&event) {
+                Ok(Some(Event::Text { id, delta })) => {
+                    if self.begins_another_text(id) {
+                        chunks.push(Ok(ReplyChunk::Text("\n\n".to_owned())));
+                    }
+                    chunks.push(Ok(ReplyChunk::Text(delta)));
+                }
                 Ok(Some(Event::Chunk(chunk))) => chunks.push(Ok(chunk)),
                 Ok(Some(Event::Done)) => {
                     self.finish();
@@ -97,6 +107,18 @@ impl UiStreamDecoder {
 
     fn is_done(&self) -> bool {
         self.done
+    }
+
+    /// Whether a delta under `id` begins another text than the last one given; `id` becomes the last one. A
+    /// delta with no id changes nothing.
+    fn begins_another_text(&mut self, id: Option<String>) -> bool {
+        let Some(id) = id else {
+            return false;
+        };
+        if self.last_text.as_ref() == Some(&id) {
+            return false;
+        }
+        self.last_text.replace(id).is_some()
     }
 
     fn finish(&mut self) {
@@ -128,6 +150,11 @@ impl UiStreamDecoder {
 }
 
 enum Event {
+    /// A piece of a text, with the text's id when the event names one.
+    Text {
+        id: Option<String>,
+        delta: String,
+    },
     Chunk(ReplyChunk),
     Done,
 }
@@ -174,7 +201,13 @@ fn read_event(event: &[u8]) -> Result<Option<Event>, ClientError> {
             .ok_or_else(|| decode_error("a chunk of the reply lacks its text"))
     };
     match part.get("type").and_then(serde_json::Value::as_str) {
-        Some("text-delta") => Ok(Some(Event::Chunk(ReplyChunk::Text(text("delta")?)))),
+        Some("text-delta") => Ok(Some(Event::Text {
+            id: part
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            delta: text("delta")?,
+        })),
         Some("error") => Ok(Some(Event::Chunk(ReplyChunk::Error(text("errorText")?)))),
         Some("finish") => Ok(Some(Event::Chunk(ReplyChunk::Finish))),
         _ => Ok(None),
@@ -400,6 +433,54 @@ mod tests {
         assert_eq!(
             shown(decoder.push(delta)),
             [Ok(ReplyChunk::Text("Hi".to_owned()))]
+        );
+    }
+
+    /// A text's `text-start`, one delta and `text-end`, under `id`.
+    fn a_text(id: &str, delta: &str) -> String {
+        format!(
+            "data: {{\"type\":\"text-start\",\"id\":\"{id}\"}}\n\n\
+             data: {{\"type\":\"text-delta\",\"id\":\"{id}\",\"delta\":\"{delta}\"}}\n\n\
+             data: {{\"type\":\"text-end\",\"id\":\"{id}\"}}\n\n"
+        )
+    }
+
+    /// A tool call's row between two texts.
+    const A_PART: &str =
+        "data: {\"type\":\"data-part\",\"id\":\"p\",\"data\":{\"seq\":7,\"rev\":0,\
+        \"kind\":\"tool_call\",\"part\":{\"title\":\"x\"}}}\n\n";
+
+    #[test]
+    fn a_second_text_after_a_part_begins_a_new_paragraph() {
+        let stream = [a_text("a", "I'll run the tests."), A_PART.to_owned()].concat()
+            + &a_text("b", "All 12 pass.");
+        let apart = [
+            Ok(ReplyChunk::Text("I'll run the tests.".to_owned())),
+            Ok(ReplyChunk::Text("\n\n".to_owned())),
+            Ok(ReplyChunk::Text("All 12 pass.".to_owned())),
+        ];
+        let mut decoder = UiStreamDecoder::default();
+        assert_eq!(shown(decoder.push(stream.as_bytes())), apart);
+
+        let mut decoder = UiStreamDecoder::default();
+        let mut chunks = Vec::new();
+        for byte in stream.as_bytes() {
+            chunks.extend(decoder.push(&[*byte]));
+        }
+        assert_eq!(shown(chunks), apart, "split at every byte");
+    }
+
+    #[test]
+    fn the_same_text_begun_again_after_a_part_runs_on() {
+        let stream =
+            [a_text("a", "I'll run"), A_PART.to_owned()].concat() + &a_text("a", " the tests.");
+        let mut decoder = UiStreamDecoder::default();
+        assert_eq!(
+            shown(decoder.push(stream.as_bytes())),
+            [
+                Ok(ReplyChunk::Text("I'll run".to_owned())),
+                Ok(ReplyChunk::Text(" the tests.".to_owned())),
+            ]
         );
     }
 

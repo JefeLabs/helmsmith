@@ -440,7 +440,8 @@ pub enum NoticeSeverity {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct NoticeMeta {
-    /// Who said it: `sandbox`.
+    /// Who said it: `sandbox`, or `sign_in` (a line about the turn's
+    /// sign-in).
     pub source: String,
     pub more: bool,
 }

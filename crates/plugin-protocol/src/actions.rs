@@ -664,8 +664,8 @@ const ROW_FIELD: &str = "a row placeholder names a field that not every resource
 const INPUT_PLACEHOLDER: &str =
     "an input placeholder names an input the action does not take, a tags input or a multiline one";
 
-/// `^[a-z][a-z0-9_-]{0,31}$`
-fn is_action_id(id: &str) -> bool {
+/// `^[a-z][a-z0-9_-]{0,31}$`: an action's id, and a prompt-based operation's.
+pub(crate) fn is_action_id(id: &str) -> bool {
     let b = id.as_bytes();
     b.len() <= 32
         && b.first().is_some_and(u8::is_ascii_lowercase)

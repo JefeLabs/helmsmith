@@ -2,6 +2,10 @@
 
 An agent in a sandbox runs inside a tool that limits what it can reach.
 
+## Programs
+
+A sandbox runs Claude Code. An agent of agy takes no sandbox: New agent says `LABEL does not run agy here yet. Choose Claude Code, or no sandbox.` (409 `sandbox_program_unsupported`), with the sandbox's name in place of `LABEL` (Strands Box, Docker Sandboxes), also when a sandbox is the runtime's default for new agents: choose no sandbox for it ([agent programs](agent-programs.md#agy)).
+
 ## Docker Sandboxes
 
 An agent can run in a Docker sandbox on macOS.

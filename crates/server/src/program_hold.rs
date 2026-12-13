@@ -43,15 +43,16 @@ pub enum RunEnd {
     BeforeBegan,
     /// Ended without the program's fault (a stop, a timeout, a missing folder,
     /// a program that would not start, an option of the turn's it refused
-    /// before the run began).
+    /// before the run began, its own error result on an agent's own model).
     NotCounted,
 }
 
 /// What one run's events say, kept as they pass: whether its stream started,
 /// the strongest refusal reading, a `rejected` plan reading, whether the run
 /// began (non-blank assistant text, a tool use, or a result without an
-/// error), whether the program refused one of the turn's own options, and
-/// the sign-in readings the run carried. Nothing of the events' text is
+/// error), whether the program refused one of the turn's own options,
+/// whether it gave an error result on the agent's own model, and the
+/// sign-in readings the run carried. Nothing of the events' text is
 /// kept. One watch gives the hold its [`RunEnd`] and the agents' source its
 /// [`TurnSignal`].
 #[derive(Debug, Default)]
@@ -83,9 +84,17 @@ pub struct RunWatch {
     sandboxed: bool,
     /// The stream ran to its own end.
     ran_out: bool,
+    /// The program said the run was stopped from outside: a stop is no
+    /// fault of its.
+    stopped: bool,
     /// The program refused one of the turn's own options: an option the
     /// daemon gave is no fault of the program's, unless the run began first.
     option_refused: bool,
+    /// The run is on its agent's own model, not the program's default.
+    own_model: bool,
+    /// A result that is an error was seen: the program answered with its
+    /// own error.
+    error_result: bool,
 }
 
 impl RunWatch {
@@ -106,6 +115,16 @@ impl RunWatch {
     /// still holds, as do the run's answers.
     pub fn sandboxed(&mut self) {
         self.sandboxed = true;
+    }
+
+    /// The run is on its agent's own model, one that differs from the
+    /// program's default. A failure in which the program answered with its
+    /// own error result, and no refusal or limit reading, is then the
+    /// model's, not the program's (that model's plan group may be used up,
+    /// or the program may not know it), so it is not counted; a run with no
+    /// result (a crash) still counts.
+    pub fn own_model(&mut self) {
+        self.own_model = true;
     }
 
     /// The run's stream came to its own end: its process exited, and it was
@@ -151,6 +170,7 @@ impl RunWatch {
                 self.began = true;
                 self.answered = true;
             }
+            HarnessEvent::TurnCompleted { is_error: true, .. } => self.error_result = true,
             HarnessEvent::RateLimit(reading) if reading.status == PlanStatus::Rejected => {
                 // A later reading without a time keeps an earlier one's.
                 let earlier = self.rejected.flatten();
@@ -168,6 +188,7 @@ impl RunWatch {
                 }
             }
             HarnessEvent::SignIn(reading) => self.see_sign_in(*reading),
+            HarnessEvent::Stopped => self.stopped = true,
             HarnessEvent::OptionRefused => self.option_refused = true,
             HarnessEvent::Failed { message } if self.in_container && is_engine_failure(message) => {
                 self.engine_failed = true;
@@ -213,14 +234,22 @@ impl RunWatch {
 
     /// The run failed (an error result, `Failed`, a stream that ended):
     /// readings first, then whether it began, else `BeforeBegan`;
-    /// `NotCounted` when its stream never started, or when the program
-    /// refused one of the turn's options ([`HarnessEvent::OptionRefused`])
-    /// before the run began. A run that saw a result without an error before
-    /// it failed (the program answered, then exited badly) answers what
-    /// [`Self::completed`] answers, and a run that began before a refused
-    /// option reads as any run's.
+    /// `NotCounted` when its stream never started, when the program said the
+    /// run was stopped ([`HarnessEvent::Stopped`], whatever the run did
+    /// before it), when the program refused one of the turn's options
+    /// ([`HarnessEvent::OptionRefused`]) before the run began, or when, on
+    /// the agent's own model ([`Self::own_model`]), the program answered
+    /// with its own error result and nothing else said why. A run that saw a
+    /// result without an error before it failed (the program answered, then
+    /// exited badly) answers what [`Self::completed`] answers, and a run that
+    /// began before a refused option reads as any run's.
     pub fn failed(&self) -> RunEnd {
         if !self.streaming {
+            return RunEnd::NotCounted;
+        }
+        // A stop is not counted, whatever the run did before it (a tool step
+        // would read as a program that began).
+        if self.stopped {
             return RunEnd::NotCounted;
         }
         if self.answered {
@@ -243,6 +272,9 @@ impl RunWatch {
             // The engine or the image failed before the program began: not
             // the program's fault.
             None if self.engine_failed => RunEnd::NotCounted,
+            // The program answered with its own error on the agent's own
+            // model: the model's fault, not the program's.
+            None if self.own_model && self.error_result => RunEnd::NotCounted,
             None => RunEnd::BeforeBegan,
         }
     }
@@ -539,7 +571,7 @@ pub fn hold_sentence(program: AgentProgram, reason: HoldReason, owned: bool) -> 
             "{name}'s usage limit is reached, so its agents wait. Settings, Agent defaults, says when {name} is tried again, and has Try again."
         ),
         HoldReason::Refused if owned => format!(
-            "{name} refused the agents' sign-in, so its agents wait. Sign it in again, then Check now in Sign-ins."
+            "{name} refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins."
         ),
         HoldReason::Refused => format!(
             "{name} refused its sign-in, so its agents wait. Sign it in again on this runtime, then press Try again in Settings, Agent defaults."
@@ -548,10 +580,10 @@ pub fn hold_sentence(program: AgentProgram, reason: HoldReason, owned: bool) -> 
             "{name}'s last two runs failed before they began, so its agents wait. Settings, Agent defaults, says when {name} is tried again, and has Try again."
         ),
         HoldReason::AccountOnHold => format!(
-            "the agents' {name} account is on hold, so its agents wait. When it is restored, Check now in Sign-ins."
+            "the agents' {name} account is on hold, so its agents wait. When it is restored, press Try again on its row in Sign-ins."
         ),
         HoldReason::Organization => format!(
-            "the agents' {name} sign-in is not allowed by its organization, so its agents wait. Assign another in Sign-ins."
+            "the agents' {name} sign-in is not allowed by its organization, so its agents wait. Assign another, then press Try again on its row in Sign-ins."
         ),
         HoldReason::SignedOut => format!(
             "{name} is signed out, so its agents wait. Sign in (Sign-ins shows how), then Check now."
@@ -600,11 +632,11 @@ mod tests {
         );
         assert_eq!(
             hold_sentence(p, HoldReason::AccountOnHold, false),
-            "the agents' Claude Code account is on hold, so its agents wait. When it is restored, Check now in Sign-ins."
+            "the agents' Claude Code account is on hold, so its agents wait. When it is restored, press Try again on its row in Sign-ins."
         );
         assert_eq!(
             hold_sentence(p, HoldReason::Organization, false),
-            "the agents' Claude Code sign-in is not allowed by its organization, so its agents wait. Assign another in Sign-ins."
+            "the agents' Claude Code sign-in is not allowed by its organization, so its agents wait. Assign another, then press Try again on its row in Sign-ins."
         );
         assert_eq!(hold_sentence(p, HoldReason::OtherSignIn, false),
             "Claude Code runs with another sign-in than the one assigned to its agents, so they wait. Sign-ins says which; fix it, then Check now.");
@@ -616,7 +648,9 @@ mod tests {
     fn an_owned_refused_has_the_designs_sentence_and_e1s_stays_for_a_hold_with_no_under() {
         let p = AgentProgram::ClaudeCode;
         assert_eq!(hold_sentence(p, HoldReason::Refused, true),
-            "Claude Code refused the agents' sign-in, so its agents wait. Sign it in again, then Check now in Sign-ins.");
+            "Claude Code refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.");
+        assert_eq!(hold_sentence(AgentProgram::Agy, HoldReason::Refused, true),
+            "agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.");
         assert!(hold_sentence(p, HoldReason::Refused, false)
             .contains("press Try again in Settings, Agent defaults"));
         for reason in [
@@ -1051,6 +1085,63 @@ mod tests {
         HarnessEvent::AssistantText { text: words.into() }
     }
 
+    /// A watch that is streaming, after it has seen what agy's parser gives
+    /// for the lines of `fixture`.
+    fn watching_agy(fixture: &str) -> RunWatch {
+        let mut parser = crate::harness::agy_parser::AgyLines::turn();
+        let mut events = Vec::new();
+        for line in fixture.lines().filter(|line| !line.trim().is_empty()) {
+            events.extend(
+                crate::harness::run::RunParser::line(&mut parser, line)
+                    .unwrap_or_else(|e| panic!("a line was not read: {e}")),
+            );
+        }
+        watching(events)
+    }
+
+    #[test]
+    fn an_interrupted_run_is_not_counted_even_after_a_tool() {
+        let interrupted = include_str!("../tests/fixtures/agy_stream_interrupted.jsonl");
+        let watch = watching_agy(interrupted);
+        // A tool began, which alone would read as a run that answered.
+        assert!(watch.began);
+        assert_eq!(watch.failed(), RunEnd::NotCounted);
+        // The same events without the stop are the run of a program that began.
+        let mut events = vec![HarnessEvent::ToolUse {
+            name: "schedule".into(),
+            summary: String::new(),
+        }];
+        assert_eq!(watching(events.clone()).failed(), RunEnd::Answered);
+        events.push(HarnessEvent::Stopped);
+        assert_eq!(watching(events).failed(), RunEnd::NotCounted);
+        // A stop with nothing begun is not counted either.
+        assert_eq!(
+            watching(vec![HarnessEvent::Stopped]).failed(),
+            RunEnd::NotCounted
+        );
+    }
+
+    #[test]
+    fn a_refused_key_is_refused() {
+        let watch = watching_agy(include_str!(
+            "../tests/fixtures/agy_stream_key_refused.jsonl"
+        ));
+        assert_eq!(watch.failed(), RunEnd::Refused);
+    }
+
+    #[test]
+    fn a_run_with_nothing_begun_is_before_began() {
+        let watch = watching(vec![
+            HarnessEvent::SessionStarted {
+                session_id: "abc".into(),
+            },
+            HarnessEvent::Failed {
+                message: "agy exited with exit status: 1".into(),
+            },
+        ]);
+        assert_eq!(watch.failed(), RunEnd::BeforeBegan);
+    }
+
     fn engine_failed(code: i32) -> HarnessEvent {
         let sentence = crate::engine::container::exit_sentence(code).unwrap_or_default();
         HarnessEvent::Failed {
@@ -1448,6 +1539,90 @@ mod tests {
         // The same failure without the refusal is a run that failed before it
         // began, as ever.
         assert_eq!(watching(vec![failed()]).failed(), RunEnd::BeforeBegan);
+    }
+
+    /// agy's recorded turn whose key was refused, with the refusal's words
+    /// taken out, read by agy's parser: an error result of agy's that no
+    /// reading recognises, then its exit with a status, as that turn ended.
+    fn agy_error_result() -> Vec<HarnessEvent> {
+        let raw = include_str!("../tests/fixtures/agy_stream_key_refused.jsonl")
+            .replace("API key not valid", "a made-up error");
+        let mut parser = crate::harness::agy_parser::AgyLines::turn();
+        let mut events = Vec::new();
+        for line in raw.lines().filter(|line| !line.trim().is_empty()) {
+            events.extend(
+                crate::harness::run::RunParser::line(&mut parser, line)
+                    .unwrap_or_else(|e| panic!("a line was not read: {e}")),
+            );
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, HarnessEvent::TurnCompleted { is_error: true, .. }))
+                && !events.iter().any(|e| matches!(e, HarnessEvent::Refusal(_))),
+            "{events:?}"
+        );
+        events.push(HarnessEvent::Failed {
+            message: "agy exited with status 3".into(),
+        });
+        events
+    }
+
+    #[test]
+    fn an_error_result_on_an_agents_own_model_is_not_counted() {
+        // On the program's default model it failed before it began, as ever.
+        assert_eq!(watching(agy_error_result()).failed(), RunEnd::BeforeBegan);
+        let mut own = watching(agy_error_result());
+        own.own_model();
+        assert_eq!(own.failed(), RunEnd::NotCounted);
+        // Claude Code's error result reads the same: the rule is any program's.
+        let claude = vec![
+            HarnessEvent::TurnCompleted {
+                session_id: "s1".into(),
+                is_error: true,
+                result_text: Some("the run failed".into()),
+            },
+            HarnessEvent::Failed {
+                message: "claude exited with status 1".into(),
+            },
+        ];
+        let mut own = watching(claude);
+        own.own_model();
+        assert_eq!(own.failed(), RunEnd::NotCounted);
+    }
+
+    #[test]
+    fn on_an_agents_own_model_a_crash_a_refusal_and_a_limit_still_count() {
+        let on_own_model = |events| {
+            let mut watch = watching(events);
+            watch.own_model();
+            watch.failed()
+        };
+        // No result at all: a crash.
+        let crash = vec![HarnessEvent::Failed {
+            message: "agy exited with status 2".into(),
+        }];
+        assert_eq!(on_own_model(crash), RunEnd::BeforeBegan);
+        // agy's recorded refused key.
+        let mut refused = watching_agy(include_str!(
+            "../tests/fixtures/agy_stream_key_refused.jsonl"
+        ));
+        refused.own_model();
+        assert_eq!(refused.failed(), RunEnd::Refused);
+        // A `rejected` plan reading before the error result.
+        let resets_at = Some(now() + TimeDelta::hours(1));
+        let mut limited = vec![HarnessEvent::RateLimit(RateLimitReading {
+            status: PlanStatus::Rejected,
+            window: "five_hour".into(),
+            resets_at,
+            utilization: Some(1.0),
+        })];
+        limited.extend(agy_error_result());
+        assert_eq!(on_own_model(limited), RunEnd::Limit { resets_at });
+        // A stream that never started counts nothing, as ever.
+        let mut unstarted = RunWatch::default();
+        unstarted.own_model();
+        assert_eq!(unstarted.failed(), RunEnd::NotCounted);
     }
 
     #[test]

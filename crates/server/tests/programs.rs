@@ -7,42 +7,52 @@
 //! run.
 #![cfg(unix)]
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures::stream::BoxStream;
 use futures::StreamExt;
-use smithagents_core::agent::{AgentProgram, TurnMode, MODE_UNSUPPORTED};
+use smithagents_core::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
 use smithagents_core::event::{Event, EventKind};
+use smithagents_core::limits::{PlanNote, PlanWindow};
 use smithagents_core::plugin::AGENT_COMMAND_LOOKED_UP;
-use smithagents_core::program::{GitState, ProgramState, ProgramsStatus};
-use smithagents_core::secrets::CLAUDE_CODE_SIGN_IN_VARIABLES;
+use smithagents_core::program::{GitState, ProgramState, ProgramStatus, ProgramsStatus};
+use smithagents_core::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
 use smithagents_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, OverrideTo, PluginRuntime, Secret,
     StaticSecrets,
 };
-use smithagents_plugin_protocol::{HostMode, Manifest, SyncPage, SyncRequest, MODE_WORDS};
+use smithagents_plugin_protocol::{
+    HostMode, Manifest, SyncPage, SyncRequest, EFFORT_WORDS, MODE_WORDS,
+};
 use smithagents_server::engine::container::{InFlight, Labels, Limits};
 use smithagents_server::engine::lookup::EngineLookup;
 use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::EventBus;
+use smithagents_server::harness::agy::AgyFolders;
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
     ContainerRun, Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
 };
+use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
+use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
+    AGY_PLUGIN_ID,
 };
+use smithagents_server::program_hold::RunEnd;
 use smithagents_server::programs::{
-    unknown_version_sentence, MissingWhy, ProgramService, Unusable, REFUSES_FOR, USABLE_FOR,
+    not_shown_to_polish, unknown_version_sentence, MissingWhy, PlanRunAnswer, ProgramService,
+    Unusable, REFUSES_FOR, USABLE_FOR,
 };
-use smithagents_server::secrets::AgentEnv;
+use smithagents_server::secrets::{AgentEnv, SecretsService};
 use smithagents_server::store::Store;
 use smithagents_server::tasks::TaskScope;
-use smithagents_test_support::FakeDocker;
+use smithagents_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -970,6 +980,103 @@ async fn a_manifest_naming_every_mode_word_gives_every_mode() {
 }
 
 #[tokio::test]
+async fn each_program_s_status_lists_its_models_and_efforts() {
+    let bin = TempDir::new().unwrap();
+    let finder = || CommandFinder::new(vec![bin.path().into()]);
+    let service = ProgramService::new(manager(finder()).await);
+    let status = service.status().await;
+    let of = |program| {
+        status
+            .programs
+            .iter()
+            .find(|p| p.program == program)
+            .unwrap_or_else(|| panic!("no {program:?} in the status"))
+    };
+
+    let claude = of(AgentProgram::ClaudeCode);
+    let ids: Vec<&str> = claude.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["opus", "sonnet", "haiku", "opus[1m]", "sonnet[1m]"]);
+    let shown: Vec<(&str, Option<&str>)> = claude
+        .models
+        .iter()
+        .map(|m| (m.label.as_str(), m.note.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Claude Opus", None),
+            ("Claude Sonnet", None),
+            ("Claude Haiku", None),
+            ("Claude Opus", Some("1M context")),
+            ("Claude Sonnet", Some("1M context"))
+        ]
+    );
+    assert_eq!(claude.efforts, Effort::ALL);
+
+    let agy = of(AgentProgram::Agy);
+    let carbon = agy
+        .models
+        .iter()
+        .find(|m| m.id == "gemini-4-carbon-medium")
+        .unwrap_or_else(|| panic!("agy lists no gemini-4-carbon-medium: {agy:?}"));
+    assert_eq!(
+        (carbon.label.as_str(), carbon.note.as_deref()),
+        ("Gemini 4 Carbon (Medium)", None)
+    );
+    let flash: Vec<&str> = agy
+        .models
+        .iter()
+        .map(|m| m.id.as_str())
+        .filter(|id| id.starts_with("gemini-3.8-flash-"))
+        .collect();
+    assert!(flash.is_empty(), "{flash:?}");
+    assert!(agy.efforts.is_empty(), "{agy:?}");
+
+    let codex = of(AgentProgram::Codex);
+    assert!(
+        codex.models.is_empty() && codex.efforts.is_empty(),
+        "{codex:?}"
+    );
+    for program in AgentProgram::ALL {
+        assert_eq!(
+            service.efforts_of(program),
+            of(program).efforts,
+            "{program:?}"
+        );
+    }
+
+    // With no agent provider, none.
+    let none = ProgramService::new(manager_of(Vec::new(), finder()).await);
+    for p in none.status().await.programs {
+        assert!(p.models.is_empty() && p.efforts.is_empty(), "{p:?}");
+        assert!(none.efforts_of(p.program).is_empty(), "{:?}", p.program);
+    }
+}
+
+#[tokio::test]
+async fn a_manifest_naming_every_effort_word_gives_every_effort() {
+    // The manifest's effort words and the daemon's efforts are two lists: a
+    // manifest that names every word, in any order, gives back every effort,
+    // from least to most.
+    let words = EFFORT_WORDS
+        .iter()
+        .rev()
+        .map(|word| format!("\"{word}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = agent("every", "claude_code", &["EVERY_KEY"], None).replace(
+        "[provides.agent]\n",
+        &format!("[provides.agent]\nefforts = [{words}]\n"),
+    );
+    let m = manager_of(vec![builtin(&text)], CommandFinder::new(Vec::new())).await;
+    let service = ProgramService::new(m);
+    assert_eq!(service.efforts_of(AgentProgram::ClaudeCode), Effort::ALL);
+    // And the other way: every word a manifest may name is one of the
+    // daemon's efforts.
+    assert_eq!(EFFORT_WORDS, Effort::ALL.map(Effort::word));
+}
+
+#[tokio::test]
 async fn installable_is_false_under_a_flag_or_the_guard() {
     let bin = TempDir::new().unwrap();
     let flagged = CommandFinder::new(vec![bin.path().into()]).with_override(
@@ -1464,8 +1571,9 @@ async fn a_provider_s_default_model_is_given_when_the_runtime_names_none() {
 /// for a polish pass alike, whichever way it was read.
 #[tokio::test]
 async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn_and_a_pass() {
-    // The only test of this binary that gives a run a bad model, so the
-    // seam's lines in the shared log are this test's own.
+    // The only test of this binary whose bad model reaches the shared log
+    // (agy's warns to its own thread's subscriber), so the seam's lines
+    // there are this test's own.
     let logs = logs();
     let (bin, records) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     wrapped_claude(bin.path(), records.path());
@@ -1577,6 +1685,1208 @@ async fn a_stored_model_that_is_not_a_model_name_is_no_model_for_a_turn_and_a_pa
 }
 
 // ---------------------------------------------------------------------------
+// agy, given its folders
+
+/// agy's model when the runtime names none: its embedded manifest's, read
+/// from the manifest, so a new default there needs no change here.
+fn agy_default_model() -> String {
+    embedded_plugins()
+        .into_iter()
+        .find(|plugin| plugin.manifest.id().as_ref() == AGY_PLUGIN_ID)
+        .and_then(|plugin| plugin.manifest.provides().agent.clone())
+        .and_then(|agent| agent.default_model)
+        .unwrap_or_else(|| panic!("agy's embedded manifest names no default model"))
+}
+
+/// A temp folder holding `bin/agy` (a guarded wrapper of fake-agy that
+/// replays the hello stream and records each run's arguments in
+/// `records/args`; its `--version` says `1.5.18` and records nothing), an
+/// empty `cwd` and the daemon's `home`.
+struct AgyFx {
+    tmp: TempDir,
+    agy: PathBuf,
+}
+
+impl AgyFx {
+    fn new() -> AgyFx {
+        AgyFx::wrapping(|_| String::new())
+    }
+
+    /// [`AgyFx::new`] whose wrapper first runs the lines `before` writes for
+    /// the temp folder.
+    fn wrapping(before: impl FnOnce(&Path) -> String) -> AgyFx {
+        let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+        for name in ["bin", "records", "cwd", "home"] {
+            std::fs::create_dir(tmp.path().join(name))
+                .unwrap_or_else(|e| panic!("no {name} folder: {e}"));
+        }
+        let mut body = before(tmp.path());
+        for (name, value) in [
+            ("FAKE_AGY_FIXTURE", agy_fixture("agy_stream_hello.jsonl")),
+            (
+                "FAKE_AGY_ARGS_FILE",
+                tmp.path().join("records").join("args"),
+            ),
+        ] {
+            body.push_str(&format!(
+                "export {name}={}\n",
+                sh_quoted(&value.to_string_lossy())
+            ));
+        }
+        body.push_str(&format!(
+            "exec {} \"$@\"",
+            sh_quoted(&fake_agy().to_string_lossy())
+        ));
+        let agy = shell_script(&tmp.path().join("bin").join("agy"), &body);
+        AgyFx { tmp, agy }
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    /// A finder that gives agy's flag the wrapper and looks up the other
+    /// programs in `bin`.
+    fn finder(&self) -> CommandFinder {
+        CommandFinder::new(vec![self.dir("bin")]).with_override(
+            "agy",
+            CommandOverride {
+                flag: "--agy-bin".into(),
+                to: OverrideTo::Path(self.agy.clone()),
+            },
+        )
+    }
+
+    /// A program service of [`Self::finder`]; with agy's folders in `home`
+    /// when `folders`.
+    async fn service(&self, folders: bool) -> ProgramService {
+        let service = ProgramService::new(manager(self.finder()).await);
+        if folders {
+            service.with_agy(AgyFolders::of(&Paths {
+                home: self.dir("home"),
+            }))
+        } else {
+            service
+        }
+    }
+
+    /// Whether agy ran anything but `--version`.
+    fn ran(&self) -> bool {
+        self.dir("records").join("args").exists()
+    }
+
+    /// The arguments of agy's last run.
+    fn args(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir("records").join("args"))
+            .unwrap_or_else(|e| panic!("agy recorded no arguments: {e}"))
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The daemon's harness over `service`, its agy runs given a made-up
+    /// snapshot of the daemon's environment: `PATH` (the test's own, for the
+    /// stand-in's tools) and `HOME` (the temp home). So a key in the shell
+    /// that runs the tests never reaches agy.
+    fn programs(&self, service: ProgramService) -> Programs {
+        let snapshot = vec![
+            (
+                OsString::from("PATH"),
+                std::env::var_os("PATH").unwrap_or_default(),
+            ),
+            (OsString::from("HOME"), self.dir("home").into_os_string()),
+        ];
+        Programs::new(service, TaskScope::new()).with_env_snapshot(snapshot)
+    }
+
+    /// One turn of `req` through `programs`, to its end.
+    async fn turn(&self, programs: &Programs, req: TurnRequest) -> Vec<HarnessEvent> {
+        match programs.run_turn(req).await {
+            Ok(stream) => stream.collect().await,
+            Err(e) => panic!("agy's turn was refused: {e}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn with_its_folders_agy_is_checked_and_runs() {
+    let fx = AgyFx::new();
+    let service = fx.service(true).await;
+    let status = checked(&service, &fx.dir("bin")).await;
+    let agy = &status.programs[1];
+    assert_eq!(
+        (
+            agy.program,
+            agy.state,
+            agy.version.as_deref(),
+            agy.path.as_deref(),
+            agy.message.as_deref()
+        ),
+        (
+            AgentProgram::Agy,
+            ProgramState::Ok,
+            Some("1.5.18"),
+            fx.agy.to_str(),
+            None
+        )
+    );
+    let programs = fx.programs(service);
+    let events = fx
+        .turn(&programs, turn(AgentProgram::Agy, &fx.dir("cwd")))
+        .await;
+    let text: String = events
+        .iter()
+        .filter_map(|event| match event {
+            HarnessEvent::AssistantText { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "hello\n", "{events:?}");
+    assert!(
+        matches!(
+            events.last(),
+            Some(HarnessEvent::TurnCompleted {
+                is_error: false,
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+    let own_folder = fx.dir("home").join("agy-home").display().to_string();
+    assert_eq!(fx.args()[..2], ["--gemini_dir".to_owned(), own_folder]);
+}
+
+#[tokio::test]
+async fn without_its_folders_agy_stays_unsupported() {
+    let fx = AgyFx::new();
+    let service = fx.service(false).await;
+    let status = checked(&service, &fx.dir("bin")).await;
+    let agy = &status.programs[1];
+    assert_eq!(
+        (agy.program, agy.state, agy.message.as_deref()),
+        (
+            AgentProgram::Agy,
+            ProgramState::Unsupported,
+            Some("This daemon cannot run agy yet.")
+        )
+    );
+    let programs = Programs::new(service, TaskScope::new());
+    let cwd = fx.dir("cwd");
+    let Err(turn_err) = programs.run_turn(turn(AgentProgram::Agy, &cwd)).await else {
+        panic!("agy's turn ran without its folders")
+    };
+    let Err(pass_err) = programs
+        .run_structured(structured(AgentProgram::Agy, &cwd))
+        .await
+    else {
+        panic!("agy's pass ran without its folders")
+    };
+    for err in [turn_err, pass_err] {
+        assert_eq!(err.to_string(), "This daemon cannot run agy yet.");
+    }
+    assert!(!fx.ran(), "nothing ran");
+}
+
+#[tokio::test]
+async fn agy_gets_the_default_model_when_the_stored_one_is_not_a_name() {
+    // The bad model's warning goes to this thread's own subscriber, never to
+    // the binary's shared log, whose lines of it another test counts.
+    let _own_log = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .finish(),
+    );
+    let fx = AgyFx::new();
+    let programs = fx.programs(fx.service(true).await);
+    let default = agy_default_model();
+    for (stored, given) in [
+        ("-p rm", default.as_str()),
+        ("gemini-3.8-flash-high", "gemini-3.8-flash-high"),
+    ] {
+        let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
+        req.model = Some(stored.into());
+        fx.turn(&programs, req).await;
+        let args = fx.args();
+        assert!(
+            args.windows(2).any(|w| w == ["--model", given]),
+            "{stored}: {args:?}"
+        );
+        assert!(!args.iter().any(|a| a == "-p rm"), "{stored}: {args:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_polish_pass_under_agy_does_not_start() {
+    let fx = AgyFx::new();
+    let programs = Programs::new(fx.service(true).await, TaskScope::new());
+    let cwd = fx.dir("cwd");
+    match programs
+        .run_structured(structured(AgentProgram::Agy, &cwd))
+        .await
+    {
+        Err(HarnessError::ProgramUnavailable { program, sentence }) => assert_eq!(
+            (program, sentence),
+            (AgentProgram::Agy, not_shown_to_polish(AgentProgram::Agy))
+        ),
+        other => panic!("agy's pass was not refused: {other:?}"),
+    }
+    assert!(!fx.ran(), "nothing ran");
+    assert!(
+        !fx.dir("home").join("logs").exists() && !fx.dir("home").join("run").exists(),
+        "no log or schema file was made"
+    );
+    let codex = programs
+        .run_structured(structured(AgentProgram::Codex, &cwd))
+        .await
+        .map_err(|e| e.to_string());
+    assert_eq!(
+        codex.err().as_deref(),
+        Some("This daemon cannot run Codex yet.")
+    );
+}
+
+#[tokio::test]
+async fn an_agy_runs_key_use_reaches_the_services_own_note() {
+    let fx = AgyFx::new();
+    let service = fx.service(true).await;
+    // The note the limits monitor is given: a clone is the same cell.
+    let note = service.agy_key_use();
+    assert_eq!(note.on_key(), None);
+    let programs = fx.programs(service);
+    let mut req = turn(AgentProgram::Agy, &fx.dir("cwd"));
+    req.env = AgentEnv::new(vec![(
+        "GEMINI_API_KEY".into(),
+        Secret::new("sa-made-up-gemini-key"),
+    )]);
+    fx.turn(&programs, req).await;
+    assert!(fx.ran(), "agy ran");
+    assert_eq!(note.on_key(), Some(true));
+}
+
+// ---------------------------------------------------------------------------
+// agy's plan run, in the program service
+
+/// agy's status while its plan run shows it refusing its own folder.
+const OWN_FOLDER: &str = "This agy does not take --gemini_dir, which SmithAgents needs to run agy in a folder of its own rather than in yours. Use a version of agy that takes it on this runtime, then Check again in Settings, Agent defaults.";
+
+/// A plan run's answer that is kept until Check again or a new version.
+const PINNED: PlanRunAnswer = PlanRunAnswer::Unknown { pinned: true };
+
+/// The time of the plan runs' clock when a test starts.
+fn plan_start() -> DateTime<Utc> {
+    "2026-11-29T12:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("not a time: {e}"))
+}
+
+/// The lines the plan run's wrapper runs first, for the temp folder `tmp`: a
+/// line in `records/runs` for each run but `--version` (counted here, since a
+/// run agy refuses for its folder exits before fake-agy logs it); `control/`
+/// read at each run (`version`, exported as `FAKE_AGY_VERSION`; `refuse`,
+/// which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1` while it is there; `sleep`,
+/// exported as `FAKE_AGY_USAGE_SLEEP`; `usage`, the file `/usage` prints); a
+/// run's pid in `records/pid`; then `extra`.
+fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
+    let at = |path: &str| sh_quoted(&tmp.join(path).to_string_lossy());
+    let control = at("control");
+    let mut lines = format!(
+        "if [ \"$#\" -ne 1 ] || [ \"$1\" != --version ]; then echo run >> {runs}; fi\n\
+         if [ -f {control}/version ]; then FAKE_AGY_VERSION=$(cat {control}/version); export FAKE_AGY_VERSION; fi\n\
+         if [ -f {control}/refuse ]; then export FAKE_AGY_REFUSE_GEMINI_DIR=1; fi\n\
+         if [ -f {control}/sleep ]; then FAKE_AGY_USAGE_SLEEP=$(cat {control}/sleep); export FAKE_AGY_USAGE_SLEEP; fi\n\
+         export FAKE_AGY_CONTROL_DIR={control}\n\
+         export FAKE_AGY_PID_FILE={pid}\n",
+        runs = at("records/runs"),
+        pid = at("records/pid"),
+    );
+    for (name, value) in extra {
+        lines.push_str(&format!("export {name}={}\n", sh_quoted(value)));
+    }
+    lines
+}
+
+/// agy's plan run in a program service: [`AgyFx`] whose wrapper starts with
+/// [`plan_wrapper_lines`], and a service given agy's folders, a limits
+/// monitor (`limits`, a clone of the service's) and a task scope for its
+/// plan readings, and its holds, on one store and one clock; the monitor and
+/// a secrets service on the daemon's home publish on `bus`.
+struct PlanFx {
+    agy: AgyFx,
+    store: Store,
+    clock: Arc<FixedClock>,
+    tasks: TaskScope,
+    manager: PluginManager,
+    bus: EventBus,
+    secrets: SecretsService,
+    limits: LimitsMonitor,
+    service: ProgramService,
+}
+
+impl PlanFx {
+    async fn new(extra: &[(&str, &str)]) -> PlanFx {
+        PlanFx::with_limit(extra, None).await
+    }
+
+    /// [`Self::new`], with the service's plan-run limit `limit` when given.
+    async fn with_limit(extra: &[(&str, &str)], limit: Option<Duration>) -> PlanFx {
+        PlanFx::build(extra, limit, None).await
+    }
+
+    /// [`Self::new`], whose service reads agy's key use from the names of
+    /// its secrets service's `[agent_env]` and from `inherited`, a made-up
+    /// list of the daemon's variables.
+    async fn with_names(extra: &[(&str, &str)], inherited: &[(&str, &str)]) -> PlanFx {
+        PlanFx::build(extra, None, Some(inherited)).await
+    }
+
+    async fn build(
+        extra: &[(&str, &str)],
+        limit: Option<Duration>,
+        inherited: Option<&[(&str, &str)]>,
+    ) -> PlanFx {
+        let extra: Vec<(String, String)> = extra
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        let agy = AgyFx::wrapping(|tmp| plan_wrapper_lines(tmp, &extra));
+        std::fs::create_dir(agy.dir("control"))
+            .unwrap_or_else(|e| panic!("no control folder: {e}"));
+        let manager = manager(agy.finder()).await;
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("no store: {e}"));
+        let utc = FixedOffset::east_opt(0).unwrap_or_else(|| panic!("no offset"));
+        let clock = Arc::new(FixedClock::new(plan_start(), utc));
+        let tasks = TaskScope::new();
+        let bus = EventBus::new(64);
+        let paths = Paths {
+            home: agy.dir("home"),
+        };
+        let secrets = SecretsService::new(
+            &paths,
+            &[],
+            CommandFinder::new(Vec::new()),
+            bus.clone(),
+            None,
+        );
+        let limits = LimitsMonitor::new(
+            store.clone(),
+            bus.clone(),
+            agy.dir("home"),
+            Arc::new(ScriptedProbe::default()),
+            clock.clone(),
+            None,
+        );
+        let mut service = ProgramService::new(manager.clone()).with_agy(AgyFolders::of(&paths));
+        if let Some(inherited) = inherited {
+            let inherited = inherited
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+                .collect();
+            service = service.with_agent_env_names(secrets.clone(), inherited);
+        }
+        let mut service = service.with_plan_readings(limits.clone(), tasks.clone());
+        if let Some(limit) = limit {
+            service = service.with_plan_run_timeout(limit);
+        }
+        let service = service
+            .with_holds(store.clone(), clock.clone())
+            .await
+            .unwrap_or_else(|e| panic!("no holds: {e}"));
+        PlanFx {
+            agy,
+            store,
+            clock,
+            tasks,
+            manager,
+            bus,
+            secrets,
+            limits,
+            service,
+        }
+    }
+
+    /// Names a Gemini API key in `[agent_env]`, by a pointer to a variable
+    /// nothing sets: the key use reads its name alone.
+    async fn name_the_key(&self) {
+        let pointer = PointerInput::Env {
+            name: "MADE_UP_GEMINI_SOURCE".into(),
+        };
+        self.secrets
+            .set_variable("GEMINI_API_KEY", &pointer)
+            .await
+            .unwrap_or_else(|e| panic!("the key was not named: {e}"));
+    }
+
+    /// Waits, at most 15 s, until the start's plan run has recorded agy's four
+    /// windows, then for its lock (held to the run's end, its publish
+    /// included): every event after this is the test's own.
+    async fn start_ended(&self) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        while self.agy_windows().await.len() < 4 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start's plan run never recorded"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        self.answer().await;
+    }
+
+    /// Waits, at most 5 s, until the service's key note reads `want`.
+    async fn key_use_becomes(&self, want: Option<bool>, what: &str) {
+        let note = self.service.agy_key_use();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while note.on_key() != want {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{what}: the key note reads {:?}, not {want:?}",
+                note.on_key()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// agy's status after a check, git a stand-in of the test's own.
+    async fn check(&self) -> ProgramStatus {
+        checked(&self.service, &self.agy.dir("bin")).await.programs[1].clone()
+    }
+
+    /// How many times agy ran, `--version` aside.
+    fn runs(&self) -> usize {
+        std::fs::read_to_string(self.agy.dir("records").join("runs"))
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    /// The service's clock, `secs` seconds on.
+    fn later(&self, secs: i64) {
+        self.clock.advance(TimeDelta::seconds(secs));
+    }
+
+    /// Writes `text` to the wrapper's `control/<name>`.
+    fn control(&self, name: &str, text: &str) {
+        std::fs::write(self.agy.dir("control").join(name), text)
+            .unwrap_or_else(|e| panic!("control/{name}: {e}"));
+    }
+
+    /// Removes the wrapper's `control/<name>`.
+    fn uncontrol(&self, name: &str) {
+        std::fs::remove_file(self.agy.dir("control").join(name))
+            .unwrap_or_else(|e| panic!("control/{name}: {e}"));
+    }
+
+    /// An agy turn's end, then every plan run it started has ended.
+    async fn turn_ended(&self) {
+        self.service
+            .record_run(AgentProgram::Agy, RunEnd::Answered, None)
+            .await;
+        wait_until("the plan runs to end", Duration::from_secs(15), || {
+            self.tasks.active_count() == 0
+        })
+        .await;
+    }
+
+    /// agy's stored plan windows.
+    async fn agy_windows(&self) -> Vec<PlanWindow> {
+        self.store
+            .plan_windows()
+            .await
+            .unwrap_or_else(|e| panic!("the plan windows could not be read: {e}"))
+            .into_iter()
+            .filter(|window| window.program == AgentProgram::Agy)
+            .collect()
+    }
+
+    /// The plan notes the limits monitor lists now.
+    async fn plan_notes(&self) -> Vec<PlanNote> {
+        self.limits
+            .status()
+            .await
+            .unwrap_or_else(|e| panic!("no limits status: {e}"))
+            .plan_notes
+    }
+
+    /// What `plan_run(Agy)` answers.
+    async fn answer(&self) -> Option<PlanRunAnswer> {
+        self.service
+            .plan_run(AgentProgram::Agy)
+            .await
+            .map(|run| run.answer)
+    }
+
+    /// After a pinned answer, nothing runs again until Check again, which
+    /// forgets a pin whatever its age.
+    async fn pins_until_check_again(&self, pin: Pin) {
+        self.check().await;
+        assert_eq!(self.answer().await, Some(PINNED), "{pin:?}");
+        assert_eq!(self.runs(), 1, "{pin:?}");
+        self.later(61);
+        self.turn_ended().await;
+        assert_eq!(self.runs(), 1, "{pin:?}: a turn's end past the minute");
+        self.answer().await;
+        assert_eq!(self.runs(), 1, "{pin:?}: plan_run itself");
+        self.check().await;
+        assert_eq!(self.runs(), 2, "{pin:?}: Check again");
+        // Pinned afresh: Check again 10 s on does not wait out the minute.
+        self.later(10);
+        self.check().await;
+        assert_eq!(self.runs(), 3, "{pin:?}: Check again inside the minute");
+    }
+
+    /// After a pinned answer, a new version of agy runs again.
+    async fn pin_ends_with_a_new_version(&self, pin: Pin) {
+        self.check().await;
+        assert_eq!(self.answer().await, Some(PINNED), "{pin:?}");
+        self.control("version", "1.5.19");
+        // The held answer is aged by real time, not by the service's clock: it
+        // is made fresh here, as in a daemon the next `runnable` past 60 s
+        // reads it.
+        let id = self.service.status().await.programs[1].plugin_id.clone();
+        let id = id.unwrap_or_else(|| panic!("agy has no plugin"));
+        self.manager
+            .checked_commands(&id, Duration::ZERO)
+            .await
+            .unwrap_or_else(|e| panic!("agy was not checked: {e}"));
+        self.later(61);
+        self.turn_ended().await;
+        assert_eq!(self.runs(), 2, "{pin:?}: a new version");
+    }
+}
+
+/// How a plan run's answer comes to be pinned.
+#[derive(Debug, Clone, Copy)]
+enum Pin {
+    /// `/usage` prints made-up text with no window, and exits 0.
+    NoWindow,
+    /// `/usage` sleeps past the service's plan-run limit.
+    PastTheLimit,
+}
+
+impl Pin {
+    async fn fixture(self) -> PlanFx {
+        match self {
+            Pin::NoWindow => {
+                let fx = PlanFx::new(&[]).await;
+                let text = fx.agy.dir("made-up-usage.txt");
+                std::fs::write(&text, "a made-up answer of the model\n")
+                    .unwrap_or_else(|e| panic!("the made-up text: {e}"));
+                fx.control("usage", &text.to_string_lossy());
+                fx
+            }
+            Pin::PastTheLimit => {
+                PlanFx::with_limit(
+                    &[("FAKE_AGY_USAGE_SLEEP", "30")],
+                    Some(Duration::from_millis(300)),
+                )
+                .await
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_check_runs_agys_plan_run_and_records_its_readings() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1, "one plan run");
+    let windows = fx.agy_windows().await;
+    assert_eq!(windows.len(), 4, "{windows:?}");
+    assert!(
+        windows.iter().all(|w| w.seen_at == fx.clock.now()),
+        "{windows:?}"
+    );
+    let five_hour = windows
+        .iter()
+        .find(|w| w.window == "gemini_models.five_hour")
+        .unwrap_or_else(|| panic!("{windows:?}"));
+    assert_eq!(five_hour.utilization, Some(0.01));
+}
+
+#[tokio::test]
+async fn two_checks_within_a_minute_make_one_run() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    let first = fx.clock.now();
+    fx.later(59);
+    fx.check().await;
+    assert_eq!(fx.runs(), 1, "59 s on");
+    let at = fx
+        .service
+        .plan_run(AgentProgram::Agy)
+        .await
+        .map(|run| run.at);
+    assert_eq!(at, Some(first));
+    fx.later(2);
+    fx.check().await;
+    assert_eq!(fx.runs(), 2, "61 s on");
+}
+
+#[tokio::test]
+async fn a_plan_run_exactly_a_minute_old_is_made_again() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    fx.later(60);
+    fx.check().await;
+    assert_eq!(fx.runs(), 2, "exactly a minute on");
+}
+
+#[tokio::test]
+async fn a_turns_end_makes_one_when_the_last_is_older() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    fx.later(61);
+    fx.turn_ended().await;
+    assert_eq!(fx.runs(), 2, "the last 61 s old");
+    fx.later(30);
+    fx.turn_ended().await;
+    assert_eq!(fx.runs(), 2, "within the minute");
+}
+
+#[tokio::test]
+async fn a_new_agy_version_is_tried_again_within_the_minute() {
+    for new_version in [true, false] {
+        let fx = PlanFx::new(&[]).await;
+        fx.control("refuse", "");
+        let agy = fx.check().await;
+        assert_eq!(
+            (agy.state, agy.message.as_deref()),
+            (ProgramState::Unsupported, Some(OWN_FOLDER))
+        );
+        fx.uncontrol("refuse");
+        if new_version {
+            fx.control("version", "1.5.19");
+        }
+        fx.later(10);
+        let agy = fx.check().await;
+        if new_version {
+            assert_eq!(fx.runs(), 2, "a new version runs again");
+            assert_eq!(
+                (agy.state, agy.version.as_deref(), agy.message.as_deref()),
+                (ProgramState::Ok, Some("1.5.19"), None)
+            );
+        } else {
+            assert_eq!(fx.runs(), 1, "the same version within the minute");
+            assert_eq!(
+                (agy.state, agy.message.as_deref()),
+                (ProgramState::Unsupported, Some(OWN_FOLDER))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_agy_that_refuses_its_folder_is_unsupported_and_runs_nothing() {
+    let fx = PlanFx::new(&[]).await;
+    fx.control("refuse", "");
+    fx.check().await;
+    let agy = fx.service.status().await.programs[1].clone();
+    assert_eq!(
+        (
+            agy.state,
+            agy.message.as_deref(),
+            agy.path.as_deref(),
+            agy.version.as_deref()
+        ),
+        (
+            ProgramState::Unsupported,
+            Some(OWN_FOLDER),
+            fx.agy.agy.to_str(),
+            Some("1.5.18")
+        )
+    );
+    assert_eq!(
+        fx.service.runnable(AgentProgram::Agy).await.err(),
+        Some(Unusable::RefusesOwnFolder {
+            program: AgentProgram::Agy
+        })
+    );
+    let programs = Programs::new(fx.service.clone(), TaskScope::new());
+    match programs
+        .run_turn(turn(AgentProgram::Agy, &fx.agy.dir("cwd")))
+        .await
+    {
+        Err(HarnessError::ProgramUnavailable { program, sentence }) => assert_eq!(
+            (program, sentence.as_str()),
+            (AgentProgram::Agy, OWN_FOLDER)
+        ),
+        Err(other) => panic!("not the folder's sentence: {other}"),
+        Ok(_) => panic!("agy's turn ran"),
+    }
+    assert!(!fx.agy.ran(), "the arguments were never written");
+}
+
+#[tokio::test]
+async fn an_unknown_answer_changes_nothing() {
+    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_EXIT", "1")]).await;
+    let agy = fx.check().await;
+    assert_eq!(agy.state, ProgramState::Ok);
+    assert!(fx.agy_windows().await.is_empty(), "nothing recorded");
+    assert_eq!(
+        fx.answer().await,
+        Some(PlanRunAnswer::Unknown { pinned: false })
+    );
+    assert_eq!(fx.runs(), 1);
+    fx.later(61);
+    fx.turn_ended().await;
+    assert_eq!(fx.runs(), 2, "a turn's end 61 s on");
+}
+
+#[tokio::test]
+async fn a_pinned_unknown_runs_again_only_after_check_again() {
+    for pin in [Pin::NoWindow, Pin::PastTheLimit] {
+        pin.fixture().await.pins_until_check_again(pin).await;
+        pin.fixture().await.pin_ends_with_a_new_version(pin).await;
+    }
+}
+
+/// agy's note while its plan run's answer is pinned.
+fn agy_unread() -> PlanNote {
+    PlanNote {
+        program: AgentProgram::Agy,
+        message: "agy's plan limits could not be read. Check again to try again.".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_unknown_puts_a_note_and_a_reading_takes_it_away() {
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.answer().await, Some(PINNED));
+    assert_eq!(fx.plan_notes().await, [agy_unread()]);
+    // `/usage` prints its four lines again.
+    fx.uncontrol("usage");
+    fx.check().await;
+    assert_eq!(fx.runs(), 2, "Check again ran it");
+    assert_eq!(fx.plan_notes().await, [], "a reading takes the note away");
+    assert_eq!(
+        fx.agy_windows().await.len(),
+        4,
+        "and its windows are recorded"
+    );
+}
+
+/// Check again pressed while a turn's plan run runs: the pin that run leaves
+/// is forgotten too, so Check again runs agy once more and the note goes.
+#[tokio::test]
+async fn check_again_during_a_turns_plan_run_forgets_the_pin_it_leaves() {
+    // A limit long enough for the runs that read, under load too.
+    let fx = PlanFx::with_limit(&[], Some(Duration::from_secs(5))).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    fx.later(61);
+    // The turn's plan run sleeps past the limit (5 s), so it ends pinned.
+    fx.control("sleep", "30");
+    fx.service
+        .record_run(AgentProgram::Agy, RunEnd::Answered, None)
+        .await;
+    let pid_file = fx.agy.dir("records").join("pid");
+    wait_until("the turn's plan run", Duration::from_secs(15), || {
+        std::fs::read_to_string(&pid_file).is_ok_and(|text| text.trim().parse::<i32>().is_ok())
+    })
+    .await;
+    // Read by that run already; the next reads its four windows.
+    fx.uncontrol("sleep");
+    // Pressed while the turn's run holds the plan run's lock.
+    fx.check().await;
+    assert_eq!(fx.runs(), 3, "Check again ran agy after the turn's run");
+    assert_eq!(fx.plan_notes().await, [], "a reading takes the note away");
+}
+
+#[tokio::test]
+async fn an_unpinned_unknown_puts_no_note() {
+    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_EXIT", "1")]).await;
+    fx.check().await;
+    assert_eq!(
+        fx.answer().await,
+        Some(PlanRunAnswer::Unknown { pinned: false })
+    );
+    assert_eq!(fx.plan_notes().await, []);
+}
+
+#[tokio::test]
+async fn four_disabled_windows_put_no_note() {
+    let usage = std::fs::read_to_string(agy_fixture("agy_usage.txt"))
+        .unwrap_or_else(|e| panic!("agy_usage.txt: {e}"));
+    let text: String = usage
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            format!("{}\t{}\tdisabled\t\n", fields[0], fields[1])
+        })
+        .collect();
+    assert_eq!(text.lines().count(), 4, "{text:?}");
+    let fx = PlanFx::new(&[]).await;
+    let file = fx.agy.dir("disabled-usage.txt");
+    std::fs::write(&file, text).unwrap_or_else(|e| panic!("the disabled lines: {e}"));
+    fx.control("usage", &file.to_string_lossy());
+    fx.check().await;
+    assert_eq!(fx.answer().await, Some(PlanRunAnswer::Read(vec![])));
+    assert_eq!(fx.plan_notes().await, []);
+    assert_eq!(fx.agy_windows().await, [], "agy has no stored window");
+}
+
+#[tokio::test]
+async fn a_note_goes_when_agy_no_longer_runs() {
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.plan_notes().await, [agy_unread()]);
+    std::fs::remove_file(&fx.agy.agy).unwrap_or_else(|e| panic!("the wrapper: {e}"));
+    let agy = fx.check().await;
+    assert_eq!(agy.state, ProgramState::Missing);
+    assert_eq!(fx.plan_notes().await, [], "no plan run, no note");
+}
+
+#[tokio::test]
+async fn a_provider_without_a_plan_run_has_none() {
+    let fx = PlanFx::new(&[]).await;
+    let bin = fx.agy.dir("bin");
+    stand_in(&bin, "claude", "2.1.332 (Claude Code)");
+    assert_eq!(fx.service.plan_run(AgentProgram::ClaudeCode).await, None);
+    assert_eq!(runs_of(&bin, "claude"), Vec::<String>::new(), "nothing ran");
+}
+
+/// A made-up provider of Claude Code whose manifest declares a plan run of its
+/// own, with the arguments agy's has.
+const OWN_RUN_PROVIDER: &str = "id = \"own-run\"\nname = \"Agent own-run\"\nversion = \"0.1.0\"\ncontract = 1\nhost = \"in-process\"\n\n\
+     [[commands]]\nname = \"own-cli\"\nlabel = \"own CLI\"\nmin_version = \"1.0.0\"\n\n\
+     [provides.agent]\nsign_in_variables = [\"OWN_KEY\"]\nplan_windows = \"own_run\"\n\n\
+     [provides.agent.command]\nadapter = \"claude_code\"\ncommand = \"own-cli\"\nplan_windows_args = [\"-p\", \"/usage\"]\n";
+
+#[tokio::test]
+async fn another_providers_own_run_never_gets_agys_command() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no bin folder: {e}"));
+    stand_in(&bin, "own-cli", "1.0.0");
+    let finder = CommandFinder::new(vec![bin.clone()]);
+    let service = ProgramService::new(manager_of(vec![builtin(OWN_RUN_PROVIDER)], finder).await)
+        .with_agy(AgyFolders::of(&Paths {
+            home: tmp.path().join("home"),
+        }));
+    assert_eq!(service.plan_run(AgentProgram::ClaudeCode).await, None);
+    // Its version may be read; agy's folders and `/usage` never reach it.
+    assert!(
+        !runs_of(&bin, "own-cli").iter().any(|run| run == "run"),
+        "{:?}",
+        runs_of(&bin, "own-cli")
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_the_plan_runs_check_finds_is_published() {
+    let fx = PlanFx::new(&[]).await;
+    let id = fx.service.status().await.programs[1].plugin_id.clone();
+    let id = id.unwrap_or_else(|| panic!("agy has no plugin"));
+    let bus = EventBus::new(64);
+    let mut events = bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    let _handle = fx.service.start(bus.clone(), CancellationToken::new());
+    // The start's check is published, then its plan run records.
+    next_programs_updated(&mut events).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while fx.agy_windows().await.len() < 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the start's plan run never recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // agy is now too old, and its check says so; nothing has published it.
+    fx.control("version", "1.5.0");
+    fx.manager
+        .checked_commands(&id, Duration::ZERO)
+        .await
+        .unwrap_or_else(|e| panic!("agy was not checked: {e}"));
+    assert!(no_programs_updated(&mut events), "published before the run");
+    // The plan run's own check reads the refusal: it runs nothing and says so.
+    assert_eq!(fx.answer().await, None);
+    assert!(
+        !no_programs_updated(&mut events),
+        "the refusal the plan run found was not published"
+    );
+    assert_eq!(fx.runs(), 1, "only the start's plan run ran");
+    assert_eq!(
+        fx.service.status().await.programs[1].state,
+        ProgramState::TooOld
+    );
+}
+
+#[tokio::test]
+async fn the_start_check_publishes_before_its_plan_run() {
+    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_SLEEP", "5")]).await;
+    let bus = EventBus::new(64);
+    let mut events = bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    let _handle = fx.service.start(bus.clone(), CancellationToken::new());
+    next_programs_updated(&mut events).await;
+    assert_eq!(
+        fx.service.status().await.programs[1].state,
+        ProgramState::Ok
+    );
+    assert!(
+        fx.agy_windows().await.is_empty(),
+        "published before the plan run ended"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while fx.agy_windows().await.len() < 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the plan run's four windows never came"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_plan_run_after_a_turn_ends_with_the_scope() {
+    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_SLEEP", "30")]).await;
+    // No plan run yet: the last is older than any minute.
+    fx.service
+        .record_run(AgentProgram::Agy, RunEnd::Answered, None)
+        .await;
+    let pid_file = fx.agy.dir("records").join("pid");
+    wait_until("the plan run's pid file", Duration::from_secs(15), || {
+        std::fs::read_to_string(&pid_file).is_ok_and(|text| text.trim().parse::<i32>().is_ok())
+    })
+    .await;
+    let leader = read_pid(&pid_file).await;
+    assert!(
+        fx.tasks.shutdown(Duration::from_secs(1)).await,
+        "the plan run outlived its scope"
+    );
+    wait_until(
+        "the plan run's group to end",
+        Duration::from_secs(2),
+        || !group_alive(leader),
+    )
+    .await;
+}
+
+/// A turn through a harness given a snapshot ([`AgyFx::programs`]) builds
+/// agy's environment from that snapshot alone: a variable this test process
+/// has and the snapshot lacks never reaches agy. Only names are recorded.
+#[tokio::test]
+async fn a_harness_given_a_snapshot_gives_agy_nothing_of_the_process() {
+    const PROCESS_ONLY: &str = "CARGO_MANIFEST_DIR";
+    assert!(
+        std::env::var_os(PROCESS_ONLY).is_some(),
+        "cargo sets {PROCESS_ONLY} for a test"
+    );
+    let fx = AgyFx::wrapping(|tmp| {
+        let names = tmp.join("records").join("env-names");
+        format!(
+            "export FAKE_AGY_ENV_NAMES_FILE={}\n",
+            sh_quoted(&names.to_string_lossy())
+        )
+    });
+    let programs = fx.programs(fx.service(true).await);
+    fx.turn(&programs, turn(AgentProgram::Agy, &fx.dir("cwd")))
+        .await;
+    let names = std::fs::read_to_string(fx.dir("records").join("env-names"))
+        .unwrap_or_else(|e| panic!("agy wrote no names: {e}"));
+    let has = |key: &str| names.lines().any(|name| name == key);
+    assert!(has("PATH") && has("HOME"), "the snapshot did not reach agy");
+    assert!(!has(PROCESS_ONLY), "{PROCESS_ONLY} reached agy");
+}
+
+// ---------------------------------------------------------------------------
+// agy's key use, from the names of the agent's environment
+
+/// The daemon's variables as a test's service is given them: no key.
+const NO_KEY: &[(&str, &str)] = &[("PATH", "/usr/bin")];
+
+#[tokio::test]
+async fn agys_key_use_is_read_from_the_names_at_the_start() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    fx.name_the_key().await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(true), "the start").await;
+    assert!(!fx.agy.ran(), "no turn of agy ran");
+}
+
+#[tokio::test]
+async fn with_no_key_named_agy_is_on_its_login() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "nothing named").await;
+
+    let inherited = [
+        ("PATH", "/usr/bin"),
+        ("GEMINI_API_KEY", "made-up-inherited-key"),
+    ];
+    let fx = PlanFx::with_names(&[], &inherited).await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(true), "a key the daemon inherits")
+        .await;
+
+    // Not one of agy's sign-in variables: never read as its key.
+    let inherited = [
+        ("PATH", "/usr/bin"),
+        ("GOOGLE_API_KEY", "made-up-inherited-google-key"),
+    ];
+    let fx = PlanFx::with_names(&[], &inherited).await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "a Google key the daemon inherits")
+        .await;
+}
+
+/// The next `limits_updated` within 5 s, other events skipped.
+async fn next_limits_updated(events: &mut tokio::sync::broadcast::Receiver<Event>) {
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(Event {
+                kind: EventKind::LimitsUpdated(_),
+                ..
+            }) = events.recv().await
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(found.is_ok(), "no limits_updated within 5 s");
+}
+
+#[tokio::test]
+async fn removing_the_key_flips_it_and_republishes_the_limits() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    fx.name_the_key().await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(true), "the start").await;
+    // The start's plan run has recorded and published (its lock is held to
+    // its end): every event from here on is the removal's.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while fx.agy_windows().await.len() < 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the start's plan run never recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    fx.answer().await;
+    let mut events = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    fx.secrets
+        .remove_variable("GEMINI_API_KEY")
+        .await
+        .unwrap_or_else(|e| panic!("the key was not removed: {e}"));
+    fx.key_use_becomes(Some(false), "the key removed").await;
+    next_limits_updated(&mut events).await;
+    fx.name_the_key().await;
+    fx.key_use_becomes(Some(true), "the key named again").await;
+}
+
+#[tokio::test]
+async fn a_turn_begun_before_the_key_was_added_leaves_the_names_answer() {
+    let fx = PlanFx::with_names(&[("FAKE_AGY_SLEEP", "2")], NO_KEY).await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "nothing named").await;
+    let programs = fx.agy.programs(fx.service.clone());
+    let stream = programs
+        .run_turn(turn(AgentProgram::Agy, &fx.agy.dir("cwd")))
+        .await
+        .unwrap_or_else(|e| panic!("agy's turn was refused: {e}"));
+    // It runs: its environment, and its answer, were made before the spawn.
+    let pid_file = fx.agy.dir("records").join("pid");
+    wait_until("the turn's pid file", Duration::from_secs(15), || {
+        std::fs::read_to_string(&pid_file).is_ok_and(|text| text.trim().parse::<i32>().is_ok())
+    })
+    .await;
+    fx.name_the_key().await;
+    fx.key_use_becomes(Some(true), "the key named during the turn")
+        .await;
+    let events: Vec<HarnessEvent> = stream.collect().await;
+    assert!(
+        matches!(events.last(), Some(HarnessEvent::TurnCompleted { .. })),
+        "{events:?}"
+    );
+    assert_eq!(
+        fx.service.agy_key_use().on_key(),
+        Some(true),
+        "the turn's end wrote over the names' answer"
+    );
+}
+
+#[tokio::test]
+async fn a_check_again_writes_the_names_answer_over_a_runs() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    fx.name_the_key().await;
+    // As a run on the login would write it.
+    fx.service.agy_key_use().record(false);
+    fx.check().await;
+    assert_eq!(fx.service.agy_key_use().on_key(), Some(true));
+}
+
+#[tokio::test]
+async fn a_turns_write_does_not_hide_a_change_of_the_names() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "nothing named").await;
+    fx.start_ended().await;
+    // A turn given a key of its own writes it before the follower reads the
+    // names; it publishes nothing.
+    fx.service.agy_key_use().record(true);
+    let mut events = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    fx.name_the_key().await;
+    next_limits_updated(&mut events).await;
+}
+
+/// Pins the other half: the names' answer is the one last published, but a
+/// run wrote the other since (and a status published since may show it).
+#[tokio::test]
+async fn the_names_answer_over_a_runs_write_is_published() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    fx.name_the_key().await;
+    let _handle = fx.service.start(fx.bus.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(true), "the start").await;
+    fx.start_ended().await;
+    // As a run on the login would write it.
+    fx.service.agy_key_use().record(false);
+    let mut events = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("subscribes: {e:?}"))
+        .live;
+    fx.check().await;
+    assert_eq!(fx.service.agy_key_use().on_key(), Some(true));
+    next_limits_updated(&mut events).await;
+}
+
+/// Pins the follower's `Lagged` arm: the service hears a bus of its own, of
+/// one event, which the secrets' events never reach; two events at once make
+/// it lag, and a lost event may have been the secrets', so it reads the
+/// names again.
+#[tokio::test]
+async fn a_lagging_follower_reads_the_names_again() {
+    let fx = PlanFx::with_names(&[], NO_KEY).await;
+    let own = EventBus::new(1);
+    let _handle = fx.service.start(own.clone(), CancellationToken::new());
+    fx.key_use_becomes(Some(false), "nothing named").await;
+    fx.start_ended().await;
+    fx.name_the_key().await;
+    assert_eq!(
+        fx.service.agy_key_use().on_key(),
+        Some(false),
+        "the secrets' event reached the service"
+    );
+    own.publish(EventKind::SignInsUpdated {});
+    own.publish(EventKind::SignInsUpdated {});
+    fx.key_use_becomes(Some(true), "after the lag").await;
+}
+
+// ---------------------------------------------------------------------------
 // A service with holds
 
 /// How many `programs_updated` a service publishes from its start until its
@@ -1641,7 +2951,7 @@ async fn a_binding_needs_no_file_on_this_computer() {
         .rules
         .rule(AgentProgram::ClaudeCode)
         .is_some_and(|r| r.variables.iter().any(|v| v == "CLAUDE_CODE_OAUTH_TOKEN")));
-    // agy has a provider and no adapter: its binding is given; the container check refuses it.
+    // agy has a provider: its binding is given; the container check refuses it.
     assert!(service.binding(AgentProgram::Agy).is_ok());
 }
 
@@ -1772,6 +3082,24 @@ async fn a_container_turn_of_another_program_is_refused_and_runs_nothing() {
         );
     }
     assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn an_agy_turn_in_a_container_is_refused_with_the_containers_sentence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = FakeDocker::new(tmp.path());
+    claude_in_container(&fake, tmp.path());
+    match container_turn_of(AgentProgram::Agy, &fake, tmp.path(), &[], false).await {
+        Err(HarnessError::ProgramUnavailable { program, sentence }) => assert_eq!(
+            (program, sentence.as_str()),
+            (
+                AgentProgram::Agy,
+                "agy does not run in a container yet. Choose Claude Code, or a worktree."
+            )
+        ),
+        other => panic!("agy's container turn was not refused: {other:?}"),
+    }
+    assert!(fake.calls().is_empty(), "no engine call");
 }
 
 #[tokio::test]

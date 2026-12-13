@@ -1099,7 +1099,7 @@ fn the_three_agent_providers_are_embedded_as_the_design_gives_them() {
     assert_eq!(agy.sign_in_folder, None);
     assert_eq!(
         (agy.default_model.as_deref(), agy.windows()),
-        (Some("gemini-3.8-flash-medium"), PlanWindows::OwnRun)
+        (Some("gemini-4-carbon-medium"), PlanWindows::OwnRun)
     );
     let b = agy.command.unwrap();
     assert_eq!(b.adapter, "agy");

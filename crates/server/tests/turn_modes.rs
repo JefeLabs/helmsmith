@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, AgentState, Role, TurnMode, KEY_SOURCE_NOTICE,
-    MODE_UNSUPPORTED,
+    AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, Effort, Role, TurnMode,
+    EFFORT_UNSUPPORTED, KEY_SOURCE_NOTICE, MODE_UNSUPPORTED, SETTINGS_KEY_NOTICE,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
@@ -269,7 +269,8 @@ fn fixture_file(name: &str) -> String {
 async fn a_mode_the_program_does_not_declare_is_refused_and_nothing_is_kept() {
     let mx = fixture(None).await;
     let host = mx.claude_agent().await;
-    // The service makes no agy agent while agy cannot run: it is stored as one.
+    // This fixture's program service is given no folders of agy's, so a new
+    // agy agent would be refused: one is stored as it is.
     let agy = Agent {
         id: AgentId::new(),
         name: format!("{}-agy", host.name),
@@ -304,6 +305,90 @@ async fn a_mode_the_program_does_not_declare_is_refused_and_nothing_is_kept() {
     assert!(mx.messages(agy.id).await.is_empty(), "nothing was kept");
     assert!(!mx.args_file().exists(), "fake-claude never ran a turn");
     assert!(!mx.svc.turn_in_flight(agy.id));
+}
+
+#[tokio::test]
+async fn an_effort_for_a_program_without_levels_is_refused() {
+    let mx = fixture(None).await;
+    let host = mx.claude_agent().await;
+    // This fixture's program service is given no folders of agy's, so a new
+    // agy agent would be refused: one is stored as it is.
+    let agy = Agent {
+        id: AgentId::new(),
+        name: format!("{}-agy", host.name),
+        program: AgentProgram::Agy,
+        ..host.clone()
+    };
+    mx.store
+        .insert_agent(&agy)
+        .await
+        .unwrap_or_else(|e| panic!("the agy agent was not stored: {e}"));
+    async fn stored(mx: &Mx, id: AgentId) -> Agent {
+        mx.store
+            .get_agent(id)
+            .await
+            .unwrap_or_else(|e| panic!("no agent: {e}"))
+            .unwrap_or_else(|| panic!("the agent is gone"))
+    }
+    let before = stored(&mx, agy.id).await;
+
+    let high = AgentPatch {
+        effort: Some(Some(Effort::High)),
+        ..AgentPatch::default()
+    };
+    let Err(refused) = mx.svc.update_agent(agy.id, high.clone()).await else {
+        panic!("a thinking level for an agy agent was taken");
+    };
+    assert_eq!(
+        (
+            refused.status_and_code().0.as_u16(),
+            refused.status_and_code().1
+        ),
+        (400, "effort_unsupported")
+    );
+    assert_eq!(refused.to_string(), EFFORT_UNSUPPORTED);
+    assert_eq!(stored(&mx, agy.id).await, before, "nothing changed");
+
+    // A model that is not a model name is refused first.
+    let both_bad = AgentPatch {
+        model: Some(Some("-x".into())),
+        ..high.clone()
+    };
+    let Err(refused) = mx.svc.update_agent(agy.id, both_bad).await else {
+        panic!("a bad model with a thinking level for agy was taken");
+    };
+    assert_eq!(
+        (
+            refused.status_and_code().0.as_u16(),
+            refused.status_and_code().1
+        ),
+        (400, "invalid_model"),
+        "the model is refused before the thinking level"
+    );
+    assert_eq!(stored(&mx, agy.id).await, before, "nothing changed");
+
+    // `null` is no thinking level, and a model is any program's: both are taken.
+    let model_only = AgentPatch {
+        model: Some(Some("gemini-4-carbon-medium".into())),
+        effort: Some(None),
+    };
+    let agy = mx
+        .svc
+        .update_agent(agy.id, model_only)
+        .await
+        .unwrap_or_else(|e| panic!("the agy agent's model was refused: {e}"));
+    assert_eq!(
+        (agy.model.as_deref(), agy.effort),
+        (Some("gemini-4-carbon-medium"), None)
+    );
+
+    // Claude Code lists its levels: the same patch is taken.
+    let claude = mx
+        .svc
+        .update_agent(host.id, high)
+        .await
+        .unwrap_or_else(|e| panic!("Claude Code's thinking level was refused: {e}"));
+    assert_eq!(claude.effort, Some(Effort::High));
 }
 
 #[tokio::test]
@@ -418,60 +503,121 @@ async fn the_key_source_notice_from_fake_init_lines() {
             Role::Assistant,
             Role::User,
             Role::Assistant,
-            Role::Assistant
+            Role::Tool
         ],
         "{messages:?}"
     );
     assert_eq!(messages[3].1, "Hi! How can I help you today?");
     assert_eq!(
         messages[4].1, KEY_SOURCE_NOTICE,
-        "after the Ask turn's reply"
+        "after the Ask turn's reply, a notice part"
     );
     assert_eq!(messages[4].2, None);
 }
 
 #[tokio::test]
-async fn an_ask_turn_without_a_sign_in_holds_nothing_and_tells_the_sign_ins_nothing() {
-    let noted = Arc::new(Noted::default());
-    let mx = fixture_with(None, Some(noted.clone())).await;
-    let agent = mx.claude_agent().await;
-    mx.control(
-        "fixture",
-        Some(&fixture_file("claude_stream_not_signed_in.jsonl")),
-    );
-    // Twice: neither one refusal nor two runs that failed before they began hold it.
-    for _ in 0..2 {
+async fn an_ask_or_plan_turn_without_a_sign_in_holds_nothing_and_tells_the_sign_ins_nothing() {
+    for mode in [TurnMode::Ask, TurnMode::Plan] {
+        let noted = Arc::new(Noted::default());
+        let mx = fixture_with(None, Some(noted.clone())).await;
+        let agent = mx.claude_agent().await;
+        mx.control(
+            "fixture",
+            Some(&fixture_file("claude_stream_not_signed_in.jsonl")),
+        );
+        // Twice: neither one refusal nor two runs that failed before they began hold it.
+        for _ in 0..2 {
+            assert_eq!(
+                mx.say(agent.id, "look", mode).await,
+                AgentState::Dead,
+                "{mode:?}"
+            );
+        }
         assert_eq!(
-            mx.say(agent.id, "look", TurnMode::Ask).await,
-            AgentState::Dead
+            mx.claude_hold().await,
+            None,
+            "a {mode:?} turn held Claude Code"
+        );
+        let signals = noted.signals();
+        assert!(
+            signals.is_empty(),
+            "{mode:?}: the sign-ins were told: {signals:?}"
+        );
+        // The chat's own end of each turn says why it failed, in the program's words. A new
+        // agent's first such turn, with no Agent turn before it, then says the reason once;
+        // the second says nothing more.
+        let messages = mx.messages(agent.id).await;
+        let roles: Vec<Role> = messages.iter().map(|m| m.0).collect();
+        assert_eq!(
+            roles,
+            [
+                Role::User,
+                Role::Assistant,
+                Role::Tool,
+                Role::User,
+                Role::Assistant
+            ],
+            "{mode:?}: {messages:?}"
+        );
+        for failed in [1, 4] {
+            assert!(
+                messages[failed]
+                    .1
+                    .ends_with("Not logged in · Please run /login"),
+                "{mode:?}: {messages:?}"
+            );
+        }
+        assert_eq!(
+            (messages[2].1.as_str(), messages[2].2),
+            (SETTINGS_KEY_NOTICE, None),
+            "{mode:?}: after the first turn's failure, the reason alone"
+        );
+        assert!(
+            !messages.iter().any(|m| m.1 == KEY_SOURCE_NOTICE),
+            "{mode:?}: a turn that never signed in said it signed in another way"
+        );
+
+        // An Agent turn after them is as it was: its message and its reply, nothing more.
+        mx.control("fixture", None);
+        assert_eq!(
+            mx.say(agent.id, "go", TurnMode::Agent).await,
+            AgentState::Done,
+            "{mode:?}"
+        );
+        let after: Vec<(Role, String)> = mx.messages(agent.id).await[5..]
+            .iter()
+            .map(|m| (m.0, m.1.clone()))
+            .collect();
+        assert_eq!(
+            after,
+            [
+                (Role::User, "go".to_string()),
+                (Role::Assistant, "Hi! How can I help you today?".to_string())
+            ],
+            "{mode:?}"
+        );
+        assert_eq!(
+            noted.signals().len(),
+            1,
+            "{mode:?}: the Agent turn told the sign-ins"
         );
     }
-    assert_eq!(mx.claude_hold().await, None, "an Ask turn held Claude Code");
-    let signals = noted.signals();
-    assert!(signals.is_empty(), "the sign-ins were told: {signals:?}");
-    // The chat's own end of each turn says why it failed, in the program's words.
-    let messages = mx.messages(agent.id).await;
-    let roles: Vec<Role> = messages.iter().map(|m| m.0).collect();
-    assert_eq!(
-        roles,
-        [Role::User, Role::Assistant, Role::User, Role::Assistant],
-        "{messages:?}"
-    );
-    assert!(
-        messages[3].1.ends_with("Not logged in · Please run /login"),
-        "{messages:?}"
-    );
+}
 
-    mx.control("fixture", None);
-    assert_eq!(
-        mx.say(agent.id, "go", TurnMode::Agent).await,
-        AgentState::Done
-    );
-    assert_eq!(noted.signals().len(), 1, "the Agent turn told the sign-ins");
+/// The recorded stream with no sign-in, its init line written to name `apiKeySource: none`.
+fn signed_out_stream(mx: &Mx) -> String {
+    let recorded = std::fs::read_to_string(fixture_file("claude_stream_not_signed_in.jsonl"))
+        .unwrap_or_else(|e| panic!("no recorded stream: {e}"));
+    let init = r#"{"type":"system","subtype":"init","#;
+    assert!(recorded.starts_with(init), "the stream's first line moved");
+    let written = recorded.replacen(init, &format!(r#"{init}"apiKeySource":"none","#), 1);
+    let signed_out = mx.tmp.path().join("signed-out.jsonl");
+    std::fs::write(&signed_out, written).unwrap_or_else(|e| panic!("not written: {e}"));
+    signed_out.display().to_string()
 }
 
 #[tokio::test]
-async fn an_ask_turn_without_a_sign_in_stores_no_key_source_notice() {
+async fn an_ask_or_plan_turn_without_a_sign_in_after_signed_in_agent_turns_says_only_why() {
     let mx = fixture(None).await;
     let agent = mx.claude_agent().await;
     mx.control(
@@ -482,15 +628,11 @@ async fn an_ask_turn_without_a_sign_in_stores_no_key_source_notice() {
         mx.say(agent.id, "go", TurnMode::Agent).await,
         AgentState::Done
     );
-    // The recorded stream with no sign-in, its init line naming `apiKeySource: none`.
-    let recorded = std::fs::read_to_string(fixture_file("claude_stream_not_signed_in.jsonl"))
-        .unwrap_or_else(|e| panic!("no recorded stream: {e}"));
-    let init = r#"{"type":"system","subtype":"init","#;
-    assert!(recorded.starts_with(init), "the stream's first line moved");
-    let written = recorded.replacen(init, &format!(r#"{init}"apiKeySource":"none","#), 1);
-    let signed_out = mx.tmp.path().join("signed-out.jsonl");
-    std::fs::write(&signed_out, written).unwrap_or_else(|e| panic!("not written: {e}"));
-    mx.control("fixture", Some(&signed_out.display().to_string()));
+    // The recorded stream, whose init line names no key source.
+    mx.control(
+        "fixture",
+        Some(&fixture_file("claude_stream_not_signed_in.jsonl")),
+    );
     assert_eq!(
         mx.say(agent.id, "look", TurnMode::Ask).await,
         AgentState::Dead
@@ -499,7 +641,44 @@ async fn an_ask_turn_without_a_sign_in_stores_no_key_source_notice() {
     let roles: Vec<Role> = messages.iter().map(|m| m.0).collect();
     assert_eq!(
         roles,
-        [Role::User, Role::Assistant, Role::User, Role::Assistant],
+        [
+            Role::User,
+            Role::Assistant,
+            Role::User,
+            Role::Assistant,
+            Role::Tool
+        ],
+        "{messages:?}"
+    );
+    assert!(
+        messages[3].1.ends_with("Not logged in · Please run /login"),
+        "{messages:?}"
+    );
+    assert_eq!(
+        (messages[4].1.as_str(), messages[4].2),
+        (SETTINGS_KEY_NOTICE, None),
+        "after the turn's failure, the reason alone"
+    );
+
+    // Once for the Agent turns' source: a Plan turn whose init line names `none` adds its
+    // failure only.
+    mx.control("fixture", Some(&signed_out_stream(&mx)));
+    assert_eq!(
+        mx.say(agent.id, "plan", TurnMode::Plan).await,
+        AgentState::Dead
+    );
+    let messages = mx.messages(agent.id).await;
+    assert_eq!(messages.len(), 7, "{messages:?}");
+    assert!(
+        messages[6].1.ends_with("Not logged in · Please run /login"),
+        "{messages:?}"
+    );
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|m| m.1 == SETTINGS_KEY_NOTICE)
+            .count(),
+        1,
         "{messages:?}"
     );
     assert!(

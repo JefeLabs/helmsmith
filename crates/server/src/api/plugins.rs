@@ -42,6 +42,7 @@ pub(super) async fn list_tools(State(s): State<AppState>) -> Json<Vec<ToolInfo>>
 /// Detached: a client that gives up must not end the version checks before
 /// their answer is kept.
 pub(super) async fn catalog(State(s): State<AppState>) -> Result<Json<Catalog>, ApiError> {
+    let operations = operations_of(&s);
     detached(&s.tasks, async move {
         let mut catalog = s.plugins.catalog().await;
         // The monitors of this daemon, when it runs any. A failure reading
@@ -55,6 +56,15 @@ pub(super) async fn catalog(State(s): State<AppState>) -> Result<Json<Catalog>, 
                     "the catalog could not read the monitors"
                 ),
             }
+        }
+        // The prompt-based operations, the same way: empty when they cannot
+        // be read now.
+        match operations.list().await {
+            Ok(list) => catalog.operations = list,
+            Err(e) => tracing::warn!(
+                reason = %e.reason(),
+                "the catalog could not read the prompt-based operations"
+            ),
         }
         Ok::<_, ApiError>(catalog)
     })

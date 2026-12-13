@@ -1,8 +1,12 @@
 //! Key-value settings persistence.
 
 use smithagents_core::intent::AgentDefaults;
+use smithagents_core::prompt_operation::{OperationCaps, DEFAULT_RECORD_CAP, DEFAULT_RUN_CAP};
 
 use super::{corrupt, Store, StoreError};
+
+/// Settings key of this daemon's [`OperationCaps`].
+pub(crate) const OPERATION_CAPS_KEY: &str = "operation_caps";
 
 /// Settings key of [`AgentDefaults`].
 pub(crate) const AGENT_DEFAULTS_KEY: &str = "agent_defaults";
@@ -106,6 +110,39 @@ impl Store {
             .execute(self.state.writer())
             .await?;
         Ok(())
+    }
+
+    /// The caps' defaults of this daemon: 2,000 records and 5 runs with
+    /// nothing stored. A stored zero reads as no limit, as the queue limit's
+    /// does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] if reading or
+    /// deserializing fails.
+    pub async fn operation_caps(&self) -> Result<OperationCaps, StoreError> {
+        let stored: Option<OperationCaps> = self.get_setting(OPERATION_CAPS_KEY).await?;
+        Ok(stored.map_or(
+            OperationCaps {
+                record_cap: Some(DEFAULT_RECORD_CAP),
+                run_cap: Some(DEFAULT_RUN_CAP),
+            },
+            |caps| OperationCaps {
+                record_cap: caps.record_cap.filter(|&n| n > 0),
+                run_cap: caps.run_cap.filter(|&n| n > 0),
+            },
+        ))
+    }
+
+    /// Stores the caps' defaults as given; the bounds are the route's to
+    /// check.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] if serializing
+    /// or writing fails.
+    pub async fn set_operation_caps(&self, caps: &OperationCaps) -> Result<(), StoreError> {
+        self.set_setting(OPERATION_CAPS_KEY, caps).await
     }
 
     /// Reads the stored [`AgentDefaults`], normalizing zero limits/queue_limit to off.

@@ -536,6 +536,8 @@ fn updated(agent: AgentId, state: AgentState) -> Event {
         isolation: smithagents_core::agent::Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     };
     Event {
         seq: 1,

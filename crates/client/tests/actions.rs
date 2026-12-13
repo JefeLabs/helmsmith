@@ -19,19 +19,18 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use smithagents_client::{Client, ClientError, SpawnOptions};
+use smithagents_client::{Client, SpawnOptions};
 use smithagents_core::action::{
     ActionRun, Credential, RunApproval, RunFilter, RunPlan, RunState, StartRunsRequest,
 };
 use smithagents_core::daemon::read_lockfile;
 use smithagents_core::ids::{ActionBatchId, ActionRunId};
-use smithagents_plugins_tool::pack_fixtures_once;
 
-use common::{chmod, daemon_bin, ensure_ready, fake_claude, no_agy_or_codex, TestHome};
+use common::{
+    answered, daemon_bin, ensure_ready, fake_claude, install_fixture, no_agy_or_codex, TestHome,
+};
 
 const PATIENCE: Duration = Duration::from_secs(60);
-/// The packed wasm fixture's entry file.
-const FIXTURE_ENTRY: &str = "smithagents_plugin_fixture_wasm.wasm";
 
 /// Installs the packed wasm fixture as `fixture-wasm` in `home`'s
 /// `plugins/` directory, under a manifest of contract 2: the secret
@@ -39,20 +38,6 @@ const FIXTURE_ENTRY: &str = "smithagents_plugin_fixture_wasm.wasm";
 /// remote actions on the resource as a whole, `note` and `slow-note`, each
 /// taking a `text`. An installed plugin starts disabled.
 fn install_with_actions(home: &std::path::Path) {
-    let dir = home.join("plugins").join("fixture-wasm");
-    fs::create_dir_all(&dir).unwrap();
-    chmod(home, 0o700);
-    chmod(&home.join("plugins"), 0o755);
-    let wasm = dir.join(FIXTURE_ENTRY);
-    fs::copy(
-        pack_fixtures_once()
-            .dir
-            .join("fixture-wasm")
-            .join(FIXTURE_ENTRY),
-        &wasm,
-    )
-    .unwrap();
-    chmod(&wasm, 0o644);
     let text = r#"{ key = "text", label = "Text", type = "text", required = true }"#;
     let actions: String = ["note", "slow-note"]
         .iter()
@@ -64,24 +49,17 @@ fn install_with_actions(home: &std::path::Path) {
             )
         })
         .collect();
-    let manifest = dir.join("plugin.toml");
     // `contract = 2` on a v3 component is deliberate: it pins that a v3
     // component under contract 2 still loads and acts.
-    fs::write(
-        &manifest,
-        format!(
-            "id = \"fixture-wasm\"\nname = \"Fixture\"\nversion = \"0.1.0\"\ncontract = 2\n\
-             host = \"wasm\"\nentry = \"{FIXTURE_ENTRY}\"\nhosts = [\"fixture.invalid\"]\n\
-             [[secrets]]\nkey = \"token\"\nlabel = \"Token\"\nhosts = [\"fixture.invalid\"]\n\
-             [[settings]]\nkey = \"url\"\nlabel = \"Address\"\nkind = \"text\"\nrequired = true\n\
-             [[settings]]\nkey = \"ms\"\nlabel = \"Milliseconds\"\nkind = \"text\"\n\
-             [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
-             {actions}"
-        ),
-    )
-    .unwrap();
-    chmod(&manifest, 0o644);
-    chmod(&dir, 0o755);
+    let rest = format!(
+        "[[secrets]]\nkey = \"token\"\nlabel = \"Token\"\nhosts = [\"fixture.invalid\"]\n\
+         [[settings]]\nkey = \"url\"\nlabel = \"Address\"\nkind = \"text\"\nrequired = true\n\
+         [[settings]]\nkey = \"ms\"\nlabel = \"Milliseconds\"\nkind = \"text\"\n\
+         [[resources]]\nkind = \"items\"\nlabel = \"Items\"\ninterval_secs = 3600\n\
+         {actions}"
+    );
+    install_fixture(home, 2, &rest)
+        .unwrap_or_else(|e| panic!("the fixture was not installed: {e}"));
 }
 
 /// A start of `action` on the resource `items` as a whole.
@@ -105,11 +83,6 @@ async fn until_ended(client: &Client, id: ActionRunId) -> ActionRun {
         assert!(Instant::now() < deadline, "the run did not end: {run:?}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-/// Whether `err` is the daemon's answer `status` with `code`.
-fn answered(err: &ClientError, status: u16, code: &str) -> bool {
-    matches!(err, ClientError::Api { status: s, code: c, .. } if *s == status && c == code)
 }
 
 #[tokio::test]

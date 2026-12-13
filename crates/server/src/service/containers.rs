@@ -609,6 +609,8 @@ impl AgentService {
             isolation: Isolation::Container,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         };
         // Source control can be switched off while the clone ran (no row
         // held the repository then): read the repository again under the

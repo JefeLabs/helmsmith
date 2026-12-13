@@ -194,6 +194,14 @@ pub fn channel() -> (Kicker, SchedulerRx) {
     (kicker.clone(), SchedulerRx { kicker, rx })
 }
 
+#[cfg(test)]
+impl SchedulerRx {
+    /// Whether a wake waits here, before any scheduler reads it; it is taken.
+    pub(crate) fn took_a_kick(&mut self) -> bool {
+        matches!(self.rx.try_recv(), Ok(Msg::Kick))
+    }
+}
+
 /// Wakes the scheduler for a pass; cheap to clone, never blocks. Kicks that
 /// arrive while a pass runs coalesce into one more pass.
 #[derive(Clone)]

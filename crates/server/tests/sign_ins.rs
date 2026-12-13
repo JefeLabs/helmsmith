@@ -432,6 +432,8 @@ impl Fx {
             isolation: Isolation::Folder,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         };
         store
             .insert_agent(&agent)
@@ -3192,6 +3194,18 @@ async fn only_an_own_folder_is_signed_out_from_here_and_codex_is_refused_whateve
     let codex = fx.row("agents:codex").await;
     assert!(!codex.sign_out.is_some_and(|out| out.by_daemon));
     assert_eq!(fx.auth_runs("auth logout"), 0);
+}
+
+#[tokio::test]
+async fn agys_sign_out_is_not_own_folder() {
+    // agy keeps one login for the whole user: no folder of its own, so its
+    // sign-out is refused before any program would run.
+    let fx = must(Fx::start(Opts::default()).await, "the fixture");
+    let refused = fx.svc.sign_out(AgentProgram::Agy).await;
+    assert!(
+        matches!(refused, Err(SignInError::NotOwnFolder)),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]

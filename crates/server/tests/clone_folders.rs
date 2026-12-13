@@ -583,6 +583,8 @@ async fn a_sandboxed_folder_agent_in(fx: &Fx, name: &str) -> PathBuf {
             provider: SandboxKind::StrandsBox,
             policy: Some(BoxPolicy::Scoped),
         }),
+        model: None,
+        effort: None,
     };
     fx.store
         .insert_agent(&agent)

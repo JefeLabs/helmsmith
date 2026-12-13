@@ -281,8 +281,9 @@ the co-author trailer the session gives. Never push, open a pull request, run `g
 | 409 `mode_unavailable` (`smithagents_core::agent::MODE_UNAVAILABLE`) | `Ask and Plan are not available for an agent in a Strands Box yet.` |
 | A turn whose program refused one of its options | the existing `HarnessError::ProgramTooOld` / `ProgramLacksOption` sentences |
 | The daemon's line after an Ask or Plan turn that signed in another way (`smithagents_core::agent::KEY_SOURCE_NOTICE`) | `This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |
+| The daemon's line after an Ask or Plan turn that found no sign-in (`smithagents_core::agent::SETTINGS_KEY_NOTICE`) | `Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.` |
 | What "Go ahead" sends (`GO_AHEAD_TEXT`) | `Go ahead with the plan.` |
-| Model dropdown (`COMPOSER_MODEL_ID`), first item | `Default ({label})`; `Default ({id})` when the runtime's model is not in the list; `Default` when the runtime names no model |
+| Model dropdown (`COMPOSER_MODEL_ID`), first item | `Default ({item})`, `{item}` being the text the runtime's model's own item shows (`{label}`, or `{label} · {note}`), e.g. `Default (Claude Opus · 1M context)` for `opus[1m]`; `Default ({id})` when the runtime's model is not in the list; `Default` when the runtime names no model |
 | A model item | `{label}`, or `{label} · {note}` |
 | A stored model outside the list | its id, as it is |
 | Thinking dropdown (`COMPOSER_EFFORT_ID`), items | `Low thinking`, `Medium thinking`, `High thinking`, `Extra high thinking`, `Max thinking` |
@@ -290,6 +291,8 @@ the co-author trailer the session gives. Never push, open a pull request, run `g
 | 400 `effort_unsupported` (`smithagents_core::agent::EFFORT_UNSUPPORTED`) | `This agent's program has no thinking levels.` |
 | 400 `invalid_model` | the existing `INVALID_MODEL` |
 | A manifest whose `[provides.agent] modes` breaks the rule (`ManifestError::AgentModes`, its `Display` and `rule()`) | `an agent provider's modes must be 1 to 8 words, name agent, and name each of ask, plan and agent at most once` |
+| A manifest whose `[[provides.agent.models]]` break the rule (`ManifestError::AgentModels`, its `Display` and `rule()`) | `an agent provider's models must be at most 32, each a model name with a label of 1 to 60 characters and any note of 1 to 30, neither blank nor with a hidden character, and each model named once` |
+| A manifest whose `[provides.agent] efforts` breaks the rule (`ManifestError::AgentEfforts`, its `Display` and `rule()`) | `an agent provider's efforts must be 1 to 8 words and name each of low, medium, high, xhigh and max at most once` |
 | A manifest note for a mode word this build does not know (`ManifestNote::UnknownAgentMode`) | `[provides.agent] modes holds "{word}", which this build does not know, so it is ignored`; `{word}` is one line of at most 32 characters, the last an ellipsis when cut |
 
 Each dropdown's button reads as its chosen item. The header's detail keeps its form,
@@ -1485,8 +1488,9 @@ These bind the tasks they name, over the task text where the two differ.
   pub const COMPOSER_EFFORT_ID: &str = "chat-composer-effort";
   ```
 - `model_menu` is `None` (hidden) when the program lists no model and the agent stores none.
-- The first item is `Default ({label})` when the runtime's model is in the list, `Default ({id})` when it is not, and
-  `Default` when the runtime names none.
+- The first item is `Default ({item})` when the runtime's model is in the list, `{item}` being the text that model's own
+  item shows (so `opus` and `opus[1m]` differ), `Default ({id})` when it is not, and `Default` when the runtime names
+  none.
 
 - [ ] **Step 1: Record the clippy count.**
 

@@ -647,8 +647,9 @@ pub fn dependency_vm_for(target: Option<&Intent>, item: &Item) -> DependencyVm {
 /// that holds the folder ([`folder_holder`]), or that another agent is
 /// working in it; else its program's sign-in hold
 /// ([`waiting_sign_in_text`]); else the first hold of the model's limits
-/// status that applies to it ([`hold_for`]), as [`hold_reason`] reads it at
-/// `now` in `zone`; else that it waits for a free agent slot.
+/// status that applies to it and its program ([`hold_for`]), as
+/// [`hold_reason`] reads it at `now` in `zone`; else that it waits for a
+/// free agent slot.
 ///
 /// The status is the last one the model has, also while the app is not
 /// connected, so the reason shown then is the last one known and can be out
@@ -738,10 +739,13 @@ pub fn queued_reason_for(
     {
         return text;
     }
-    if let Some(hold) = holds
-        .limits
-        .and_then(|status| hold_for(status, intent.repo_id))
-    {
+    if let Some(hold) = holds.limits.and_then(|status| {
+        hold_for(
+            status,
+            intent.repo_id,
+            intent.program.unwrap_or(holds.default_program),
+        )
+    }) {
         return hold_reason(hold, now, zone);
     }
     "Waiting for a free agent slot.".to_owned()

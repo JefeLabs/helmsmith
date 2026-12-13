@@ -12,7 +12,7 @@ use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
 use smithagents_core::limits::{
-    Hold, Limits, LimitsStatus, MemoryReading, PlanStatus, PlanWindow, GIB,
+    Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus, PlanWindow, GIB,
 };
 use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
@@ -439,7 +439,7 @@ fn a_time_across_a_clock_change_reads_its_own_hour() {
     );
     assert_eq!(
         runtime_info(&model, saturday, &forward).and_then(|info| info.held),
-        Some("Queue held: the plan's limit is reached until Mar 9 at 12:00 AM".to_owned())
+        Some("Queue held: Claude Code's plan limit is reached until Mar 9 at 12:00 AM".to_owned())
     );
 }
 
@@ -640,6 +640,36 @@ fn what_is_not_known_is_said_or_left_out() {
 }
 
 #[test]
+fn a_plan_note_is_a_line_with_a_check_again() {
+    let message = "agy's plan limits could not be read. Check again to try again.";
+    let note = NowLine {
+        id: "limits-now-plan-note-agy".to_owned(),
+        text: message.to_owned(),
+        check_again: true,
+    };
+    let plain = now_lines(&example(), &Limits::default(), now(), &zone());
+    let noted = LimitsStatus {
+        plan_notes: vec![PlanNote {
+            program: AgentProgram::Agy,
+            message: message.to_owned(),
+        }],
+        ..example()
+    };
+    let lines = now_lines(&noted, &Limits::default(), now(), &zone());
+    assert_eq!(lines.last(), Some(&note), "the note's line comes last");
+    assert_eq!(lines[..lines.len() - 1], plain[..], "the others as before");
+    assert!(plain.iter().all(|line| !line.check_again), "{plain:?}");
+
+    // After the line that says the plan is not known yet, too.
+    let mut unread = noted;
+    unread.plan.clear();
+    let lines = now_lines(&unread, &Limits::default(), now(), &zone());
+    let ids: Vec<&str> = lines[5..].iter().map(|line| line.id.as_str()).collect();
+    assert_eq!(ids, ["limits-now-plan", "limits-now-plan-note-agy"]);
+    assert_eq!(PLAN_NOTE_CHECK_LABEL, "Check again");
+}
+
+#[test]
 fn window_names() {
     for (name, text) in [
         ("five_hour", "5-hour window"),
@@ -703,28 +733,30 @@ fn each_hold_has_its_sentence() {
 
 #[test]
 fn an_intent_is_held_by_a_hold_on_every_intent_or_by_its_repositorys_disk() {
+    use AgentProgram::ClaudeCode;
     let other = RepoId::new();
     assert_eq!(
         hold_for(
             &holding(vec![disk_hold(Some(other)), memory_hold(), spacing_hold()]),
-            repo()
+            repo(),
+            ClaudeCode
         ),
         Some(&memory_hold())
     );
     assert_eq!(
-        hold_for(&holding(vec![disk_hold(Some(other))]), repo()),
+        hold_for(&holding(vec![disk_hold(Some(other))]), repo(), ClaudeCode),
         None
     );
-    assert_eq!(hold_for(&holding(vec![]), repo()), None);
+    assert_eq!(hold_for(&holding(vec![]), repo(), ClaudeCode), None);
     assert_eq!(
-        hold_for(&holding(vec![disk_hold(None)]), repo()),
+        hold_for(&holding(vec![disk_hold(None)]), repo(), ClaudeCode),
         Some(&disk_hold(None))
     );
     // The daemon lists spacing before the repositories' disks: the disk is
     // the reason (the first in the list would be spacing), and spacing only
     // when nothing else applies.
     let status = holding(vec![spacing_hold(), disk_hold(Some(repo()))]);
-    let hold = hold_for(&status, repo());
+    let hold = hold_for(&status, repo(), ClaudeCode);
     assert_eq!(hold, Some(&disk_hold(Some(repo()))));
     assert_eq!(
         hold_reason(hold.unwrap(), now(), &zone()),
@@ -737,17 +769,43 @@ fn an_intent_is_held_by_a_hold_on_every_intent_or_by_its_repositorys_disk() {
                 disk_hold(Some(other)),
                 disk_hold(Some(repo()))
             ]),
-            repo()
+            repo(),
+            ClaudeCode
         ),
         Some(&disk_hold(Some(repo())))
     );
     assert_eq!(
         hold_for(
             &holding(vec![spacing_hold(), disk_hold(Some(other))]),
-            repo()
+            repo(),
+            ClaudeCode
         ),
         Some(&spacing_hold())
     );
+}
+
+#[test]
+fn a_plan_hold_applies_to_the_intents_of_its_program_alone() {
+    use AgentProgram::{Agy, ClaudeCode};
+    // agy's plan hold alone: a Claude Code intent is not held by it (it
+    // waits for a free agent slot), an agy intent is.
+    let agy_held = holding(vec![agy_plan_hold()]);
+    assert_eq!(hold_for(&agy_held, repo(), ClaudeCode), None);
+    assert_eq!(hold_for(&agy_held, repo(), Agy), Some(&agy_plan_hold()));
+    // With a `cpu` hold as well, a Claude Code intent gets the `cpu` one.
+    let with_cpu = holding(vec![agy_plan_hold(), cpu_hold()]);
+    assert_eq!(hold_for(&with_cpu, repo(), ClaudeCode), Some(&cpu_hold()));
+    assert_eq!(hold_for(&with_cpu, repo(), Agy), Some(&agy_plan_hold()));
+    // A plan hold that names no program is Claude Code's: it still holds a
+    // Claude Code intent, and not an agy one.
+    let unnamed: Hold = serde_json::from_str(
+        r#"{"kind": "plan", "window": "five_hour", "resets_at": null,
+            "until": "2026-11-28T17:40:00Z"}"#,
+    )
+    .unwrap();
+    let claude_held = holding(vec![unnamed.clone()]);
+    assert_eq!(hold_for(&claude_held, repo(), ClaudeCode), Some(&unnamed));
+    assert_eq!(hold_for(&claude_held, repo(), Agy), None);
 }
 
 /// A connected model with one intent, Queued or not, and `status` loaded.
@@ -796,11 +854,11 @@ fn a_runtimes_info_holds_the_hold_first_and_then_what_the_machine_reads() {
     for (hold, text) in [
         (
             plan_hold(None, "2026-11-28T17:40:00Z"),
-            "Queue held: the plan's limit is reached until 12:40 PM",
+            "Queue held: Claude Code's plan limit is reached until 12:40 PM",
         ),
         (
             plan_hold(Some("2026-11-30T05:00:00Z"), "2026-11-30T05:00:00Z"),
-            "Queue held: the plan's limit is reached until Nov 30 at 12:00 AM",
+            "Queue held: Claude Code's plan limit is reached until Nov 30 at 12:00 AM",
         ),
         (week_hold(), "Queue held: this week's token budget is used"),
         (day_hold(), "Queue held: today's token budget is used"),
@@ -1210,8 +1268,8 @@ fn claude_held(reason: SignInHoldReason) -> SignInsOverview {
 }
 
 /// A connected model with one Queued intent of `program` (the runtime's
-/// default when `None`), the plan holding the queue, the defaults' program
-/// Claude Code, and `sign_ins` loaded when given.
+/// default when `None`), Claude Code's plan held when `limits`, the
+/// defaults' program Claude Code, and `sign_ins` loaded when given.
 fn queued_for(
     program: Option<AgentProgram>,
     sign_ins: Option<SignInsOverview>,
@@ -1233,7 +1291,7 @@ fn queued_for(
     model
 }
 
-const PLAN_HELD: &str = "Queue held: the plan's limit is reached until 12:40 PM";
+const PLAN_HELD: &str = "Queue held: Claude Code's plan limit is reached until 12:40 PM";
 
 fn held_text(model: &ShellModel) -> Option<String> {
     runtime_info(model, now(), &zone()).and_then(|info| info.held)
@@ -1275,12 +1333,19 @@ fn a_sign_in_hold_comes_before_a_limits_hold_while_its_intent_waits() {
         let model = queued_for(None, Some(claude_held(reason)), true);
         assert_eq!(held_text(&model).as_deref(), Some(PLAN_HELD), "{reason:?}");
     }
-    // The program of the queued intent decides: Codex's intent is not held
-    // by Claude Code's sign-in, and a program that is chosen explicitly is
-    // held by its own.
+    // The program of the queued intent decides: Codex's intent is held
+    // neither by Claude Code's sign-in nor by its plan, and a program that
+    // is chosen explicitly is held by its own.
     let held = claude_held(SignInHoldReason::SignedOut);
-    let codex = queued_for(Some(AgentProgram::Codex), Some(held.clone()), true);
-    assert_eq!(held_text(&codex).as_deref(), Some(PLAN_HELD));
+    let mut codex = queued_for(Some(AgentProgram::Codex), Some(held.clone()), true);
+    assert_eq!(held_text(&codex), None);
+    // A hold on every intent still shows for Codex's intent under Claude
+    // Code's sign-in hold.
+    codex.apply(Action::LimitsLoaded(holding(vec![cpu_hold()])));
+    assert_eq!(
+        held_text(&codex).as_deref(),
+        Some("Queue held: CPU use is at 91%")
+    );
     let claude = queued_for(Some(AgentProgram::ClaudeCode), Some(held.clone()), true);
     assert_eq!(
         held_text(&claude).as_deref(),
@@ -1328,5 +1393,113 @@ fn the_popover_answers_with_the_sign_ins_alone_or_with_the_limits_alone() {
     assert_eq!(
         held_text(&queued_for(None, None, true)).as_deref(),
         Some(PLAN_HELD)
+    );
+}
+
+// ---- A plan hold, by its program ----------------------------------------------
+
+/// agy's plan hold, of its `gemini_models` group's five-hour window.
+fn agy_plan_hold() -> Hold {
+    Hold::Plan {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".to_owned(),
+        resets_at: Some(t("2026-11-28T18:10:00Z")),
+        until: t("2026-11-28T18:10:00Z"),
+    }
+}
+
+/// A connected model whose defaults' program is `default`, with a Queued
+/// intent of each of `queued` (`None`: one with no program of its own), a
+/// Sent intent of agy, and `holds` loaded.
+fn queued_of(
+    default: AgentProgram,
+    queued: &[Option<AgentProgram>],
+    holds: Vec<Hold>,
+) -> ShellModel {
+    let mut intents: Vec<_> = queued
+        .iter()
+        .enumerate()
+        .map(|(n, &program)| {
+            let mut waiting = intent(&format!("queued-{n}"), IntentState::Queued, Phase::Review);
+            waiting.program = program;
+            waiting
+        })
+        .collect();
+    let mut sent = intent("sent", IntentState::Sent, Phase::Review);
+    sent.program = Some(AgentProgram::Agy);
+    intents.push(sent);
+    let mut model = model_with(intents, vec![], vec![]);
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults {
+        program: default,
+        ..AgentDefaults::default()
+    }));
+    model.apply(Action::LimitsLoaded(holding(holds)));
+    model
+}
+
+#[test]
+fn the_popover_shows_a_plan_hold_only_while_an_intent_of_its_program_is_queued() {
+    use AgentProgram::{Agy, ClaudeCode};
+    const AGY_HELD: &str = "Queue held: agy's plan limit is reached until 1:10 PM";
+    let held = |default, queued: &[Option<AgentProgram>], holds| {
+        held_text(&queued_of(default, queued, holds))
+    };
+    let claude_plan = || plan_hold(None, "2026-11-28T17:40:00Z");
+
+    // agy's plan hold with only a Claude Code intent queued (agy's own is
+    // sent): nothing is held.
+    assert_eq!(
+        held(ClaudeCode, &[Some(ClaudeCode)], vec![agy_plan_hold()]),
+        None
+    );
+    // An agy intent queued as well: agy's plan holds the queue.
+    assert_eq!(
+        held(
+            ClaudeCode,
+            &[Some(ClaudeCode), Some(Agy)],
+            vec![agy_plan_hold()]
+        )
+        .as_deref(),
+        Some(AGY_HELD)
+    );
+    // An intent with no program is the defaults' program's.
+    assert_eq!(held(ClaudeCode, &[None], vec![agy_plan_hold()]), None);
+    assert_eq!(
+        held(Agy, &[None], vec![agy_plan_hold()]).as_deref(),
+        Some(AGY_HELD)
+    );
+    assert_eq!(held(Agy, &[None], vec![claude_plan()]), None);
+    assert_eq!(
+        held(ClaudeCode, &[None], vec![claude_plan()]).as_deref(),
+        Some(PLAN_HELD)
+    );
+    // agy's plan and a hold on every intent, with only a Claude Code intent
+    // queued: the first hold that applies to it.
+    assert_eq!(
+        held(
+            ClaudeCode,
+            &[Some(ClaudeCode)],
+            vec![agy_plan_hold(), cpu_hold()]
+        )
+        .as_deref(),
+        Some("Queue held: CPU use is at 91%")
+    );
+}
+
+#[test]
+fn a_plan_line_names_its_program_in_a_mixed_queue() {
+    use AgentProgram::{Agy, ClaudeCode};
+    // Claude Code's and agy's intents queued, agy's plan held: Claude Code's
+    // intent still starts, so the line says whose plan it is.
+    let mixed = [Some(ClaudeCode), Some(Agy)];
+    assert_eq!(
+        held_text(&queued_of(ClaudeCode, &mixed, vec![agy_plan_hold()])).as_deref(),
+        Some("Queue held: agy's plan limit is reached until 1:10 PM")
+    );
+    // Claude Code's plan held instead: its own name.
+    let claude_plan = plan_hold(None, "2026-11-28T17:40:00Z");
+    assert_eq!(
+        held_text(&queued_of(ClaudeCode, &mixed, vec![claude_plan])).as_deref(),
+        Some("Queue held: Claude Code's plan limit is reached until 12:40 PM")
     );
 }

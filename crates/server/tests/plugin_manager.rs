@@ -4604,8 +4604,9 @@ fn only_the_item_check_and_the_kinds_read_the_plugin_s_own_resources() {
         "provides",
         "settle_state",
     ];
-    const RECORDS: [&str; 8] = [
+    const RECORDS: [&str; 9] = [
         "items",
+        "count_items",
         "values",
         "ticket",
         "monitor_inputs",

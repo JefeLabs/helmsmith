@@ -49,7 +49,8 @@ pub(super) fn header(agent: &Agent, detail: &str, paint: &Paint) -> impl IntoEle
             Label::new(agent.name.clone())
                 .id(CHAT_TITLE_ID)
                 .text_sm()
-                .font_weight(FontWeight::SEMIBOLD),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(paint.chat_text),
         )
         .child(
             Label::new(detail.to_owned())

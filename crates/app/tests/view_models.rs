@@ -51,6 +51,8 @@ fn agent(name: &str) -> Agent {
         isolation: Isolation::Worktree,
         delivery: None,
         sandbox: None,
+        model: None,
+        effort: None,
     }
 }
 

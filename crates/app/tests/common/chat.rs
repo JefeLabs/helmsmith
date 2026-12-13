@@ -1,7 +1,9 @@
 //! The chat commands for the tests: [`FakeChat`] stands in for the link's
 //! [`ChatCommands`]. It keeps the messages a test stores and answers the reads
-//! from them, records each call, and opens a chat when the test says so. Every
-//! value is made up but [`turn_in_progress`]'s sentence, which is the daemon's.
+//! from them, records each call, opens a chat when the test says so, and
+//! answers a choice with the agent it holds, changed, at once or when the
+//! test releases the answer. Every value is made up
+//! but [`turn_in_progress`]'s sentence, which is the daemon's.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -13,8 +15,11 @@ use futures::future::LocalBoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use smithagents_app::link::{ChatCommands, LinkError, ReplyChunks};
 use smithagents_client::{ClientError, ReplyChunk, MAX_ANSWER_BYTES};
-use smithagents_core::agent::{ChatMessage, Role, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, Role, TurnMode};
 use smithagents_core::ids::{AgentId, MessageId};
+use smithagents_core::parts::{
+    Notice, NoticeMeta, NoticeSeverity, Part, ToolCall, ToolCallMeta, ToolKind, ToolStatus,
+};
 
 /// How the next chat is answered.
 enum Opening {
@@ -87,6 +92,10 @@ pub struct FakeChat {
     sent_modes: RefCell<Vec<TurnMode>>,
     reads: RefCell<Vec<(AgentId, u64)>>,
     tail_reads: RefCell<Vec<(AgentId, usize)>>,
+    held: RefCell<HashMap<AgentId, Agent>>,
+    chosen: RefCell<Vec<(AgentId, AgentPatch)>>,
+    choice_refusals: RefCell<VecDeque<LinkError>>,
+    choice_releases: RefCell<VecDeque<oneshot::Receiver<()>>>,
 }
 
 impl FakeChat {
@@ -169,6 +178,32 @@ impl FakeChat {
     /// The agent and `keep` of every `last_messages` call, in order.
     pub fn tail_reads(&self) -> Vec<(AgentId, usize)> {
         self.tail_reads.borrow().clone()
+    }
+
+    /// The agent a choice for `agent.id` changes and answers with.
+    pub fn hold(&self, agent: Agent) {
+        self.held.borrow_mut().insert(agent.id, agent);
+    }
+
+    /// The next choice answers `error` and changes nothing.
+    pub fn refuse_choice(&self, error: LinkError) {
+        self.choice_refusals.borrow_mut().push_back(error);
+    }
+
+    /// The next choice's answer waits until the test sends on the sender
+    /// given back. The answer is decided at the call, as the daemon's write
+    /// is: the held copy changes then, and the answer is that copy as it was
+    /// then (or the queued refusal). A sender dropped unsent answers
+    /// `LinkError::Stopped`.
+    pub fn later_choice(&self) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        self.choice_releases.borrow_mut().push_back(rx);
+        tx
+    }
+
+    /// The agent and patch of every choice, in order, refused ones too.
+    pub fn chosen(&self) -> Vec<(AgentId, AgentPatch)> {
+        self.chosen.borrow().clone()
     }
 
     /// A read's answer, decided now, given when reads are not paused.
@@ -259,6 +294,40 @@ impl ChatCommands for FakeChat {
         }
         .boxed_local()
     }
+
+    fn choose(
+        &self,
+        agent: AgentId,
+        patch: AgentPatch,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        self.chosen.borrow_mut().push((agent, patch.clone()));
+        let answer = match self.choice_refusals.borrow_mut().pop_front() {
+            Some(error) => Err(error),
+            None => {
+                let mut held = self.held.borrow_mut();
+                let Some(changed) = held.get_mut(&agent) else {
+                    panic!("a choice for agent {agent} was made and the fake holds no such agent");
+                };
+                if let Some(model) = patch.model {
+                    changed.model = model;
+                }
+                if let Some(effort) = patch.effort {
+                    changed.effort = effort;
+                }
+                Ok(changed.clone())
+            }
+        };
+        let release = self.choice_releases.borrow_mut().pop_front();
+        async move {
+            if let Some(release) = release {
+                if release.await.is_err() {
+                    return Err(LinkError::Stopped);
+                }
+            }
+            answer
+        }
+        .boxed_local()
+    }
 }
 
 /// A stored message of `agent`, made up.
@@ -285,6 +354,57 @@ pub fn message_as(agent: AgentId, seq: u64, text: &str, mode: TurnMode) -> ChatM
         mode: Some(mode),
         ..message(agent, seq, Role::User, text)
     }
+}
+
+/// A stored part of `agent`'s chat, made up: a tool message of the part's
+/// kind, its text `text`, the part written as the daemon writes it.
+pub fn part_message(agent: AgentId, seq: u64, text: &str, part: &Part) -> ChatMessage {
+    let value = part
+        .to_value()
+        .unwrap_or_else(|e| panic!("the part did not write: {e}"));
+    ChatMessage {
+        kind: Some(part.kind()),
+        part: Some(value),
+        ..message(agent, seq, Role::Tool, text)
+    }
+}
+
+/// A stored notice of the daemon's own in `agent`'s chat, made up: its
+/// sentence `title`, of `severity`, from the sign-in.
+pub fn notice(agent: AgentId, seq: u64, title: &str, severity: NoticeSeverity) -> ChatMessage {
+    let part = Part::Notice(Notice {
+        title: title.to_owned(),
+        severity,
+        meta: NoticeMeta {
+            source: "sign_in".to_owned(),
+            more: false,
+        },
+    });
+    part_message(agent, seq, title, &part)
+}
+
+/// A stored tool call in `agent`'s chat, made up: a finished read of a file.
+pub fn tool_call(agent: AgentId, seq: u64) -> ChatMessage {
+    let part = Part::ToolCall(ToolCall {
+        tool_call_id: "toolu_01".to_owned(),
+        title: "Read src/lib.rs".to_owned(),
+        kind: ToolKind::Read,
+        status: ToolStatus::Completed,
+        raw_input: None,
+        raw_output: None,
+        content: Vec::new(),
+        locations: Vec::new(),
+        meta: ToolCallMeta {
+            tool: "Read".to_owned(),
+            more: false,
+            ended_with_turn: false,
+            diffs: Vec::new(),
+            more_files: None,
+            diffs_folded: None,
+            sub_agent: None,
+        },
+    });
+    part_message(agent, seq, "Read src/lib.rs", &part)
 }
 
 /// What the daemon answers a message sent while the agent's turn runs, with

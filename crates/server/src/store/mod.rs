@@ -8,6 +8,7 @@ mod intents;
 mod limits;
 mod messages;
 mod monitors;
+mod operations;
 mod plugins;
 mod program_holds;
 mod repos;
@@ -27,12 +28,14 @@ use sqlx::sqlite::{
 use sqlx::{Row, SqlitePool};
 
 pub use action_runs::{PlanToSend, RunRecord};
-pub use agents::ContainerAgentIds;
+pub use agents::{AgentTurnSettings, ContainerAgentIds};
 pub use feedback::Submission;
 pub use limits::{RunKind, RunUsageRow};
 pub(crate) use messages::logged_word;
 pub use messages::{NewMessage, OpenPart};
 pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMonitor};
+pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
+pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
@@ -276,7 +279,12 @@ pub struct Store {
     unreadable_origins: intents::UnreadableOrigins,
     unreadable_runs: action_runs::UnreadableRuns,
     unreadable_monitors: monitors::UnreadableRows,
+    unreadable_operations: monitors::UnreadableRows,
     usage_generation: Arc<AtomicU64>,
+    /// The lock every change of the prompt-based operations runs under,
+    /// shared by a store's clones, so two services over one store never
+    /// interleave their reads and writes.
+    operation_writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Store {
@@ -327,7 +335,9 @@ impl Store {
             unreadable_origins: intents::UnreadableOrigins::default(),
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
+            unreadable_operations: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
+            operation_writes: Arc::default(),
         })
     }
 
@@ -355,7 +365,9 @@ impl Store {
             unreadable_origins: intents::UnreadableOrigins::default(),
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
+            unreadable_operations: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
+            operation_writes: Arc::default(),
         })
     }
 
@@ -363,6 +375,12 @@ impl Store {
     /// inserted or pruned through this `Store`.
     pub fn usage_generation(&self) -> u64 {
         self.usage_generation.load(Ordering::Acquire)
+    }
+
+    /// The lock every change of the prompt-based operations runs under: one
+    /// for this store and its clones, whichever service holds it.
+    pub(crate) fn operation_writes(&self) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(&self.operation_writes)
     }
 }
 
@@ -417,6 +435,8 @@ pub(super) mod tests {
             isolation: Isolation::Worktree,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 
@@ -1082,6 +1102,133 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_database_from_before_0022_gains_the_columns_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0022.db");
+        let r = repo("/repos/before-turn-settings");
+        let a = agent(r.id, "Before turn settings");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 22)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            // The filter held: this migration's columns are not there yet.
+            for (column, select) in [
+                ("model", "SELECT model FROM agents"),
+                ("effort", "SELECT effort FROM agents"),
+            ] {
+                let missing = sqlx::query(select)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    missing.contains(&format!("no such column: {column}")),
+                    "the {column} column is not there yet: {missing}"
+                );
+            }
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        assert_eq!(
+            store.agent_turn_settings(a.id).await.unwrap(),
+            AgentTurnSettings::default()
+        );
+        let columns: Result<(Option<String>, Option<String>), _> =
+            sqlx::query_as("SELECT model, effort FROM agents WHERE id = ?")
+                .bind(a.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(columns, Ok((None, None))),
+            "the columns are there, and empty: {columns:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0023_gains_the_tables_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0023.db");
+        let r = repo("/repos/before-operations");
+        let a = agent(r.id, "Before operations");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 23)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            // The filter held: this migration's tables are not there yet.
+            assert!(sqlx::query("SELECT id FROM prompt_operations")
+                .fetch_all(&pool)
+                .await
+                .is_err());
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        for (table, count_sql) in [
+            (
+                "prompt_operations",
+                "SELECT COUNT(*) FROM prompt_operations",
+            ),
+            (
+                "monitor_follow_ups",
+                "SELECT COUNT(*) FROM monitor_follow_ups",
+            ),
+            ("operation_calls", "SELECT COUNT(*) FROM operation_calls"),
+            (
+                "operation_call_records",
+                "SELECT COUNT(*) FROM operation_call_records",
+            ),
+        ] {
+            let count: i64 = sqlx::query_scalar(count_sql)
+                .fetch_one(store.state.reader())
+                .await
+                .unwrap();
+            assert_eq!(count, 0, "{table} is there and empty");
+        }
+        // The two indexes the automatic runs' reads rest on.
+        for index in ["operation_calls_state", "operation_calls_alert"] {
+            let found: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?",
+            )
+            .bind(index)
+            .fetch_one(store.state.reader())
+            .await
+            .unwrap();
+            assert_eq!(found, 1, "{index} exists");
+        }
+    }
+
+    #[tokio::test]
     async fn agents_and_intents_made_before_0010_are_claude_code_s_and_the_default_program_s() {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("before-0010.db");
@@ -1657,5 +1804,18 @@ pub(super) mod tests {
             BTreeSet::from([AgentProgram::ClaudeCode, AgentProgram::Agy]),
             "an unknown spelling is skipped"
         );
+    }
+
+    #[tokio::test]
+    async fn every_clone_of_a_store_gives_the_same_lock_of_the_operations() {
+        let store = Store::open_in_memory().await.unwrap();
+        let held = store.operation_writes();
+        let clone = store.clone();
+        assert!(Arc::ptr_eq(&held, &clone.operation_writes()));
+        // Held through one, the lock is held for all.
+        let _writing = held.lock().await;
+        assert!(clone.operation_writes().try_lock().is_err());
+        let other = Store::open_in_memory().await.unwrap();
+        assert!(other.operation_writes().try_lock().is_ok());
     }
 }

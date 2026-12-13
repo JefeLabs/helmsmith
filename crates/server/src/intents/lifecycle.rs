@@ -136,6 +136,7 @@ impl IntentService {
             origin,
             fixed_criteria,
             fixed_dependency,
+            program,
         } = extras;
         let depends_on = match fixed_dependency {
             None => vec![],
@@ -182,7 +183,7 @@ impl IntentService {
             last_start_error: None,
             base_branch,
             origin,
-            program: None,
+            program,
         };
         let first = IntentVersion {
             intent_id: id,

@@ -581,6 +581,7 @@ mod turn;
 mod tests;
 
 pub use crate::sandbox::{SandboxCode, SandboxRefusal};
+pub(crate) use agents::default_place;
 pub use containers::{
     clone_failed, delivery_failed, delivery_needs_token, env_collision, program_unsupported,
     ContainerCode, ContainerRefusal, BUILD_NEEDS_CONTAINERS, DELIVERY_HOST_NOT_PLAIN, FROM_BRANCH,

@@ -110,7 +110,7 @@ async fn the_link_logs_no_chat_text_and_no_token() {
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
     );
-    *config.spawn_mut().expect("a local link") = SpawnOptions {
+    *config.spawn_mut().expect("a local link") = common::without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),
             fake_claude().into(),
@@ -118,7 +118,7 @@ async fn the_link_logs_no_chat_text_and_no_token() {
             "120".into(),
         ],
         env: vec![("FAKE_CLAUDE_FIXTURE".into(), fixture.into())],
-    };
+    });
     let spawn = config.spawn_mut().expect("a local link");
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     config.backoff_min = Duration::from_millis(50);

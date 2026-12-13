@@ -60,9 +60,9 @@ impl std::fmt::Debug for AgentCardVm {
 }
 
 /// The card of `agent`, started for `intent` when the app has it, running
-/// on the runtime shown as `runtime_name`, with the program's model and
-/// thinking from `defaults` as the chat's header reads them
-/// ([`run_settings`]).
+/// on the runtime shown as `runtime_name`, with the model and thinking it
+/// runs with (its own, else the program's from `defaults`) as the chat's
+/// header reads them ([`run_settings`]).
 pub fn agent_card(
     agent: &Agent,
     intent: Option<&Intent>,

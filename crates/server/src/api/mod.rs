@@ -38,7 +38,7 @@ use smithagents_core::action::{
     ActionBatch, ActionRun, ApproveBatch, RunFilter, RunState, StartRunsRequest,
 };
 use smithagents_core::agent::{
-    AddRepoRequest, Agent, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
+    AddRepoRequest, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
     CreateAgentRequest, DeliverAnswer, ListAgentsQuery, ListMessagesQuery, Repo, RepoMatchQuery,
     SendMessageRequest, SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
@@ -91,6 +91,9 @@ use crate::tasks::TaskScope;
 use crate::ui_stream::{Chunk, PartData, ThinkingData, DONE_SSE, STREAM_HEADER};
 
 pub(super) const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// The most a person's prompt-based operation's body is: a label, a target
+/// and a prompt of at most 20,000 characters, each up to four bytes.
+pub(super) const MAX_OPERATION_BODY_BYTES: usize = 128 * 1024;
 pub(super) const COMPRESSION_MIN_BYTES: u64 = 1024;
 pub(super) const MAX_MESSAGE_LIMIT: u32 = 1000;
 pub(super) const DEFAULT_LIST_LIMIT: u32 = 200;
@@ -152,7 +155,7 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
         .route("/v1/repos/hosts", get(repo_hosts))
         .route("/v1/repos/{id}", patch(set_source_control))
         .route("/v1/agents", post(create_agent).get(list_agents))
-        .route("/v1/agents/{id}", get(get_agent))
+        .route("/v1/agents/{id}", get(get_agent).patch(patch_agent))
         .route("/v1/agents/{id}/close", post(close_agent))
         .route("/v1/agents/{id}/deliver", post(deliver_agent))
         .route(
@@ -296,10 +299,43 @@ pub(super) fn routes(state: &AppState, allow_identify: bool) -> Router<AppState>
         .route("/v1/monitors/{id}/disable", post(disable_monitor))
         .route("/v1/monitors/{id}/mute", post(mute_monitor))
         .route("/v1/monitors/{id}/unmute", post(unmute_monitor))
+        .route(
+            "/v1/monitors/{id}/on-alert",
+            get(get_monitor_on_alert)
+                .put(put_monitor_on_alert)
+                .delete(delete_monitor_on_alert)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route("/v1/monitor-follow-ups", get(list_monitor_follow_ups))
         .route("/v1/alerts", get(list_alerts))
         .route("/v1/alerts/{id}/mute", post(mute_alert))
         .route("/v1/alerts/{id}/unmute", post(unmute_alert))
         .route("/v1/records", get(records_by_shape_route))
+        // An operation's body is at most 128 KiB: inside the router's 1 MiB
+        // limit, so it replaces it for these two routes. A call's body keeps
+        // the router's.
+        .route(
+            "/v1/prompt-operations",
+            get(list_prompt_operations)
+                .post(create_prompt_operation)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route(
+            "/v1/prompt-operations/{id}",
+            get(get_prompt_operation)
+                .put(update_prompt_operation)
+                .delete(delete_prompt_operation)
+                .layer(DefaultBodyLimit::max(MAX_OPERATION_BODY_BYTES)),
+        )
+        .route(
+            "/v1/prompt-operations/{id}/calls",
+            post(call_prompt_operation),
+        )
+        .route("/v1/operation-calls", get(list_operation_calls))
+        .route(
+            "/v1/settings/operation-caps",
+            get(get_operation_caps).put(put_operation_caps),
+        )
         .route("/v1/events", get(events))
         .fallback(not_found)
         .layer(middleware::from_fn(map_method_not_allowed))
@@ -552,6 +588,7 @@ mod feedback;
 mod hosts;
 mod intents;
 mod monitors;
+mod operations;
 mod plugins;
 mod repos_agents;
 mod sandbox_records;
@@ -579,6 +616,8 @@ use hosts::*;
 use intents::*;
 #[allow(unused_imports)]
 use monitors::*;
+#[allow(unused_imports)]
+use operations::*;
 #[allow(unused_imports)]
 use plugins::*;
 #[allow(unused_imports)]

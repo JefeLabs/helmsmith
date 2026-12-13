@@ -3,6 +3,7 @@ use super::*;
 use chrono::Utc;
 use smithagents_core::ids::AlertId;
 use smithagents_core::monitor::{Alert, AlertState, Monitor, Mute, NewMonitor, ShapeRecords};
+use smithagents_core::prompt_operation::{MonitorFollowUp, OnAlert};
 use smithagents_plugin_protocol::SortDir;
 
 use crate::monitors::{records_by_shape, MonitorError, ShapeError, ShapeSort, MAX_RECORDS_LIMIT};
@@ -32,6 +33,8 @@ const NOT_JSON: &str = "the body is not JSON";
 const NOT_A_MONITOR: &str = "the body is not a monitor: it has a key a monitor does not take, \
                              or lacks or mistypes one it needs";
 const NOT_A_MUTE: &str = r#"the body must be {} or {"until": "<a time in RFC 3339>"}"#;
+const NOT_AN_ON_ALERT: &str = "the body is not a monitor's operation: it has a key one does not \
+                               take, or lacks or mistypes one it needs";
 const SHAPE_REQUIRED: &str = "shape is required";
 const FILTER_NOT_JSON: &str = "the filter is not valid JSON";
 const FILTER_TOO_LONG: &str = "the filter is longer than 4096 bytes";
@@ -98,8 +101,9 @@ pub(super) fn monitor_service(s: &AppState) -> Result<MonitorService, ApiError> 
     })
 }
 
-/// A body read as JSON, then as `T`; each failure is a fixed sentence.
-fn read_body<T: DeserializeOwned>(
+/// A body read as JSON, then as `T`; each failure is a fixed sentence, which
+/// quotes nothing of the body.
+pub(super) fn read_body<T: DeserializeOwned>(
     body: &Bytes,
     wrong: impl FnOnce() -> ApiError,
 ) -> Result<T, ApiError> {
@@ -265,6 +269,56 @@ pub(super) async fn unmute_monitor(
     Ok(Json(monitor))
 }
 
+// ------------------------------------------------------- a monitor's operation
+//
+// The operation a monitor runs when it alerts is the operations' (their
+// service and their lock); a monitor that cannot be read answers as it does
+// on the monitor routes, and nothing is written for it.
+
+/// `GET /v1/monitors/{id}/on-alert`: its operation, or `null`.
+pub(super) async fn get_monitor_on_alert(
+    State(s): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<Json<Option<MonitorFollowUp>>, ApiError> {
+    monitor_service(&s)?;
+    Ok(Json(operations_of(&s).follow_up(&id).await?))
+}
+
+/// `PUT /v1/monitors/{id}/on-alert`: sets its operation and run cap.
+pub(super) async fn put_monitor_on_alert(
+    State(s): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+    ApiBytes(body): ApiBytes,
+) -> Result<Json<MonitorFollowUp>, ApiError> {
+    monitor_service(&s)?;
+    let on_alert: OnAlert = read_body(&body, || {
+        ApiError::new(StatusCode::BAD_REQUEST, "invalid_on_alert", NOT_AN_ON_ALERT)
+    })?;
+    let ops = operations_of(&s);
+    let set = async move { ops.set_follow_up(&id, on_alert).await };
+    Ok(Json(detached(&s.tasks, set).await?))
+}
+
+/// `DELETE /v1/monitors/{id}/on-alert`: takes its operation off; one with
+/// none is not refused.
+pub(super) async fn delete_monitor_on_alert(
+    State(s): State<AppState>,
+    ApiPath(id): ApiPath<String>,
+) -> Result<StatusCode, ApiError> {
+    monitor_service(&s)?;
+    let ops = operations_of(&s);
+    detached(&s.tasks, async move { ops.remove_follow_up(&id).await }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /v1/monitor-follow-ups`: every monitor's operation.
+pub(super) async fn list_monitor_follow_ups(
+    State(s): State<AppState>,
+) -> Result<Json<Vec<MonitorFollowUp>>, ApiError> {
+    monitor_service(&s)?;
+    Ok(Json(operations_of(&s).follow_ups().await?))
+}
+
 // ------------------------------------------------------------------ alerts
 
 /// What `GET /v1/alerts` asks for.
@@ -366,17 +420,8 @@ struct RecordsParams {
 
 /// `title`, `title:desc`, `updated_at` or `updated_at:desc`; no other.
 fn shape_sort(value: &str) -> Result<ShapeSort, ApiError> {
-    match value {
-        "title" => Ok(ShapeSort::Title(SortDir::Asc)),
-        "title:desc" => Ok(ShapeSort::Title(SortDir::Desc)),
-        "updated_at" => Ok(ShapeSort::UpdatedAt(SortDir::Asc)),
-        "updated_at:desc" => Ok(ShapeSort::UpdatedAt(SortDir::Desc)),
-        _ => Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_sort",
-            BAD_SORT,
-        )),
-    }
+    ShapeSort::parse(value)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_sort", BAD_SORT))
 }
 
 /// A filter as JSON, at most 4096 bytes.

@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use smithagents_core::agent::{
-    AddRepoRequest, AddSourceControl, Agent, AgentProgram, ChatMessage, CloseAgentRequest,
-    CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
+    AddRepoRequest, AddSourceControl, Agent, AgentPatch, AgentProgram, ChatMessage,
+    CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Repo, RepoMatch, SendMessageRequest,
     SetSourceControlRequest, SwitchSourceControl, TurnMode,
 };
 use smithagents_core::agent_files::{ChangesListing, FolderListing};
@@ -146,6 +146,21 @@ impl Client {
     pub async fn get_agent(&self, id: AgentId) -> Result<Agent, ClientError> {
         let url = self.url(&format!("/v1/agents/{id}"));
         self.fetch_read(self.http.get(url)).await
+    }
+
+    /// Sets the agent's own model and thinking level: `PATCH /v1/agents/{id}`
+    /// with `patch`, whose member left out is kept and whose `null` returns
+    /// it to the runtime's. Answered with the agent as it then is; its next
+    /// turn uses the choice.
+    ///
+    /// # Errors
+    ///
+    /// The daemon's refusal (`ClientError::Api`: 404 `agent_not_found`, 409
+    /// `agent_closed`, 400 `invalid_model`, 400 `effort_unsupported`), or the
+    /// transport's.
+    pub async fn patch_agent(&self, id: AgentId, patch: &AgentPatch) -> Result<Agent, ClientError> {
+        let url = self.url(&format!("/v1/agents/{id}"));
+        self.fetch_mutation(self.http.patch(url).json(patch)).await
     }
 
     pub async fn close_agent(&self, id: AgentId) -> Result<(), ClientError> {

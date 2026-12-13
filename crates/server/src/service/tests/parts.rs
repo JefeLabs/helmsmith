@@ -3,8 +3,8 @@
 
 use serde_json::{json, Value};
 use smithagents_core::parts::{
-    EntryMeta, EntryStatus, FoldMeta, Part, PartKind, PlanEntry, PlanForm, PlanPart, Priority,
-    ToolCall, ToolKind, ToolStatus,
+    EntryMeta, EntryStatus, FoldMeta, NoticeSeverity, Part, PartKind, PlanEntry, PlanForm,
+    PlanPart, Priority, ToolCall, ToolKind, ToolStatus,
 };
 
 use super::*;
@@ -1383,7 +1383,11 @@ async fn a_notice_goes_on_the_turn_s_stream_as_its_stored_row() {
     };
     let mut drx = fx.deltas(agent.id);
     let (fence, sentence) = (MessageId::new(), "The branch moved.");
-    let Ok(row) = fx.svc.append_notice(agent.id, fence, sentence).await else {
+    let Ok(row) = fx
+        .svc
+        .append_notice(agent.id, fence, sentence, NoticeSeverity::Info, "sandbox")
+        .await
+    else {
         panic!("the notice was not stored");
     };
     let mut streamed = Vec::new();

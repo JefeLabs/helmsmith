@@ -39,17 +39,19 @@ fn config(home: &TestHome) -> LinkConfig {
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
     );
+    // No key of the shell that runs the tests reaches the daemon.
     *config
         .spawn_mut()
-        .unwrap_or_else(|| panic!("a local link spawns its daemon")) = SpawnOptions {
-        args: vec![
-            "--claude-bin".into(),
-            fake_claude().into(),
-            "--idle-timeout-secs".into(),
-            "120".into(),
-        ],
-        env: Vec::new(),
-    };
+        .unwrap_or_else(|| panic!("a local link spawns its daemon")) =
+        common::without_shell_keys(&SpawnOptions {
+            args: vec![
+                "--claude-bin".into(),
+                fake_claude().into(),
+                "--idle-timeout-secs".into(),
+                "120".into(),
+            ],
+            env: Vec::new(),
+        });
     let spawn = config
         .spawn_mut()
         .unwrap_or_else(|| panic!("a local link spawns its daemon"));

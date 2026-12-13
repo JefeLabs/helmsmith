@@ -348,6 +348,14 @@ impl Hold {
     }
 }
 
+/// A program's plan that this runtime could not read, and the sentence that says so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PlanNote {
+    pub program: AgentProgram,
+    pub message: String,
+}
+
 /// What the daemon knows of the machine, the usage and the plan now, and
 /// what holds the queue: the holds on every intent first, then the `disk`
 /// holds of repositories.
@@ -363,6 +371,9 @@ pub struct LimitsStatus {
     pub usage: UsageStatus,
     pub plan: Vec<PlanWindow>,
     pub holds: Vec<Hold>,
+    /// The programs whose plan could not be read; none from an older daemon.
+    #[serde(default)]
+    pub plan_notes: Vec<PlanNote>,
 }
 
 #[cfg(test)]
@@ -402,7 +413,8 @@ mod tests {
       ],
       "holds": [
         {"kind": "cpu", "percent": 91.3, "max_percent": 85}
-      ]
+      ],
+      "plan_notes": []
     }"#;
 
     /// The design's other hold objects.
@@ -432,6 +444,34 @@ mod tests {
             }]
         );
         assert_eq!(status.machine.disks[0].repo_id, None);
+    }
+
+    #[test]
+    fn a_status_without_plan_notes_reads_none() {
+        // An older daemon's status has no `plan_notes`.
+        let mut example: Value = serde_json::from_str(STATUS_EXAMPLE).unwrap();
+        example.as_object_mut().unwrap().remove("plan_notes");
+        let status: LimitsStatus = serde_json::from_value(example).unwrap();
+        assert_eq!(status.plan_notes, []);
+    }
+
+    #[test]
+    fn a_plan_note_goes_both_ways() {
+        let message = "agy's plan limits could not be read. Check again to try again.";
+        let note = PlanNote {
+            program: AgentProgram::Agy,
+            message: message.into(),
+        };
+        let json = serde_json::to_value(&note).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"program": "agy", "message": message})
+        );
+        assert_eq!(serde_json::from_value::<PlanNote>(json).unwrap(), note);
+        let mut status: LimitsStatus = serde_json::from_str(STATUS_EXAMPLE).unwrap();
+        status.plan_notes.push(note);
+        let text = serde_json::to_string(&status).unwrap();
+        assert_eq!(serde_json::from_str::<LimitsStatus>(&text).unwrap(), status);
     }
 
     #[test]
@@ -502,8 +542,9 @@ mod tests {
 
     #[test]
     fn a_plan_hold_stays_on_every_intent_for_the_app() {
-        // Decision 13: the server routes a plan hold by its program; the
-        // app reads this for its "Queue held:" and "Waiting:" lines.
+        // Nothing reads this for a plan hold: the daemon's queue (`split`)
+        // and the app's "Queue held:" and "Waiting:" lines take a plan hold
+        // by its program before they ask `on_every_intent`.
         let hold = Hold::Plan {
             program: AgentProgram::Codex,
             window: "five_hour".into(),

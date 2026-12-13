@@ -24,7 +24,8 @@ use smithagents_app::isolation_vm::{
     BUILD_CONFIRM_TEXT, CONTAINER_LABEL, DELIVERY_NOTE, ENGINE_NOT_CHECKED_TEXT,
     ENGINE_NOT_WANTED_TEXT, ISOLATION_HELP, WORKTREE_LABEL,
 };
-use smithagents_app::limits_vm::{LimitField, BUDGETS_HELP, LIMITS_HELP};
+use smithagents_app::limits_vm::{LimitField, BUDGETS_HELP, LIMITS_HELP, PLAN_NOTE_CHECK_LABEL};
+use smithagents_app::link::ProgramCommands;
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::{IsolationChosen, ShellState};
@@ -38,9 +39,9 @@ use smithagents_app::views::settings::{
     MEMORY_ID, OWN_IMAGE_ERROR_ID, OWN_IMAGE_ID, OWN_IMAGE_SAVE_ID, QUEUE_LIMIT_ERROR_ID,
     QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID, QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
 };
-use smithagents_core::agent::Isolation;
+use smithagents_core::agent::{AgentProgram, Isolation};
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::limits::{Limits, LimitsStatus};
+use smithagents_core::limits::{Limits, LimitsStatus, PlanNote};
 use smithagents_core::program::{EngineState, ImageState, ImageStatus, ProgramsStatus};
 
 /// The design's moment: Saturday 2026-11-28, on a machine five hours behind
@@ -117,6 +118,30 @@ fn open_at(
     status: Option<LimitsStatus>,
     now: &str,
 ) -> Opened {
+    open_given(cx, defaults, status, now, None)
+}
+
+/// [`open`], the shell given `FakePrograms` for its program commands, as
+/// [`open_isolation_with`] gives one.
+fn open_with_programs(
+    cx: &mut TestAppContext,
+    defaults: Option<AgentDefaults>,
+    status: Option<LimitsStatus>,
+) -> (Opened, Rc<FakePrograms>) {
+    let programs = Rc::new(FakePrograms::default());
+    let opened = open_given(cx, defaults, status, NOW, Some(programs.clone()));
+    (opened, programs)
+}
+
+/// The shell of [`open_at`] and [`open_with_programs`], given
+/// `program_commands`.
+fn open_given(
+    cx: &mut TestAppContext,
+    defaults: Option<AgentDefaults>,
+    status: Option<LimitsStatus>,
+    now: &str,
+    program_commands: Option<Rc<dyn ProgramCommands>>,
+) -> Opened {
     let fake = Rc::new(FakeIntents::default());
     let home = tempfile::tempdir().unwrap();
     let mut model = model_with(vec![], vec![], vec![]);
@@ -131,6 +156,7 @@ fn open_at(
         ShellOptions {
             model,
             intent_commands: Some(fake.clone()),
+            program_commands,
             app_state: Some(smithagents_app::app_state::AppStateStore::new(home.path())),
             clock: Some(fixed_clock(now)),
             ..Default::default()
@@ -1020,6 +1046,131 @@ fn the_now_block_reads_times_in_the_apps_zone(cx: &mut TestAppContext) {
     assert_eq!(
         label_of(cx, opened.window, "limits-now-plan-five_hour").as_deref(),
         Some("5-hour window: 82% used, resets at 11:25 PM, read 12m ago")
+    );
+}
+
+#[gpui_kit::test]
+fn the_plan_notes_check_again_asks_the_daemon(cx: &mut TestAppContext) {
+    let unread = "agy's plan limits could not be read. Check again to try again.";
+    let noted = LimitsStatus {
+        plan_notes: vec![PlanNote {
+            program: AgentProgram::Agy,
+            message: unread.to_owned(),
+        }],
+        ..example()
+    };
+    let (opened, programs) = open_with_programs(cx, Some(queue_limit(None)), Some(noted.clone()));
+    let window = opened.window;
+    let (line, button, error) = (
+        "limits-now-plan-note-agy",
+        "limits-now-plan-note-agy-check",
+        "limits-now-plan-note-agy-error",
+    );
+    assert_eq!(label_of(cx, window, line).as_deref(), Some(unread));
+    assert_eq!(
+        label_of(cx, window, button).as_deref(),
+        Some(PLAN_NOTE_CHECK_LABEL)
+    );
+    assert!(!disabled(cx, window, button));
+    assert!(!is_shown(cx, window, error));
+
+    programs.queue(Err(FakeIntents::api_error(
+        503,
+        "programs_unavailable",
+        "the programs' status cannot be read on this runtime",
+    )));
+    // The note's line is the pane's last, below the window: scrolled to the
+    // end (it stops there), its button is drawn and can be clicked.
+    with_window(cx, window, |window, cx| {
+        window.scroll(
+            "settings-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-2000.))),
+            cx,
+        );
+    });
+    frame(cx, window);
+    // The click alone: its call is in flight until the executor runs it.
+    with_window(cx, window, |window, cx| window.click(button, cx));
+    assert!(disabled(cx, window, button), "in flight");
+    frame(cx, window);
+    assert_eq!(*programs.calls.borrow(), [ProgramCall::Check]);
+    assert_eq!(
+        label_of(cx, window, error).as_deref(),
+        Some("The programs' status cannot be read on this runtime"),
+        "the text the Isolation view gives the same failure"
+    );
+    assert!(!disabled(cx, window, button), "answered");
+
+    // The daemon's next status has no note: a change the views are told of,
+    // though the rest of the status is the same.
+    let intents = opened
+        .state
+        .read_with(cx, |state, _| state.services().intents.clone());
+    let told = Rc::new(Cell::new(0usize));
+    let counted = told.clone();
+    let _told = cx.update(|cx| cx.observe(&intents, move |_, _| counted.set(counted.get() + 1)));
+    dispatch(cx, &opened, Action::LimitsLoaded(example()));
+    assert!(told.get() >= 1, "the views are told the note went");
+    assert!(!is_shown(cx, window, line));
+    assert!(!is_shown(cx, window, button));
+    assert!(!is_shown(cx, window, error));
+
+    // The note comes back (the daemon withholds it while agy runs on a key,
+    // and shows it again once agy leaves its key): the failure went with
+    // the note it was under, so none is shown under it now.
+    dispatch(cx, &opened, Action::LimitsLoaded(noted));
+    assert_eq!(label_of(cx, window, line).as_deref(), Some(unread));
+    assert!(!is_shown(cx, window, error), "no stale failure");
+}
+
+/// A Check again that fails after its note left the status keeps no failure
+/// for a note that comes back later.
+#[gpui_kit::test]
+fn a_check_again_failure_that_ends_after_its_note_went_is_not_kept(cx: &mut TestAppContext) {
+    let unread = "agy's plan limits could not be read. Check again to try again.";
+    let noted = LimitsStatus {
+        plan_notes: vec![PlanNote {
+            program: AgentProgram::Agy,
+            message: unread.to_owned(),
+        }],
+        ..example()
+    };
+    let (opened, programs) = open_with_programs(cx, Some(queue_limit(None)), Some(noted.clone()));
+    let window = opened.window;
+    let (line, button, error) = (
+        "limits-now-plan-note-agy",
+        "limits-now-plan-note-agy-check",
+        "limits-now-plan-note-agy-error",
+    );
+    programs.queue(Err(FakeIntents::api_error(
+        503,
+        "programs_unavailable",
+        "the programs' status cannot be read on this runtime",
+    )));
+    with_window(cx, window, |window, cx| {
+        window.scroll(
+            "settings-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-2000.))),
+            cx,
+        );
+    });
+    frame(cx, window);
+    with_window(cx, window, |window, cx| window.click(button, cx));
+    assert!(disabled(cx, window, button), "in flight");
+    // The note leaves the status while the call is in flight; then the call
+    // fails.
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::LimitsLoaded(example()), cx)
+    });
+    frame(cx, window);
+    assert_eq!(*programs.calls.borrow(), [ProgramCall::Check]);
+    assert!(!is_shown(cx, window, line));
+
+    dispatch(cx, &opened, Action::LimitsLoaded(noted));
+    assert_eq!(label_of(cx, window, line).as_deref(), Some(unread));
+    assert!(
+        !is_shown(cx, window, error),
+        "no failure kept for a note that went"
     );
 }
 

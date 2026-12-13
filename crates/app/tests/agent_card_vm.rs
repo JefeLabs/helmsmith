@@ -1,7 +1,8 @@
 //! The card that shows while the pointer rests on an agent (`agent_card_vm`):
 //! the intent's title and description, else the agent's name and state, then
-//! the runtime, program, model, thinking and folder it runs with, the model
-//! and thinking read as the chat's header reads them. Pure: no window.
+//! the runtime, program, model, thinking and folder it runs with (the
+//! agent's own model and thinking, else the runtime's), the model and
+//! thinking read as the chat's header reads them. Pure: no window.
 
 mod common;
 
@@ -240,4 +241,26 @@ fn the_card_and_the_header_agree() {
             );
         }
     }
+}
+
+#[test]
+fn the_card_shows_the_agent_s_own_model_and_thinking() {
+    let runtime = defaults_with(Some("opus-test"), Some(Effort::High));
+    let mut earth = agent("Earth");
+    earth.model = Some("sonnet-test".to_owned());
+    earth.effort = Some(Effort::Low);
+    let card = agent_card(&earth, None, "Studio", Some(&runtime));
+    assert_eq!(
+        (value(&card, "Model"), value(&card, "Thinking")),
+        (Some("sonnet-test"), Some("low")),
+        "the agent's own, over the runtime's"
+    );
+    let mut mercury = agent("Mercury");
+    mercury.effort = Some(Effort::Max);
+    let card = agent_card(&mercury, None, "Studio", Some(&runtime));
+    assert_eq!(
+        (value(&card, "Model"), value(&card, "Thinking")),
+        (Some("opus-test"), Some("max")),
+        "the runtime's model where the agent names none"
+    );
 }

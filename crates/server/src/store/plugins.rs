@@ -384,6 +384,71 @@ fn push_where(
     Ok(())
 }
 
+/// What a listing's rows are: one resource's items, its sort, and the
+/// conditions every page of the listing holds to.
+struct ListingRows<'a> {
+    id: &'a str,
+    decl: &'a ResourceDecl,
+    by: SortBy<'a>,
+    /// Already without an empty `q`.
+    q: Option<&'a str>,
+    /// Already without an empty filter.
+    filter: Option<&'a Filter>,
+    parent: Option<&'a str>,
+    now: DateTime<Utc>,
+}
+
+/// Appends a listing's rows, from its `FROM` through its last condition, to
+/// a statement that has just pushed what it selects (and, for the listing,
+/// the sort value's own alias). A page's listing and a count of it both call
+/// this, so they never read different rows.
+fn push_listing_rows(
+    sql: &mut QueryBuilder<Sqlite>,
+    rows: &ListingRows<'_>,
+) -> Result<(), StoreError> {
+    let q = rows.q;
+    let use_fts = q.is_some_and(|s| s.chars().count() >= 3 && !s.contains('\0'));
+    if use_fts {
+        sql.push(" FROM resource_items_fts fts CROSS JOIN resource_items i");
+    } else {
+        sql.push(" FROM resource_items i");
+    }
+    if let Some(field) = rows.by.field() {
+        // A sortable field is never `tags`, so it has one value row at
+        // most, at position 0.
+        sql.push(
+            " LEFT JOIN resource_item_values s ON s.plugin_id = i.plugin_id \
+             AND s.resource = i.resource AND s.item_id = i.item_id AND s.ord = 0 \
+             AND s.field = ",
+        )
+        .push_bind(field);
+    }
+    sql.push(" WHERE ");
+    if let Some(q_str) = q.filter(|_| use_fts) {
+        sql.push("fts.resource_items_fts MATCH ")
+            .push_bind(fts5_literal_phrase(q_str))
+            .push(" AND i.rowid = fts.rowid AND ");
+    }
+    push_where(sql, rows.id, rows.decl, rows.filter, rows.now)?;
+    if let Some(q) = q {
+        sql.push(" AND i.title LIKE ")
+            .push_bind(like_pattern(q))
+            .push(" ESCAPE '\\'");
+    }
+    if let Some(parent) = rows.parent {
+        let field = rows
+            .decl
+            .parent_field()
+            .ok_or(StoreError::BadQuery(NO_PARENT))?;
+        sql.push(VALUE_EXISTS)
+            .push_bind(field.key.as_str())
+            .push(" AND f.text = ")
+            .push_bind(parent)
+            .push(")");
+    }
+    Ok(())
+}
+
 /// Appends ` AND ` and what `condition` asks of the field `key` of `decl`.
 /// The field key bound is the manifest's.
 fn push_condition(
@@ -1395,51 +1460,23 @@ impl Store {
         };
         let compared = by.compared();
 
-        let use_fts = q.is_some_and(|s| s.chars().count() >= 3 && !s.contains('\0'));
-
         let mut sql = QueryBuilder::<Sqlite>::new(
             "SELECT o.item_id, o.title, o.url, o.source_updated_at, o.version, o.fields_json, \
              o.synced_at, p.sort_value FROM (SELECT i.item_id AS item_id, ",
         );
-        sql.push(by.column());
-        if use_fts {
-            sql.push(
-                " AS sort_value FROM resource_items_fts fts \
-                 CROSS JOIN resource_items i",
-            );
-        } else {
-            sql.push(" AS sort_value FROM resource_items i");
-        }
-        if let Some(field) = by.field() {
-            // A sortable field is never `tags`, so it has one value row at
-            // most, at position 0.
-            sql.push(
-                " LEFT JOIN resource_item_values s ON s.plugin_id = i.plugin_id \
-                 AND s.resource = i.resource AND s.item_id = i.item_id AND s.ord = 0 \
-                 AND s.field = ",
-            )
-            .push_bind(field);
-        }
-        sql.push(" WHERE ");
-        if let Some(q_str) = q.filter(|_| use_fts) {
-            sql.push("fts.resource_items_fts MATCH ")
-                .push_bind(fts5_literal_phrase(q_str))
-                .push(" AND i.rowid = fts.rowid AND ");
-        }
-        push_where(&mut sql, id, decl, filter, now)?;
-        if let Some(q) = q {
-            sql.push(" AND i.title LIKE ")
-                .push_bind(like_pattern(q))
-                .push(" ESCAPE '\\'");
-        }
-        if let Some(parent) = query.parent {
-            let field = decl.parent_field().ok_or(StoreError::BadQuery(NO_PARENT))?;
-            sql.push(VALUE_EXISTS)
-                .push_bind(field.key.as_str())
-                .push(" AND f.text = ")
-                .push_bind(parent)
-                .push(")");
-        }
+        sql.push(by.column()).push(" AS sort_value");
+        push_listing_rows(
+            &mut sql,
+            &ListingRows {
+                id,
+                decl,
+                by,
+                q,
+                filter,
+                parent: query.parent,
+                now,
+            },
+        )?;
         match &after {
             // Further on than the last row, or tied with it at a later id,
             // or without a value: those come last either way.
@@ -1520,6 +1557,42 @@ impl Store {
     ) -> Result<u64, StoreError> {
         let mut sql = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM resource_items i WHERE ");
         push_where(&mut sql, id, decl, filter.filter(|f| !f.is_empty()), now)?;
+        let n: i64 = sql
+            .build()
+            .persistent(false)
+            .fetch_one(self.cache.reader())
+            .await?
+            .try_get(0)?;
+        u64::try_from(n).map_err(corrupt)
+    }
+
+    /// How many items `list_items` would page through for `query` (its
+    /// `limit` and `after` are not read).
+    ///
+    /// # Errors
+    ///
+    /// As `list_items`.
+    pub async fn count_listing(
+        &self,
+        id: &str,
+        decl: &ResourceDecl,
+        query: &ItemsQuery<'_>,
+        now: DateTime<Utc>,
+    ) -> Result<u64, StoreError> {
+        let by = SortBy::of(decl, query.sort.0)?;
+        let mut sql = QueryBuilder::<Sqlite>::new("SELECT COUNT(*)");
+        push_listing_rows(
+            &mut sql,
+            &ListingRows {
+                id,
+                decl,
+                by,
+                q: query.q.filter(|q| !q.is_empty()),
+                filter: query.filter.filter(|f| !f.is_empty()),
+                parent: query.parent,
+                now,
+            },
+        )?;
         let n: i64 = sql
             .build()
             .persistent(false)

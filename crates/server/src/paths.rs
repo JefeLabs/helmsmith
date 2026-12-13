@@ -91,6 +91,18 @@ impl Paths {
         self.sandboxes_dir().join(id.to_string())
     }
 
+    /// The records of prompt-based operations' calls live under here, one
+    /// folder per call ([`Paths::operation_call_dir`]).
+    pub fn operations_dir(&self) -> PathBuf {
+        self.home.join("operations")
+    }
+
+    /// The folder of the records file a call's agent reads:
+    /// `operations_dir()/<call id>`, outside every worktree.
+    pub fn operation_call_dir(&self, id: smithagents_core::ids::OperationCallId) -> PathBuf {
+        self.operations_dir().join(id.to_string())
+    }
+
     /// Installed plugins live in `plugins_dir()/<id>/`.
     pub fn plugins_dir(&self) -> PathBuf {
         self.home.join("plugins")
@@ -110,6 +122,27 @@ impl Paths {
     /// The folder each clone's empty template is made in; nothing here outlives a clone.
     pub fn clone_templates_dir(&self) -> PathBuf {
         self.home.join("clone-templates")
+    }
+
+    /// agy's own configuration folder (its `--gemini_dir`): `<home>/agy-home`.
+    pub fn agy_home(&self) -> PathBuf {
+        self.home.join("agy-home")
+    }
+
+    /// The empty folder agy's plan run works in: `<home>/agy-plan`. Never under
+    /// the run directory, which holds the lock file and the token.
+    pub fn agy_plan_dir(&self) -> PathBuf {
+        self.home.join("agy-plan")
+    }
+
+    /// Where each agy run's own log is kept: `<home>/logs/agy`.
+    pub fn agy_logs_dir(&self) -> PathBuf {
+        self.home.join("logs").join("agy")
+    }
+
+    /// Where a run's schema file is written for the run alone: `<run dir>/schemas`.
+    pub fn schemas_dir(&self) -> PathBuf {
+        self.run_dir().join("schemas")
     }
 
     /// Where the daemon finds secrets: pointers, never values.
@@ -344,6 +377,30 @@ mod tests {
             paths.sandbox_agent_dir(id),
             PathBuf::from(format!("/path/to/home/sandboxes/{id}"))
         );
+    }
+
+    #[test]
+    fn agys_folders_are_in_the_home() {
+        let paths = Paths {
+            home: PathBuf::from("/path/to/home"),
+        };
+        assert_eq!(paths.agy_home(), PathBuf::from("/path/to/home/agy-home"));
+        assert_eq!(
+            paths.agy_plan_dir(),
+            PathBuf::from("/path/to/home/agy-plan")
+        );
+        assert_eq!(
+            paths.agy_logs_dir(),
+            PathBuf::from("/path/to/home/logs/agy")
+        );
+        assert_eq!(
+            paths.schemas_dir(),
+            PathBuf::from("/path/to/home/run/schemas")
+        );
+        // The plan run's folder is never in the run directory, which holds
+        // the lock file and the token.
+        assert!(!paths.agy_plan_dir().starts_with(paths.run_dir()));
+        assert!(paths.schemas_dir().starts_with(paths.run_dir()));
     }
 
     #[test]

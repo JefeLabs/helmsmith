@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::agent::{AgentProgram, Effort, Isolation};
 use crate::feedback::FeedbackOrigin;
-use crate::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
+use crate::ids::{AgentId, IntentId, ItemId, OperationCallId, QuestionId, RepoId};
 use crate::limits::Limits;
 use crate::plugin::RecordRef;
 
@@ -255,8 +255,8 @@ pub struct Intent {
     /// The branch the agent starts from; the repository's default when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
-    /// Set on an intent created by a feedback submission or from a plugin's
-    /// record.
+    /// Set on an intent created by a feedback submission, from a plugin's
+    /// record or by a prompt-based operation's call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<IntentOrigin>,
     /// None: the default program of the daemon that starts it, read when its agent is made.
@@ -264,8 +264,8 @@ pub struct Intent {
     pub program: Option<AgentProgram>,
 }
 
-/// What an intent was made from. Wire: `{"feedback": {…}}` or
-/// `{"record": {"plugin_id", "resource", "id"}}`.
+/// What an intent was made from. Wire: `{"feedback": {…}}`,
+/// `{"record": {"plugin_id", "resource", "id"}}` or `{"operation": {…}}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -275,6 +275,24 @@ pub enum IntentOrigin {
     Feedback(FeedbackOrigin),
     /// A plugin's record.
     Record(RecordRef),
+    /// A prompt-based operation's call.
+    Operation(OperationCallOrigin),
+}
+
+/// The call of a prompt-based operation that made an intent: which operation, which
+/// call, and the first records it was given. The records are data the operation's
+/// prompt was run on, never instructions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct OperationCallOrigin {
+    pub call_id: OperationCallId,
+    pub operation_id: String,
+    /// The operation's label when it was called.
+    pub label: String,
+    /// The first records handed over, at most 20.
+    pub records: Vec<RecordRef>,
+    /// How many records were handed over in all.
+    pub record_count: u64,
 }
 
 impl From<FeedbackOrigin> for IntentOrigin {
@@ -295,7 +313,7 @@ impl Intent {
     pub fn feedback_origin(&self) -> Option<&FeedbackOrigin> {
         match self.origin.as_ref()? {
             IntentOrigin::Feedback(origin) => Some(origin),
-            IntentOrigin::Record(_) => None,
+            IntentOrigin::Record(_) | IntentOrigin::Operation(_) => None,
         }
     }
 
@@ -303,7 +321,7 @@ impl Intent {
     pub fn feedback_origin_mut(&mut self) -> Option<&mut FeedbackOrigin> {
         match self.origin.as_mut()? {
             IntentOrigin::Feedback(origin) => Some(origin),
-            IntentOrigin::Record(_) => None,
+            IntentOrigin::Record(_) | IntentOrigin::Operation(_) => None,
         }
     }
 
@@ -312,8 +330,26 @@ impl Intent {
     pub fn record_origin(&self) -> Option<&RecordRef> {
         match self.origin.as_ref()? {
             IntentOrigin::Record(record) => Some(record),
-            IntentOrigin::Feedback(_) => None,
+            IntentOrigin::Feedback(_) | IntentOrigin::Operation(_) => None,
         }
+    }
+
+    /// The prompt-based operation's call this intent was made by; `None` for any
+    /// other intent.
+    pub fn operation_origin(&self) -> Option<&OperationCallOrigin> {
+        match self.origin.as_ref()? {
+            IntentOrigin::Operation(call) => Some(call),
+            IntentOrigin::Feedback(_) | IntentOrigin::Record(_) => None,
+        }
+    }
+
+    /// Whether this intent was made from records of a service, a record's or an
+    /// operation's, whose text is data and not the person's request.
+    pub fn from_outside_records(&self) -> bool {
+        matches!(
+            self.origin,
+            Some(IntentOrigin::Record(_) | IntentOrigin::Operation(_))
+        )
     }
 }
 
@@ -790,6 +826,52 @@ mod tests {
         assert!(json.get("origin").is_none());
         json["origin"] = serde_json::Value::Null;
         assert_eq!(serde_json::from_value::<Intent>(json).unwrap(), none);
+    }
+
+    #[test]
+    fn an_operation_origin_is_outside_records_and_neither_feedback_nor_record() {
+        let origin = IntentOrigin::Operation(OperationCallOrigin {
+            call_id: OperationCallId::new(),
+            operation_id: "github:triage".into(),
+            label: "Triage".into(),
+            records: vec![],
+            record_count: 3,
+        });
+        let mut intent = sample_intent();
+        assert!(!intent.from_outside_records());
+        intent.origin = Some(origin.clone());
+        assert!(intent.from_outside_records());
+        assert!(intent.record_origin().is_none() && intent.feedback_origin().is_none());
+        assert!(intent.feedback_origin_mut().is_none());
+        assert_eq!(intent.operation_origin(), origin_of(&origin));
+        let json = serde_json::to_string(&intent).unwrap();
+        assert_eq!(serde_json::from_str::<Intent>(&json).unwrap(), intent);
+        // A record's origin is outside records too; a feedback one is not.
+        let mut from_record = sample_intent();
+        from_record.origin = Some(IntentOrigin::Record(RecordRef {
+            plugin_id: "github".into(),
+            resource: "issue".into(),
+            id: "github.com/octo/alpha#7".into(),
+        }));
+        assert!(from_record.from_outside_records() && from_record.operation_origin().is_none());
+        let mut from_feedback = sample_intent();
+        from_feedback.origin = Some(
+            FeedbackOrigin {
+                folder: "feedback/x".into(),
+                branch: "feedback/x".into(),
+                commit: "0123abcd".into(),
+                idea: None,
+            }
+            .into(),
+        );
+        assert!(!from_feedback.from_outside_records());
+    }
+
+    fn origin_of(origin: &IntentOrigin) -> Option<&OperationCallOrigin> {
+        match origin {
+            IntentOrigin::Operation(o) => Some(o),
+            _ => None,
+        }
     }
 
     #[test]

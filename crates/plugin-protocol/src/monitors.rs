@@ -35,7 +35,7 @@ pub const COUNT_KEY: &str = "count";
 /// The most characters of a monitor id.
 const MAX_MONITOR_ID_CHARS: usize = 32;
 /// The most characters of a key a message names.
-const MAX_MESSAGE_KEY_CHARS: usize = 64;
+pub(crate) const MAX_MESSAGE_KEY_CHARS: usize = 64;
 
 /// What a monitor alerts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -289,7 +289,7 @@ fn placeholder(text: &str) -> Option<(&str, usize)> {
 }
 
 /// `^[a-z][a-z0-9_]{0,63}$`: the form of a field key.
-fn is_message_key(key: &str) -> bool {
+pub(crate) fn is_message_key(key: &str) -> bool {
     let b = key.as_bytes();
     b.len() <= MAX_MESSAGE_KEY_CHARS
         && b.first().is_some_and(u8::is_ascii_lowercase)

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::action::ActionInfo;
 use crate::ids::{AgentId, IntentId};
 use crate::monitor::Monitor;
+use crate::prompt_operation::PromptOperation;
 
 /// Where a plugin stands. On the wire: `{"kind": "<snake_case state>", ...}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -256,6 +257,10 @@ pub struct Catalog {
     /// client ignores them.
     #[serde(default)]
     pub monitors: Vec<Monitor>,
+    /// The prompt-based operations of this daemon, a plugin's and a person's.
+    /// An older client ignores them.
+    #[serde(default)]
+    pub operations: Vec<PromptOperation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

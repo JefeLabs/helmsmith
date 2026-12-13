@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use smithagents_core::ids::AlertId;
 use smithagents_core::monitor::{Alert, Monitor, NewMonitor, ShapeRecords};
+use smithagents_core::prompt_operation::{MonitorFollowUp, OnAlert};
 
 use super::Client;
 use crate::error::ClientError;
@@ -168,6 +169,58 @@ impl Client {
     pub async fn unmute_monitor(&self, id: &str) -> Result<Monitor, ClientError> {
         let url = self.segments_url("/v1/monitors", &[id, "unmute"], &[])?;
         self.fetch_mutation(self.http.post(url)).await
+    }
+
+    /// The operation monitor `id` runs when it alerts, its runs in the last
+    /// 24 hours and why they would not start now; `None` when it runs none.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`] when the daemon cannot be reached or answers an
+    /// error, with its code (the Texts table); and
+    /// [`ClientError::InvalidPathSegment`] for an empty, `.` or `..` id.
+    pub async fn monitor_on_alert(&self, id: &str) -> Result<Option<MonitorFollowUp>, ClientError> {
+        let url = self.segments_url("/v1/monitors", &[id, "on-alert"], &[])?;
+        self.fetch_read(self.http.get(url)).await
+    }
+
+    /// Sets the operation monitor `id` runs when it alerts, and its run cap.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`] when the daemon cannot be reached or answers an
+    /// error, with its code (the Texts table); and
+    /// [`ClientError::InvalidPathSegment`] for an empty, `.` or `..` id.
+    pub async fn set_monitor_on_alert(
+        &self,
+        id: &str,
+        on_alert: &OnAlert,
+    ) -> Result<MonitorFollowUp, ClientError> {
+        let url = self.segments_url("/v1/monitors", &[id, "on-alert"], &[])?;
+        self.fetch_mutation(self.http.put(url).json(on_alert)).await
+    }
+
+    /// Takes the operation off monitor `id`; one with none is not refused.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`] when the daemon cannot be reached or answers an
+    /// error, with its code (the Texts table); and
+    /// [`ClientError::InvalidPathSegment`] for an empty, `.` or `..` id.
+    pub async fn remove_monitor_on_alert(&self, id: &str) -> Result<(), ClientError> {
+        let url = self.segments_url("/v1/monitors", &[id, "on-alert"], &[])?;
+        self.send_mutation(self.http.delete(url)).await
+    }
+
+    /// Every monitor's operation, of each monitor that runs one.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError`] when the daemon cannot be reached or answers an
+    /// error, with its code (the Texts table).
+    pub async fn monitor_follow_ups(&self) -> Result<Vec<MonitorFollowUp>, ClientError> {
+        let url = self.url("/v1/monitor-follow-ups");
+        self.fetch_read(self.http.get(url)).await
     }
 
     /// One page of the alerts `filter` asks for, newest first.

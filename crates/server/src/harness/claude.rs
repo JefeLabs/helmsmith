@@ -254,19 +254,20 @@ pub struct TurnOptions {
 }
 
 impl ClaudeCodeHarness {
-    /// What a turn at `place` gets: on the host, each option whose floor
-    /// `self.version` is at or above; nothing in a container or any sandbox
-    /// (a Strands Box turn does not know the version its program runs at),
-    /// or when the version is unknown. An older program could refuse an
-    /// option it does not know, and fail every turn.
-    pub fn turn_options(&self, place: &TurnPlace) -> TurnOptions {
+    /// What a turn in `mode` at `place` gets: on the host, each option whose
+    /// floor `self.version` is at or above, the to-do tools for an Agent or a
+    /// Plan turn only (an Ask turn's tools are [`ASK_LINE`]'s three); nothing
+    /// in a container or any sandbox (a Strands Box turn does not know the
+    /// version its program runs at), or when the version is unknown. An older
+    /// program could refuse an option it does not know, and fail every turn.
+    pub fn turn_options(&self, place: &TurnPlace, mode: TurnMode) -> TurnOptions {
         let TurnPlace::Host = place else {
             return TurnOptions::default();
         };
         let at_least = |floor: &semver::Version| self.version.as_ref().is_some_and(|v| v >= floor);
         TurnOptions {
             thinking_display: at_least(&MIN_THINKING_DISPLAY_VERSION),
-            todo_tools: at_least(&MIN_TODO_TOOLS_VERSION),
+            todo_tools: mode != TurnMode::Ask && at_least(&MIN_TODO_TOOLS_VERSION),
         }
     }
 }
@@ -296,6 +297,21 @@ fn config_folder_of(cmd: &Command) -> Option<PathBuf> {
     set("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .or_else(|| set("HOME").map(|home| Path::new(home).join(".claude")))
+}
+
+/// The reader of `req`'s turn, whose command is `cmd`: it knows the turn's
+/// mode wherever the turn runs. On the host it also knows the configuration
+/// folder `cmd` gives the program ([`config_folder_of`]); a container's or a
+/// sandbox's folder is its own, which the daemon does not know.
+fn reader_of(req: &TurnRequest, cmd: &Command) -> ClaudeLines {
+    let config_dir = match req.place {
+        TurnPlace::Host => config_folder_of(cmd),
+        TurnPlace::Container(_) | TurnPlace::Sandboxed(_) => None,
+    };
+    ClaudeLines::new(TurnFacts {
+        config_dir,
+        mode: req.mode,
+    })
 }
 
 /// What a structured run is given for that run alone (`--settings`): the
@@ -612,6 +628,7 @@ impl Harness for ClaudeCodeHarness {
         let version = self.version.clone();
         if let TurnPlace::Container(place) = &req.place {
             let cmd = self.container_command_from(&req, place, std::env::vars_os())?;
+            let lines = reader_of(&req, &cmd);
             let name = ContainerNames::of(place.labels.agent).turn;
             // After the daemon's start sweep (it would remove this container),
             // and after the removal of a container of this name given up a
@@ -620,46 +637,34 @@ impl Harness for ClaudeCodeHarness {
             let child = run::spawn(cmd, &req.cwd, WORD).await?;
             // After the spawn: a start that failed made no container.
             let guard = ContainerGuard::arm(&place.in_flight, &place.file, &name);
-            let events = run::turn_events_with(
-                child,
-                req.prompt,
-                ClaudeLines::new(TurnFacts::default()),
-                WORD,
-                container::exit_sentence,
-            );
+            let events =
+                run::turn_events_with(child, req.prompt, lines, WORD, container::exit_sentence);
             return Ok(guarded(said_by_the_daemon(events, args, version), guard));
         }
         if let TurnPlace::Sandboxed(place) = &req.place {
             let (cmd, cwd) = self.sandboxed_command(&req, place);
+            let lines = reader_of(&req, &cmd);
             let child = run::spawn(cmd, &cwd, WORD).await?;
             let shape = RunShape {
                 explain: place.adapter.exit_sentence(),
                 stop_grace: place.adapter.stop().grace,
                 stderr: Some(place.adapter.stderr_sorter(place)),
             };
-            let events = run::turn_events_shaped(
-                child,
-                req.prompt,
-                ClaudeLines::new(TurnFacts::default()),
-                WORD,
-                shape,
-            );
+            let events = run::turn_events_shaped(child, req.prompt, lines, WORD, shape);
             return Ok(said_by_the_daemon(events, args, version));
         }
         // On the host: the options its version allows, and the configuration
         // folder its command gives the program. An option refused is read
         // against the line the turn ran with, its options included.
-        let options = self.turn_options(&req.place);
+        let options = self.turn_options(&req.place, req.mode);
         let line = turn_line(&req, options);
         let mut cmd = self.command(line.clone(), &req.cwd, &req.env);
         if options.todo_tools {
             cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         }
-        let facts = TurnFacts {
-            config_dir: config_folder_of(&cmd),
-        };
+        let lines = reader_of(&req, &cmd);
         let child = run::spawn(cmd, &req.cwd, WORD).await?;
-        let events = run::turn_events(child, req.prompt, ClaudeLines::new(facts), WORD);
+        let events = run::turn_events(child, req.prompt, lines, WORD);
         Ok(said_by_the_daemon(events, line, version))
     }
 
@@ -1381,17 +1386,19 @@ mod tests {
             thinking_display: true,
             todo_tools: true,
         };
-        for (version, want) in [
-            (Some(Version::new(2, 1, 341)), both),
-            (Some(Version::new(2, 2, 0)), both),
-            (Some(Version::new(2, 1, 340)), TurnOptions::default()),
-            (None, TurnOptions::default()),
-        ] {
-            assert_eq!(
-                harness_at(version.clone()).turn_options(&TurnPlace::Host),
-                want,
-                "{version:?}"
-            );
+        for mode in [TurnMode::Agent, TurnMode::Plan] {
+            for (version, want) in [
+                (Some(Version::new(2, 1, 341)), both),
+                (Some(Version::new(2, 2, 0)), both),
+                (Some(Version::new(2, 1, 340)), TurnOptions::default()),
+                (None, TurnOptions::default()),
+            ] {
+                assert_eq!(
+                    harness_at(version.clone()).turn_options(&TurnPlace::Host, mode),
+                    want,
+                    "{mode:?} {version:?}"
+                );
+            }
         }
     }
 
@@ -1400,13 +1407,19 @@ mod tests {
         // the box's own turn is tested in `sandbox_seam.rs`; each sandboxed run here is built
         // as `sandbox_place` builds it: `made_with: None`
         let h = harness_at(Some(Version::new(2, 1, 341)));
-        assert_eq!(h.turn_options(&container_place()), TurnOptions::default());
-        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+        for mode in TurnMode::ALL {
             assert_eq!(
-                h.turn_options(&sandbox_place(kind)),
+                h.turn_options(&container_place(), mode),
                 TurnOptions::default(),
-                "{kind:?}"
+                "{mode:?}"
             );
+            for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+                assert_eq!(
+                    h.turn_options(&sandbox_place(kind), mode),
+                    TurnOptions::default(),
+                    "{mode:?} {kind:?}"
+                );
+            }
         }
     }
 
@@ -1452,5 +1465,35 @@ mod tests {
             "an empty HOME is no folder"
         );
         assert_eq!(config_folder_of(&command_with(&[])), None);
+    }
+
+    #[test]
+    fn every_place_s_reader_knows_the_mode() {
+        // every command here sets a configuration folder: only the host's is the program's
+        let cmd = command_with(&[("CLAUDE_CONFIG_DIR", "/config"), ("HOME", "/home/user")]);
+        for (where_, place, config_dir) in [
+            ("the host", TurnPlace::Host, Some(PathBuf::from("/config"))),
+            ("a container", container_place(), None),
+            (
+                "Docker Sandboxes",
+                sandbox_place(SandboxKind::DockerSandboxes),
+                None,
+            ),
+            ("Strands Box", sandbox_place(SandboxKind::StrandsBox), None),
+        ] {
+            for mode in TurnMode::ALL {
+                let req = TurnRequest {
+                    place: place.clone(),
+                    ..turn_in(mode, None, None)
+                };
+                let lines = reader_of(&req, &cmd);
+                let facts = lines.cards.facts();
+                assert_eq!(
+                    (facts.mode, facts.config_dir.clone()),
+                    (mode, config_dir.clone()),
+                    "{where_}"
+                );
+            }
+        }
     }
 }

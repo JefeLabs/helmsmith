@@ -31,8 +31,9 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub use daemon::{
-    local_daemon, no_mise_installed, no_program_looked_up, pid_alive, runs_the_daemon_of,
-    stop_a_starting_daemon, stop_daemon, wait_until_ended, TestHome, READY_PATIENCE,
+    drop_shell_keys, local_daemon, no_mise_installed, no_program_looked_up, pid_alive,
+    runs_the_daemon_of, stop_a_starting_daemon, stop_daemon, wait_until_ended, without_shell_keys,
+    TestHome, READY_PATIENCE, SHELL_KEYS,
 };
 pub use docker::{FakeDocker, FakeDockerCall};
 pub use fake_box::{FakeBox, FakeBoxCall};
@@ -198,6 +199,26 @@ pub fn no_agy_or_codex(dir: &Path) -> Vec<OsString> {
         "--codex-bin".into(),
         dir.join("no-codex").into(),
     ]
+}
+
+/// `crates/server/tests/bin/fake-agy`, the test double for the agy CLI.
+pub fn fake_agy() -> PathBuf {
+    workspace_root().join("crates/server/tests/bin/fake-agy")
+}
+
+/// `crates/server/tests/fixtures/<name>`: an agy stream or `/usage` text that
+/// fake-agy replays.
+pub fn agy_fixture(name: &str) -> PathBuf {
+    workspace_root()
+        .join("crates/server/tests/fixtures")
+        .join(name)
+}
+
+/// `--codex-bin` at `dir/no-codex`, which nothing makes: a daemon a test
+/// starts with a real `--agy-bin` then finds no Codex and runs none, not even
+/// for its version.
+pub fn no_codex(dir: &Path) -> Vec<OsString> {
+    vec!["--codex-bin".into(), dir.join("no-codex").into()]
 }
 
 /// A claude stream-json transcript that fake-claude replays.

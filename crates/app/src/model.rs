@@ -50,6 +50,12 @@ pub enum Action {
         latest_seq: u64,
     },
     Event(Event),
+    /// An agent the daemon answered a choice of its model or thinking with
+    /// (it has no seq). Only its `model` and `effort` are taken, into the
+    /// agent of that id the model holds: the rest of the answer may be older
+    /// than an `agent_updated` event that came first. One the model does not
+    /// hold is not added.
+    AgentAnswered(Agent),
     ConnectionChanged(Connection),
     SelectAgent(AgentId),
     OpenTab(AgentId),
@@ -412,6 +418,7 @@ impl ShellModel {
                 true
             }
             Action::Event(event) => self.apply_event(event, &mut effects),
+            Action::AgentAnswered(answered) => self.take_answer(answered),
             Action::ConnectionChanged(connection) => {
                 std::mem::replace(&mut self.connection, connection) != connection
             }
@@ -543,6 +550,19 @@ impl ShellModel {
         effects
     }
 
+    /// Takes the model and thinking of an agent the daemon answered a choice
+    /// with into the agent of that id held; whether they changed.
+    fn take_answer(&mut self, answered: Agent) -> bool {
+        match self.agents.iter_mut().find(|a| a.id == answered.id) {
+            Some(held) if held.model != answered.model || held.effort != answered.effort => {
+                held.model = answered.model;
+                held.effort = answered.effort;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Applies one daemon event; returns whether anything the shell draws
     /// changed.
     fn apply_event(&mut self, event: Event, effects: &mut Vec<Effect>) -> bool {
@@ -593,6 +613,8 @@ impl ShellModel {
             // The link reads the sign-in overview again on `sign_ins_updated`
             // and the programs status on `programs_updated`.
             EventKind::ProgramsUpdated {} | EventKind::SignInsUpdated {} => false,
+            // The app does not show operations yet.
+            EventKind::PromptOperationsUpdated {} | EventKind::OperationCallUpdated(_) => false,
             kind @ (EventKind::AlertRaised(_)
             | EventKind::AlertRecovered(_)
             | EventKind::MonitorUpdated(_)) => self.monitors.apply_event(&kind),
@@ -612,11 +634,13 @@ impl ShellModel {
                 usage,
                 plan,
                 holds,
+                plan_notes,
             } = old;
             *machine != status.machine
                 || *usage != status.usage
                 || *plan != status.plan
                 || *holds != status.holds
+                || *plan_notes != status.plan_notes
         });
         self.limits = Some(status);
         changed

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ids::{AgentId, IntentId, MessageId, RepoId};
 pub use crate::palette::next_color;
@@ -129,6 +129,14 @@ pub struct Agent {
     /// The sandbox it runs in; `None`: none. Never changes.
     #[serde(default)]
     pub sandbox: Option<AgentSandbox>,
+    /// The model its turns use, over the runtime's; `None`: the runtime's
+    /// model for its program.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The thinking level its turns use, over the runtime's; `None`: the
+    /// runtime's for its program.
+    #[serde(default)]
+    pub effort: Option<Effort>,
 }
 
 /// The answer of an agent's last delivery (`POST /v1/agents/{id}/deliver`).
@@ -252,6 +260,15 @@ pub enum Effort {
 }
 
 impl Effort {
+    /// Every effort, from least to most.
+    pub const ALL: [Effort; 5] = [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::Xhigh,
+        Effort::Max,
+    ];
+
     /// "low", "medium", "high", "xhigh", "max": what `--effort` is given.
     pub fn word(self) -> &'static str {
         match self {
@@ -340,6 +357,10 @@ pub fn is_model_name(text: &str) -> bool {
 pub const INVALID_MODEL: &str =
     "A model is 1 to 100 ASCII letters, digits and . _ : / @ [ ] -, and does not start with -.";
 
+/// What a thinking level for an agent whose program lists none is refused
+/// with (400 `effort_unsupported`).
+pub const EFFORT_UNSUPPORTED: &str = "This agent's program has no thinking levels.";
+
 /// What a mode the agent's program does not offer is refused with
 /// (400 `mode_unsupported`).
 pub const MODE_UNSUPPORTED: &str = "Claude Code is the only program with Ask and Plan.";
@@ -350,9 +371,15 @@ pub const MODE_UNAVAILABLE: &str =
     "Ask and Plan are not available for an agent in a Strands Box yet.";
 
 /// The daemon's line in the chat after an Ask or Plan turn that signed in
-/// another way than the agent's Agent turns: an assistant message of the
-/// daemon's own, never a reply.
+/// another way than the agent's Agent turns: a `notice` part of the daemon's
+/// own, never a reply.
 pub const KEY_SOURCE_NOTICE: &str = "This turn signed in another way than this agent's Agent turns. Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.";
+
+/// The daemon's line in the chat after an Ask or Plan turn that found no
+/// sign-in at all, whether or not the agent's Agent turns found one: the
+/// reason alone, which is [`KEY_SOURCE_NOTICE`]'s second sentence. A
+/// `notice` part of the daemon's own, never a reply.
+pub const SETTINGS_KEY_NOTICE: &str = "Ask and Plan leave out your own Claude Code settings, so a key or key helper set there reaches Agent turns only.";
 
 /// The most bytes of a `repository` (a record's identity of its repository)
 /// the daemon's match route reads.
@@ -436,6 +463,35 @@ pub struct SendMessageRequest {
     /// The turn's mode; absent or `null`: `agent`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<TurnMode>,
+}
+
+/// Body of `PATCH /v1/agents/{id}`: the agent's own model and thinking
+/// level, which its turns use over the runtime's. A member left out keeps
+/// what is stored, `null` returns the agent to the runtime's, and a value
+/// sets it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentPatch {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub effort: Option<Option<Effort>>,
+}
+
+/// `Some` of whatever the key holds, `null` included, so that a key that is
+/// there reads apart from one left out (`default`).
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// Body of `POST /v1/agents/{id}/close`; an empty body is `{}`.
@@ -645,6 +701,8 @@ mod tests {
             isolation: Isolation::Worktree,
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         };
         let json = serde_json::to_string(&agent).unwrap();
         assert!(json.contains("\"working\""));
@@ -682,6 +740,8 @@ mod tests {
             },
             delivery: None,
             sandbox: None,
+            model: None,
+            effort: None,
         }
     }
 
@@ -1020,6 +1080,44 @@ mod tests {
         let json = r#"{"id":"6f1d3a52-8c4e-4b7a-9e21-0d5c7f3b9a10","name":"Mercury","color":{"l":0.5,"c":0.25,"h":180.0},"repo_id":"2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35","worktree_path":"/tmp/wt","branch":"b","harness_session_id":null,"state":"idle","created_at":"2026-11-24T09:00:00Z","closed_at":null}"#;
         let agent: Agent = serde_json::from_str(json).unwrap();
         assert_eq!(agent.intent_id, None);
+        assert_eq!(agent.model, None, "an absent model is the runtime's");
+        assert_eq!(agent.effort, None, "an absent effort is the runtime's");
+    }
+
+    #[test]
+    fn an_agent_patch_keeps_absent_and_null_apart_both_ways() {
+        let cases = [
+            (AgentPatch::default(), json!({})),
+            (
+                AgentPatch {
+                    model: Some(None),
+                    effort: None,
+                },
+                json!({ "model": null }),
+            ),
+            (
+                AgentPatch {
+                    model: None,
+                    effort: Some(None),
+                },
+                json!({ "effort": null }),
+            ),
+            (
+                AgentPatch {
+                    model: Some(Some("sonnet".into())),
+                    effort: Some(Some(Effort::High)),
+                },
+                json!({ "model": "sonnet", "effort": "high" }),
+            ),
+        ];
+        for (patch, wire) in cases {
+            assert_eq!(serde_json::to_value(&patch).unwrap(), wire, "written");
+            assert_eq!(
+                serde_json::from_value::<AgentPatch>(wire.clone()).unwrap(),
+                patch,
+                "read: {wire}"
+            );
+        }
     }
 
     #[test]
@@ -1068,6 +1166,16 @@ mod tests {
         for unknown in ["review", "", "Ask", "agent "] {
             assert_eq!(TurnMode::from_word(unknown), None, "{unknown:?}");
         }
+    }
+
+    #[test]
+    fn the_settings_key_line_is_the_key_source_notice_s_reason() {
+        assert_eq!(
+            KEY_SOURCE_NOTICE,
+            format!(
+                "This turn signed in another way than this agent's Agent turns. {SETTINGS_KEY_NOTICE}"
+            )
+        );
     }
 
     #[test]

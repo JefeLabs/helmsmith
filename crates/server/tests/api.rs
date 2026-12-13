@@ -10,7 +10,9 @@ use axum::http::{header, Method, Request, StatusCode};
 use futures::StreamExt;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE};
+use smithagents_core::agent::{
+    Agent, AgentProgram, ChatMessage, Repo, Role, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, MessageId};
 use smithagents_core::limits::{DiskReading, MemoryReading, GIB};
@@ -27,7 +29,9 @@ use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::{HarnessEvent, KeySource, PartEvent, SignInReading, TodoChange};
+use smithagents_server::harness::{
+    HarnessEvent, KeySource, PartEvent, Refusal, SignInReading, TodoChange,
+};
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use smithagents_server::paths::Paths;
@@ -885,6 +889,73 @@ async fn unknown_agent_is_404() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_error(&body, "agent_not_found");
+}
+
+#[tokio::test]
+async fn the_patch_route_reads_absent_and_null_apart() {
+    let fx = default_fx().await;
+    let repo = fx.add_repo().await;
+    let agent = fx.create_agent(&repo).await;
+    let route = format!("/v1/agents/{}", agent.id);
+    let own = |answer: &Value| (answer["model"].clone(), answer["effort"].clone());
+
+    let (status, both) = fx
+        .call(
+            Method::PATCH,
+            &route,
+            Some(json!({ "model": "haiku", "effort": "max" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{both}");
+    assert_eq!(own(&both), (json!("haiku"), json!("max")), "sets both");
+    assert_eq!(both["id"], json!(agent.id), "the answer is the agent");
+    assert_eq!(both["name"], json!(agent.name));
+
+    let (status, kept) = fx.call(Method::PATCH, &route, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(kept, both, "an empty body keeps both");
+
+    let (status, cleared) = fx
+        .call(Method::PATCH, &route, Some(json!({ "model": null })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(
+        own(&cleared),
+        (Value::Null, json!("max")),
+        "null clears the model and keeps the effort"
+    );
+    let (_, read) = fx.call(Method::GET, &route, None).await;
+    assert_eq!(read, cleared, "the answer is the agent as stored");
+
+    let (status, _) = fx
+        .call(Method::PATCH, &route, Some(json!({ "model": "sonnet" })))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, no_effort) = fx
+        .call(Method::PATCH, &route, Some(json!({ "effort": null })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{no_effort}");
+    assert_eq!(
+        own(&no_effort),
+        (json!("sonnet"), Value::Null),
+        "null clears the effort and keeps the model"
+    );
+
+    // A model that is not a model name, and an agent that is not there.
+    let (status, refused) = fx
+        .call(Method::PATCH, &route, Some(json!({ "model": "-x" })))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_error(&refused, "invalid_model");
+    let (status, refused) = fx
+        .call(
+            Method::PATCH,
+            &format!("/v1/agents/{}", AgentId::new()),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+    assert_error(&refused, "agent_not_found");
 }
 
 #[tokio::test]
@@ -6631,10 +6702,11 @@ async fn a_message_body_carries_its_mode() {
     assert_eq!(user_modes(&fx, agent.id).await, ["plan", "agent", "ask"]);
 }
 
-// The key-source notice is a line of the daemon's in the chat, never a
-// reply: the chat's stream holds the reply alone.
+// The key-source notice is a part of the daemon's in the chat, never a
+// reply: the chat's stream holds the reply as its text, and the notice as a
+// part.
 #[tokio::test]
-async fn an_ask_chat_s_stream_holds_the_reply_and_not_the_key_source_notice() {
+async fn an_ask_chat_s_stream_holds_the_reply_as_text_and_the_key_source_notice_as_a_part() {
     let signed = |source| HarnessEvent::SignIn(SignInReading::KeySource(source));
     let harness = FakeHarness::scripted(vec![
         vec![signed(KeySource::ApiKeyHelper), text("one"), completed()],
@@ -6662,7 +6734,20 @@ async fn an_ask_chat_s_stream_holds_the_reply_and_not_the_key_source_notice() {
         .map(|e| e["delta"].as_str().unwrap())
         .collect();
     assert_eq!(joined, "two");
-    assert!(!raw.contains(KEY_SOURCE_NOTICE), "{raw}");
+    let notices: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "data-part" && e["data"]["kind"] == "notice")
+        .map(|e| &e["data"]["part"])
+        .collect();
+    assert_eq!(
+        notices,
+        [&json!({
+            "title": KEY_SOURCE_NOTICE,
+            "severity": "warning",
+            "_meta": {"source": "sign_in", "more": false},
+        })],
+        "{raw}"
+    );
     // The stream ended on the turn's end, which comes after the notice.
     until_no_turn(&fx, agent.id).await;
     let (_, body) = fx
@@ -6679,4 +6764,43 @@ async fn an_ask_chat_s_stream_holds_the_reply_and_not_the_key_source_notice() {
         .map(|m| m["text"].as_str().unwrap())
         .collect();
     assert_eq!(texts, ["go", "one", "look", "two", KEY_SOURCE_NOTICE]);
+}
+
+// After an Ask turn that failed for want of a sign-in, the reason is a part
+// on that turn's own stream too, as the key-source notice is.
+#[tokio::test]
+async fn a_failed_ask_chat_s_stream_holds_the_settings_key_notice_as_a_part() {
+    let harness = FakeHarness::scripted(vec![vec![
+        HarnessEvent::Refusal(Refusal::NotSignedIn),
+        failed("Not logged in · Please run /login"),
+    ]]);
+    let fx = fixture(harness, 1024).await;
+    let agent = fx.create_agent(&fx.add_repo().await).await;
+
+    let resp = post_chat(&fx, agent.id, json!({ "text": "look", "mode": "ask" })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let raw = chat_body(resp).await;
+    let events = parse_sse(&raw);
+    let notices: Vec<&Value> = events
+        .iter()
+        .filter(|e| e["type"] == "data-part" && e["data"]["kind"] == "notice")
+        .map(|e| &e["data"]["part"])
+        .collect();
+    assert_eq!(
+        notices,
+        [&json!({
+            "title": SETTINGS_KEY_NOTICE,
+            "severity": "warning",
+            "_meta": {"source": "sign_in", "more": false},
+        })],
+        "{raw}"
+    );
+    until_no_turn(&fx, agent.id).await;
+    let rows = list(&fx, agent.id).await;
+    let kept: Vec<(Role, Option<PartKind>)> = rows.iter().map(|m| (m.role, m.kind)).collect();
+    assert_eq!(
+        kept.last(),
+        Some(&(Role::Tool, Some(PartKind::Notice))),
+        "the notice is kept after the turn's failure: {kept:?}"
+    );
 }

@@ -575,6 +575,144 @@ fn views_read_colours_through_their_region() {
     }
 }
 
+/// The product code of the view file `file` under `src/views/chat`, its
+/// comment lines left out.
+fn chat_view_code(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/views/chat")
+        .join(file);
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    product_code(&text)
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The calls chained on what is built at `at` in `code`: up to the `,` or
+/// `;` that ends the chain, or the bracket that closes around it.
+fn chain_at(code: &str, at: usize) -> &str {
+    let mut depth = 0usize;
+    for (i, c) in code[at..].char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return &code[at..at + i],
+            ')' | ']' | '}' => depth -= 1,
+            ',' | ';' if depth == 0 => return &code[at..at + i],
+            _ => {}
+        }
+    }
+    &code[at..]
+}
+
+/// Whether `chain` makes the call `call` itself, and not only inside a
+/// closure or another call's arguments (a `.when(…)` branch).
+fn chain_calls(chain: &str, call: &str) -> bool {
+    let mut depth = 0usize;
+    chain.char_indices().any(|(i, c)| {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && chain[i..].starts_with(call)
+    })
+}
+
+/// A kit `Label` paints the toolkit's own foreground unless it is given a
+/// colour, while the replies beside a notice take the center's chat text. A
+/// headless test cannot read a label's colour, so the source is read: the
+/// notice's sentence is given a colour on every branch, a marked one the
+/// center region's text, which the chat's rows are given.
+#[test]
+fn a_notice_s_sentence_is_given_the_chat_s_text() {
+    let transcript = chat_view_code("transcript.rs");
+    let sentences: Vec<&str> = transcript
+        .match_indices("Label::new(")
+        .map(|(at, _)| chain_at(&transcript, at))
+        .filter(|chain| chain.contains("notice_text_id"))
+        .collect();
+    let [sentence] = sentences.as_slice() else {
+        panic!("one label draws a notice's sentence: {sentences:?}");
+    };
+    assert!(
+        chain_calls(sentence, ".text_color("),
+        "the sentence is given a colour on every branch: {sentence}"
+    );
+    assert!(
+        sentence.contains("self.chat_text"),
+        "a marked sentence takes the chat's text: {sentence}"
+    );
+    let view = chat_view_code("mod.rs");
+    assert!(
+        view.contains("let (surface, chat_text) = region_paint(native, Region::Center, cx);"),
+        "the chat's text is the center region's"
+    );
+    assert!(
+        view.lines().any(|line| line.trim() == "chat_text,"),
+        "the chat's paint keeps it"
+    );
+    assert!(
+        view.contains("chat_text: paint.chat_text,"),
+        "the chat's rows are given it"
+    );
+}
+
+/// The chat's labels drawn in the center's text, as the replies are, each by
+/// its file and the element id it carries.
+const CHAT_TEXT_LABELS: [(&str, &str); 3] = [
+    ("transcript.rs", "notice_text_id"),
+    ("transcript.rs", "CHAT_EMPTY_FIRST_ID"),
+    ("header.rs", "CHAT_TITLE_ID"),
+];
+
+/// Every kit `Label` in the chat's views is given a colour of its own on
+/// every branch, so none paints the toolkit's own foreground; those on the
+/// center's surface in its text take the center's chat text (read from the
+/// source, as a label's colour cannot be read headless).
+#[test]
+fn every_label_in_the_chat_is_given_its_region_s_colour() {
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views/chat");
+    let mut bare = Vec::new();
+    for path in rust_files(&chat) {
+        let Ok(file) = path.strip_prefix(&chat) else {
+            panic!("{} is under the chat's views", path.display());
+        };
+        let file = file.to_string_lossy();
+        let code = chat_view_code(&file);
+        for (at, _) in code.match_indices("Label::new(") {
+            let chain = chain_at(&code, at);
+            if !chain_calls(chain, ".text_color(") {
+                let chain: Vec<&str> = chain.split_whitespace().collect();
+                bare.push(format!("{file}: {}", chain.join(" ")));
+            }
+        }
+    }
+    assert!(
+        bare.is_empty(),
+        "labels painting the toolkit's own foreground:\n{}",
+        bare.join("\n")
+    );
+    for (file, id) in CHAT_TEXT_LABELS {
+        let code = chat_view_code(file);
+        let chains: Vec<&str> = code
+            .match_indices("Label::new(")
+            .map(|(at, _)| chain_at(&code, at))
+            .filter(|chain| chain.contains(id))
+            .collect();
+        assert!(
+            matches!(chains.as_slice(), [chain] if chain.contains("chat_text")),
+            "{file}: the label {id} takes the chat's text: {chains:?}"
+        );
+    }
+    let view = chat_view_code("mod.rs");
+    assert!(
+        view.contains("transcript::empty(agent, paint.chat_text, paint.muted_foreground)"),
+        "the empty chat is given the chat's text"
+    );
+}
+
 /// The toolkit's selected ghost button (`secondary_active`), as 8-bit sRGB.
 fn toolkit_tile(cx: &mut TestAppContext) -> (bool, Srgb) {
     cx.update(|cx| {

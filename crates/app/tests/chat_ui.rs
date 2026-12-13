@@ -1,7 +1,8 @@
 //! The chat view in the center tab ([`ChatView`]) on a headless shell, with
 //! [`FakeChat`] standing in for the daemon's chat: its header, its rows, the
 //! live reply and its swap for the stored one, the mark under the person's
-//! Ask and Plan messages, the status sentence and what its text may open or
+//! Ask and Plan messages, the composer's model and thinking as the agent's
+//! events change them, the status sentence and what its text may open or
 //! fetch. Tabs open as `tests/chats_state.rs` opens them, on a recording host
 //! with a fake connection seam, on a model seeded connected. No daemon, no
 //! real window.
@@ -20,7 +21,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::Utc;
-use common::chat::{message, message_as, FakeChat};
+use common::chat::{message, message_as, notice, FakeChat};
+use common::programs::programs_with_models;
 use common::steps::{drawn, frame, label_of, with_window};
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
 use futures::channel::mpsc::UnboundedSender;
@@ -39,16 +41,20 @@ use smithagents_app::tabs::SharedHost;
 use smithagents_app::theme_adapter::srgb_to_hsla;
 use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
-    message_row_id, mode_mark_id, ChatView, CHAT_DETAIL_ID, CHAT_EMPTY_FIRST_ID,
-    CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID, CHAT_TITLE_ID, CHAT_WORKING_ID,
+    message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,
+    CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID,
+    CHAT_TITLE_ID, CHAT_WORKING_ID, COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::ReplyChunk;
-use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
+use smithagents_core::agent::{
+    Agent, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
+use smithagents_core::parts::NoticeSeverity;
 use smithagents_theme::regions::Part;
 
 /// A reply's chunks, as the test sends them.
@@ -431,6 +437,30 @@ fn the_live_reply_draws_working_then_its_text(cx: &mut TestAppContext) {
         "the text is added to the same state"
     );
     assert_eq!(rendered(cx, &live), "Hi there");
+}
+
+/// The break the client gives where the reply's next text begins (after a
+/// tool call or another part) arrives as a chunk of its own.
+#[gpui_kit::test]
+fn the_live_reply_keeps_the_break_between_two_texts(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let reply = h.fake.reply();
+    assert!(h.send(cx, earth.id, "hello"));
+    for chunk in ["## Plan", "\n\n", "First"] {
+        text(&reply, chunk);
+        frame(cx, h.window);
+    }
+    let live_text = h.chats(cx).read_with(cx, |chats, _| {
+        chats
+            .transcript(earth.id)
+            .and_then(|t| t.live_text().map(str::to_owned))
+    });
+    assert_eq!(live_text.as_deref(), Some("## Plan\n\nFirst"));
+    let Some(live) = h.live(cx, earth.id) else {
+        panic!("the reply has no live state");
+    };
+    assert_eq!(rendered(cx, &live), "Plan\nFirst");
 }
 
 #[gpui_kit::test]
@@ -941,5 +971,183 @@ fn the_person_s_ask_and_plan_messages_are_marked(cx: &mut TestAppContext) {
     assert!(
         !drawn(cx, h.window, mode_mark_id(3)),
         "the Agent message is marked"
+    );
+}
+
+/// Row `top`'s and row `below`'s tops, `top` drawn above `below`.
+fn above(cx: &mut TestAppContext, window: WindowHandle<Root>, top: u64, below: u64) {
+    with_window(cx, window, |window, _| {
+        let top_row = window.try_find(message_row_id(top)).map(|row| row.bounds());
+        let below_row = window
+            .try_find(message_row_id(below))
+            .map(|row| row.bounds());
+        assert!(
+            top_row.is_some() && below_row.is_some(),
+            "rows {top} and {below} are drawn"
+        );
+        if let (Some(top_row), Some(below_row)) = (top_row, below_row) {
+            assert!(
+                top_row.origin.y < below_row.origin.y,
+                "row {top} is above row {below}"
+            );
+        }
+    });
+}
+
+/// A made-up sentence of a sandbox's, drawn muted.
+const SANDBOX_SAID: &str = "Mercury's sandbox kept one file outside its folder.";
+
+/// Made-up sentences of an error notice and of one of another severity.
+const STOPPED_SAID: &str = "Mercury's sandbox stopped.";
+const OTHER_SAID: &str = "Mercury's sandbox moved.";
+
+#[gpui_kit::test]
+fn a_warning_or_error_notice_is_marked_and_an_info_or_other_one_muted(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let stored = vec![
+        message_as(earth.id, 1, "What does it do?", TurnMode::Ask),
+        message(earth.id, 2, Role::Assistant, "It counts."),
+        notice(earth.id, 3, KEY_SOURCE_NOTICE, NoticeSeverity::Warning),
+        message(earth.id, 4, Role::User, "Count on."),
+        message(earth.id, 5, Role::Assistant, "Four."),
+        notice(earth.id, 6, SANDBOX_SAID, NoticeSeverity::Info),
+        notice(earth.id, 7, STOPPED_SAID, NoticeSeverity::Error),
+        notice(earth.id, 8, OTHER_SAID, NoticeSeverity::Other),
+    ];
+    let h = reading(cx, &earth, stored);
+    above(cx, h.window, 2, 3);
+    above(cx, h.window, 3, 4);
+    above(cx, h.window, 5, 6);
+    for (seq, said, marked) in [
+        (3, KEY_SOURCE_NOTICE, true),
+        (6, SANDBOX_SAID, false),
+        (7, STOPPED_SAID, true),
+        (8, OTHER_SAID, false),
+    ] {
+        assert_eq!(
+            label_of(cx, h.window, notice_text_id(seq)).as_deref(),
+            Some(said)
+        );
+        assert_eq!(
+            drawn(cx, h.window, notice_mark_id(seq)),
+            marked,
+            "notice {seq} is marked: {marked}"
+        );
+    }
+    assert!(
+        h.state_of(cx, earth.id, 3).is_none(),
+        "a notice has no text state"
+    );
+    let (long, short) = with_window(cx, h.window, |window, _| {
+        (
+            window.find(message_row_id(3)).bounds(),
+            window.find(message_row_id(6)).bounds(),
+        )
+    });
+    assert!(
+        long.size.height >= short.size.height * 2.,
+        "the long sentence wraps onto more lines: {long:?}, {short:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_settings_key_notice_is_drawn_after_a_failed_turn(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let reply = h.fake.reply();
+    assert!(h.send(cx, earth.id, "look"));
+    h.fake.store(
+        earth.id,
+        vec![
+            message(earth.id, 1, Role::User, "look"),
+            message(
+                earth.id,
+                2,
+                Role::Assistant,
+                "Not logged in · Please run /login",
+            ),
+            notice(earth.id, 3, SETTINGS_KEY_NOTICE, NoticeSeverity::Warning),
+        ],
+    );
+    let sent = reply.unbounded_send(Ok(ReplyChunk::Error(
+        "The agent stopped unexpectedly.".to_owned(),
+    )));
+    assert!(sent.is_ok(), "the reply's stream is still read");
+    finish(&reply);
+    frame(cx, h.window);
+    assert!(h.turn_ended(), "the read settled the turn");
+    above(cx, h.window, 1, 2);
+    above(cx, h.window, 2, 3);
+    assert_eq!(
+        label_of(cx, h.window, notice_text_id(3)).as_deref(),
+        Some(SETTINGS_KEY_NOTICE)
+    );
+    assert!(
+        drawn(cx, h.window, notice_mark_id(3)),
+        "the warning is marked"
+    );
+}
+
+#[gpui_kit::test]
+fn a_notice_stored_mid_turn_is_drawn_in_its_place_once_the_turn_ends(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let reply = h.fake.reply();
+    assert!(h.send(cx, earth.id, "hello"));
+    text(&reply, "Hi");
+    let rows = vec![
+        message(earth.id, 1, Role::User, "hello"),
+        notice(earth.id, 2, SANDBOX_SAID, NoticeSeverity::Info),
+        message(earth.id, 3, Role::Assistant, "Hi"),
+    ];
+    h.fake.store(earth.id, rows.clone());
+    for row in rows {
+        h.append(cx, row);
+    }
+    assert!(
+        !drawn(cx, h.window, message_row_id(2)),
+        "held while the turn runs"
+    );
+    assert!(drawn(cx, h.window, CHAT_LIVE_ID), "the live reply is drawn");
+
+    finish(&reply);
+    frame(cx, h.window);
+    assert!(h.turn_ended(), "the read settled the turn");
+    above(cx, h.window, 1, 2);
+    above(cx, h.window, 2, 3);
+    assert!(!drawn(cx, h.window, CHAT_LIVE_ID), "the live reply is gone");
+}
+
+#[gpui_kit::test]
+fn a_late_agent_updated_keeps_the_row_in_step(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    h.act(cx, Action::ProgramsLoaded(programs_with_models()));
+    let row = |cx: &mut TestAppContext| {
+        (
+            label_of(cx, h.window, COMPOSER_MODEL_ID),
+            label_of(cx, h.window, COMPOSER_EFFORT_ID),
+        )
+    };
+    assert_eq!(
+        row(cx),
+        (
+            Some("Default".to_owned()),
+            Some("Default thinking".to_owned())
+        )
+    );
+    let updated = Agent {
+        model: Some("haiku".to_owned()),
+        effort: Some(Effort::Low),
+        ..earth.clone()
+    };
+    let action = h.event(EventKind::AgentUpdated(updated));
+    h.act(cx, action);
+    assert_eq!(
+        row(cx),
+        (
+            Some("Claude Haiku".to_owned()),
+            Some("Low thinking".to_owned())
+        )
     );
 }

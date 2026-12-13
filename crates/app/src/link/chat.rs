@@ -1,9 +1,11 @@
 //! What a chat asks of the daemon: the stored messages of an agent, the last
-//! of them, and a message sent with its reply streamed back.
+//! of them, a message sent with its reply streamed back, and the agent's own
+//! model and thinking level set.
 //!
-//! Nothing here logs. A message, a chunk of a reply and a refusal's sentence
-//! are text a person wrote or an agent said; a failure is told to the caller
-//! as a [`LinkError`], which logs by its kind and code only.
+//! Nothing here logs. A message, a chunk of a reply, a model's name and a
+//! refusal's sentence are text a person wrote or chose or an agent said; a
+//! failure is told to the caller as a [`LinkError`], which logs by its kind
+//! and code only.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -13,7 +15,7 @@ use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, Stream, StreamExt as _};
 use smithagents_client::{ClientError, ReplyChunk};
-use smithagents_core::agent::{ChatMessage, TurnMode};
+use smithagents_core::agent::{Agent, AgentPatch, ChatMessage, TurnMode};
 use smithagents_core::ids::AgentId;
 use tokio::sync::{mpsc, Notify};
 
@@ -52,6 +54,15 @@ pub trait ChatCommands {
         text: String,
         mode: TurnMode,
     ) -> LocalBoxFuture<'static, Result<ReplyChunks, LinkError>>;
+
+    /// Sets `agent`'s own model and thinking level as `patch` says (a member
+    /// left out is kept, `null` returns it to the runtime's), and answers with
+    /// the agent as the daemon then holds it. Its next turn uses the choice.
+    fn choose(
+        &self,
+        agent: AgentId,
+        patch: AgentPatch,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
 }
 
 impl ChatCommands for DaemonLink {
@@ -86,6 +97,17 @@ impl ChatCommands for DaemonLink {
         self.cmd
             .clone()
             .stream(move |c| async move { c.chat(agent, &text, mode).await })
+            .boxed_local()
+    }
+
+    fn choose(
+        &self,
+        agent: AgentId,
+        patch: AgentPatch,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        self.cmd
+            .clone()
+            .run(move |c, _| async move { Ok(c.patch_agent(agent, &patch).await?) })
             .boxed_local()
     }
 }

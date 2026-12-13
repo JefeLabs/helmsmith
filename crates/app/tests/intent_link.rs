@@ -105,7 +105,8 @@ fn config(home: &TestHome, polish: &Polish) -> LinkConfig {
         daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
     );
-    *config.spawn_mut().unwrap() = SpawnOptions {
+    // No key of the shell that runs the tests reaches the daemon.
+    *config.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),
             fake_claude().into(),
@@ -123,7 +124,7 @@ fn config(home: &TestHome, polish: &Polish) -> LinkConfig {
                 polish.control_dir.clone().into(),
             ),
         ],
-    };
+    });
     let spawn = config.spawn_mut().unwrap();
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     config.backoff_min = Duration::from_millis(50);
