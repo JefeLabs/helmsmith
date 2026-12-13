@@ -5,12 +5,14 @@
 
 mod engine;
 mod eval;
+mod follow_up;
 mod service;
 mod sources;
 mod watch;
 
 pub use engine::MonitorEngine;
 pub use eval::{evaluate, is_stale, Change, Evaluation};
+pub use follow_up::AlertFollowUps;
 // A record's value as text, as a monitor's message reads it, for the
 // operations' messages to read the same way.
 pub(crate) use eval::item_value;

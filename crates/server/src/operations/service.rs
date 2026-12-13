@@ -297,6 +297,11 @@ impl OperationService {
         self
     }
 
+    /// Whether an automatic run may make an intent.
+    pub(super) fn automatic_intents(&self) -> bool {
+        self.automatic_intents
+    }
+
     /// The monitor service; on a daemon that runs none, no monitor is there.
     fn monitor_service(&self) -> Result<&MonitorService, OperationError> {
         self.monitors

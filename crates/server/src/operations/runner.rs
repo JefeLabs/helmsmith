@@ -240,13 +240,18 @@ fn not_held(
         return Err(ServiceError::ProgramHeld(refusal_sentence(program, refused)).into());
     }
     if automatic && programs.hold_record(program).is_some() {
-        let sentence = format!(
-            "{} is held on this runtime and is being tried again",
-            program.name()
-        );
-        return Err(ServiceError::ProgramHeld(sentence).into());
+        return Err(ServiceError::ProgramHeld(probing_sentence(program)).into());
     }
     Ok(())
+}
+
+/// Why an automatic run does not start while `program` is probing: a
+/// person's message would be its probe.
+pub(super) fn probing_sentence(program: AgentProgram) -> String {
+    format!(
+        "{} is held on this runtime and is being tried again",
+        program.name()
+    )
 }
 
 /// Writes the call's row, `starting`, with its records.

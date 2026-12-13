@@ -12,6 +12,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,20 +21,25 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
-use chrono::Utc;
+use chrono::{FixedOffset, TimeDelta, Utc};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
-use smithagents_core::agent::{Agent, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentProgram, Isolation, Repo, SourceControl};
 use smithagents_core::event::Event;
 use smithagents_core::hosts::remote_identity;
-use smithagents_core::ids::RepoId;
+use smithagents_core::ids::{AlertId, OperationCallId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IsolationSettings};
 use smithagents_core::monitor::{AlertLevel, MonitorKind, MonitorTarget, NewMonitor};
+use smithagents_core::plugin::RecordRef;
 use smithagents_core::prompt_operation::{
-    CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo, OperationCallRequest,
-    OperationOutcome, OperationScope, OperationTarget, PromptOperation,
+    CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OperationAppliesTo,
+    OperationCall, OperationCallRequest, OperationCallsQuery, OperationOutcome, OperationScope,
+    OperationTarget, PromptOperation,
 };
-use smithagents_plugin_host::{CommandFinder, LinkedRuntime, PluginRuntime, Secret, StaticSecrets};
+use smithagents_core::sandbox::{SandboxKind, SandboxSettings};
+use smithagents_plugin_host::{
+    CommandFinder, CommandOverride, LinkedRuntime, OverrideTo, PluginRuntime, Secret, StaticSecrets,
+};
 use smithagents_plugin_protocol::{
     HostApi, Item, Manifest, Plugin, PluginError, SyncPage, SyncRequest,
 };
@@ -44,20 +50,29 @@ use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::feedback::FeedbackService;
 use smithagents_server::harness::fake::FakeHarness;
-use smithagents_server::harness::TurnRequest;
+use smithagents_server::harness::{HarnessEvent, TurnRequest};
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
-use smithagents_server::limits::SystemClock;
+use smithagents_server::limits::{
+    FixedClock, LimitsMonitor, ScriptedProbe, SystemClock, WallClock as _,
+};
 use smithagents_server::monitors::MonitorService;
-use smithagents_server::operations::{gather, Gather, Gathered, OperationError, OperationService};
+use smithagents_server::operations::{
+    gather, AutomaticRuns, Gather, Gathered, OperationError, OperationService,
+};
 use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
+    DOCKER_SANDBOXES_PLUGIN_ID, STRANDS_BOX_PLUGIN_ID,
 };
 use smithagents_server::programs::{ProgramService, ProgramServiceHandle};
 use smithagents_server::repo_coord::RepoCoordinator;
+use smithagents_server::sandbox::fake::FakeSandbox;
+use smithagents_server::sandbox::machine::Machine;
+use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
+use smithagents_server::sandbox::SandboxAdapters;
 use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential, SecretsService};
 use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
+use smithagents_server::store::{Store, StoredMonitor};
 use smithagents_server::tasks::TaskScope;
 use smithagents_test_support::FakeDocker;
 use tempfile::TempDir;
@@ -232,8 +247,21 @@ pub struct OpsFx {
     /// How many times the agent service asked for an agent's environment.
     env_reads: Arc<AtomicUsize>,
     /// Whether [`OpsFx::operations`] lets automatic runs make intents:
-    /// `true` in every fixture of this file.
+    /// `true` in every fixture of this file but
+    /// [`ops_fixture_with_follow_ups_no_intents`].
     pub automatic_intents: bool,
+    /// The machine's readings the limits monitor takes.
+    pub probe: ScriptedProbe,
+    /// The limits monitor: connected to the agent service in a follow-ups
+    /// fixture only.
+    pub limits: LimitsMonitor,
+    /// The monitors' own clock, of a follow-ups fixture.
+    monitor_clock: Option<Arc<FixedClock>>,
+    /// How many numbered tickets a follow-ups fixture's plugin gives.
+    tickets: usize,
+    /// Whether a monitor is stored without its first evaluation, so its
+    /// alerts open at a test's `evaluate_one`, once its operation is set.
+    stored_monitors: bool,
 }
 
 /// The sign-in's refusal of [`ops_fixture_with_env`]'s tests.
@@ -254,6 +282,81 @@ struct Setup {
     /// An engine on a copy of fake-docker, and a container the default
     /// place of a new agent.
     containers: bool,
+    /// What a follow-ups fixture adds.
+    follow_ups: Option<FollowUps>,
+}
+
+/// What a follow-ups fixture adds to the standard one.
+#[derive(Clone, Copy)]
+struct FollowUps {
+    /// How many numbered tickets the plugin gives.
+    tickets: usize,
+    /// Whether its automatic runs may make intents.
+    automatic_intents: bool,
+    /// Whether a new agent's default place is a worktree in Strands Box.
+    sandboxed: bool,
+}
+
+/// A made-up sign-in of the sandboxed fixtures, a key a leak would show.
+const SANDBOX_KEY: &str = "sa-key-0001aaaa";
+const UBUNTU_24_04: &str = "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n";
+
+/// The fixture of a monitor's operation run when one of its alerts opens.
+/// The `tickets` plugin holds `T1` to `Tn`, titled `Ticket 1` to `Ticket n`,
+/// the odd ones open, each naming [`ORIGIN`]'s identity in `repository`. Its
+/// monitor service runs on a clock of its own 25 hours behind the real time
+/// and asks its follow-ups when an alert opens; it is never started, so a
+/// test evaluates. The agent service has a limits monitor over a starved
+/// probe and a fixed clock of its own, holding nothing while no limit is
+/// set. New agents are worktree agents with no sandbox (the defaults), and
+/// each turn of the harness waits 30 seconds before it ends.
+pub async fn ops_fixture_with_follow_ups(n: usize) -> OpsFx {
+    follow_ups_fixture(n, true, false, false).await
+}
+
+/// The same, with automatic intents switched off.
+pub async fn ops_fixture_with_follow_ups_no_intents(n: usize) -> OpsFx {
+    follow_ups_fixture(n, false, false, false).await
+}
+
+/// The same with automatic intents on, a new agent's default place a
+/// worktree in Strands Box, and a sign-in Strands Box carries. The sandbox
+/// is a `FakeSandbox` (its tool a canary found only through its flag, so no
+/// real `box` runs), reached through a program service whose finder reads a
+/// folder of the test's own holding a `claude` stand-in, and nothing else.
+pub async fn ops_fixture_with_follow_ups_sandboxed(n: usize) -> OpsFx {
+    follow_ups_fixture(n, true, true, false).await
+}
+
+/// The sandboxed one, whose program service also keeps its holds and is
+/// started, as [`ops_fixture_with_programs`]'s is.
+pub async fn ops_fixture_with_follow_ups_and_programs(n: usize) -> OpsFx {
+    follow_ups_fixture(n, true, true, true).await
+}
+
+async fn follow_ups_fixture(
+    tickets: usize,
+    automatic_intents: bool,
+    sandboxed: bool,
+    programs: bool,
+) -> OpsFx {
+    let env = sandboxed.then(|| {
+        Ok(AgentEnv::new(vec![(
+            "ANTHROPIC_API_KEY".to_owned(),
+            Secret::new(SANDBOX_KEY),
+        )]))
+    });
+    let setup = Setup {
+        programs,
+        env,
+        follow_ups: Some(FollowUps {
+            tickets,
+            automatic_intents,
+            sandboxed,
+        }),
+        ..Setup::default()
+    };
+    build(setup, memory().await).await
 }
 
 /// The fixture over a program service with no holds kept and none to find.
@@ -445,14 +548,10 @@ async fn make_repo(store: &Store, tmp: &TempDir, name: &str, origin: &str, added
     repo
 }
 
-/// A program service over a stand-in `claude` in `<tmp>/program-bin`, its
-/// holds kept in `store`, over an engine on `fake` when one is given.
-async fn program_service(
-    store: &Store,
-    bus: &EventBus,
-    tmp: &TempDir,
-    fake: Option<&FakeDocker>,
-) -> (ProgramService, ProgramServiceHandle) {
+/// `<tmp>/program-bin`, holding a stand-in `claude` that answers `--version`
+/// only (its guard line in its second line, warmed through
+/// `smithagents_test_support`).
+fn stand_in_claude(tmp: &TempDir) -> PathBuf {
     let bin = tmp.path().join("program-bin");
     std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
     let claude = bin.join("claude");
@@ -462,6 +561,40 @@ async fn program_service(
     );
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
         .unwrap_or_else(|e| panic!("claude is not executable: {e}"));
+    bin
+}
+
+/// The program service `setup` asks for, and its handle when it is started:
+/// the sandboxed one for a sandboxed follow-ups fixture (holds kept when
+/// `setup.programs`), else the one of [`program_service`] when
+/// `setup.programs`, else none.
+async fn programs_of(
+    setup: &Setup,
+    store: &Store,
+    bus: &EventBus,
+    tmp: &TempDir,
+    fake: Option<&FakeDocker>,
+) -> (Option<ProgramService>, Option<ProgramServiceHandle>) {
+    if setup.follow_ups.is_some_and(|f| f.sandboxed) {
+        let (service, handle) = sandboxed_program_service(store, bus, tmp, setup.programs).await;
+        return (Some(service), handle);
+    }
+    if !setup.programs {
+        return (None, None);
+    }
+    let (service, handle) = program_service(store, bus, tmp, fake).await;
+    (Some(service), Some(handle))
+}
+
+/// A program service over a stand-in `claude` in `<tmp>/program-bin`, its
+/// holds kept in `store`, over an engine on `fake` when one is given.
+async fn program_service(
+    store: &Store,
+    bus: &EventBus,
+    tmp: &TempDir,
+    fake: Option<&FakeDocker>,
+) -> (ProgramService, ProgramServiceHandle) {
+    let bin = stand_in_claude(tmp);
     let manager = PluginManager::start(
         store.clone(),
         bus.clone(),
@@ -489,23 +622,218 @@ async fn program_service(
     (service, handle)
 }
 
-/// The manager over the two ticket plugins, neither on yet.
-async fn ticket_plugins(store: &Store, bus: &EventBus) -> PluginManager {
-    let identity = remote_identity(ORIGIN).unwrap_or_else(|| panic!("the origin names no host"));
+/// A program service that reaches Strands Box through a `FakeSandbox`: the
+/// tool a canary in `<tmp>/tools`, found only through its flag, so no real
+/// `box` runs; the plugins' finder reads `<tmp>/program-bin` only, which
+/// holds the `claude` stand-in. With `holds`, its holds are kept in `store`
+/// and it is started (its handle returned).
+async fn sandboxed_program_service(
+    store: &Store,
+    bus: &EventBus,
+    tmp: &TempDir,
+    holds: bool,
+) -> (ProgramService, Option<ProgramServiceHandle>) {
+    let bin = stand_in_claude(tmp);
+    let tools = tmp.path().join("tools");
+    std::fs::create_dir(&tools).unwrap_or_else(|e| panic!("no tools folder: {e}"));
+    let tool = crate::common::sandbox::canary(&tools, "box");
+    let fake = Arc::new(FakeSandbox::new());
+    // Before the manager reads the adapters' words.
+    fake.wrapping(vec![AgentProgram::ClaudeCode]);
+    let adapters = SandboxAdapters::default().with(SandboxKind::StrandsBox, fake);
+    let manager = sandbox_plugins(store, bus, bin, &adapters).await;
+    let flag = CommandOverride {
+        flag: "--box-bin".to_owned(),
+        to: OverrideTo::Path(tool),
+    };
+    let sandboxes = SandboxService::new(
+        SandboxConfig {
+            adapters,
+            dirs: vec![tools],
+            flags: BTreeMap::from([(SandboxKind::StrandsBox, flag)]),
+            guarded: true,
+            machine: Machine::read("linux", "x86_64", None, Some(UBUNTU_24_04), true),
+            home: Some("/path/to/home".into()),
+        },
+        manager.clone(),
+        store.clone(),
+    );
+    let service = ProgramService::new(manager).with_sandboxes(sandboxes);
+    if !holds {
+        return (service, None);
+    }
+    let service = service
+        .with_holds(store.clone(), Arc::new(SystemClock))
+        .await
+        .unwrap_or_else(|e| panic!("the holds did not open: {e}"));
+    let handle = service.start(bus.clone(), CancellationToken::new());
+    (service, Some(handle))
+}
+
+/// The embedded plugins with the test's Strands Box manifest in place of the
+/// embedded sandboxes, its adapters' words from `adapters`, its finder
+/// reading `bin` only.
+async fn sandbox_plugins(
+    store: &Store,
+    bus: &EventBus,
+    bin: PathBuf,
+    adapters: &SandboxAdapters,
+) -> PluginManager {
+    let mut plugins: Vec<LoadedPlugin> = embedded_plugins()
+        .into_iter()
+        .filter(|p| {
+            ![STRANDS_BOX_PLUGIN_ID, DOCKER_SANDBOXES_PLUGIN_ID].contains(&p.manifest.id().as_ref())
+        })
+        .collect();
+    plugins.push(LoadedPlugin {
+        manifest: Manifest::parse(crate::common::sandbox::STRANDS_BOX_MANIFEST)
+            .unwrap_or_else(|e| panic!("the manifest is not valid: {e}")),
+        origin: Origin::Builtin,
+        backend: Ok(PluginBackend::ManifestOnly),
+        icons: Vec::new(),
+        notes: Vec::new(),
+    });
+    let config = ManagerConfig {
+        isolation_adapters: adapters.words(),
+        commands: CommandFinder::new(vec![bin]),
+        ..ManagerConfig::default()
+    };
     PluginManager::start(
         store.clone(),
         bus.clone(),
         Arc::new(StaticSecrets(Default::default())),
-        vec![loaded(TICKETS, tickets(&identity)), loaded(DESK, cases())],
+        plugins,
+        config,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("the sandboxes' manager did not start: {e}"))
+}
+
+/// A new agent's default place a worktree in Strands Box.
+async fn sandbox_defaults(store: &Store) {
+    let defaults = AgentDefaults {
+        isolation: IsolationSettings {
+            sandbox: SandboxSettings {
+                default: Some(SandboxKind::StrandsBox),
+                ..SandboxSettings::default()
+            },
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    };
+    store
+        .set_setting("agent_defaults", &defaults)
+        .await
+        .unwrap_or_else(|e| panic!("the defaults were not saved: {e}"));
+}
+
+/// `T1` to `Tn`, titled `Ticket 1` to `Ticket n`, the odd ones open, each
+/// naming `repository`; `Tn` the newest.
+fn numbered_tickets(n: usize, repository: &str) -> Vec<Item> {
+    (1..=n)
+        .map(|i| {
+            let state = if i % 2 == 1 { "open" } else { "closed" };
+            Item::new(format!("T{i}"), format!("Ticket {i}"))
+                .with_fields(json!({
+                    "reference": format!("REF-{i}"),
+                    "state": state,
+                    "repository": repository,
+                    "body": format!("Body of T{i}"),
+                }))
+                .with_updated_at(Some(
+                    time("2026-12-01T10:00:00Z")
+                        + TimeDelta::minutes(i64::try_from(i).unwrap_or_default()),
+                ))
+        })
+        .collect()
+}
+
+/// The fake harness: no turn scripted, or for a follow-ups fixture 64 turns
+/// that each wait 30 seconds before they end, so an agent started keeps its
+/// turn in flight through a test.
+fn fake_harness(follow_ups: bool) -> FakeHarness {
+    if !follow_ups {
+        return FakeHarness::scripted(vec![]);
+    }
+    let turn = vec![HarnessEvent::TurnCompleted {
+        session_id: "s-follow-up".to_owned(),
+        is_error: false,
+        result_text: None,
+    }];
+    FakeHarness::scripted(vec![turn; 64]).with_delay(Duration::from_secs(30))
+}
+
+fn utc() -> FixedOffset {
+    FixedOffset::east_opt(0).unwrap_or_else(|| panic!("no UTC offset"))
+}
+
+/// A limits monitor over `probe` and a clock of its own, fixed at the real
+/// time; no sample taken yet.
+fn limits_monitor(
+    store: &Store,
+    bus: &EventBus,
+    paths: &Paths,
+    probe: &ScriptedProbe,
+) -> LimitsMonitor {
+    LimitsMonitor::new(
+        store.clone(),
+        bus.clone(),
+        paths.home.clone(),
+        Arc::new(probe.clone()),
+        Arc::new(FixedClock::new(Utc::now(), utc())),
+        None,
+    )
+}
+
+/// The monitor service over `plugins`; with `runs`, on a clock of its own 25
+/// hours behind the real time (returned too), asking `runs` when an alert
+/// opens.
+fn monitor_service(
+    store: &Store,
+    bus: &EventBus,
+    plugins: &PluginManager,
+    runs: Option<AutomaticRuns>,
+) -> (MonitorService, Option<Arc<FixedClock>>) {
+    let Some(runs) = runs else {
+        let monitors = MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()));
+        return (monitors, None);
+    };
+    let clock = Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc()));
+    let read = clock.clone();
+    let monitors = MonitorService::with_clock(
+        store.clone(),
+        bus.clone(),
+        Arc::new(plugins.clone()),
+        Arc::new(move || read.now()),
+    )
+    .with_follow_ups(Arc::new(runs));
+    (monitors, Some(clock))
+}
+
+/// The manager over the two ticket plugins, neither on yet, `tickets` the
+/// items of the `tickets` plugin.
+async fn ticket_plugins(store: &Store, bus: &EventBus, tickets: Vec<Item>) -> PluginManager {
+    PluginManager::start(
+        store.clone(),
+        bus.clone(),
+        Arc::new(StaticSecrets(Default::default())),
+        vec![loaded(TICKETS, tickets), loaded(DESK, cases())],
         ManagerConfig::default(),
     )
     .await
     .unwrap_or_else(|e| panic!("the manager did not start: {e}"))
 }
 
+/// The program service, the environments' source and the limits monitor an
+/// agent service is connected to, each if any.
+type Connected = (
+    Option<ProgramService>,
+    Option<Arc<dyn AgentEnvSource>>,
+    Option<LimitsMonitor>,
+);
+
 /// The agent and intent services over `harness`, and the coordinator of the
-/// repositories they share; `connected`, the program service and the
-/// environments' source, each if any.
+/// repositories they share, `connected` as it says.
 fn agent_services(
     store: &Store,
     bus: &EventBus,
@@ -513,9 +841,9 @@ fn agent_services(
     tasks: &TaskScope,
     paths: &Paths,
     harness: &FakeHarness,
-    connected: (Option<ProgramService>, Option<Arc<dyn AgentEnvSource>>),
+    connected: Connected,
 ) -> (AgentService, IntentService, RepoCoordinator) {
-    let (programs, agent_env) = connected;
+    let (programs, agent_env, limits) = connected;
     let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
     let service = AgentService::new(AgentServiceConfig {
         store: store.clone(),
@@ -526,7 +854,7 @@ fn agent_services(
         quiet_after: Duration::from_secs(3600),
         tasks: tasks.clone(),
         repo_coord: repo_coord.clone(),
-        limits: None,
+        limits,
         programs,
         agent_env,
     });
@@ -542,32 +870,85 @@ fn agent_services(
     (service, intents, repo_coord)
 }
 
-async fn build(setup: Setup, store: Store) -> OpsFx {
+/// The folders, the bus and its first subscription every fixture starts
+/// from.
+struct Base {
+    tmp: TempDir,
+    bus: EventBus,
+    events: broadcast::Receiver<Event>,
+    paths: Paths,
+}
+
+fn base() -> Base {
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
     let bus = EventBus::new(1024);
     let events = bus
         .subscribe(None)
         .unwrap_or_else(|e| panic!("the bus did not subscribe: {e:?}"))
         .live;
-    let deltas = DeltaHub::new();
-    let tasks = TaskScope::new();
     let paths = Paths {
         home: tmp.path().join("home"),
     };
     paths
         .ensure_dirs()
         .unwrap_or_else(|e| panic!("no home: {e}"));
+    Base {
+        tmp,
+        bus,
+        events,
+        paths,
+    }
+}
+
+/// The monitor service and the operation service over it; for a follow-ups
+/// fixture the monitors' own clock too, and their follow-ups run by an
+/// operation service of no monitors, as the daemon's are.
+fn operation_services(
+    store: &Store,
+    bus: &EventBus,
+    agents: &AgentService,
+    intents: &IntentService,
+    plugins: &PluginManager,
+    follow_ups: Option<FollowUps>,
+) -> (MonitorService, Option<Arc<FixedClock>>, OperationService) {
+    let made = |monitors| {
+        OperationService::new(
+            store.clone(),
+            bus.clone(),
+            plugins.clone(),
+            agents.clone(),
+            intents.clone(),
+            monitors,
+        )
+    };
+    let runs = follow_ups
+        .map(|f| AutomaticRuns::new(made(None).with_automatic_intents(f.automatic_intents)));
+    let (monitors, clock) = monitor_service(store, bus, plugins, runs);
+    let ops = made(Some(monitors.clone()));
+    (monitors, clock, ops)
+}
+
+async fn build(setup: Setup, store: Store) -> OpsFx {
+    let Base {
+        tmp,
+        bus,
+        events,
+        paths,
+    } = base();
+    let (deltas, tasks) = (DeltaHub::new(), TaskScope::new());
     let repo = make_repo(&store, &tmp, "repo", ORIGIN, !setup.no_repos).await;
     let fake = fake_engine(setup.containers, &store, &tmp, &repo).await;
-    let (programs, handle) = if setup.programs {
-        let (service, handle) = program_service(&store, &bus, &tmp, fake.as_ref()).await;
-        (Some(service), Some(handle))
-    } else {
-        (None, None)
-    };
-    let harness = FakeHarness::scripted(vec![]);
+    let follow_ups = setup.follow_ups;
+    if follow_ups.is_some_and(|f| f.sandboxed) {
+        sandbox_defaults(&store).await;
+    }
+    let (programs, handle) = programs_of(&setup, &store, &bus, &tmp, fake.as_ref()).await;
+    let harness = fake_harness(follow_ups.is_some());
     let env_reads = Arc::new(AtomicUsize::new(0));
     let agent_env = env_source(setup.env, &env_reads);
+    let probe = ScriptedProbe::starved();
+    let limits = limits_monitor(&store, &bus, &paths, &probe);
+    let connected = follow_ups.map(|_| limits.clone());
     let (service, intents, repo_coord) = agent_services(
         &store,
         &bus,
@@ -575,9 +956,14 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         &tasks,
         &paths,
         &harness,
-        (programs.clone(), agent_env),
+        (programs.clone(), agent_env, connected.clone()),
     );
-    let plugins = ticket_plugins(&store, &bus).await;
+    let identity = remote_identity(ORIGIN).unwrap_or_else(|| panic!("the origin names no host"));
+    let items = follow_ups.map_or_else(
+        || tickets(&identity),
+        |f| numbered_tickets(f.tickets, &identity),
+    );
+    let plugins = ticket_plugins(&store, &bus, items).await;
     let secrets = SecretsService::new(
         &paths,
         &[],
@@ -594,15 +980,8 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         paths,
         tasks.clone(),
     );
-    let monitors = MonitorService::new(store.clone(), bus.clone(), Arc::new(plugins.clone()));
-    let ops = OperationService::new(
-        store.clone(),
-        bus.clone(),
-        plugins.clone(),
-        service.clone(),
-        intents.clone(),
-        Some(monitors.clone()),
-    );
+    let (monitors, monitor_clock, ops) =
+        operation_services(&store, &bus, &service, &intents, &plugins, follow_ups);
     ops.start_housekeeping(&tasks).await;
     let state = AppState {
         service,
@@ -613,7 +992,7 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         store,
         plugins,
         secrets,
-        limits: None,
+        limits: connected,
         programs,
         sign_ins: None,
         monitors: Some(monitors),
@@ -634,7 +1013,12 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
         _programs: handle,
         fake,
         env_reads,
-        automatic_intents: true,
+        automatic_intents: follow_ups.is_none_or(|f| f.automatic_intents),
+        probe,
+        limits,
+        monitor_clock,
+        tickets: follow_ups.map_or(0, |f| f.tickets),
+        stored_monitors: follow_ups.is_some(),
     };
     match setup.big {
         Some(count) => fx.seed_big_tickets(count).await,
@@ -688,12 +1072,158 @@ impl OpsFx {
         .await
     }
 
+    /// Made through the monitor service, which evaluates it at once; in a
+    /// follow-ups fixture stored as it is, so its alerts open at the test's
+    /// first `evaluate_one`, after its operation is set.
     async fn made_monitor(&self, new: NewMonitor) -> String {
-        self.monitors()
-            .create(new)
+        if !self.stored_monitors {
+            return self
+                .monitors()
+                .create(new)
+                .await
+                .unwrap_or_else(|e| panic!("the monitor was not made: {e}"))
+                .id;
+        }
+        let now = self.monitors_now();
+        let stored = StoredMonitor {
+            id: uuid::Uuid::new_v4().to_string(),
+            spec: new,
+            created_at: now,
+            updated_at: now,
+        };
+        self.state
+            .store
+            .insert_user_monitor(&stored)
             .await
-            .unwrap_or_else(|e| panic!("the monitor was not made: {e}"))
-            .id
+            .unwrap_or_else(|e| panic!("the monitor was not stored: {e}"));
+        stored.id
+    }
+
+    /// The monitors' time now: their own clock's in a follow-ups fixture,
+    /// else the real time.
+    pub fn monitors_now(&self) -> chrono::DateTime<Utc> {
+        self.monitor_clock
+            .as_ref()
+            .map_or_else(Utc::now, |clock| clock.now())
+    }
+
+    /// Every call of monitor `monitor`, newest first, up to 200.
+    pub async fn calls_of(&self, monitor: &str) -> Vec<OperationCall> {
+        let q = OperationCallsQuery {
+            monitor: Some(monitor.to_owned()),
+            limit: Some(200),
+            ..OperationCallsQuery::default()
+        };
+        self.state
+            .store
+            .calls(&q)
+            .await
+            .unwrap_or_else(|e| panic!("the calls did not read: {e}"))
+    }
+
+    /// Writes tickets `ids` again, open, as a sync of a page would.
+    pub async fn open_tickets(&self, ids: &[&str]) {
+        let opened: Vec<Item> = numbered_tickets(self.tickets, &self.repo_identity())
+            .into_iter()
+            .filter(|item| ids.contains(&item.id.as_str()))
+            .map(|item| {
+                let mut fields = item.fields.clone();
+                fields["state"] = json!("open");
+                item.with_fields(fields)
+            })
+            .collect();
+        assert_eq!(opened.len(), ids.len(), "no such tickets: {ids:?}");
+        self.seed(TICKETS, "ticket", opened).await;
+    }
+
+    /// The agent defaults read, changed by `change`, and stored.
+    pub async fn set_defaults(&self, change: impl FnOnce(&mut AgentDefaults)) {
+        let store = &self.state.store;
+        let mut defaults = store
+            .agent_defaults()
+            .await
+            .unwrap_or_else(|e| panic!("the defaults did not read: {e}"));
+        change(&mut defaults);
+        store
+            .set_setting("agent_defaults", &defaults)
+            .await
+            .unwrap_or_else(|e| panic!("the defaults were not saved: {e}"));
+    }
+
+    /// `n` automatic calls of a made-up operation, monitor and alerts, with
+    /// `outcome` and `state`, made `hours_ago` before the monitors' now, each
+    /// with no record.
+    pub async fn insert_automatic_calls(
+        &self,
+        n: usize,
+        outcome: OperationOutcome,
+        state: CallState,
+        hours_ago: i64,
+    ) {
+        for _ in 0..n {
+            let call = self.automatic_call("made-up:op", outcome, state, hours_ago);
+            self.insert_automatic(&call, &[]).await;
+        }
+    }
+
+    /// One automatic `chat` call of operation `operation_id`, of a made-up
+    /// monitor and alert, given ticket `record_id` as its one record.
+    pub async fn insert_automatic_call_on(
+        &self,
+        operation_id: &str,
+        record_id: &str,
+        state: CallState,
+        hours_ago: i64,
+    ) {
+        let record = RecordRef {
+            plugin_id: "tickets".into(),
+            resource: "ticket".into(),
+            id: record_id.into(),
+        };
+        let mut call = self.automatic_call(operation_id, OperationOutcome::Chat, state, hours_ago);
+        call.records = vec![record.clone()];
+        call.record_count = 1;
+        self.insert_automatic(&call, &[record]).await;
+    }
+
+    fn automatic_call(
+        &self,
+        operation_id: &str,
+        outcome: OperationOutcome,
+        state: CallState,
+        hours_ago: i64,
+    ) -> OperationCall {
+        let at = self.monitors_now() - TimeDelta::hours(hours_ago);
+        OperationCall {
+            id: OperationCallId::new(),
+            operation_id: operation_id.to_owned(),
+            label: "Made-up operation".to_owned(),
+            started_by: CallStarter::Alert {
+                alert_id: AlertId::new(),
+                monitor_id: uuid::Uuid::new_v4().to_string(),
+                automatic: true,
+            },
+            state,
+            outcome,
+            agent_id: None,
+            intent_id: None,
+            records: Vec::new(),
+            record_count: 0,
+            left_out: 0,
+            reason: None,
+            created_at: at,
+            updated_at: at,
+        }
+    }
+
+    async fn insert_automatic(&self, call: &OperationCall, records: &[RecordRef]) {
+        let written = self
+            .state
+            .store
+            .insert_call(call, records, true)
+            .await
+            .unwrap_or_else(|e| panic!("the call was not stored: {e}"));
+        assert!(written, "an automatic call of its alert is stored already");
     }
 
     /// The body of `POST /v1/monitors` that makes an `each` monitor over the
@@ -1094,6 +1624,30 @@ pub async fn wait_for_requests(harness: &FakeHarness, n: usize) -> Vec<TurnReque
             began.elapsed() < WAIT,
             "{} of {n} requests within {WAIT:?}",
             requests.len()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// At least `n` calls of monitor `monitor`, none of them `starting`, newest
+/// first; looks every 10 ms for up to 10 seconds, then fails saying what it
+/// saw.
+pub async fn wait_until_settled(fx: &OpsFx, monitor: &str, n: usize) -> Vec<OperationCall> {
+    let began = Instant::now();
+    loop {
+        let calls = fx.calls_of(monitor).await;
+        let starting = calls
+            .iter()
+            .filter(|c| c.state == CallState::Starting)
+            .count();
+        if calls.len() >= n && starting == 0 {
+            return calls;
+        }
+        assert!(
+            began.elapsed() < WAIT,
+            "{} calls of the monitor, {starting} of them starting, within {WAIT:?}; wanted {n} \
+             settled",
+            calls.len()
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

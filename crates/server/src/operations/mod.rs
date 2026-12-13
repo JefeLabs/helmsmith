@@ -4,6 +4,7 @@
 //! why a call on them was refused. No log line and no `Debug` here holds a
 //! prompt, a label or a record's text.
 
+mod automatic;
 mod compose;
 mod files;
 mod records;
@@ -20,6 +21,7 @@ use crate::monitors::MonitorError;
 use crate::service::ServiceError;
 use crate::store::{StoreError, UNREADABLE_CALL, UNREADABLE_OPERATION};
 
+pub use automatic::AutomaticRuns;
 pub use compose::{compose, record_text, Composed, RecordsFile, RecordsPlace};
 pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};
 pub use records::{gather, gather_for_alert, record_line, AlertContext, Gather, Gathered, Source};

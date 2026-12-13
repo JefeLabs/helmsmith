@@ -248,7 +248,7 @@ impl Store {
 
     /// Warns that the follow-up of monitor `id` cannot be read and is left
     /// out, by the monitor's id only, once while the store is open.
-    fn warn_unreadable_follow_up(&self, id: &str) {
+    pub(crate) fn warn_unreadable_follow_up(&self, id: &str) {
         if self
             .unreadable_operations
             .first_sight(&format!("follow-up:{id}"))
