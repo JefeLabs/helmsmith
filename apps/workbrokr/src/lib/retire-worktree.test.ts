@@ -39,6 +39,21 @@ const listed = () =>
     .map((l) => l.slice('worktree '.length));
 const marksDir = () => join(repo.main, '.git', 'workbrokr', 'retiring');
 const marks = () => (existsSync(marksDir()) ? readdirSync(marksDir()) : []);
+/**
+ * Writes a second mark at the path of the mark file `own`, with a token the registration does not
+ * hold (stale), under a file name picked so that it is listed, and so judged, after `own`. Its
+ * name, or undefined when none of the names tried is.
+ */
+function staleMarkAfter(own: string): string | undefined {
+  const mark = JSON.parse(readFileSync(join(marksDir(), own), 'utf8'));
+  for (let i = 0; i < 16; i++) {
+    const name = `stale-${i}.json`;
+    writeFileSync(join(marksDir(), name), JSON.stringify({ ...mark, token: `stale-${i}` }));
+    if (marks().indexOf(name) > marks().indexOf(own)) return name;
+    rmSync(join(marksDir(), name));
+  }
+  return undefined;
+}
 /** The token of the one mark there is. */
 const markToken = () =>
   (JSON.parse(readFileSync(join(marksDir(), marks()[0]), 'utf8')) as { token: string }).token;
@@ -574,6 +589,26 @@ describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot re
       }
       expect((await retire()).message).toMatch(/finished a removal that was cut off/);
       expect(existsSync(wt)).toBe(false);
+    },
+  );
+
+  it.for([
+    ['FOLDER_UNREADABLE', 0o000],
+    ['FOLDER_UNWRITABLE', 0o444],
+  ] as const)(
+    '%s: a mark refused on a rerun is one refusal among the marks at its path: a stale mark judged after it is still dropped',
+    async ([code, mode], ctx) => {
+      const dir = cache();
+      await cutOff((folder) => rmSync(join(folder, 'README.md')));
+      const [own] = marks();
+      if (!staleMarkAfter(own)) return ctx.skip();
+      chmodSync(dir, mode);
+      try {
+        await expect(retire()).rejects.toMatchObject({ code, details: { path: dir } });
+        expect(marks()).toEqual([own]);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
     },
   );
 });
@@ -2384,17 +2419,7 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     push();
     await cutOff(() => {});
     const [own] = marks();
-    const mark = JSON.parse(readFileSync(join(marksDir(), own), 'utf8'));
-    // a second mark at the path, whose token the registration does not hold: stale. Its file name
-    // is picked so that it is listed, and so judged, after the refused one
-    let stale = '';
-    for (let i = 0; i < 16 && !stale; i++) {
-      const name = `stale-${i}.json`;
-      writeFileSync(join(marksDir(), name), JSON.stringify({ ...mark, token: `stale-${i}` }));
-      if (marks().indexOf(name) > marks().indexOf(own)) stale = name;
-      else rmSync(join(marksDir(), name));
-    }
-    if (!stale) return ctx.skip();
+    if (!staleMarkAfter(own)) return ctx.skip();
     const mount = join(wt, 'mnt', 'share');
     mkdirSync(mount, { recursive: true });
     const file = join(mount, 'f.txt');
