@@ -144,6 +144,7 @@ fn a_blocked_docker_host_carries_the_command_that_allows_it() {
                "rule": "default", "reason": "not allowed", "sandbox": "sa-000000-000000000000"}),
         json!({"host": "api.anthropic.com", "count": 4, "result": "allowed"}),
         json!({"host": "old.example.com", "count": 1, "result": "blocked"}),
+        json!({"host": "uncounted.example.com", "result": "allowed"}),
     ];
     let shown = record_entries(SandboxKind::DockerSandboxes, &entries, false);
     assert_eq!(
@@ -167,6 +168,10 @@ fn a_blocked_docker_host_carries_the_command_that_allows_it() {
         shown[2].blocked.as_deref(),
         Some(BLOCKED_TEXT),
         "a blocked entry kept without its sandbox's name"
+    );
+    assert_eq!(
+        shown[3].what, "uncounted.example.com",
+        "an entry kept without its count shows its host alone"
     );
 }
 
@@ -211,6 +216,12 @@ fn a_host_or_name_that_is_not_plain_gets_no_command() {
         !is_plain_host(&format!("{}.example.com", "a".repeat(64))),
         "a label of 64"
     );
+    let labels = |last: usize| format!("{0}.{0}.{0}.{1}", "a".repeat(63), "d".repeat(last));
+    assert!(
+        is_plain_host(&labels(61)) && !is_plain_host(&labels(62)),
+        "253 bytes in all, and not 254"
+    );
+    assert!(!is_plain_host("a-.example.com"), "a label ending in -");
     assert!(is_sandbox_name(name));
     assert_eq!(BLOCKED_TEXT, "Blocked: no rule allows it.");
 }

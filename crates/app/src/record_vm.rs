@@ -185,13 +185,16 @@ fn box_entry(entry: &Value) -> EntryVm {
     }
 }
 
-/// A Docker Sandboxes entry: What is `HOST (COUNT)` (a missing count is 0), Action its
-/// `proxy_type`; blocked when its `result` is `blocked`, with [`blocked_text`] for its host and
-/// the sandbox it names.
+/// A Docker Sandboxes entry: What is `HOST (COUNT)` (the host alone when it has no count),
+/// Action its `proxy_type`; blocked when its `result` is `blocked`, with [`blocked_text`] for
+/// its host and the sandbox it names.
 fn docker_entry(entry: &Value) -> EntryVm {
     let result = member(entry, "result");
     let host = member(entry, "host");
-    let count = entry.get("count").and_then(Value::as_u64).unwrap_or(0);
+    let what = match entry.get("count").and_then(Value::as_u64) {
+        Some(requests) => format!("{host} ({requests})"),
+        None => host.clone(),
+    };
     let denied = result == "blocked";
     let blocked = denied.then(|| {
         let sandbox = entry.get("sandbox").and_then(Value::as_str);
@@ -201,7 +204,7 @@ fn docker_entry(entry: &Value) -> EntryVm {
         time: member(entry, "time"),
         result,
         action: member(entry, "proxy_type"),
-        what: format!("{host} ({count})"),
+        what,
         rule: member(entry, "rule"),
         reason: member(entry, "reason"),
         denied,

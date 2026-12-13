@@ -754,6 +754,14 @@ fn an_overlapping_status_is_logged_once_and_never_its_name(cx: &mut TestAppConte
     assert!(captured
         .text()
         .contains("the programs status's sign-in rules overlap: they are not used"));
+    assert!(
+        captured
+            .text()
+            .lines()
+            .filter(|line| line.contains("are not used"))
+            .all(|line| line.contains("DEBUG")),
+        "the line is logged at DEBUG"
+    );
     dispatch(
         cx,
         &opened,
