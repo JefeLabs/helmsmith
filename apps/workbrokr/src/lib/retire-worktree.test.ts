@@ -7,7 +7,6 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -466,23 +465,33 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(marks()).toHaveLength(1);
   });
 
-  it('FOLDER_NOT_MARKED: an empty folder, as a cut-off between the marker and the folder leaves it; the rerun finishes once it is gone', async () => {
+  it('removes the empty folder a cut-off between the marker and the folder left', async () => {
     push();
     await cutOff((folder) => {
       for (const f of readdirSync(folder))
         rmSync(join(folder, f), { recursive: true, force: true });
     });
     expect(readdirSync(wt)).toEqual([]);
-    await expect(retire()).rejects.toMatchObject({
-      code: 'FOLDER_NOT_MARKED',
-      details: { folder: wt },
-    });
-    expect(marks()).toHaveLength(1);
-    rmdirSync(wt);
     const r = await retire();
     expect(r).toMatchObject({ removed: wt, branchDeleted: true });
     expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(wt)).toBe(false);
     expect(listed()).not.toContain(wt);
+    expect(marks()).toEqual([]);
+  });
+
+  it('…after a prune too', async () => {
+    push();
+    await cutOff((folder) => {
+      for (const f of readdirSync(folder))
+        rmSync(join(folder, f), { recursive: true, force: true });
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    expect(listed()).not.toContain(wt);
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(wt)).toBe(false);
+    expect(marks()).toEqual([]);
   });
 
   it('checks in full a folder whose marker was never written: nothing was deleted yet', async () => {

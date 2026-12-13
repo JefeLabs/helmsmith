@@ -404,7 +404,10 @@ function markerIn(folder: string): string | undefined {
   }
 }
 
-/** What stands at a mark's path. Only nothing, or a folder whose marker holds its token, is ours. */
+/**
+ * What stands at a mark's path. Ours: nothing, a folder whose marker holds its token, or, with a
+ * mark, an empty folder, which a plain rmdir removes without anything in it.
+ */
 function foundAt(path: string, token: string): 'gone' | 'marked' | 'empty' | 'other' {
   let st: Stats;
   try {
@@ -473,8 +476,9 @@ function judge(s: Scene, m: Mark): 'live' | 'blocked' | 'stale' {
   const found = foundAt(m.path, m.token);
   if (!s.entry) {
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
-    // `.git` of its own, is finished
-    if (found === 'gone') return 'live';
+    // `.git` of its own, is finished, or an empty one, as the removal leaves between its marker
+    // and the folder
+    if (found === 'gone' || found === 'empty') return 'live';
     if (found !== 'marked') return 'blocked';
     return existsSync(join(m.path, '.git')) ? 'stale' : 'live';
   }
@@ -482,11 +486,10 @@ function judge(s: Scene, m: Mark): 'live' | 'blocked' | 'stale' {
   // a new worktree made at the path has a registration of another name, or without the token
   if (registrationOf(s.common, s.entry.real) !== m.name || readToken(admin) !== m.token)
     return 'stale';
-  // the removal empties the folder before it goes: an empty one is that, or new
-  if (found === 'empty') return 'blocked';
   // the marker comes before any deletion: a full folder without it was never touched
   if (found === 'other' || s.entry.head !== m.head) return 'stale';
-  if (found === 'gone') return 'live';
+  // an empty folder is what the removal leaves between its marker and the folder
+  if (found === 'gone' || found === 'empty') return 'live';
   // a cut-off removal only takes files away; anything changed, added or untracked is new work
   return onlyTakenAway(s.git, admin, m.path, true) ? 'live' : 'stale';
 }
@@ -622,6 +625,15 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     for (const n of readdirSync(mark.path)) if (n !== MARKER) removeEntry(join(mark.path, n));
     rmSync(join(mark.path, MARKER));
     rmdirSync(mark.path);
+  } else if (found === 'empty') {
+    // a plain rmdir, which removes nothing inside: whatever arrived since is refused, not deleted
+    try {
+      rmdirSync(mark.path);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ENOTEMPTY' || code === 'EEXIST') throw notMarked(mark.path);
+      throw err;
+    }
   } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
   if (existsSync(admin) && readToken(admin) === mark.token) {
