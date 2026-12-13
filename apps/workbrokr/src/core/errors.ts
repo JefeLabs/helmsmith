@@ -55,8 +55,9 @@ export type ErrorCode =
   /** A folder in the worktree on another file system (a mount), which the removal would cross into. */
   | 'MOUNT_POINT'
   /**
-   * A folder in the worktree holding a name that is not valid UTF-8, which the removal, deleting by
-   * the names it reads, would pass by and stop part way: refused before anything is marked.
+   * A folder in the worktree holding a name that is not valid UTF-8, which retire reads as UTF-8
+   * and cannot look up, so a retire cut off part way could not be run again past it: refused before
+   * anything is marked.
    */
   | 'NAME_NOT_UTF8'
   /**

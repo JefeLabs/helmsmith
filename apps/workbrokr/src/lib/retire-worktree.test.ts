@@ -496,7 +496,7 @@ describe('retireWorktree: refusals change nothing', () => {
       details: { worktree: wt, path: join(wt, 'sub'), name: badName.toString() },
     });
     expect((err as Error).message).toMatch(
-      /Rename it to a valid name \(and commit the rename, if git tracks it\), then retire again; or remove the worktree by hand/,
+      /a retire cut off part way could not be run again past it, as the rerun looks at every file by its name\. Rename it to a valid name \(and commit the rename, if git tracks it\), then retire again; or remove the worktree by hand/,
     );
     // refused before anything is marked or deleted
     expect(marks()).toEqual([]);

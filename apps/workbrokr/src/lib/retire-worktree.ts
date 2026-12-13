@@ -517,7 +517,7 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
     if (typeof hidden === 'object')
       throw new WorkkitError(
         'DIRTY_WORKTREE',
-        `${hidden.unnamed}, a file in ${shownIn} that git was told not to look at (skip-worktree or assume-unchanged), has a name that is not valid UTF-8 as git lists it, so workbrokr cannot tell which file on disk it is, nor whether it was edited, nor delete it by name. Rename it to a valid name and commit the rename, then retire again; or remove the worktree by hand`,
+        `${hidden.unnamed}, a file in ${shownIn} that git was told not to look at (skip-worktree or assume-unchanged), has a name that is not valid UTF-8 as git lists it, so workbrokr cannot tell which file on disk it is, nor whether it was edited, nor look it up by name. Rename it to a valid name and commit the rename, then retire again; or remove the worktree by hand`,
         { worktree: e.path, ...where, path: hidden.unnamed },
       );
     if (typeof hidden === 'string')
@@ -621,10 +621,10 @@ function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigi
         { worktree: root, path: dir },
       );
   };
-  // a name that is not valid UTF-8 reads with U+FFFD in it, a path no file has: the removal, which
-  // deletes by the names it reads, would pass it by and stop part way, so it is refused before
-  // anything is marked. Only a folder with a name read so is listed again, as bytes, to tell such a
-  // name from one that really holds U+FFFD
+  // a name that is not valid UTF-8 reads with U+FFFD in it, a path no file has: a retire cut off
+  // part way could not be run again past it, as the rerun looks at every file by its name, so it is
+  // refused before anything is marked. Only a folder with a name read so is listed again, as bytes,
+  // to tell such a name from one that really holds U+FFFD
   const namesOf = (dir: string): Dirent[] => {
     const entries = entriesOf(dir);
     if (!entries.some((d) => d.name.includes('�'))) return entries;
@@ -637,7 +637,7 @@ function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigi
     if (bad !== undefined)
       throw new WorkkitError(
         'NAME_NOT_UTF8',
-        `${dir} holds a name that is not valid UTF-8 (${bad.toString()}, as read), which workbrokr cannot delete by name: retiring the worktree would delete the rest and stop part way at it. Rename it to a valid name (and commit the rename, if git tracks it), then retire again; or remove the worktree by hand`,
+        `${dir} holds a name that is not valid UTF-8 (${bad.toString()}, as read), which workbrokr reads as UTF-8 and cannot look up: a retire cut off part way could not be run again past it, as the rerun looks at every file by its name. Rename it to a valid name (and commit the rename, if git tracks it), then retire again; or remove the worktree by hand`,
         { worktree: root, path: dir, name: bad.toString() },
       );
     return entries;
