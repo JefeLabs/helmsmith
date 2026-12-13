@@ -624,7 +624,7 @@ pub fn program_effort_menu(
 }
 
 /// A thinking level's item: "Low thinking", "Extra high thinking".
-fn effort_item(effort: Effort) -> String {
+pub(crate) fn effort_item(effort: Effort) -> String {
     format!("{} thinking", effort_label(effort))
 }
 

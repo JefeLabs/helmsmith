@@ -12,7 +12,10 @@
 //! menu keeps what was typed; a change of program clears the model and the
 //! thinking level. Each menu keeps offering what the operation stored (a
 //! Codex, a repository no longer added, a cap off the list) after another is
-//! chosen. Nothing in the sheet turns automatic intents on.
+//! chosen, and a menu's button never reads empty: a value picked that leaves
+//! its list while the sheet is open (a repository no longer added, a model or
+//! a thinking level no longer listed) is still offered and named, as a stored
+//! one is. Nothing in the sheet turns automatic intents on.
 //!
 //! - **Save checks first.** Every problem is drawn under its box and nothing
 //!   is sent. Otherwise one create (an update for an edit) goes to the
@@ -58,7 +61,7 @@ use smithagents_core::prompt_operation::{
     CapSetting, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
 };
 
-use crate::chat_vm::{program_effort_menu, program_model_menu};
+use crate::chat_vm::{effort_item, program_effort_menu, program_model_menu};
 use crate::form_vm::Entry;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::{
@@ -66,8 +69,8 @@ use crate::operation_form_vm::{
     program_items, repository_items, saved_text, set_program, OperationDraft, APPLIES_TO_LABEL,
     CANCEL_LABEL, CHOOSE_PROGRAM_TEXT, EDIT_TITLE, INSERT_LABEL, INTENT_OFF_TEXT, KEY_PROMPT,
     MODEL_LABEL, NEW_TITLE, OUTCOME_LABEL, PROGRAM_LABEL, RECORD_CAP_CHOICES, RECORD_CAP_HELP,
-    RECORD_CAP_LABEL, REPOSITORY_LABEL, SAVE_EDIT_LABEL, SAVE_NEW_LABEL, SAVE_SILENT_TEXT,
-    SCOPE_LABEL, THINKING_LABEL,
+    RECORD_CAP_LABEL, REPOSITORY_GONE_LABEL, REPOSITORY_LABEL, SAVE_EDIT_LABEL, SAVE_NEW_LABEL,
+    SAVE_SILENT_TEXT, SCOPE_LABEL, THINKING_LABEL,
 };
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
 use crate::sheet_vm::CLOSE_LABEL;
@@ -415,6 +418,21 @@ impl<T: Clone + PartialEq + 'static> Menu<T> {
         }
     }
 
+    /// Keeps the value chosen offered when the items no longer hold it, named by `name`: a
+    /// value picked that left its list while the sheet is open (a repository no longer added,
+    /// a model or a level no longer listed) still reads on the button, as a stored one does.
+    fn keeping(mut self, name: impl FnOnce(&T) -> String) -> Self {
+        let Some(chosen) = self.chosen.clone() else {
+            return self;
+        };
+        if !self.items.iter().any(|(value, _)| *value == chosen) {
+            let text = name(&chosen);
+            self.shown.clone_from(&text);
+            self.items.push((chosen, text));
+        }
+        self
+    }
+
     /// The button that opens the entries; each one's text is shown on one
     /// line, cut as a label is.
     fn button(self, off: bool, sheet: WeakEntity<OperationSheet>) -> impl IntoElement {
@@ -554,6 +572,7 @@ impl OperationSheet {
             self.draft.repository,
             |sheet, repository, _, cx| sheet.set_repository(repository, cx),
         )
+        .keeping(|_| REPOSITORY_GONE_LABEL.to_owned())
     }
 
     fn program_menu(&self, cx: &App) -> Menu<Option<AgentProgram>> {
@@ -583,12 +602,16 @@ impl OperationSheet {
             program_status(intents, program),
             intents.agent_defaults(),
         )?;
-        Some(Menu::choice(
-            OP_MODEL_ID,
-            menu.items,
-            self.draft.model.clone(),
-            |sheet, model, _, cx| sheet.set_model(model, cx),
-        ))
+        // A model no longer listed is named by its id, as a stored one is.
+        Some(
+            Menu::choice(
+                OP_MODEL_ID,
+                menu.items,
+                self.draft.model.clone(),
+                |sheet, model, _, cx| sheet.set_model(model, cx),
+            )
+            .keeping(|model| model.clone().unwrap_or_default()),
+        )
     }
 
     /// As [`model_menu`](Self::model_menu), of the thinking levels.
@@ -605,12 +628,15 @@ impl OperationSheet {
             program_status(intents, program),
             intents.agent_defaults(),
         )?;
-        Some(Menu::choice(
-            OP_THINKING_ID,
-            menu.items,
-            self.draft.effort,
-            |sheet, effort, _, cx| sheet.set_effort(effort, cx),
-        ))
+        Some(
+            Menu::choice(
+                OP_THINKING_ID,
+                menu.items,
+                self.draft.effort,
+                |sheet, effort, _, cx| sheet.set_effort(effort, cx),
+            )
+            .keeping(|effort| effort.map(effort_item).unwrap_or_default()),
+        )
     }
 
     fn record_cap_menu(&self, cx: &App) -> Menu<CapSetting> {

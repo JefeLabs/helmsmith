@@ -674,6 +674,84 @@ fn an_edit_keeps_offering_the_repository_and_cap_it_stored(cx: &mut TestAppConte
     assert_eq!(caps.len(), RECORD_CAP_CHOICES.len() + 3, "{caps:?}");
 }
 
+/// `action` given to the shell, then a frame drawn.
+fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
+    let state = opened.shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| state.dispatch(action, cx));
+    frame(cx, opened.window);
+}
+
+/// A menu button never reads empty: a repository picked that is no longer added while the
+/// sheet is open is still offered and named, as a stored one is.
+#[gpui_kit::test]
+fn a_repository_picked_then_no_longer_added_is_still_named(cx: &mut TestAppContext) {
+    let opened = open_with(cx, two_repos);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    choose(cx, window, OP_REPOSITORY_ID, 2);
+    assert_eq!(text(cx, window, OP_REPOSITORY_ID).as_deref(), Some("beta"));
+    dispatch(
+        cx,
+        &opened,
+        Action::Snapshot {
+            agents: Vec::new(),
+            repos: vec![repo_at("/work/alpha", 1)],
+            latest_seq: 2,
+        },
+    );
+    assert_eq!(
+        text(cx, window, OP_REPOSITORY_ID).as_deref(),
+        Some(REPOSITORY_GONE_LABEL)
+    );
+    assert_eq!(
+        entries(cx, window, OP_REPOSITORY_ID),
+        [REPOSITORY_DEFAULT_LABEL, "alpha", REPOSITORY_GONE_LABEL]
+    );
+}
+
+/// The same for a model and a thinking level a new programs status no longer lists: each is
+/// named as a stored one is.
+#[gpui_kit::test]
+fn a_model_and_level_picked_then_no_longer_listed_are_still_named(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    choose(cx, window, OP_MODEL_ID, 2);
+    choose(cx, window, OP_THINKING_ID, 3);
+    assert_eq!(
+        text(cx, window, OP_MODEL_ID).as_deref(),
+        Some("Claude Sonnet")
+    );
+    assert_eq!(
+        text(cx, window, OP_THINKING_ID).as_deref(),
+        Some("High thinking")
+    );
+    let mut fewer = programs_with_models();
+    for entry in &mut fewer.programs {
+        if entry.program == AgentProgram::ClaudeCode {
+            entry.models.retain(|model| model.id == "opus");
+            entry.efforts = vec![Effort::Low];
+        }
+    }
+    dispatch(cx, &opened, Action::ProgramsLoaded(fewer));
+    assert_eq!(text(cx, window, OP_MODEL_ID).as_deref(), Some("sonnet"));
+    assert_eq!(
+        entries(cx, window, OP_MODEL_ID).last().map(String::as_str),
+        Some("sonnet")
+    );
+    assert_eq!(
+        text(cx, window, OP_THINKING_ID).as_deref(),
+        Some("High thinking")
+    );
+    assert_eq!(
+        entries(cx, window, OP_THINKING_ID)
+            .last()
+            .map(String::as_str),
+        Some("High thinking")
+    );
+}
+
 #[gpui_kit::test]
 fn insert_a_field_puts_the_placeholder_at_the_caret(cx: &mut TestAppContext) {
     let opened = open(cx);
