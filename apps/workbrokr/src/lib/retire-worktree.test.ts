@@ -645,6 +645,20 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       },
     );
 
+    it('NESTED_REPOSITORY: a git folder of the same shape that git says is not bare (a clone’s .git kept under another name) is no cache', async () => {
+      ignoring('.build/\n');
+      const clone = join(wt, '.build', 'work');
+      gitIn(wt, 'clone', '-q', upstream, clone);
+      commitFile(clone, 'Local.swift', '// mine', 'not pushed');
+      const saved = join(wt, '.build', 'saved.git');
+      renameSync(join(clone, '.git'), saved);
+      rmSync(clone, { recursive: true, force: true });
+      expect(gitIn(wt, '--git-dir', saved, 'rev-parse', '--is-bare-repository').trim()).toBe(
+        'false',
+      );
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: saved, commits: 1 });
+    });
+
     it('NESTED_REPOSITORY: one in an ignored folder with no remote, judged strictly, holding a commit no tag holds', async () => {
       ignoring('.build/\n');
       const bare = join(wt, '.build', 'repositories', 'local');

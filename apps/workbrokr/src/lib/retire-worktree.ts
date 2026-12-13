@@ -534,8 +534,9 @@ function removeAllBut(folder: string, keep: string[], removeEntry: (path: string
  * commit on its HEAD or a local branch that none of its remote-tracking branches or tags hold
  * (dependency managers check out fetched tags); its untracked files are not work, as the folder is
  * ignored. Remote-tracking means what a fetch writes: `refs/remotes`, and every ref a configured
- * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. A
- * bare one with a configured remote URL is a cache, whose branches count as held. Any other is
+ * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. One
+ * git reports as bare with a configured remote URL is a cache, whose branches count as held (a
+ * clone's `.git` kept under another name has the same shape and is not bare). Any other is
  * refused outright, and so is one that cannot be read. `own`: the `.git` of the worktree and of
  * each initialized submodule.
  */
@@ -593,10 +594,14 @@ function nestedChecks(
     const at: GitAt = bare ? { kind: 'repo', gitDir: dir } : gitDirAt(dir);
     if (at.kind !== 'repo') cannotTell(dir, at.kind === 'unreadable' ? at.why : 'its .git is gone');
     const g = (args: string[]) => s.git.tryRun(['--git-dir', at.gitDir, ...args]);
+    // found by its shape: git must be able to read it, and says whether it is truly bare (a clone's
+    // `.git` kept under another name is not, and keeps its own branches)
+    let isBare = false;
     if (bare) {
-      // no work tree, so no change to compare; but git must be able to read it
-      const r = g(['rev-parse', '--git-dir']);
+      // no work tree, so no change to compare
+      const r = g(['rev-parse', '--is-bare-repository']);
       if (r.code !== 0) cannotTell(dir, firstLine(r));
+      isBare = r.out.trim() === 'true';
     } else {
       const status = s.git.tryRun([
         '--no-optional-locks',
@@ -641,7 +646,7 @@ function nestedChecks(
     // a bare one with a remote is a cache (`git clone --bare` sets a URL and no fetch refspec, as
     // Bundler's and similar git caches have): its branches are the remote's copies; one with no
     // remote is judged strictly
-    if (bare) {
+    if (isBare) {
       const urls = g(['config', '--get-regexp', '^remote\\..*\\.url$']);
       if (urls.code > 1) cannotTell(dir, firstLine(urls)); // 1: none configured
       if (urls.code === 0 && urls.out.trim()) fetched.push('--branches');
