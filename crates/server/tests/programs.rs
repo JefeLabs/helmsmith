@@ -2976,6 +2976,7 @@ async fn agys_credential_needs_agys_provider() {
 const AGY_ROW: &str = "agents:agy";
 const NOT_ASSIGNED: &str = "Not assigned: the agents use the agy sign-in of the machine the daemon runs on, which every daemon there without a sign-in of its own shares.";
 const REFUSED_ROW: &str = "agy refused the agents' sign-in.";
+const NOT_FOUND: &str = "agy was not found on the machine the daemon runs on.";
 const GONE: &str = "the sign-in assigned to agy cannot be found in Secrets, so its agents wait. Check that the secrets file can be read, assign one again in Sign-ins, or choose the machine's own sign-in there.";
 
 impl PlanFx {
@@ -3567,6 +3568,33 @@ async fn check_now_during_the_start_check_joins_it() {
     );
     assert_eq!(fx.runs(), 1, "the press joined the running check");
     handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn check_now_finds_an_agy_put_in_place_by_hand_once_ten_seconds_have_passed() {
+    let fx = PlanFx::new(&[]).await;
+    let away = fx.agy.dir("agy-away");
+    std::fs::rename(&fx.agy.agy, &away).unwrap_or_else(|e| panic!("agy not moved away: {e}"));
+    let svc = fx.sign_ins().await;
+    let not_found = (SignInState::Unknown, Some(NOT_FOUND.to_owned()));
+    assert_eq!(checked_now(&svc).await, not_found);
+    // agy put in place by hand.
+    std::fs::rename(&away, &fx.agy.agy).unwrap_or_else(|e| panic!("agy not put back: {e}"));
+    assert_eq!(
+        checked_now(&svc).await,
+        not_found,
+        "the refusal is 10 s fresh"
+    );
+    // The manager's clock (`tokio::time::Instant`) is what ages the answer.
+    tokio::time::pause();
+    tokio::time::advance(REFUSES_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into())),
+        "agy's commands checked again, then its plan run"
+    );
+    assert_eq!(fx.runs(), 1);
 }
 
 // ---------------------------------------------------------------------------
