@@ -246,6 +246,10 @@ const OUTSIDE_REGIONS: &[(&str, &str)] = &[
         "views/record_sheet.rs",
         "the sheet of an agent's sandbox records, a dialog",
     ),
+    (
+        "views/call_sheet.rs",
+        "the call sheet of a prompt-based operation, a dialog, and its notices",
+    ),
     ("views/fields_sheet.rs", "the fields sheet"),
     (
         "views/input_form.rs",

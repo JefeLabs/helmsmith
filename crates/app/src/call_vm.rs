@@ -1,14 +1,25 @@
 //! What the app says of a prompt-based operation's call: the notice of an
-//! automatic run's end, the count of a burst's rest, and what the call was
-//! given. Derived without GPUI so it can be unit-tested. The label, a record's
-//! id, a resource's label and a reason are each shown as one clean line
-//! ([`shown_text`]).
+//! automatic run's end, the count of a burst's rest, what the call was
+//! given, and what the call sheet says of a preview and of Start. Derived
+//! without GPUI so it can be unit-tested. The label, a record's id, a
+//! resource's label, a repository's name and a reason are each shown as one
+//! clean line ([`shown_text`]); the message is drawn line by line
+//! ([`message_lines`]).
 
-use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
+use std::time::Duration;
+
+use smithagents_core::agent::Repo;
+use smithagents_core::ids::RepoId;
+use smithagents_core::intent::AgentDefaults;
+use smithagents_core::prompt_operation::{
+    CallPreview, CallStarter, CallState, OperationCall, OperationOutcome,
+};
+use smithagents_core::text::{hidden, keep_lines};
 
 use crate::plugins_model::PluginsModel;
 use crate::record_actions_vm::{AGENT_STARTED_TEXT, INTENT_CREATED_TEXT};
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
+use crate::view_models::{create_wait_placed, repo_title};
 
 /// How many automatic runs one tell posts on their own; the rest are one count.
 pub const MAX_RUN_NOTICES: usize = 3;
@@ -117,6 +128,121 @@ pub fn records_text(call: &OperationCall, plugins: &PluginsModel) -> String {
     } else {
         count_text(count)
     }
+}
+
+/// The call sheet's heading over the message.
+pub const MESSAGE_LABEL: &str = "Message";
+pub const START_LABEL: &str = "Start";
+/// Said for every target: each Start gathers its records again.
+pub const READ_AGAIN_TEXT: &str = "The records are read again when you press Start.";
+/// Said when the records go in a file rather than in the message.
+pub const FILE_TEXT: &str = "The records go in a file the agent reads; the message says where.";
+/// Said, and Start withheld, for a message [`message_hidden`] finds.
+pub const HIDDEN_MESSAGE_TEXT: &str =
+    "This message holds a character that cannot be shown, so it cannot be started from here.";
+/// Said while the operation the model holds differs from the one previewed.
+pub const OPERATION_CHANGED_TEXT: &str = "The operation changed after this message was composed. Press Try again to read the new message.";
+/// Said once the model no longer holds the operation.
+pub const OPERATION_GONE_TEXT: &str =
+    "This operation is no longer listed, so it cannot be started.";
+
+/// `The message could not be composed: <reason>`.
+pub fn preview_failed_text(reason: &str) -> String {
+    format!("The message could not be composed: {reason}")
+}
+
+/// `Runs in <repository>.`, the repository named by its folder as one clean
+/// line, or `Runs in a repository the daemon chose.` for one `repos` does
+/// not hold.
+pub fn repository_line(repository: RepoId, repos: &[Repo]) -> String {
+    let named = repos
+        .iter()
+        .find(|repo| repo.id == repository)
+        .map(|repo| shown_text(&repo_title(&repo.path), MAX_SHOWN_LABEL_CHARS))
+        .filter(|name| !name.is_empty());
+    match named {
+        Some(name) => format!("Runs in {name}."),
+        None => "Runs in a repository the daemon chose.".to_owned(),
+    }
+}
+
+/// `1 record goes to the agent.`, `<n> records go to the agent.`, `No record goes to the agent.`
+pub fn records_line(preview: &CallPreview) -> String {
+    match preview.records {
+        0 => "No record goes to the agent.".to_owned(),
+        1 => "1 record goes to the agent.".to_owned(),
+        n => format!("{n} records go to the agent."),
+    }
+}
+
+/// `<n> more are left out; the message says why.` when `left_out` is more than 0.
+pub fn left_out_line(preview: &CallPreview) -> Option<String> {
+    (preview.left_out > 0).then(|| {
+        format!(
+            "{} more are left out; the message says why.",
+            preview.left_out
+        )
+    })
+}
+
+/// What Start does, on `runtime`.
+pub fn start_text(outcome: OperationOutcome, runtime: &str) -> String {
+    match outcome {
+        OperationOutcome::Chat => {
+            format!("Start makes a new agent on {runtime} and sends it this message.")
+        }
+        OperationOutcome::Intent => {
+            format!("Start makes a new intent on {runtime}, seeded with this message.")
+        }
+    }
+}
+
+/// The message as drawn, in this order: each tab becomes four spaces, then
+/// [`keep_lines`], then one entry per line (`keep_lines` alone would turn a
+/// tab into one space). Nothing is cut.
+pub fn message_lines(message: &str) -> Vec<String> {
+    keep_lines(&message.replace('\t', "    "))
+        .split('\n')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether the message holds a hidden character other than `\n`, `\r` and
+/// `\t`, the daemon's own rule for a prompt.
+pub fn message_hidden(message: &str) -> bool {
+    message
+        .chars()
+        .any(|c| hidden(c) && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+/// How long Start is waited for: a create's wait for `chat` (a container's
+/// clone can take minutes), the command timeout for `intent`.
+pub fn start_wait(
+    outcome: OperationOutcome,
+    defaults: Option<&AgentDefaults>,
+    command_timeout: Duration,
+) -> Duration {
+    match outcome {
+        OperationOutcome::Chat => create_wait_placed(None, None, true, defaults, command_timeout),
+        OperationOutcome::Intent => command_timeout,
+    }
+}
+
+/// What a Start that got no answer says: what it was to make may have been
+/// made, and where to look.
+pub fn start_silent_text(outcome: OperationOutcome) -> &'static str {
+    match outcome {
+        OperationOutcome::Chat => "The daemon did not answer in time. The agent may still have been made: look in the Agents list before you start this again.",
+        OperationOutcome::Intent => "The daemon did not answer in time. The intent may still have been made: look in the Intents list before you start this again.",
+    }
+}
+
+/// `Could not start <label>`, the label as one clean line.
+pub fn start_failed_title(label: &str) -> String {
+    format!(
+        "Could not start {}",
+        shown_text(label, MAX_SHOWN_LABEL_CHARS)
+    )
 }
 
 /// Whether `call` was started by an alert when it opened, not by a person.

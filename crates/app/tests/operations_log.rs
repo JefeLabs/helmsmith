@@ -3,8 +3,9 @@
 //! operation's label or prompt, a refusal's sentence, a run's reason). Flows
 //! so far: the watch's read, a read the daemon refuses with a sentence that
 //! names a value, the tell of a burst of automatic runs, a create from the
-//! editor refused with a sentence that quotes the prompt, and a delete from
-//! Settings refused.
+//! editor refused with a sentence that quotes the prompt, a delete from
+//! Settings refused, and a call previewed and started from its sheet (its
+//! message and its record's id secrets).
 //! Headless (`#[gpui_kit::test]`): no daemon, no real window.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log
@@ -22,7 +23,7 @@ use std::time::Duration;
 
 use common::monitors::event;
 use common::operations::{
-    automatic, call, call_id, caps, github_issue_resource, operation, FakeOperations,
+    automatic, call, call_id, caps, github_issue_resource, operation, preview, FakeOperations,
 };
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
@@ -30,8 +31,10 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{px, size, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::operation_form_vm::draft_from_table;
+use smithagents_app::operations_vm::{records_target, CalledOn};
 use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::views::alerts_watch::TELL_WINDOW;
+use smithagents_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
+use smithagents_app::views::call_sheet::{self, CallRequest, CALL_SHEET_ID, CALL_START_ID};
 use smithagents_app::views::input_form::form_control_id;
 use smithagents_app::views::operation_sheet::{self, OP_CANCEL_ID, OP_SAID_ID, OP_SAVE_ID};
 use smithagents_app::views::rail::RailEntry;
@@ -39,13 +42,16 @@ use smithagents_app::views::settings::{
     operation_delete_id, operation_failure_id, OPERATION_DELETE_CONFIRM_ID,
 };
 use smithagents_core::event::EventKind;
-use smithagents_core::prompt_operation::{CallState, OperationScope};
+use smithagents_core::ids::AgentId;
+use smithagents_core::prompt_operation::{CallStarter, CallState, OperationScope};
 
 /// Values no log line may hold.
-const NEVER: [&str; 6] = [
+const NEVER: [&str; 8] = [
     "Secret Label",
     "Secret prompt",
     "Secret reason",
+    "Secret message",
+    "secret-id",
     "cannot be read",
     "names {count}",
     "take it off",
@@ -260,6 +266,7 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
     frame(cx, window);
     an_editor_s_refusal(cx, window, &shell, &fake, &captured);
     a_delete_s_refusal(cx, window, &shell, &fake, &captured);
+    a_call_previewed_and_started(cx, window, &shell, &fake, &captured);
 }
 
 /// A create from the editor, refused with the daemon's own sentence, which
@@ -345,6 +352,89 @@ fn a_delete_s_refusal(
     assert!(
         refused.contains("secret-op") && refused.contains("operation_in_use"),
         "the delete's id and code are not logged"
+    );
+    for value in NEVER {
+        assert!(!log.contains(value), "the log holds a value it must not");
+    }
+}
+
+/// The call sheet of an operation labelled with a secret, on a record whose
+/// id is a secret, its message a secret: previewed and started, and logged
+/// by the operation's, the call's and the agent's ids and by counts.
+fn a_call_previewed_and_started(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+    fake: &FakeOperations,
+    captured: &Captured,
+) {
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    // The lists are read again, so Start finds them known and current.
+    let mut held = operation("secret-op", OperationScope::Row);
+    held.label = "Secret Label Review".into();
+    held.prompt = "Secret prompt {row.title}".into();
+    fake.answer_operations(Ok(vec![held.clone()]));
+    fake.answer_follow_ups(Ok(Vec::new()));
+    fake.answer_caps(Ok(caps(Some(2000), Some(5))));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| state.dispatch(Action::OperationsStale, cx));
+    cx.executor().advance_clock(REREAD_GAP);
+    frame(cx, window);
+    let current = services.plugins.read_with(cx, |plugins, _| {
+        let operations = plugins.operations();
+        operations.known() && operations.operations_current()
+    });
+    assert!(current, "the lists were not read again");
+
+    let mut previewed = preview(1, 0, false);
+    previewed.operation_id = "secret-op".into();
+    previewed.message = "Secret message about secret-id".into();
+    fake.answer_preview(Ok(previewed));
+    let agent = AgentId::new();
+    let mut made = call(9, CallState::Started, CallStarter::Person);
+    made.operation_id = "secret-op".into();
+    made.label = held.label.clone();
+    made.agent_id = Some(agent);
+    fake.answer_start(Ok(made));
+    let request = CallRequest {
+        operation: held,
+        target: records_target("github", "issue", vec!["secret-id".into()]),
+        on: CalledOn::Record {
+            resource: "Issues".into(),
+            id: "secret-id".into(),
+        },
+        on_started: None,
+    };
+    with_window(cx, window, |window, cx| {
+        call_sheet::open(services, request, window, cx)
+    });
+    frame(cx, window);
+    let offered = with_window(cx, window, |window, _| {
+        window
+            .try_find(CALL_START_ID)
+            .is_some_and(|start| start.disabled() != Some(true))
+    });
+    assert!(offered, "Start is not offered");
+    click(cx, window, CALL_START_ID);
+    assert!(
+        !drawn(cx, window, CALL_SHEET_ID),
+        "the start's answer did not reach the sheet"
+    );
+    let log = captured.text();
+    let opens = line_with(&log, "a call sheet opens");
+    assert!(
+        opens.contains("secret-op") && opens.contains("records"),
+        "the sheet's operation and target are not logged"
+    );
+    let shown = line_with(&log, "a call's message previewed");
+    assert!(
+        shown.contains("records=1") && shown.contains("lines=1"),
+        "the preview's counts are not logged"
+    );
+    let started = line_with(&log, "a call started");
+    assert!(
+        started.contains(&call_id(9).to_string()) && started.contains(&agent.to_string()),
+        "the call's and the agent's ids are not logged"
     );
     for value in NEVER {
         assert!(!log.contains(value), "the log holds a value it must not");

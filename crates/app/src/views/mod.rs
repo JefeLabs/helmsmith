@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod alerts_watch;
 pub mod banner;
 pub mod bottom_pane;
+pub mod call_sheet;
 pub mod center;
 pub mod changes;
 pub mod chat;

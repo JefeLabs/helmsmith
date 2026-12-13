@@ -18,7 +18,7 @@ use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::operations::OperationsRead;
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_client::ClientError;
-use smithagents_core::agent::{AgentProgram, Repo};
+use smithagents_core::agent::{AgentProgram, Isolation, Repo};
 use smithagents_core::ids::{OperationCallId, RepoId};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::monitor::{Alert, AlertRecord, Monitor, MonitorKind, MonitorTarget};
@@ -237,9 +237,32 @@ pub fn defaults_with(program: AgentProgram) -> AgentDefaults {
     }
 }
 
+/// Agent defaults whose new agents are in a container, every other default
+/// as it starts.
+pub fn container_defaults() -> AgentDefaults {
+    let mut defaults = AgentDefaults::default();
+    defaults.isolation.default = Isolation::Container;
+    defaults
+}
+
 /// Repository id `n`.
 pub fn repo_id(n: u128) -> RepoId {
     RepoId(Uuid::from_u128(n))
+}
+
+/// What a preview of operation `triage` answers: `records` records handed
+/// over and `left_out` left out, in a file or in the message, repository
+/// [`repo_id`] 1, a chat, and the message `Triage this issue`.
+pub fn preview(records: u64, left_out: u64, in_file: bool) -> CallPreview {
+    CallPreview {
+        operation_id: "triage".into(),
+        repository: repo_id(1),
+        records,
+        left_out,
+        records_in_file: in_file,
+        outcome: OperationOutcome::Chat,
+        message: "Triage this issue".into(),
+    }
 }
 
 /// Repository `n`, a plain folder at `path`, added at [`CALL_TIME`].
