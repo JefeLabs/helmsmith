@@ -334,8 +334,9 @@ pub(super) fn list(
         )
 }
 
-/// An empty chat: whom to say something to, and the session it resumes.
-pub(super) fn empty(agent: &Agent, muted_foreground: Hsla) -> impl IntoElement {
+/// An empty chat: whom to say something to, in the center's text
+/// (`chat_text`), and the session it resumes, muted.
+pub(super) fn empty(agent: &Agent, chat_text: Hsla, muted_foreground: Hsla) -> impl IntoElement {
     let (first, second) = empty_lines(agent);
     v_flex()
         .id(CHAT_EMPTY_ID)
@@ -346,7 +347,12 @@ pub(super) fn empty(agent: &Agent, muted_foreground: Hsla) -> impl IntoElement {
         .items_center()
         .justify_center()
         .gap_1()
-        .child(Label::new(first).id(CHAT_EMPTY_FIRST_ID).text_sm())
+        .child(
+            Label::new(first)
+                .id(CHAT_EMPTY_FIRST_ID)
+                .text_sm()
+                .text_color(chat_text),
+        )
         .child(
             Label::new(second)
                 .id(CHAT_EMPTY_SECOND_ID)

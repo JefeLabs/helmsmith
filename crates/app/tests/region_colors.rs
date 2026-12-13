@@ -655,6 +655,60 @@ fn a_notice_s_sentence_is_given_the_chat_s_text() {
     );
 }
 
+/// The chat's labels drawn in the center's text, as the replies are, each by
+/// its file and the element id it carries.
+const CHAT_TEXT_LABELS: [(&str, &str); 3] = [
+    ("transcript.rs", "notice_text_id"),
+    ("transcript.rs", "CHAT_EMPTY_FIRST_ID"),
+    ("header.rs", "CHAT_TITLE_ID"),
+];
+
+/// Every kit `Label` in the chat's views is given a colour of its own on
+/// every branch, so none paints the toolkit's own foreground; those on the
+/// center's surface in its text take the center's chat text (read from the
+/// source, as a label's colour cannot be read headless).
+#[test]
+fn every_label_in_the_chat_is_given_its_region_s_colour() {
+    let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/views/chat");
+    let mut bare = Vec::new();
+    for path in rust_files(&chat) {
+        let Ok(file) = path.strip_prefix(&chat) else {
+            panic!("{} is under the chat's views", path.display());
+        };
+        let file = file.to_string_lossy();
+        let code = chat_view_code(&file);
+        for (at, _) in code.match_indices("Label::new(") {
+            let chain = chain_at(&code, at);
+            if !chain_calls(chain, ".text_color(") {
+                let chain: Vec<&str> = chain.split_whitespace().collect();
+                bare.push(format!("{file}: {}", chain.join(" ")));
+            }
+        }
+    }
+    assert!(
+        bare.is_empty(),
+        "labels painting the toolkit's own foreground:\n{}",
+        bare.join("\n")
+    );
+    for (file, id) in CHAT_TEXT_LABELS {
+        let code = chat_view_code(file);
+        let chains: Vec<&str> = code
+            .match_indices("Label::new(")
+            .map(|(at, _)| chain_at(&code, at))
+            .filter(|chain| chain.contains(id))
+            .collect();
+        assert!(
+            matches!(chains.as_slice(), [chain] if chain.contains("chat_text")),
+            "{file}: the label {id} takes the chat's text: {chains:?}"
+        );
+    }
+    let view = chat_view_code("mod.rs");
+    assert!(
+        view.contains("transcript::empty(agent, paint.chat_text, paint.muted_foreground)"),
+        "the empty chat is given the chat's text"
+    );
+}
+
 /// The toolkit's selected ghost button (`secondary_active`), as 8-bit sRGB.
 fn toolkit_tile(cx: &mut TestAppContext) -> (bool, Srgb) {
     cx.update(|cx| {

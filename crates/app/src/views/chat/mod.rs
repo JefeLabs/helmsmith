@@ -187,7 +187,9 @@ struct Swap {
 #[derive(Clone, Copy)]
 struct Paint {
     surface: Hsla,
-    /// The center's text (the Chat text part), which the replies inherit.
+    /// The center's text (the Chat text part), which the replies inherit; the
+    /// labels drawn in it are given it, as a kit `Label` would paint the
+    /// toolkit's own foreground.
     chat_text: Hsla,
     muted: Hsla,
     foreground: Hsla,
@@ -672,7 +674,7 @@ impl ChatView {
             };
             transcript::list(&self.scroller, parts, paint.surface).into_any_element()
         } else if ready {
-            transcript::empty(agent, paint.muted_foreground).into_any_element()
+            transcript::empty(agent, paint.chat_text, paint.muted_foreground).into_any_element()
         } else {
             div().flex_1().min_h_0().into_any_element()
         }
