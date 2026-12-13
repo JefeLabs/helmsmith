@@ -9,6 +9,9 @@
 
 mod common;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use common::monitors::{alert_id, event, monitor};
 use common::operations::{
     automatic, by_hand_on, call, caps, follow_up, loaded, operation, plugin_operation,
@@ -510,4 +513,52 @@ fn a_monitor_s_and_a_plugin_s_update_reach_the_operations_through_the_dispatcher
     dispatch_all(cx, &state, vec![event(3, EventKind::PluginUpdated(off))]);
     assert_eq!(both(cx, &state, |m| m.reread_wanted()), (true, true));
     assert_eq!(both(cx, &state, |m| m.operations_current()), (false, false));
+}
+
+/// Read 1 began and was answered with nothing the daemon could give.
+fn failed_read() -> Vec<Action> {
+    vec![
+        Action::OperationsReadStarted(1),
+        Action::OperationsRead(OperationsRead {
+            number: 1,
+            operations: None,
+            follow_ups: None,
+            caps: None,
+            calls: None,
+            failure: Some("The daemon did not answer".into()),
+        }),
+    ]
+}
+
+#[test]
+fn a_read_s_start_after_a_failed_one_is_a_change() {
+    let mut model = ShellModel::new();
+    for action in failed_read() {
+        model.apply(action);
+    }
+    assert!(!model.operations().reading());
+    let before = model.revision();
+    model.apply(Action::OperationsReadStarted(2));
+    assert!(model.operations().reading());
+    assert!(
+        model.revision() > before,
+        "a sheet that draws whether a read is out is not redrawn"
+    );
+    // A start while that read is out flips nothing.
+    let before = model.revision();
+    model.apply(Action::OperationsReadStarted(3));
+    assert_eq!(model.revision(), before);
+}
+
+#[gpui_kit::test]
+fn a_read_s_start_after_a_failed_one_tells_the_plugins_domain(cx: &mut TestAppContext) {
+    let state = open_connected(cx);
+    dispatch_all(cx, &state, failed_read());
+    let plugins = state.read_with(cx, |state, _| state.services().plugins.clone());
+    let told = Rc::new(Cell::new(0usize));
+    let counted = told.clone();
+    let _told = cx.update(|cx| cx.observe(&plugins, move |_, _| counted.set(counted.get() + 1)));
+    dispatch_all(cx, &state, vec![Action::OperationsReadStarted(2)]);
+    assert!(told.get() >= 1, "the views are not told a read is out");
+    assert_eq!(both(cx, &state, |m| m.reading()), (true, true));
 }

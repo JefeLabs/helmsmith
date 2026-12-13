@@ -2081,9 +2081,11 @@ impl PluginsState {
             Action::MonitorUpserted(monitor) => self.monitors.upsert_monitor(monitor),
             Action::MonitorRemoved(id) => self.monitors.remove_monitor(&id),
             Action::AlertUpserted(alert) => self.monitors.upsert_alert(alert),
+            // A call sheet draws whether a read is out.
             Action::OperationsReadStarted(number) => {
+                let was = self.operations.reading();
                 self.operations.read_started(number);
-                false
+                was != self.operations.reading()
             }
             // Return what the marks did, so the watch is woken to read and a
             // call sheet is told when the operations stop being current.
