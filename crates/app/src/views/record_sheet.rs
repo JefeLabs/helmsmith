@@ -10,7 +10,9 @@
 //! One record is read at a time: a new choice replaces the read in flight. An answer is kept
 //! with the record it was asked for and drawn only while that record is still the chosen one,
 //! so a late answer never reads as another record's. A read waits at most the shell's command
-//! timeout and is given up when the link goes away.
+//! timeout and is given up when the link goes away. While the link is away the sheet says so;
+//! what failed then is read again when it returns, and a record whose read failed is read
+//! again when its row is pressed.
 //!
 //! `Close` has the focus when the sheet opens; Escape closes it too.
 //!
@@ -54,6 +56,8 @@ pub const RECORD_SHEET_TITLE_ID: &str = "record-sheet-title";
 pub const RECORD_SHEET_EMPTY_ID: &str = "record-sheet-empty";
 /// A failed read's sentence: the list's, or the chosen record's.
 pub const RECORD_SHEET_ERROR_ID: &str = "record-sheet-error";
+/// [`NOT_CONNECTED_TEXT`], drawn while the link is away.
+pub const RECORD_SHEET_OFFLINE_ID: &str = "record-sheet-offline";
 /// What the chosen record's tool records.
 pub const RECORD_SHEET_RECORDS_ID: &str = "record-sheet-records";
 /// What the tool said followed the chosen record's turn.
@@ -119,23 +123,44 @@ pub fn open(services: ShellServices, agent: AgentId, window: &mut Window, cx: &m
     });
 }
 
-/// A read's answer, or the sentence that says why there is none; its failure is logged by
-/// code only.
-fn answer_of<T>(outcome: CommandOutcome<T>) -> Result<T, String> {
+/// Why a read gave nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Failure {
+    /// The link was away: the offline line says so while it is, and the read is made again
+    /// when it returns.
+    Offline,
+    /// The sentence said in the read's place.
+    Said(String),
+}
+
+/// A read's answer, or why there is none; its failure is logged by code only.
+fn answer_of<T>(outcome: CommandOutcome<T>) -> Result<T, Failure> {
     match outcome {
         CommandOutcome::Answered(answer) => Ok(answer),
         CommandOutcome::Error(e) => {
             tracing::debug!(error = %e.logged(), "a sandbox record read failed");
-            Err(shown_text(&command_error_text(&e), MAX_SHOWN_MESSAGE_CHARS))
+            Err(Failure::Said(shown_text(
+                &command_error_text(&e),
+                MAX_SHOWN_MESSAGE_CHARS,
+            )))
         }
         CommandOutcome::TimedOut => {
             tracing::debug!("the daemon did not answer a sandbox record read in time");
-            Err(DAEMON_SILENT_TEXT.to_owned())
+            Err(Failure::Said(DAEMON_SILENT_TEXT.to_owned()))
         }
         CommandOutcome::Disconnected => {
             tracing::debug!("a sandbox record read was given up: the link went away");
-            Err(NOT_CONNECTED_TEXT.to_owned())
+            Err(Failure::Offline)
         }
+    }
+}
+
+/// What `failure` draws in its read's place: its sentence, or nothing for the link's absence,
+/// which the offline line says.
+fn failure_line(failure: &Failure, paint: &Paint) -> Option<AnyElement> {
+    match failure {
+        Failure::Offline => None,
+        Failure::Said(text) => Some(line(RECORD_SHEET_ERROR_ID, text.clone(), paint.destructive)),
     }
 }
 
@@ -157,6 +182,7 @@ struct Paint {
     foreground: Hsla,
     muted: Hsla,
     destructive: Hsla,
+    warn: Hsla,
 }
 
 /// One line of the sheet under `id`, in `color`.
@@ -252,14 +278,14 @@ struct RecordSheet {
     agent: AgentId,
     /// The list's read and what it gave; `None` while it is out.
     rows_read: CommandSlot,
-    rows: Option<Result<Vec<SandboxRecordRow>, String>>,
+    rows: Option<Result<Vec<SandboxRecordRow>, Failure>>,
     /// The record chosen, by its id.
     chosen: Option<i64>,
     /// The read of a record, keyed by the record it was asked for.
     record_read: CommandSlot<i64>,
     /// The last record read's answer, with the record it was asked for: drawn only while that
     /// record is the chosen one.
-    record: Option<(i64, Result<SandboxRecord, String>)>,
+    record: Option<(i64, Result<SandboxRecord, Failure>)>,
     denied_only: bool,
     close_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -271,11 +297,15 @@ impl RecordSheet {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
-                |this, _, event: &ConnectionEvent, _| {
-                    if matches!(event, ConnectionEvent::Dropped) {
-                        this.rows_read.give_up();
-                        this.record_read.give_up();
+                |this, _, event: &ConnectionEvent, cx| {
+                    match event {
+                        ConnectionEvent::Dropped => {
+                            this.rows_read.give_up();
+                            this.record_read.give_up();
+                        }
+                        ConnectionEvent::Connected => this.link_returned(cx),
                     }
+                    cx.notify();
                 },
             ),
         ];
@@ -293,6 +323,12 @@ impl RecordSheet {
         }
     }
 
+    /// Whether the link is connected and can read sandbox records.
+    fn linked(&self, cx: &App) -> bool {
+        let conn = self.services.connection.read(cx);
+        conn.connection() == Connection::Connected && conn.sandbox_commands().is_some()
+    }
+
     /// The link's sandbox reads, while it is connected.
     fn connected<R>(
         &self,
@@ -305,13 +341,27 @@ impl RecordSheet {
         (commands.map(read), conn.command_timeout())
     }
 
+    /// Reads again, once the link is back, what failed while it was away: the list, or else
+    /// the chosen record.
+    fn link_returned(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.rows, Some(Err(Failure::Offline))) {
+            self.read_rows(cx);
+            return;
+        }
+        if let (Some(chosen), Some((id, Err(Failure::Offline)))) = (self.chosen, &self.record) {
+            if *id == chosen {
+                self.read_record(chosen, cx);
+            }
+        }
+    }
+
     /// Reads the agent's rows, newest first.
     fn read_rows(&mut self, cx: &mut Context<Self>) {
         let agent = self.agent;
         let (read, timeout) =
             self.connected(cx, |commands| commands.sandbox_records(agent, MOST_ROWS));
         let Some(read) = read else {
-            self.rows = Some(Err(NOT_CONNECTED_TEXT.to_owned()));
+            self.rows = Some(Err(Failure::Offline));
             return;
         };
         self.rows_read.spawn(
@@ -346,17 +396,27 @@ impl RecordSheet {
         cx.notify();
     }
 
-    /// Chooses record `id` and reads it whole, in place of any record read in flight.
+    /// Chooses record `id` and reads it whole, in place of any record read in flight. The row
+    /// already chosen is read again only when its read failed and none is out.
     fn choose(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.chosen == Some(id) {
-            return;
+            let failed = matches!(&self.record, Some((kept, Err(_))) if *kept == id);
+            if !failed || self.record_read.is_busy() {
+                return;
+            }
+            self.record = None;
         }
         self.chosen = Some(id);
+        self.read_record(id, cx);
+    }
+
+    /// Reads record `id` whole, in place of any record read in flight.
+    fn read_record(&mut self, id: i64, cx: &mut Context<Self>) {
         let agent = self.agent;
         let (read, timeout) = self.connected(cx, |commands| commands.sandbox_record(agent, id));
         let Some(read) = read else {
             self.record_read.cancel();
-            self.record = Some((id, Err(NOT_CONNECTED_TEXT.to_owned())));
+            self.record = Some((id, Err(Failure::Offline)));
             cx.notify();
             return;
         };
@@ -384,6 +444,7 @@ impl RecordSheet {
             foreground: region_token_paint(native, Region::Center, "popover-foreground", cx),
             muted: region_token_paint(native, Region::Center, "muted-foreground", cx),
             destructive: region_token_paint(native, Region::Center, "destructive", cx),
+            warn: region_token_paint(native, Region::Center, "status-warn", cx),
         }
     }
 
@@ -420,7 +481,7 @@ impl RecordSheet {
         }
         let record = match answer {
             Ok(record) => record,
-            Err(text) => return Some(line(RECORD_SHEET_ERROR_ID, text.clone(), paint.destructive)),
+            Err(failure) => return failure_line(failure, paint),
         };
         let entries = record_entries(record.provider, &record.entries, self.denied_only);
         Some(
@@ -462,7 +523,7 @@ impl RecordSheet {
     fn body(&self, max_height: Pixels, paint: &Paint, cx: &Context<Self>) -> Vec<AnyElement> {
         match &self.rows {
             None => Vec::new(),
-            Some(Err(text)) => vec![line(RECORD_SHEET_ERROR_ID, text.clone(), paint.destructive)],
+            Some(Err(failure)) => failure_line(failure, paint).into_iter().collect(),
             Some(Ok(rows)) if rows.is_empty() => {
                 vec![line(RECORD_SHEET_EMPTY_ID, NO_RECORDS_TEXT, paint.muted)]
             }
@@ -528,6 +589,13 @@ impl Render for RecordSheet {
                     .w_full()
                     .min_w_0(),
             )
+            .when(!self.linked(cx), |sheet| {
+                sheet.child(line(
+                    RECORD_SHEET_OFFLINE_ID,
+                    NOT_CONNECTED_TEXT,
+                    paint.warn,
+                ))
+            })
             .children(self.body(max_height, &paint, cx))
             .child(h_flex().w_full().justify_end().child(close))
     }

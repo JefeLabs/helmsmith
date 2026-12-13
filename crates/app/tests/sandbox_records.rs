@@ -45,8 +45,9 @@ use smithagents_app::views::chat_panel::chat_panel_id;
 use smithagents_app::views::record_sheet::{
     record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id, record_unplaced_id,
     DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID, RECORD_SHEET_ERROR_ID,
-    RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_NOTE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID,
-    RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
+    RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_NOTE_ID, RECORD_SHEET_OFFLINE_ID,
+    RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID, RECORD_SHEET_TITLE_ID,
+    RECORD_SHEET_TRUNCATED_ID,
 };
 use smithagents_core::agent::{Agent, AgentState, Repo};
 use smithagents_core::event::{Event, EventKind};
@@ -1394,8 +1395,17 @@ fn a_read_with_no_answer_in_time_says_so(cx: &mut TestAppContext) {
     );
 }
 
+/// How many reads of one record the sheet made.
+fn record_reads(fake: &FakeSandboxes) -> usize {
+    fake.calls
+        .borrow()
+        .iter()
+        .filter(|call| matches!(call, SandboxCall::Record { .. }))
+        .count()
+}
+
 #[gpui_kit::test]
-fn a_read_given_up_when_the_link_goes_away_says_so(cx: &mut TestAppContext) {
+fn a_read_given_up_when_the_link_goes_away_is_made_again_when_it_returns(cx: &mut TestAppContext) {
     let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
     let fake = Rc::new(FakeSandboxes::default());
     fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
@@ -1410,9 +1420,84 @@ fn a_read_given_up_when_the_link_goes_away_says_so(cx: &mut TestAppContext) {
         Action::ConnectionChanged(Connection::Reconnecting),
     );
     assert_eq!(
-        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID).as_deref(),
         Some(NOT_CONNECTED_TEXT)
     );
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    // The bar reads its agent again too, and may take either list answer.
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    fake.queue_record(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID),
+        None,
+        "the offline line follows the link"
+    );
+    assert_eq!(record_reads(&fake), 2, "the record is read again");
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_RECORDS_ID).as_deref(),
+        Some(records_text(SandboxKind::StrandsBox))
+    );
+}
+
+#[gpui_kit::test]
+fn a_list_read_given_up_when_the_link_goes_away_is_made_again_when_it_returns(
+    cx: &mut TestAppContext,
+) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    let _unanswered = fake.hold_rows();
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    dispatch(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    // The bar reads its agent again too, and may take either list answer.
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    fake.queue_record(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert!(
+        label_of(cx, window, record_row_id(4)).is_some(),
+        "the list is read again"
+    );
+    assert_eq!(record_reads(&fake), 1);
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_failed_record_is_read_again_when_its_row_is_pressed(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(4, 1, 0),
+        vec![box_row(4, 1, 0)],
+        Err(FakeIntents::api_error(
+            500,
+            "internal",
+            "the record could not be read",
+        )),
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        Some("the record could not be read")
+    );
+    fake.queue_record(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    click(cx, window, record_row_id(4));
+    assert_eq!(record_reads(&fake), 2, "the failed row is read again");
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+    click(cx, window, record_row_id(4));
+    assert_eq!(record_reads(&fake), 2, "a row read whole is not read again");
 }
 
 #[gpui_kit::test]
