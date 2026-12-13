@@ -80,7 +80,7 @@ Each runtime's daemon keeps one assignment for each agent program: which sign-in
 | `own_folder` | The daemon adds the program's own folder to the agents' environment: `CLAUDE_CONFIG_DIR=<home>/claude-config` for Claude Code, `CODEX_HOME=<home>/codex-home` for Codex | The program, in that folder |
 | `secrets` | The sign-in variables `[agent_env]` names, such as a `CLAUDE_CODE_OAUTH_TOKEN` that `claude setup-token` made, behind a pointer; the daemon adds nothing | Wherever the pointer reads it: a command, a provider, a variable |
 
-- **agy has no folder of its own to give.** It keeps its login for the whole user, so `own_folder` for agy is refused with 409 `own_folder_not_offered`; a Gemini API key (`GEMINI_API_KEY` in `[agent_env]`, assigned as `secrets`) is the way to give two runtimes of one user different agy sign-ins. This build runs Claude Code only: an assignment for Codex or agy is kept, its folder made, its row shown, and nothing of theirs runs ([agy and Codex](#agy-and-codex)).
+- **agy has no folder of its own to give.** It keeps its login for the whole user, so `own_folder` for agy is refused with 409 `own_folder_not_offered`; a Gemini API key (`GEMINI_API_KEY` in `[agent_env]`, assigned as `secrets`) is the way to give two runtimes of one user different agy sign-ins. This build does not run Codex: an assignment for it is kept, its folder made, its row shown, and nothing of Codex's runs ([agy and Codex](#agy-and-codex)).
 - **The recommended choice for Claude Code is `own_folder`.** It takes two steps, needs no pointer or vault, is the same on every machine, and Claude Code keeps and renews its own login in that folder. A token (`secrets`) is for where nobody can run a login, or when a login that lasts a year without renewal matters more.
 - **With either assignment, none of the program's own sign-in variables that the daemon's environment holds reaches its agents** ([the agent's environment](plugins.md#the-agents-environment)): with `own_folder` because the folder variable is in the environment the daemon gives them, with `secrets` because `[agent_env]` names one.
 - **The own folder is made by the daemon and left alone.** `<home>/claude-config/` or `<home>/codex-home/`, mode 0700, made each time the choice `own_folder` is sent. The daemon never reads, writes, copies or removes anything inside it: the program writes its login there. It stays when the choice changes. A path that exists and is not a folder, or is a link, is not used: the answer is 500 `io_error` with `This daemon's sign-in folder could not be made.` and nothing is kept.
@@ -282,7 +282,9 @@ Exit status 0 means the command said it is signed in; it does not mean a service
 
 ## agy and Codex
 
-A program in use that this daemon cannot run has a row, and the row runs nothing. Its state is `unknown` and its sentence is `This daemon cannot run agy yet.` or `This daemon cannot run Codex yet.`, the same as [agent programs](agent-programs.md#what-an-agents-program-is) says, whatever it is assigned and whatever holds it. The row still carries the assignment as data: the choice, the variables, the folder, the label and the date, a `sign_in` and a `sign_out` ([signing in](#signing-in)) and the hold. Assigning one is accepted (it only keeps the record and makes the folder, for Codex), and a pointer that is gone holds the program as `gone`, though the row's check never runs. The checks of the two programs and their readings of a turn are not built ([not built yet](#not-built-yet)).
+agy runs in this build. Its row reads `unchecked`, with no sentence, and runs no check yet ([not built yet](#not-built-yet)); it reads `signed_in` while agy's last turn since the daemon started completed and no sign-in hold stands ([when a program's sign-in fails](#when-a-programs-sign-in-fails)). A turn of agy that is refused for its key (its result's error holds `API key not valid`) or for its sign-in (`authentication required`) holds agy `refused`, and the row then reads `refused` with that hold's sentence; a pointer that is gone holds agy as `gone`, and the row reads `signed_out` with that hold's sentence, as for Claude Code ([when a program's sign-in fails](#when-a-programs-sign-in-fails)).
+
+A program in use that this daemon cannot run (Codex) has a row, and the row runs nothing. Its state is `unknown` and its sentence is `This daemon cannot run Codex yet.`, the same as [agent programs](agent-programs.md#what-an-agents-program-is) says, whatever it is assigned and whatever holds it. The row still carries the assignment as data: the choice, the variables, the folder, the label and the date, a `sign_in` and a `sign_out` ([signing in](#signing-in)) and the hold. Assigning one is accepted (it only keeps the record and makes the folder), and a pointer that is gone holds the program as `gone`, though the row's check never runs. Its check and its readings of a turn are not built ([not built yet](#not-built-yet)).
 
 ## When checks run
 
@@ -326,7 +328,8 @@ A reason this build does not know (a newer daemon's) reads `unrecognised`. The s
 | Program | Readings |
 | --- | --- |
 | Claude Code | `system/init`'s `apiKeySource` (`ANTHROPIC_API_KEY`, `apiKeyHelper`, `/login managed key` or `none`; any other value is ignored); an `assistant` line's `error` of `authentication_failed` (`refused`), `account_on_hold` or `oauth_org_not_allowed` (`organization`), an `api_error` of `no_credential`, and a `result` line's `api_error_status` of 401 (`refused`); a `result` line that carries an `api_error_status` member at all. A polish pass has no stream: it shows a refusal on its result, or a completion, and no key source. |
-| agy, Codex | Neither runs in this build: their turns, and the readings of them, are not built ([not built yet](#not-built-yet)) |
+| agy | a `result` line whose `status` is an error and whose `error` holds `API key not valid` (the key was refused) or `authentication required` (not signed in): `refused`. No key source; no polish pass runs under agy. |
+| Codex | Not built: this build does not run it ([not built yet](#not-built-yet)) |
 
 | The turn | `last_turn.found` | What follows |
 | --- | --- | --- |
@@ -334,6 +337,7 @@ A reason this build does not know (a newer daemon's) reads `unrecognised`. The s
 | Claude Code, an `apiKeySource` other than the expected one | `other` | the hold `other_sign_in` |
 | Claude Code completed, an `apiKeySource` present and as expected | `assigned` | the row reads `signed_in` at the turn's end when nothing worse stands, and a login end the turn reported becomes `ends_at` |
 | Claude Code failed, its result carries `api_error_status` and no refusal | `not_sign_in` | nothing |
+| agy completed (its result is no error) | `ran` | the row reads `signed_in` at the turn's end when nothing worse stands |
 | anything else | `nothing` | nothing: the row stays as it was, and the program hold's own count of runs that fail before they began still applies |
 
 What a turn expects of `apiKeySource` follows the expected method ([Claude Code's check](#claude-codes-check)): a login, a token and a cloud provider all print `none`, `ANTHROPIC_API_KEY` prints that name, and nothing in effect (or `ANTHROPIC_AUTH_TOKEN`, or a credential Claude Code resolves itself) expects no one source. Under `own_folder` a subscription login prints `none`, so another source there means another credential was used, and holds `other_sign_in`.
@@ -393,7 +397,8 @@ The daemon holds no credential, so "sign out" means signing out the program that
 | --- | --- |
 | Claude Code, `own_folder` | `POST /v1/sign-ins/agents/claude_code/sign-out` with `{}` runs `claude auth logout` with exactly the environment `claude auth status` gets, the daemon's own folder always in it (it never runs without the folder variable naming that folder, so the machine's own login can never be the one signed out), for at most 10 seconds. The answer is 204 once it ended; the row is then checked again as a person's check, reads `signed_out`, and the program is held `signed_out` while something is assigned |
 | Claude Code, `machine` or `secrets` | `POST …/sign-out` is refused with 409 `not_own_folder`. The row shows `claude auth logout` and does not run it; it would sign the user's own Claude Code out on that machine, and every runtime there without a sign-in of its own |
-| Codex, agy | the route is refused with 409 `program_unavailable`, `This daemon cannot run Codex yet.` (`agy`), whatever the choice: the daemon runs no sign-out of either. The row shows `codex logout`, or for agy `Run agy, then type /logout.` and its scope |
+| Codex | the route is refused with 409 `program_unavailable`, `This daemon cannot run Codex yet.`, under `own_folder`, and with 409 `not_own_folder` under another choice: the daemon runs no sign-out of Codex. The row shows `codex logout` |
+| agy | the route is refused with 409 `not_own_folder`: agy keeps one login for the whole user, so the daemon never signs it out. The row shows `Run agy, then type /logout.` and its scope |
 | a token or key | none: it is not signed out from here; assign another, and removing a kept pointer holds the program as `gone` |
 | a plugin or provider with `sign_out` | shows the command and its scope; none without |
 
@@ -527,7 +532,7 @@ It always writes a marker on standard error, which the daemon never reads. A plu
 | agents, the environment cannot be put together | `The agents' environment cannot be put together, so Claude Code was not asked. See Settings, Secrets.` |
 | agents, Claude Code turned off | `Claude Code is turned off on this runtime (its plugin, PLUGIN_ID, is disabled), so this agent cannot run until it is turned on again.` |
 | agents, Claude Code cannot run (not found by flag, too old, unsupported, or the guard) | the sentence of [every sentence](agent-programs.md#every-sentence) for that state; a file not found is the `was not found` sentence above |
-| agents, a program this daemon cannot run | `This daemon cannot run agy yet.` / `This daemon cannot run Codex yet.` |
+| agents, a program this daemon cannot run | `This daemon cannot run Codex yet.` |
 | plugin, the service refused it | `NAME refused the sign-in: MESSAGE` |
 | plugin, several secrets not `ok` | `KEY: SENTENCE; KEY: SENTENCE` |
 | provider, nothing points at it | `Nothing points at NAME yet.` |
@@ -559,9 +564,8 @@ A row's `signed_in` says a sign-in is set. None of these sentences says a sign-i
 
 ## Not built yet
 
-- **The Codex and agy checks and readings.** Codex's `codex login status` and agy's `/usage`, what a turn of either prints of its sign-in, and the sign-out of Codex (`codex logout` with the folder and `-c cli_auth_credentials_store=file`) are not built: their rows say `This daemon cannot run Codex yet.` and `This daemon cannot run agy yet.`, run nothing, and a sign-out of either is refused with `program_unavailable`. A turn of either never tells the sign-in service anything.
+- **The Codex and agy checks and readings.** Codex's `codex login status` and agy's `/usage` read as a check of its sign-in, what a turn of Codex prints of its sign-in, what a turn of agy prints beyond its refusals, and the sign-out of Codex (`codex logout` with the folder and `-c cli_auth_credentials_store=file`) are not built: agy's row runs no check ([agy and Codex](#agy-and-codex)), Codex's says `This daemon cannot run Codex yet.` and runs nothing, and a turn of Codex never tells the sign-in service anything. A sign-out of Codex is refused ([signing out](#signing-out)), and so is one of agy, which keeps one login for the whole user.
 - **A refused subscription login.** A real run has not shown what Claude Code prints when the server refuses a stored subscription login (expired or revoked); the refusal readings are those of a key, a token and no sign-in at all ([when a program's sign-in fails](#when-a-programs-sign-in-fails)).
-- **agy's own folders.** This build runs no agy, so the folders agy would keep in a daemon's home (its conversations and its logs, which hold the agy account) are not made, and [the folder is in the daemon's home](#the-folder-is-in-the-daemons-home) does not list them.
 - **agy's sentence that its stored Google sign-in is shared.** What agy's row says of who shares its login depends on whether other runtimes on this computer use it; the app shows Google's FAQ sentence on agy's row and under its machine choice and not that sentence yet.
 - **Try again for `limit` and `failing`, and their lines.** Settings, Agent defaults, with Try again and the held lines of those two reasons, is not built. Until it is, Try again for `refused`, `account_on_hold` and `organization` is in Sign-ins, on the program's row ([in the app](#in-the-app)), and for `limit` and `failing` a client calls `POST /v1/programs/{program}/try-again`. The app reads `GET /v1/programs` for its Isolation group only, and shows no line of these holds.
 - **The app's own sign-ins.** A sign-in the app itself holds (a Coder connection, say) has no row yet: the app counts and shows the daemon's rows only.
