@@ -453,6 +453,10 @@ A message, New agent, an intent's start and a polish pass each say the sentences
 
 An agent in a container ([isolation](isolation.md)) runs the `claude` that is in the image, so the image holds Claude Code only. agy keeps its login in the system keyring, which a container cannot use, and Codex is not supported yet. A container agent of either is refused with `agy does not run in a container yet. Choose Claude Code, or a worktree.` (`Codex does not run in a container yet. Choose Claude Code, or a worktree.`). A container agent's program is checked by its plugin's state only: the file the daemon found on its own machine is not the one that runs, since the image's `claude` is.
 
+## Claude Code alone runs in a sandbox
+
+A sandbox runs Claude Code only. Its sign-in must be a variable: `ANTHROPIC_API_KEY`, or for Strands Box `CLAUDE_CODE_OAUTH_TOKEN`. See [sandboxes](sandboxes.md).
+
 ## Not built yet
 
 - **Settings, Agent defaults, with its Install and its Check again**, which the sentences above and git's already name. The app does not have them (it reads the status and the event, and its Isolation group's Check, shown while Docker is wanted, runs the same check as `POST /v1/programs/check`). Until it does, install through `POST /v1/plugins/{id}/commands/{name}/install` (for example `claude-code` and `claude`) or by hand, and "Check again" is `POST /v1/programs/check`; a program installed by hand is also found at the next message once its refusal is 10 seconds old.

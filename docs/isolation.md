@@ -137,6 +137,8 @@ A daemon from before containers cannot be given this version's files without car
 
 An agent in a container takes no sandbox: its container keeps it apart.
 
+A sandbox adds to a folder or worktree agent's isolation a limit on what its program can reach, its secrets kept out of its hands and a record of what it did. Choose it in Settings or in New agent. See [sandboxes](sandboxes.md).
+
 ## Manual check before release (for testers)
 
 No automated test runs Docker, an agent program or the network. After a build, with `SMITHAGENTS_HOME` set to a scratch directory (`/path/to/scratch`) and Docker installed, check:
