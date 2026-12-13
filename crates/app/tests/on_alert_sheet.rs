@@ -33,11 +33,13 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    px, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
+    px, AppContext as _, Bounds, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Role, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::layout_store::BottomPaneLayout;
+use smithagents_app::layout_store::{
+    BottomPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_CENTER_WIDTH, MIN_WINDOW_SIZE,
+};
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::on_alert_vm::{
     removed_text, saved_text, unread_text, CONTAINER_TEXT, NO_INTENT_TEXT, ON_ALERT_SILENT_TEXT,
@@ -50,9 +52,10 @@ use smithagents_app::sheet_vm::CLOSE_LABEL;
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ShellServices, ShellState};
 use smithagents_app::table_vm::LOADING_TEXT;
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use smithagents_app::view_models::{LeftPaneMode, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::alerts::{
-    monitor_edit_id, monitor_follow_up_line_id, monitor_on_alert_id,
+    monitor_delete_id, monitor_edit_id, monitor_enable_id, monitor_follow_up_line_id,
+    monitor_mute_id, monitor_on_alert_id, monitor_row_id,
 };
 use smithagents_app::views::alerts_watch::REREAD_GAP;
 use smithagents_app::views::on_alert_sheet::{
@@ -61,7 +64,7 @@ use smithagents_app::views::on_alert_sheet::{
     ON_ALERT_SAVE_ID, ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID,
     ON_ALERT_TRY_AGAIN_ID,
 };
-use smithagents_app::views::rail::RAIL_ALERTS_ID;
+use smithagents_app::views::rail::{RailEntry, RAIL_ALERTS_ID};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::monitor::{Monitor, MonitorKind, MonitorOrigin};
 use smithagents_core::prompt_operation::{
@@ -260,6 +263,15 @@ fn open(cx: &mut TestAppContext) -> Opened {
 /// `follow_ups`, the caps 2000 and 5 and no call, and the monitors `m1` and
 /// `p1`; the Alerts entry open, the bottom pane closed so the rows have room.
 fn open_with(cx: &mut TestAppContext, follow_ups: Vec<MonitorFollowUp>) -> Opened {
+    open_sized(cx, follow_ups, (1200., 1600.))
+}
+
+/// [`open_with`] in a window `size` wide and high.
+fn open_sized(
+    cx: &mut TestAppContext,
+    follow_ups: Vec<MonitorFollowUp>,
+    size: (f32, f32),
+) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
     let fake = FakeOperations::default();
     fake.answer_operations(Ok(operations()));
@@ -283,7 +295,7 @@ fn open_with(cx: &mut TestAppContext, follow_ups: Vec<MonitorFollowUp>) -> Opene
         plugins: vec![github_status()],
         tools: Vec::new(),
     });
-    let (window, shell) = open_shell_options(cx, options, (1200., 1600.));
+    let (window, shell) = open_shell_options(cx, options, size);
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let services = shell.read_with(cx, |shell, _| shell.services().clone());
     services.chrome.update(cx, |chrome, cx| {
@@ -1168,4 +1180,71 @@ fn a_drop_while_the_read_is_out_offers_try_again(cx: &mut TestAppContext) {
     opened.fake.answer_on_alert(Ok(None));
     click(cx, window, ON_ALERT_TRY_AGAIN_ID);
     assert!(!drawn(cx, window, ON_ALERT_SAID_ID));
+}
+
+/// Where `id` is drawn, while it is.
+fn drawn_at(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window.try_find(id).map(|found| found.bounds())
+    })
+}
+
+/// Whether `inner` lies within `outer`.
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+        && inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+}
+
+#[gpui_kit::test]
+fn a_monitor_s_buttons_fit_its_row_in_the_narrowest_window(cx: &mut TestAppContext) {
+    let width = f32::from(MIN_WINDOW_SIZE.width);
+    let opened = open_sized(cx, Vec::new(), (width, 1600.));
+    let window = opened.window;
+    // The right dock closed (the rail's Settings, shown) and the left pane
+    // as wide as the window lets it be: the bottom pane, under the center at
+    // its minimum, at its narrowest.
+    click(cx, window, RailEntry::Settings.element_id());
+    opened.state.update(cx, |state, cx| {
+        state.set_left_pane_mode(LeftPaneMode::Expanded, cx);
+        state.set_left_expanded_width(MAX_LEFT_PANE_WIDTH, cx);
+    });
+    frame(cx, window);
+    let row = drawn_at(cx, window, monitor_row_id("m1"))
+        .unwrap_or_else(|| panic!("the monitor's row is not drawn"));
+    assert!(
+        row.size.width <= MIN_CENTER_WIDTH,
+        "the row is {:?} wide",
+        row.size.width
+    );
+    let ids = [
+        monitor_mute_id("m1"),
+        monitor_enable_id("m1"),
+        monitor_on_alert_id("m1"),
+        monitor_edit_id("m1"),
+        monitor_delete_id("m1"),
+    ];
+    let buttons: Vec<(ElementId, Bounds<Pixels>)> = ids
+        .into_iter()
+        .map(|id| {
+            let at =
+                drawn_at(cx, window, id.clone()).unwrap_or_else(|| panic!("{id:?} is not drawn"));
+            (id, at)
+        })
+        .collect();
+    for (n, (id, at)) in buttons.iter().enumerate() {
+        assert!(inside(*at, row), "{id:?} at {at:?} is past the row {row:?}");
+        for (other, there) in &buttons[n + 1..] {
+            assert!(!at.intersects(there), "{id:?} overlaps {other:?}");
+        }
+    }
+    opened.fake.answer_on_alert(Ok(None));
+    click(cx, window, monitor_on_alert_id("m1"));
+    assert!(drawn(cx, window, ON_ALERT_SHEET_ID));
 }
