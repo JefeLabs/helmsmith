@@ -153,8 +153,12 @@ pub fn alert_operations<'a>(
     }
 }
 
-/// A monitor's, for when it alerts: as [`alert_operations`] by the monitor's
-/// kind and target, `chat` ones only.
+/// A monitor's, for when it alerts: the `chat` operations of its kind's scope
+/// that take what it watches. Over a resource, and for a `count` monitor,
+/// that is what an alert of it offers ([`alert_operations`]), `chat` ones
+/// only. An `each` monitor over a shape differs: its alert offers the row
+/// operations of the record's own resource, while the monitor takes the
+/// shape's alone, as the daemon does.
 pub fn follow_up_operations<'a>(
     operations: &'a [PromptOperation],
     monitor: &Monitor,
@@ -184,7 +188,7 @@ fn watched_operations<'a>(
             plugin_id,
             resource,
         } => match plugins.resource(plugin_id, resource) {
-            Some(resource) => resource_operations(operations, plugin_id, resource, scope),
+            Some(status) => resource_operations(operations, plugin_id, status, scope),
             None => Vec::new(),
         },
         MonitorTarget::Shape { shape } => operations

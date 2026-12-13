@@ -9,8 +9,9 @@ mod common;
 use common::monitors::{alert, monitor};
 use common::operations::{
     github_issue_resource, issue_alert, issue_monitor, operation, other_resource_operation,
-    plugin_operation, plugins_with_github, shape_operation,
+    plugin_operation, plugins_with, plugins_with_github, shape_operation,
 };
+use common::tools::{github_status, github_tools};
 use serde_json::{json, Map};
 use smithagents_app::operations_vm::{
     alert_operations, applies, applies_to_text, button_label, dataset_target, follow_up_operations,
@@ -18,6 +19,7 @@ use smithagents_app::operations_vm::{
     CalledOn, MAX_BUTTONS, MORE_OPERATIONS_LABEL, NEW_OPERATION_LABEL,
 };
 use smithagents_app::plugins_model::PluginsModel;
+use smithagents_app::table_vm::{Fetch, TableModel};
 use smithagents_core::monitor::{Monitor, MonitorKind, MonitorTarget};
 use smithagents_core::plugin::SortInfo;
 use smithagents_core::prompt_operation::{
@@ -35,7 +37,7 @@ fn intent_operation(id: &str, scope: OperationScope) -> PromptOperation {
     op
 }
 
-/// A count monitor `id` over every resource of `shape`.
+/// A monitor `id` of `kind` over every resource of `shape`.
 fn shape_monitor(id: &str, shape: &str, kind: MonitorKind) -> Monitor {
     Monitor {
         kind,
@@ -97,8 +99,12 @@ fn a_resource_offers_its_own_and_its_shape_s_operations_of_the_scope() {
         ["own-selection"]
     );
     // Bound to the same kind of another plugin: not this one's.
-    assert!(!applies(&ops[7], "github", &issue));
-    assert!(applies(&ops[7], "gitlab", &issue));
+    let elsewhere = ops
+        .iter()
+        .find(|op| op.id == "gitlab:elsewhere")
+        .unwrap_or_else(|| panic!("every_kind() has no gitlab:elsewhere"));
+    assert!(!applies(elsewhere, "github", &issue));
+    assert!(applies(elsewhere, "gitlab", &issue));
 }
 
 #[test]
@@ -356,4 +362,111 @@ fn what_a_call_is_made_on_is_one_clean_line() {
         "{said:?}"
     );
     assert!(said.starts_with("On this alert of Stale"), "{said:?}");
+    let resource = || "Iss\u{200b}ues\n".to_owned();
+    for (on, start) in [
+        (
+            CalledOn::Record {
+                resource: "Issues".into(),
+                id: "4\u{202e}2\nnow".into(),
+            },
+            "On Issues 4",
+        ),
+        (
+            CalledOn::Record {
+                resource: resource(),
+                id: "42".into(),
+            },
+            "On Iss",
+        ),
+        (
+            CalledOn::Selection {
+                resource: resource(),
+                count: 4,
+            },
+            "On 4 selected records of Iss",
+        ),
+        (
+            CalledOn::Selection {
+                resource: resource(),
+                count: 1,
+            },
+            "On 1 selected record of Iss",
+        ),
+        (
+            CalledOn::View {
+                resource: resource(),
+            },
+            "On the records of this view of Iss",
+        ),
+    ] {
+        let said = on_text(&on);
+        assert!(
+            said.starts_with(start)
+                && !said.contains('\n')
+                && !said.contains('\u{202e}')
+                && !said.contains('\u{200b}'),
+            "{said:?}"
+        );
+    }
+}
+
+#[test]
+fn what_an_operation_applies_to_is_one_clean_line() {
+    let mut github = github_status();
+    github.name = "Git\u{202e}Hub\nnow".into();
+    for resource in &mut github.resources {
+        if resource.kind == "issue" {
+            resource.label = "Iss\u{200b}ues\n".into();
+        }
+    }
+    let said = applies_to_text(
+        &OperationTarget::Resource {
+            plugin_id: "github".into(),
+            resource: "issue".into(),
+        },
+        &plugins_with(vec![github]),
+    );
+    assert!(
+        said.starts_with("Iss") && said.contains(" in Git"),
+        "{said:?}"
+    );
+    assert!(
+        !said.contains('\n') && !said.contains('\u{202e}') && !said.contains('\u{200b}'),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn the_dataset_target_is_the_fetch_the_table_sends() {
+    let issues = github_tools()
+        .into_iter()
+        .find(|tool| tool.id == "github:issues")
+        .unwrap_or_else(|| panic!("github_tools() has no github:issues"))
+        .view;
+    let as_target = |fetch: &Fetch| CallTarget::View {
+        plugin_id: "github".into(),
+        resource: fetch.resource.clone(),
+        q: fetch.params.q.clone(),
+        sort: fetch.params.sort.clone(),
+        filter: fetch.params.filter.clone(),
+        parent: fetch.params.parent.clone(),
+    };
+    let target = |table: &TableModel| {
+        dataset_target(
+            "github",
+            &issues.resource,
+            &table.query().sort,
+            &table.query().filter,
+        )
+    };
+    let (mut table, fetch) = TableModel::new(&issues);
+    assert_eq!(
+        target(&table),
+        as_target(&fetch),
+        "the view's preset filter"
+    );
+    let fetch = table.sort_by("comments", "asc");
+    assert_eq!(target(&table), as_target(&fetch), "a sort of the person's");
+    let fetch = table.set_filter(Map::new());
+    assert_eq!(target(&table), as_target(&fetch), "no filter");
 }
