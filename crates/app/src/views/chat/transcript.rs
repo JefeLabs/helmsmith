@@ -142,6 +142,10 @@ pub(super) struct RowParts {
     pub(super) live: Option<Entity<TextViewState>>,
     pub(super) chats: WeakEntity<ChatsState>,
     pub(super) agent: AgentId,
+    /// The center's text, which the replies inherit: a marked notice's
+    /// sentence takes it (a kit `Label` would paint the toolkit's own
+    /// foreground).
+    pub(super) chat_text: Hsla,
     pub(super) muted: Hsla,
     pub(super) muted_foreground: Hsla,
     /// The person's bubbles: the Your messages background and text.
@@ -167,9 +171,9 @@ impl RowParts {
         }
     }
 
-    /// The stored notice `seq`: its sentence, a warning's and an error's
-    /// after a mark in its tone, any other's muted. An empty row for a notice
-    /// the transcript does not hold.
+    /// The stored notice `seq`: its sentence, a warning's and an error's in
+    /// the chat's text after a mark in its tone, any other's muted. An empty
+    /// row for a notice the transcript does not hold.
     fn notice(&self, seq: u64, cx: &App) -> AnyElement {
         let held = self.chats.upgrade().and_then(|chats| {
             let transcript = chats.read(cx).transcript(self.agent)?;
@@ -205,8 +209,10 @@ impl RowParts {
                 div().flex_1().min_w_0().child(
                     Label::new(title)
                         .id(notice_text_id(seq))
-                        .when(mark.is_none(), |label| {
-                            label.text_color(self.muted_foreground)
+                        .text_color(if mark.is_some() {
+                            self.chat_text
+                        } else {
+                            self.muted_foreground
                         }),
                 ),
             )

@@ -9,7 +9,8 @@
 //! - A held reply's state is made when it is taken, so it parses while the
 //!   turn runs; a tool message gets none. Of those, only a notice of the
 //!   daemon's own is a row, its sentence drawn as a label: a warning's or an
-//!   error's after a mark in its tone, any other's muted.
+//!   error's in the center's text, as the replies are, after a mark in its
+//!   tone, any other's muted.
 //! - The person's sent text gets its state when the turn begins; when its
 //!   stored message takes its place, the same state moves into the cache.
 //! - The live reply's state is made with the turn's first text and fed the
@@ -28,7 +29,8 @@
 //!   daemon's programs status gives for the agent's program; the thinking
 //!   dropdown is left out for a program with no levels. A choice shows from
 //!   the click until the daemon answers it, and the header follows the
-//!   agent the daemon answers with.
+//!   agent the daemon answers with. Send is off until every choice is
+//!   answered, so a message runs on the choice the row shows.
 
 mod composer;
 mod header;
@@ -185,6 +187,8 @@ struct Swap {
 #[derive(Clone, Copy)]
 struct Paint {
     surface: Hsla,
+    /// The center's text (the Chat text part), which the replies inherit.
+    chat_text: Hsla,
     muted: Hsla,
     foreground: Hsla,
     muted_foreground: Hsla,
@@ -199,16 +203,17 @@ struct Paint {
 impl Paint {
     fn new(services: &ShellServices, agent: &Agent, cx: &App) -> Self {
         let native = services.appearance.read(cx).native_theme();
-        let (surface, foreground) = region_paint(native, Region::Center, cx);
+        let (surface, chat_text) = region_paint(native, Region::Center, cx);
         let token = |name: &str| region_token_paint(native, Region::Center, name, cx);
         Self {
             surface,
+            chat_text,
             muted: token("muted"),
             foreground: token("foreground"),
             muted_foreground: token("muted-foreground"),
             error: token("destructive"),
             warning: token("status-warn"),
-            accent: native.map_or(foreground, |native| {
+            accent: native.map_or(chat_text, |native| {
                 srgb_to_hsla(agent_accent(native, agent.color.h))
             }),
             dot: token(state_dot(state_kind(agent.state)).token),
@@ -657,6 +662,7 @@ impl ChatView {
                 live: self.live.clone(),
                 chats: self.services.chats.downgrade(),
                 agent: self.agent,
+                chat_text: paint.chat_text,
                 muted: paint.muted,
                 muted_foreground: paint.muted_foreground,
                 bubble: paint.bubble,

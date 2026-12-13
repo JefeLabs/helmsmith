@@ -4,10 +4,10 @@
 //! follows the chat and the agent, a text the daemon did not take comes back,
 //! typed text outlives its tab, the mode dropdown offers the agent's modes
 //! and sends the one it shows, and the model and thinking dropdowns send a
-//! choice, one at a time for each agent, and follow its answer. Tabs open as
-//! `tests/chat_ui.rs` opens
-//! them, on a recording host with a fake connection seam, on a model seeded
-//! connected. No daemon, no real window.
+//! choice, one at a time for each agent, and follow its answer, with Send off
+//! until it is answered. Tabs open as `tests/chat_ui.rs` opens them, on a
+//! recording host with a fake connection seam, on a model seeded connected.
+//! No daemon, no real window.
 //!
 //! The kit's `Textarea` takes no element id of its own, so the composer's
 //! frame carries [`COMPOSER_INPUT_ID`] and the box is the one multi-line text
@@ -1012,6 +1012,75 @@ fn a_refused_model_is_said_when_a_thinking_choice_made_meanwhile_is_taken(cx: &m
         label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
         Some("Claude Code · haiku · thinking high")
     );
+}
+
+/// Sonnet in flight, then Haiku and High thinking merged and refused whole:
+/// the refusal is said for both members, a taken model choice leaves it
+/// (the level is still the refused one), and a taken level choice then
+/// clears it.
+#[gpui_kit::test]
+fn a_merged_refusal_is_cleared_member_by_member(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let sonnet = h.fake.later_choice();
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.fake.refuse_choice(invalid_model());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    release(cx, h.window, sonnet);
+    assert_eq!(h.fake.chosen().len(), 2, "the merged patch was sent");
+    let notice = |cx: &mut TestAppContext| label_of(cx, h.window, CHAT_NOTICE_LINE_ID);
+    assert_eq!(
+        notice(cx).as_deref(),
+        Some(INVALID_MODEL),
+        "the merged refusal is said"
+    );
+
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Haiku");
+    assert_eq!(
+        notice(cx).as_deref(),
+        Some(INVALID_MODEL),
+        "a taken model leaves the refusal of the level"
+    );
+
+    h.pick(cx, COMPOSER_EFFORT_ID, "Low thinking");
+    assert_eq!(notice(cx), None, "a taken level clears what was left");
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("Claude Code · haiku · thinking low")
+    );
+}
+
+/// Send is off while a choice is in flight or waits, so a turn runs on the
+/// choice the row shows: off after two picks, still off once the first
+/// answers and the second is in flight, on once both are answered.
+#[gpui_kit::test]
+fn sending_is_off_while_a_choice_is_in_flight_or_waits(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth);
+    h.load_models(cx);
+    h.fake.hold(earth.clone());
+    let _reply = h.fake.reply();
+    type_text(cx, h.window, "hello");
+    assert!(!disabled(cx, h.window, SEND_ID), "on before a choice");
+    let (sonnet, high) = (h.fake.later_choice(), h.fake.later_choice());
+    h.pick(cx, COMPOSER_MODEL_ID, "Claude Sonnet");
+    h.pick(cx, COMPOSER_EFFORT_ID, "High thinking");
+    assert!(disabled(cx, h.window, SEND_ID), "while Sonnet is in flight");
+    assert!(!h.send(cx, earth.id, "hello"), "the domain sends nothing");
+
+    release(cx, h.window, sonnet);
+    assert!(disabled(cx, h.window, SEND_ID), "while High is in flight");
+    assert!(!h.send(cx, earth.id, "hello"), "the domain sends nothing");
+    assert_eq!(h.sent(), Vec::new());
+
+    release(cx, h.window, high);
+    assert!(!disabled(cx, h.window, SEND_ID), "once both are answered");
+    h.focus_box(cx, earth.id);
+    press(cx, h.window, "enter");
+    assert_eq!(h.sent(), sent(earth.id, "hello"));
 }
 
 #[gpui_kit::test]

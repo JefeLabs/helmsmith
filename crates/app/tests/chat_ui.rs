@@ -997,8 +997,12 @@ fn above(cx: &mut TestAppContext, window: WindowHandle<Root>, top: u64, below: u
 /// A made-up sentence of a sandbox's, drawn muted.
 const SANDBOX_SAID: &str = "Mercury's sandbox kept one file outside its folder.";
 
+/// Made-up sentences of an error notice and of one of another severity.
+const STOPPED_SAID: &str = "Mercury's sandbox stopped.";
+const OTHER_SAID: &str = "Mercury's sandbox moved.";
+
 #[gpui_kit::test]
-fn a_warning_notice_is_marked_after_its_reply_and_an_info_one_muted(cx: &mut TestAppContext) {
+fn a_warning_or_error_notice_is_marked_and_an_info_or_other_one_muted(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let stored = vec![
         message_as(earth.id, 1, "What does it do?", TurnMode::Ask),
@@ -1007,27 +1011,29 @@ fn a_warning_notice_is_marked_after_its_reply_and_an_info_one_muted(cx: &mut Tes
         message(earth.id, 4, Role::User, "Count on."),
         message(earth.id, 5, Role::Assistant, "Four."),
         notice(earth.id, 6, SANDBOX_SAID, NoticeSeverity::Info),
+        notice(earth.id, 7, STOPPED_SAID, NoticeSeverity::Error),
+        notice(earth.id, 8, OTHER_SAID, NoticeSeverity::Other),
     ];
     let h = reading(cx, &earth, stored);
     above(cx, h.window, 2, 3);
     above(cx, h.window, 3, 4);
     above(cx, h.window, 5, 6);
-    assert_eq!(
-        label_of(cx, h.window, notice_text_id(3)).as_deref(),
-        Some(KEY_SOURCE_NOTICE)
-    );
-    assert_eq!(
-        label_of(cx, h.window, notice_text_id(6)).as_deref(),
-        Some(SANDBOX_SAID)
-    );
-    assert!(
-        drawn(cx, h.window, notice_mark_id(3)),
-        "the warning is marked"
-    );
-    assert!(
-        !drawn(cx, h.window, notice_mark_id(6)),
-        "the info is not marked"
-    );
+    for (seq, said, marked) in [
+        (3, KEY_SOURCE_NOTICE, true),
+        (6, SANDBOX_SAID, false),
+        (7, STOPPED_SAID, true),
+        (8, OTHER_SAID, false),
+    ] {
+        assert_eq!(
+            label_of(cx, h.window, notice_text_id(seq)).as_deref(),
+            Some(said)
+        );
+        assert_eq!(
+            drawn(cx, h.window, notice_mark_id(seq)),
+            marked,
+            "notice {seq} is marked: {marked}"
+        );
+    }
     assert!(
         h.state_of(cx, earth.id, 3).is_none(),
         "a notice has no text state"

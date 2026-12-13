@@ -100,9 +100,12 @@ impl Members<bool> {
         self.model || self.effort
     }
 
-    /// Whether every member on in `other` is on here too.
-    fn covers(self, other: Self) -> bool {
-        (self.model || !other.model) && (self.effort || !other.effort)
+    /// The members on here and not in `other`.
+    fn without(self, other: Self) -> Self {
+        Self {
+            model: self.model && !other.model,
+            effort: self.effort && !other.effort,
+        }
     }
 }
 
@@ -183,6 +186,14 @@ struct Choices {
     waiting: Option<Choice>,
 }
 
+impl Choices {
+    /// Whether a choice is in flight or waits: the agent's row shows a
+    /// choice the daemon has not yet answered.
+    fn settling(&self) -> bool {
+        self.in_flight || self.waiting.is_some()
+    }
+}
+
 /// The sentence under a chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatNotice {
@@ -210,14 +221,15 @@ impl ChatNotice {
 
 /// Where the shown notice came from: a read's failure gives way to the
 /// send's, the stream's and a choice's, a read's answer clears only its own,
-/// and a choice's answer only a choice's refusal of the members it settles.
+/// and a choice's answer takes the members it settles out of a choice's
+/// refusal, which is cleared when none is left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoticeFrom {
     Send,
     Stream,
     Read,
     /// A choice of the agent's model or thinking level, refused for the
-    /// members on.
+    /// members on that no later choice has settled.
     Choice(Members<bool>),
 }
 
@@ -273,13 +285,15 @@ impl Session {
         )
     }
 
-    /// A choice's answer settled the members on in `settled`: a choice's
-    /// refusal said only for those is no longer true, and is cleared.
+    /// A choice's answer settled the members on in `settled`: they are taken
+    /// out of a choice's refusal, which is cleared when none is left.
     fn clear_choice_notice(&mut self, settled: Members<bool>) {
-        if let Some((_, NoticeFrom::Choice(refused))) = self.notice {
-            if settled.covers(refused) {
-                self.notice = None;
-            }
+        let Some((_, NoticeFrom::Choice(refused))) = &mut self.notice else {
+            return;
+        };
+        *refused = refused.without(settled);
+        if !refused.any() {
+            self.notice = None;
         }
     }
 
@@ -412,8 +426,8 @@ impl ChatsState {
         self.send_as(agent, text, TurnMode::Agent, cx)
     }
 
-    /// Sends `text`, its turn in `mode`, when `ready`, no turn runs, and `send_allowed`; false (nothing sent)
-    /// otherwise.
+    /// Sends `text`, its turn in `mode`, when `ready`, no turn runs, no choice is in flight or waits, and
+    /// `send_allowed`; false (nothing sent) otherwise.
     pub fn send_as(
         &mut self,
         agent: AgentId,
@@ -566,14 +580,16 @@ impl ChatsState {
         .detach();
     }
 
-    /// `agent`'s choice in flight answered: the choice waiting, if one does, is sent.
+    /// `agent`'s choice in flight answered: the choice waiting, if one does, is sent; else the agent may be sent
+    /// to again ([`Self::may_send`]).
     fn send_waiting(&mut self, agent: AgentId, cx: &mut Context<Self>) {
         let Some(choices) = self.choices.get_mut(&agent) else {
             return;
         };
         choices.in_flight = false;
-        if let Some(waiting) = choices.waiting.take() {
-            self.send_choice(agent, waiting, cx);
+        match choices.waiting.take() {
+            Some(waiting) => self.send_choice(agent, waiting, cx),
+            None => cx.notify(),
         }
     }
 
@@ -696,11 +712,16 @@ impl ChatsState {
     }
 
     /// Whether `text` may be sent to `agent` now: the one rule both
-    /// [`Self::send`] and the send button follow.
+    /// [`Self::send`] and the send button follow. Not while a choice of the
+    /// agent's model or thinking level is in flight or waits, so a turn runs
+    /// on the choice the row shows.
     pub fn may_send(&self, agent: AgentId, text: &str, cx: &App) -> bool {
         let Some(session) = self.sessions.get(&agent) else {
             return false;
         };
+        if self.choices.get(&agent).is_some_and(Choices::settling) {
+            return false;
+        }
         let state = self
             .agents
             .upgrade()
