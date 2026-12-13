@@ -234,14 +234,15 @@ impl RunWatch {
 
     /// The run failed (an error result, `Failed`, a stream that ended):
     /// readings first, then whether it began, else `BeforeBegan`;
-    /// `NotCounted` when its stream never started, when the program
-    /// refused one of the turn's options ([`HarnessEvent::OptionRefused`])
-    /// before the run began, or when, on the agent's own model
-    /// ([`Self::own_model`]), the program answered with its own error result
-    /// and nothing else said why. A run that saw a result without an error before
-    /// it failed (the program answered, then exited badly) answers what
-    /// [`Self::completed`] answers, and a run that began before a refused
-    /// option reads as any run's.
+    /// `NotCounted` when its stream never started, when the program said the
+    /// run was stopped ([`HarnessEvent::Stopped`], whatever the run did
+    /// before it), when the program refused one of the turn's options
+    /// ([`HarnessEvent::OptionRefused`]) before the run began, or when, on
+    /// the agent's own model ([`Self::own_model`]), the program answered
+    /// with its own error result and nothing else said why. A run that saw a
+    /// result without an error before it failed (the program answered, then
+    /// exited badly) answers what [`Self::completed`] answers, and a run that
+    /// began before a refused option reads as any run's.
     pub fn failed(&self) -> RunEnd {
         if !self.streaming {
             return RunEnd::NotCounted;
