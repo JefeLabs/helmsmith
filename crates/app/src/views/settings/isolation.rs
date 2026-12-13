@@ -126,8 +126,8 @@ enum ProgramControl {
 struct ProgramFailure {
     control: ProgramControl,
     text: String,
-    /// The status shown when it failed: a new one says more than a failed
-    /// Check, which then goes.
+    /// The status shown when it failed: a new one says more than the
+    /// failure, which then goes.
     status: Option<ProgramsStatus>,
 }
 
@@ -144,8 +144,9 @@ pub struct IsolationGroup {
     synced_image: String,
     handles: Vec<FocusHandle>,
     slot: CommandSlot<ProgramControl>,
-    /// Why the last program command failed, under the line of its control; a
-    /// failed Check's only while the engine line offers Check.
+    /// Why the last program command failed, under the line of its control
+    /// while that line offers it: Check on the engine line, Build image on
+    /// the image row.
     error: Option<ProgramFailure>,
     _subscriptions: Vec<Subscription>,
 }
@@ -168,7 +169,7 @@ impl IsolationGroup {
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe_in(&services.intents, window, |this, intents, window, cx| {
-                this.forget_an_outdated_check(intents.read(cx).programs());
+                this.forget_an_outdated_failure(intents.read(cx).programs());
                 this.sync_image(window, cx);
                 cx.notify();
             }),
@@ -353,13 +354,12 @@ impl IsolationGroup {
         });
     }
 
-    /// Drops a failed Check once a programs status other than the one it
-    /// failed against arrives. A status that is gone (the connection dropped,
-    /// say) says nothing new. A failed Build stays.
-    fn forget_an_outdated_check(&mut self, programs: Option<&ProgramsStatus>) {
+    /// Drops the last failure, a Check's or a Build's, once a programs status
+    /// other than the one it failed against arrives. A status that is gone
+    /// (the connection dropped, say) says nothing new: the failure stays.
+    fn forget_an_outdated_failure(&mut self, programs: Option<&ProgramsStatus>) {
         let outdated = self.error.as_ref().is_some_and(|failure| {
-            failure.control == ProgramControl::Check
-                && programs.is_some_and(|status| failure.status.as_ref() != Some(status))
+            programs.is_some_and(|status| failure.status.as_ref() != Some(status))
         });
         if outdated {
             self.error = None;
@@ -452,7 +452,12 @@ impl Render for IsolationGroup {
             .when(vm.image.is_some(), |this| {
                 this.child(self.image_row(&vm, running, &paint, cx))
             })
-            .children(self.program_error(ProgramControl::Build, true, IMAGE_ERROR_ID, &paint))
+            .children(self.program_error(
+                ProgramControl::Build,
+                vm.image.as_ref().is_some_and(|row| row.build),
+                IMAGE_ERROR_ID,
+                &paint,
+            ))
             .child(self.image_field(available, busy, &paint, cx))
             .children(image_error)
             .child(

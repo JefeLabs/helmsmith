@@ -1503,6 +1503,61 @@ fn a_refused_build_says_why_under_the_image_row(cx: &mut TestAppContext) {
     );
 }
 
+/// Opens the group with the engine ready and the image not built, presses
+/// Build image and confirms; the daemon refuses the build.
+fn refuse_build(cx: &mut TestAppContext) -> Opened {
+    let (opened, programs) = open_isolation(
+        cx,
+        isolated(Isolation::Container),
+        Some(engine(EngineState::Ready, None, Some(ImageState::Missing))),
+    );
+    let window = opened.window;
+    programs.queue(Err(FakeIntents::api_error(
+        409,
+        "image_building",
+        "the agent image is being built already",
+    )));
+    click(cx, window, BUILD_IMAGE_ID);
+    click(cx, window, CONFIRM_BUILD_ID);
+    assert!(is_shown(cx, window, IMAGE_ERROR_ID), "the refusal shows");
+    opened
+}
+
+/// A new status that still offers Build says more than the refusal.
+#[gpui_kit::test]
+fn a_new_status_clears_a_refused_build_s_line(cx: &mut TestAppContext) {
+    let opened = refuse_build(cx);
+    let window = opened.window;
+    dispatch(
+        cx,
+        &opened,
+        Action::ProgramsLoaded(engine(EngineState::Ready, None, Some(ImageState::Failed))),
+    );
+    assert!(is_shown(cx, window, BUILD_IMAGE_ID), "the row offers Build");
+    assert!(
+        !is_shown(cx, window, IMAGE_ERROR_ID),
+        "a new status clears the refused Build's line"
+    );
+}
+
+/// Nothing wants the engine and no status arrives: the image row and its
+/// Build go, and the refusal with them.
+#[gpui_kit::test]
+fn a_refused_build_s_line_goes_with_its_row(cx: &mut TestAppContext) {
+    let opened = refuse_build(cx);
+    let window = opened.window;
+    dispatch(
+        cx,
+        &opened,
+        Action::AgentDefaultsLoaded(isolated(Isolation::Worktree)),
+    );
+    assert!(!is_shown(cx, window, IMAGE_ROW_ID), "no image row");
+    assert!(
+        !is_shown(cx, window, IMAGE_ERROR_ID),
+        "the refusal goes with its row"
+    );
+}
+
 #[gpui_kit::test]
 fn an_isolation_choice_tells_the_app_when_it_is_sent(cx: &mut TestAppContext) {
     let told = Rc::new(Cell::new(0usize));
