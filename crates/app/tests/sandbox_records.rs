@@ -582,10 +582,16 @@ fn a_turn_while_the_link_is_away_is_read_when_it_returns(cx: &mut TestAppContext
     fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
     let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
     open_tab(cx, &state, mercury.id);
+    assert!(label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).is_some());
     dispatch(
         cx,
         &state,
         Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID),
+        None,
+        "while the link is away, the last record read may not be the last turn's"
     );
     dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
     fake.queue_rows(Ok(vec![box_row(2, 5, 1)]));
