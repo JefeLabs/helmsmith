@@ -370,6 +370,57 @@ describe('retireWorktree: a removal that was cut off', () => {
     expect(marks()).toEqual([]);
   });
 
+  it.each([
+    [
+      'a file changed',
+      (at: string) => writeFileSync(join(at, 'a.txt'), 'changed after the cut-off'),
+    ],
+    [
+      'a new file in a new folder',
+      (at: string) => {
+        mkdirSync(join(at, 'notes'));
+        writeFileSync(join(at, 'notes', 'n.txt'), 'written after the cut-off');
+      },
+    ],
+  ])(
+    'FOLDER_CHANGED: after a prune, refuses a marked folder holding %s after the mark, and finishes once it is moved',
+    async (_name, change) => {
+      commitFile(wt, 'a.txt', 'a', 'work');
+      push();
+      await cutOff((folder) => {
+        rmSync(join(folder, '.git'));
+        rmSync(join(folder, 'README.md'));
+      });
+      gitIn(repo.main, 'worktree', 'prune');
+      change(wt);
+      await expect(retire()).rejects.toMatchObject({
+        code: 'FOLDER_CHANGED',
+        message: expect.stringContaining(wt),
+        details: { folder: wt },
+      });
+      expect(existsSync(join(wt, MARKER))).toBe(true);
+      expect(marks()).toHaveLength(1);
+      renameSync(wt, `${wt}-kept`);
+      const r = await retire();
+      expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+      expect(existsSync(`${wt}-kept`)).toBe(true);
+    },
+  );
+
+  it('…but compares no folder’s time, which its own deletions change', async () => {
+    commitFile(wt, 'sub/x.txt', 'x', 'x');
+    commitFile(wt, 'sub/y.txt', 'y', 'y');
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, '.git'));
+      rmSync(join(folder, 'sub', 'x.txt'));
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    const r = await retire();
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(wt)).toBe(false);
+  });
+
   it('checks in full a new dirty worktree made at the same path, with the same name and HEAD', async () => {
     push();
     await cutOff((folder) => {

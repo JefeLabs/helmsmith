@@ -429,6 +429,35 @@ const notMarked = (folder: string) =>
     { folder },
   );
 
+/**
+ * The first regular file below a marked folder, its marker aside, modified after the marker was
+ * written (right after the mark, and on the folder's own file system). Folders' times are not
+ * compared: the removal's own deletions change them.
+ */
+function changedAfterMarker(folder: string): string | undefined {
+  const marker = join(folder, MARKER);
+  const since = lstatSync(marker, { bigint: true }).mtimeNs;
+  const walk = (dir: string): string | undefined => {
+    for (const d of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, d.name);
+      if (d.isDirectory()) {
+        const found = walk(p);
+        if (found) return found;
+      } else if (d.isFile() && p !== marker && lstatSync(p, { bigint: true }).mtimeNs > since)
+        return p;
+    }
+    return undefined;
+  };
+  return walk(folder);
+}
+
+const changedSince = (folder: string, file: string) =>
+  new WorkkitError(
+    'FOLDER_CHANGED',
+    `${folder} holds ${file}, changed after a cut-off \`work retire\` marked the folder for deletion, so it is kept: with its registration pruned, git can no longer tell new work there. Move it away or delete it yourself, then retire again to finish the removal`,
+    { folder },
+  );
+
 const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
 const readToken = (admin: string) => {
@@ -468,19 +497,22 @@ interface Scene {
 }
 
 /**
- * `live`: the removal to finish. `blocked`: a folder stands at the path that is not provably the
- * removal's own; it is refused and the mark kept. `stale`: the mark is dropped and the full checks
- * run.
+ * `live`: the removal to finish. `stale`: the mark is dropped and the full checks run. A refusal:
+ * what stands at the path is not provably the removal's own, or holds new work; the mark is kept
+ * for the rerun that finishes once the folder is moved.
  */
-function judge(s: Scene, m: Mark): 'live' | 'blocked' | 'stale' {
+function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   const found = foundAt(m.path, m.token);
   if (!s.entry) {
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
     // `.git` of its own, is finished, or an empty one, as the removal leaves between its marker
     // and the folder
     if (found === 'gone' || found === 'empty') return 'live';
-    if (found !== 'marked') return 'blocked';
-    return existsSync(join(m.path, '.git')) ? 'stale' : 'live';
+    if (found !== 'marked') return notMarked(m.path);
+    if (existsSync(join(m.path, '.git'))) return 'stale';
+    // `git status` cannot run without the registration: a file's time is what is left to judge
+    const changed = changedAfterMarker(m.path);
+    return changed ? changedSince(m.path, changed) : 'live';
   }
   const admin = join(s.common, 'worktrees', m.name);
   // a new worktree made at the path has a registration of another name, or without the token
@@ -545,20 +577,18 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
 
   let live: Mark | undefined;
   let liveFile = '';
-  let blocked: Mark | undefined;
+  let refusal: WorkkitError | undefined;
   for (const { file, mark } of marksFor(common, target)) {
     const verdict = live ? 'stale' : judge(s, mark);
     if (verdict === 'live') {
       live = mark;
       liveFile = file;
-    } else if (verdict === 'blocked') blocked ??= mark;
-    else {
+    } else if (verdict === 'stale') {
       if (markerIn(mark.path) === mark.token) rmSync(join(mark.path, MARKER), { force: true });
       rmSync(file, { force: true });
-    }
+    } else refusal ??= verdict; // its mark kept for the rerun that finishes once the folder is moved
   }
-  // kept for the rerun that finishes once the folder is moved
-  if (!live && blocked) throw notMarked(blocked.path);
+  if (!live && refusal) throw refusal;
 
   if (!live && !entry)
     throw new WorkkitError(
