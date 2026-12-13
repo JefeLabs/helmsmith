@@ -424,6 +424,9 @@ enum Kept {
     YoungOrPinned,
     /// [`ProgramService::plan_run_kept`]'s: both at any age.
     AnyAge,
+    /// [`ProgramService::plan_run_now`]'s: a commands' answer as
+    /// `YoungOrPinned` takes one; a pinned plan run only.
+    Pinned,
 }
 
 /// A probe claim's place in the program's slot: its own number, the agent
@@ -856,6 +859,18 @@ impl ProgramService {
         self.plan_run_with(program, Kept::AnyAge).await
     }
 
+    /// A person's plan run of `program` (a person's check of its row in
+    /// Sign-ins: Check now, Check all, the check after an assignment):
+    /// as `plan_run`, but an answer kept because it is young is never used:
+    /// it runs anew (one at a time: a run in progress ends first, and its
+    /// answer is not used either). An answer kept because it may have cost a
+    /// model turn (pinned) is taken, as every plan run takes it, until Check
+    /// again, a new file or version, or a restart. Its answer is kept,
+    /// recorded and noted as `plan_run`'s are. `None` as `plan_run`.
+    pub async fn plan_run_now(&self, program: AgentProgram) -> Option<PlanRun> {
+        self.plan_run_with(program, Kept::Pinned).await
+    }
+
     /// [`Self::plan_run`]'s body, taking what `kept` says is kept: for
     /// `AnyAge`, the held answer of agy's commands whatever its age
     /// ([`Self::held_or_checked`]) and its last plan run of the same file
@@ -875,7 +890,7 @@ impl ProgramService {
             return None;
         }
         let held = match kept {
-            Kept::YoungOrPinned => self
+            Kept::YoungOrPinned | Kept::Pinned => self
                 .plugins
                 .checked_commands(&provider.plugin_id, USABLE_FOR)
                 .await
@@ -931,7 +946,7 @@ impl ProgramService {
     /// The last plan run of `run`'s program when it ran `run`'s file and
     /// version and, as `rule` says, is pinned or younger than
     /// [`PLAN_RUN_EVERY`] by the service's clock (one from a later time than
-    /// now is not), or is of any age.
+    /// now is not), is of any age, or is pinned.
     fn kept_plan_run(&self, run: &ProgramRun, rule: Kept) -> Option<PlanRun> {
         let now = self.clock.now();
         let last = self.plans.last();
@@ -940,7 +955,11 @@ impl ProgramService {
             .to_std()
             .is_ok_and(|age| age < PLAN_RUN_EVERY);
         let pinned = matches!(kept.answer, PlanRunAnswer::Unknown { pinned: true });
-        let taken = rule == Kept::AnyAge || pinned || young;
+        let taken = match rule {
+            Kept::YoungOrPinned => pinned || young,
+            Kept::AnyAge => true,
+            Kept::Pinned => pinned,
+        };
         (*file == run.file && *version == run.version && taken).then(|| kept.clone())
     }
 

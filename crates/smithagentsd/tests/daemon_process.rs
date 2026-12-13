@@ -3047,6 +3047,53 @@ async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn check_now_ends_agys_refused_sign_in_once_usage_reads() {
+    use smithagents_core::program::HoldReason;
+    let tmp = tempfile::tempdir().unwrap();
+    let control = tmp.path().join("control");
+    std::fs::create_dir(&control).unwrap();
+    std::fs::write(control.join("usage_exit"), "1").unwrap();
+    std::fs::write(
+        control.join("usage_stderr"),
+        "error: authentication required",
+    )
+    .unwrap();
+    let extra = [
+        ("FAKE_AGY_EXIT", "1"),
+        ("FAKE_AGY_CONTROL_DIR", control.to_str().unwrap()),
+    ];
+    let agy = agy_stand_in(tmp.path(), "agy_stream_signed_out.jsonl", &extra);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    send_turn(&client, &daemon, agent.id, "hi").await;
+    // The turn's refusal holds agy (its `/usage` refusal held nothing).
+    until_agys_hold(&client, &daemon, Some(HoldReason::Refused)).await;
+    // agy's row, checked: the turn's refusal, through the hold (its `/usage`
+    // refusal reads unknown). Its next check nobody asked for waits out the
+    // row's minute of rest, so the press below begins a person's check.
+    let row = agys_checked_row(&client, &daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::Refused, Some(AGY_REFUSED_ROW)),
+        "log:\n{}",
+        daemon.log_text()
+    );
+    // Signed in again: /usage reads.
+    std::fs::write(control.join("usage_exit"), "0").unwrap();
+    std::fs::remove_file(control.join("usage_stderr")).unwrap();
+    client.check_sign_ins(Some("agents:agy")).await.unwrap();
+    until_agys_hold(&client, &daemon, None).await;
+    let row = agys_checked_row(&client, &daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedIn, Some(AGY_NOT_ASSIGNED)),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
 /// A home whose database holds, before any daemon starts, the plan hold
 /// turned on and agy's `gemini_models.five_hour` window refused for another
 /// hour. Returns the home.

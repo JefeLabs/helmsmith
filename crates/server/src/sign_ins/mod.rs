@@ -172,6 +172,19 @@ pub trait SignInSources: Send + Sync + 'static {
         options: &SignInOptions,
     ) -> Option<Checked>;
 
+    /// A person's check of `row` (Check now, Check all, the check after an
+    /// assignment, or a check a person joined before it began): `check`,
+    /// unless a source reads a person's check otherwise. The daemon's runs
+    /// agy's plan run anew, unless its answer is pinned.
+    async fn check_asked(
+        &self,
+        row: &RowPlan,
+        record: &SignInsRecord,
+        options: &SignInOptions,
+    ) -> Option<Checked> {
+        self.check(row, record, options).await
+    }
+
     /// The environment an agent of `program` runs in under what `record`
     /// assigns it: the secrets service's answer for the program, the
     /// program's own sign-in folder added for the choice `own_folder`; and,
@@ -1207,15 +1220,22 @@ impl Inner {
         flight
     }
 
-    /// One check, within one of the four places. `None` when none could be
-    /// had.
+    /// One check, within one of the four places: a person's
+    /// ([`SignInSources::check_asked`]) when a person asked for it or joined
+    /// it before it began, else [`SignInSources::check`]. `None` when none
+    /// could be had.
     async fn checked_once(&self, plan: &RowPlan) -> Option<Option<Checked>> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let place = self.permits.acquire().await;
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         let _place = place.ok()?;
         let record = self.record().await;
-        Some(self.sources.check(plan, &record, &self.options).await)
+        let checked = if self.asked_by_person(&plan.row.id) {
+            self.sources.check_asked(plan, &record, &self.options).await
+        } else {
+            self.sources.check(plan, &record, &self.options).await
+        };
+        Some(checked)
     }
 }
 
@@ -1694,6 +1714,8 @@ mod tests {
         store_bus: Mutex<Option<EventBus>>,
         /// Each `held_git` asked: the host and the rows it was given.
         held_asked: Mutex<Vec<(String, Vec<SignIn>)>>,
+        /// The id of each row `check_asked` was given, in order.
+        asked: Mutex<Vec<String>>,
     }
 
     /// One `set_hold_if` the fake was asked.
@@ -1746,12 +1768,19 @@ mod tests {
                 providers: Mutex::default(),
                 store_bus: Mutex::new(None),
                 held_asked: Mutex::default(),
+                asked: Mutex::default(),
             })
         }
 
         fn calls(&self, id: &str) -> usize {
             let calls = self.calls.lock().unwrap();
             calls.get(id).copied().unwrap_or(0)
+        }
+
+        /// How many of the row's checks were a person's (`check_asked`).
+        fn asked(&self, id: &str) -> usize {
+            let asked = self.asked.lock().unwrap();
+            asked.iter().filter(|asked| *asked == id).count()
         }
 
         /// The row's check answers `state` from now on.
@@ -1908,6 +1937,16 @@ mod tests {
             answer
                 .or_else(|| self.fallback.lock().unwrap().clone())
                 .or_else(|| Some(signed_in(at())))
+        }
+
+        async fn check_asked(
+            &self,
+            row: &RowPlan,
+            record: &SignInsRecord,
+            options: &SignInOptions,
+        ) -> Option<Checked> {
+            self.asked.lock().unwrap().push(row.row.id.clone());
+            self.check(row, record, options).await
         }
 
         async fn agent_env(
@@ -2913,6 +2952,33 @@ mod tests {
             [0, 73, 133],
             "deferred to the 60-second mark, not dropped"
         );
+        handle.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_persons_check_is_asked_as_a_persons() {
+        // The start's, the interval's and a change's checks are nobody's, so
+        // agy's take its kept plan run (decision 354).
+        let (fake, svc, bus) = service(vec![claude_row()]);
+        let t0 = Instant::now();
+        let handle = svc.start(&bus);
+        tokio::time::sleep_until(t0 + Duration::from_secs(15 * 60 + 1)).await;
+        assert_eq!(
+            fake.offsets(CLAUDE_ROW, t0),
+            [0, 900],
+            "the start's, then the interval's"
+        );
+        tokio::time::sleep_until(t0 + Duration::from_secs(1000)).await;
+        bus.publish(EventKind::SecretsUpdated {});
+        tokio::time::sleep_until(t0 + Duration::from_secs(1003)).await;
+        assert_eq!(
+            fake.offsets(CLAUDE_ROW, t0),
+            [0, 900, 1002],
+            "a change's, two quiet seconds later"
+        );
+        assert_eq!(fake.asked(CLAUDE_ROW), 0, "none of them is a person's");
+        svc.check_now(Some(CLAUDE_ROW)).await.unwrap();
+        assert_eq!((fake.asked(CLAUDE_ROW), fake.calls(CLAUDE_ROW)), (1, 4));
         handle.shutdown().await;
     }
 

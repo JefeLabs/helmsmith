@@ -392,13 +392,26 @@ impl DaemonSources {
         (checked, word)
     }
 
-    /// agy's check of `row`, and the word its end is logged as: what the
-    /// held answer of agy's commands refuses; then what is assigned that
-    /// `/usage` does not check (a key, Google Cloud credentials, or a
-    /// sign-in gone from Secrets, read from names alone as Claude Code's
-    /// is); then agy's kept plan run, or a new one when none is kept.
-    async fn check_agy(&self, row: &RowPlan, record: &SignInsRecord) -> (Checked, String) {
-        if let Err(unusable) = self.programs.runnable_held(AgentProgram::Agy).await {
+    /// agy's check of `row`, and the word its end is logged as: what agy's
+    /// commands' answer refuses; then what is assigned that `/usage` does
+    /// not check (a key, Google Cloud credentials, or a sign-in gone from
+    /// Secrets, read from names alone as Claude Code's is); then agy's plan
+    /// run. A person's check (`by_person`) reads agy's commands as a turn
+    /// does and runs `/usage` anew unless its answer is pinned; any other
+    /// takes the held answer and the kept plan run, whatever their age, and
+    /// runs only when none is kept.
+    async fn check_agy(
+        &self,
+        row: &RowPlan,
+        record: &SignInsRecord,
+        by_person: bool,
+    ) -> (Checked, String) {
+        let usable = if by_person {
+            self.programs.runnable(AgentProgram::Agy).await
+        } else {
+            self.programs.runnable_held(AgentProgram::Agy).await
+        };
+        if let Err(unusable) = usable {
             return (unusable_outcome(&unusable, Utc::now()), NOT_RUN.into());
         }
         let named = row
@@ -411,7 +424,11 @@ impl DaemonSources {
         if let Some(checked) = agy::before_run(gone, credential, Utc::now()) {
             return (checked, NOT_RUN.into());
         }
-        let run = self.programs.plan_run_kept(AgentProgram::Agy).await;
+        let run = if by_person {
+            self.programs.plan_run_now(AgentProgram::Agy).await
+        } else {
+            self.programs.plan_run_kept(AgentProgram::Agy).await
+        };
         let word = match run.as_ref().map(|run| &run.answer) {
             Some(PlanRunAnswer::Read(_) | PlanRunAnswer::Refused(_)) => CHECKED,
             Some(PlanRunAnswer::Unknown { .. } | PlanRunAnswer::RefusesOwnFolder) => UNREADABLE,
@@ -419,6 +436,35 @@ impl DaemonSources {
         };
         let checked = agy::run_outcome(run.as_ref(), named, Utc::now());
         (checked, word.into())
+    }
+
+    /// `row`'s check, a person's when `by_person` ([`SignInSources::check`]
+    /// and [`SignInSources::check_asked`]); only agy's reads the difference.
+    async fn check_row(
+        &self,
+        row: &RowPlan,
+        record: &SignInsRecord,
+        options: &SignInOptions,
+        by_person: bool,
+    ) -> Option<Checked> {
+        let id = row.row.id.as_str();
+        match &row.check {
+            RowCheck::None => None,
+            RowCheck::ClaudeCode => {
+                let (checked, word) = self.check_claude(record, options).await;
+                self.log_end(id, &word);
+                Some(checked)
+            }
+            RowCheck::Agy => {
+                let (checked, word) = self.check_agy(row, record, by_person).await;
+                self.log_end(id, &word);
+                Some(checked)
+            }
+            RowCheck::Plugin {
+                secrets_of,
+                declared,
+            } => self.check_plugin(id, secrets_of, declared.as_ref()).await,
+        }
     }
 
     /// What the row `id` of a plugin or provider reads now, from the secrets
@@ -545,24 +591,16 @@ impl SignInSources for DaemonSources {
         record: &SignInsRecord,
         options: &SignInOptions,
     ) -> Option<Checked> {
-        let id = row.row.id.as_str();
-        match &row.check {
-            RowCheck::None => None,
-            RowCheck::ClaudeCode => {
-                let (checked, word) = self.check_claude(record, options).await;
-                self.log_end(id, &word);
-                Some(checked)
-            }
-            RowCheck::Agy => {
-                let (checked, word) = self.check_agy(row, record).await;
-                self.log_end(id, &word);
-                Some(checked)
-            }
-            RowCheck::Plugin {
-                secrets_of,
-                declared,
-            } => self.check_plugin(id, secrets_of, declared.as_ref()).await,
-        }
+        self.check_row(row, record, options, false).await
+    }
+
+    async fn check_asked(
+        &self,
+        row: &RowPlan,
+        record: &SignInsRecord,
+        options: &SignInOptions,
+    ) -> Option<Checked> {
+        self.check_row(row, record, options, true).await
     }
 
     async fn agent_env(

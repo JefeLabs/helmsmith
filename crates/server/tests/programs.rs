@@ -40,7 +40,8 @@ use smithagents_server::events::EventBus;
 use smithagents_server::harness::agy::{AgyCredential, AgyFolders};
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
-    ContainerRun, Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
+    ContainerRun, Harness, HarnessError, HarnessEvent, Refusal, StructuredRequest, TurnPlace,
+    TurnRequest,
 };
 use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use smithagents_server::paths::Paths;
@@ -3415,6 +3416,128 @@ async fn with_a_key_only_try_again_ends_a_turns_refusal() {
         fx.hold().is_some_and(|hold| hold.probing),
         "Try again: probing"
     );
+}
+
+#[tokio::test]
+async fn a_persons_plan_run_skips_a_young_answer_and_takes_a_pinned_one() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    let now = fx
+        .service
+        .plan_run_now(AgentProgram::Agy)
+        .await
+        .map(|run| run.answer);
+    assert!(matches!(now, Some(PlanRunAnswer::Read(_))), "{now:?}");
+    assert_eq!(fx.runs(), 2);
+    fx.answer().await;
+    assert_eq!(fx.runs(), 2, "plan_run takes what plan_run_now kept");
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    assert_eq!(
+        fx.service
+            .plan_run_now(AgentProgram::Agy)
+            .await
+            .map(|run| run.answer),
+        Some(PINNED)
+    );
+    assert_eq!(
+        fx.runs(),
+        1,
+        "a pinned answer is never run again by a press"
+    );
+}
+
+#[tokio::test]
+async fn check_now_after_signing_in_again_ends_a_turns_refusal() {
+    // Review Focus 1. The refused turn's plan run, kept for its minute (young, not pinned).
+    let fx = PlanFx::new(&[]).await;
+    fx.control("usage", "/dev/null");
+    fx.control("usage_exit", "1");
+    fx.control("usage_stderr", "error: authentication required");
+    fx.check().await;
+    assert_eq!(
+        fx.answer().await,
+        Some(PlanRunAnswer::Refused(Refusal::NotSignedIn))
+    );
+    let turn = under(HoldOrigin::Turn, &fx.agy_digest().await);
+    fx.service
+        .set_hold(AgentProgram::Agy, HoldReason::Refused, None, Some(turn))
+        .await
+        .unwrap();
+    // Signed in again in a terminal, within the minute.
+    for name in ["usage", "usage_exit", "usage_stderr"] {
+        fx.uncontrol(name);
+    }
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    assert_eq!((fx.runs(), fx.hold()), (2, None));
+}
+
+#[tokio::test]
+async fn a_pinned_answer_waits_for_check_again_then_check_now_reads() {
+    // Review Focus 4: the way out, followed to its end.
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    let svc = fx.sign_ins().await;
+    // Check now runs nothing and names the way out.
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(PLAN_PINNED.into()))
+    );
+    assert_eq!(fx.runs(), 1);
+    // A turn's refusal stands through it.
+    let turn = under(HoldOrigin::Turn, &fx.agy_digest().await);
+    fx.service
+        .set_hold(AgentProgram::Agy, HoldReason::Refused, None, Some(turn))
+        .await
+        .unwrap();
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Refused, Some(REFUSED_ROW.into()))
+    );
+    assert_eq!(
+        (fx.runs(), fx.hold().map(|hold| hold.reason)),
+        (1, Some(HoldReason::Refused))
+    );
+    // agy fixed, then Check again beside agy's plan note in Settings, Limits: `/usage` runs once.
+    fx.uncontrol("usage");
+    fx.check().await;
+    assert_eq!(fx.runs(), 2);
+    // Then Check now here: it reads, and the turn's refusal ends.
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    assert_eq!(fx.hold(), None);
+    assert_eq!(fx.runs(), 3, "Check now ran the young answer anew");
+}
+
+#[tokio::test]
+async fn check_now_during_the_start_check_joins_it() {
+    // Review Focus 5. Nothing kept: the start's check runs `/usage`, which prints, then takes 2 s to end.
+    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_SLEEP", "2")]).await;
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !agy_row(&svc).await.checking {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "agy's start check never began"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    assert_eq!(fx.runs(), 1, "the press joined the running check");
+    handle.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------
