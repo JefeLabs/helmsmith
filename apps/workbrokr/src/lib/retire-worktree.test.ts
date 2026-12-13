@@ -1055,34 +1055,53 @@ describe('retireWorktree: a cut-off never leaves ignored files without their ign
     expect(existsSync(at)).toBe(false);
   });
 
-  it('a cut-off at any step of the removal, in either pass: every rerun finishes', async () => {
-    /** Deletes for real, one file or emptied folder a step, and dies before step `n`. */
-    const dyingAt = (n: number) => {
-      let steps = 0;
-      const remove = (p: string): void => {
-        const folder = lstatSync(p).isDirectory();
-        if (folder) for (const c of readdirSync(p).sort()) remove(join(p, c));
-        if (steps++ === n) throw new Error('cut off');
-        if (folder) rmdirSync(p);
-        else rmSync(p);
-      };
-      return remove;
+  /** Deletes for real, one file or emptied folder a step, and dies before step `n`. */
+  const dyingAt = (n: number) => {
+    let steps = 0;
+    const remove = (p: string): void => {
+      const folder = lstatSync(p).isDirectory();
+      if (folder) for (const c of readdirSync(p).sort()) remove(join(p, c));
+      if (steps++ === n) throw new Error('cut off');
+      if (folder) rmdirSync(p);
+      else rmSync(p);
     };
+    return remove;
+  };
+  /** Whether a retire dying at step `n` was cut off (false: it ran to its end). */
+  const cutAt = (at: string, n: number) =>
+    retireAt(at, { removeEntry: dyingAt(n) }).then(
+      () => false,
+      (err: Error) => {
+        if (err.message !== 'cut off') throw err;
+        return true;
+      },
+    );
+
+  it('a cut-off at any step of the removal, in either pass: every rerun finishes', async () => {
     const stranded: string[] = [];
     let n = 0;
     for (; n < 100; n++) {
       const at = built(`step-${n}`);
-      const cut = await retireAt(at, { removeEntry: dyingAt(n) }).then(
-        () => false,
-        (err: Error) => {
-          if (err.message !== 'cut off') throw err;
-          return true;
-        },
-      );
-      if (!cut) break; // past the last step: the removal ran to its end
+      if (!(await cutAt(at, n))) break; // past the last step: the removal ran to its end
       await retireAt(at).then(
         (r) => expect(r.message).toMatch(/finished a removal that was cut off/),
         (err: { code?: string }) => stranded.push(`step ${n}: ${err.code}`),
+      );
+    }
+    expect(n).toBeGreaterThan(15);
+    expect(stranded).toEqual([]);
+  });
+
+  it('a rerun cut off too, at any step: it kept the passes, read back from the mark, and the next run finishes', async () => {
+    const stranded: string[] = [];
+    let n = 0;
+    for (; n < 100; n++) {
+      const at = built(`twice-${n}`);
+      expect(await cutAt(at, 1)).toBe(true); // early in the first pass
+      if (!(await cutAt(at, n))) break; // the rerun ran to its end
+      await retireAt(at).then(
+        (r) => expect(r.message).toMatch(/finished a removal that was cut off/),
+        (err: { code?: string }) => stranded.push(`rerun cut at step ${n}: ${err.code}`),
       );
     }
     expect(n).toBeGreaterThan(15);
