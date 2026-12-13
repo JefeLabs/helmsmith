@@ -115,11 +115,18 @@ fn check_turn_settings(new: &NewPromptOperation) -> Result<(), OperationError> {
     Ok(())
 }
 
+/// The refusal of a `what` cap past its bounds, 1 to `most`: an operation's
+/// record cap, a follow-up's run cap, and the caps' defaults (which add that
+/// null is no limit).
+pub(crate) fn cap_range(what: &str, most: u32) -> String {
+    format!("a {what} cap is 1 to {most}")
+}
+
 fn check_record_cap(cap: &CapSetting) -> Result<(), OperationError> {
     match cap {
-        CapSetting::Limit(n) if !(1..=MAX_RECORD_CAP).contains(n) => Err(OperationError::Invalid(
-            format!("a record cap is 1 to {MAX_RECORD_CAP}"),
-        )),
+        CapSetting::Limit(n) if !(1..=MAX_RECORD_CAP).contains(n) => {
+            Err(OperationError::Invalid(cap_range("record", MAX_RECORD_CAP)))
+        }
         _ => Ok(()),
     }
 }

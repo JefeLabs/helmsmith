@@ -21,8 +21,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::files::{remove_call_dir, sweep_call_dirs};
 use super::rules::{
-    applies_to_monitor, automatic_place, check_new, declared, defaults_refuse_automatic_chat, user,
-    AUTOMATIC_INTENTS,
+    applies_to_monitor, automatic_place, cap_range, check_new, declared,
+    defaults_refuse_automatic_chat, user, AUTOMATIC_INTENTS,
 };
 use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
 use crate::events::EventBus;
@@ -40,6 +40,9 @@ const NOTE_PLACE: &str = "an automatic run of this operation will not run: it st
                           only in a container, or in a sandbox as a worktree agent";
 const NOTE_NO_INTENTS: &str = "an automatic run of this operation will not run: on this daemon \
                                it makes no intent by itself; run it by hand from the alert's row";
+/// The store's error for the repository an operation names, when its row
+/// cannot be read while a note is worked out.
+const UNREADABLE_REPOSITORY: &str = "the repository an operation names cannot be read";
 
 /// Whether `id` is a plugin's operation (`<plugin id>:<operation id>`).
 fn is_plugin_s(id: &str) -> bool {
@@ -339,8 +342,17 @@ impl OperationService {
             };
             match self.shown(monitor, on_alert, &seen).await {
                 Ok(follow_up) => shown.push(follow_up),
-                Err(OperationError::Store(StoreError::Corrupt(_))) => {
-                    if self.store.first_left_out_follow_up(&monitor_id) {
+                Err(OperationError::Store(StoreError::Corrupt(what))) => {
+                    if !self.store.first_left_out_follow_up(&monitor_id) {
+                        continue;
+                    }
+                    if what == UNREADABLE_REPOSITORY {
+                        tracing::warn!(
+                            monitor = %monitor_id,
+                            "the repository a monitor's operation names cannot be read, so its \
+                             follow-up is left out"
+                        );
+                    } else {
                         tracing::warn!(
                             monitor = %monitor_id,
                             "a monitor's operation cannot be read, so its follow-up is left out"
@@ -373,8 +385,9 @@ impl OperationService {
         let monitors = self.monitor_service()?;
         let monitor = monitors.get(monitor_id).await?;
         if matches!(on_alert.run_cap, CapSetting::Limit(n) if !(1..=MAX_RUN_CAP).contains(&n)) {
-            return Err(OperationError::InvalidOnAlert(format!(
-                "a run cap is 1 to {MAX_RUN_CAP}"
+            return Err(OperationError::InvalidOnAlert(cap_range(
+                "run",
+                MAX_RUN_CAP,
             )));
         }
         let seen = Seen::now(self).await?;
@@ -390,6 +403,8 @@ impl OperationService {
             };
             applies_to_monitor(&op, &monitor, &seen.watched)
                 .map_err(|why| OperationError::InvalidOnAlert(why.to_owned()))?;
+            // Read, not used: a stored follow-up that cannot be read fails
+            // here, so it is never written over.
             self.store.follow_up(monitor_id).await?;
             self.store
                 .set_follow_up(monitor_id, &on_alert, Utc::now())
@@ -423,8 +438,18 @@ impl OperationService {
             let _writing = self.writes.lock().await;
             self.store.remove_follow_up(monitor_id).await?;
         }
-        if let Ok(monitor) = monitors.get(monitor_id).await {
-            self.bus.publish(EventKind::MonitorUpdated(monitor));
+        // The follow-up is gone either way; a monitor not read again is only
+        // not sent, and said by its error's class.
+        match monitors.get(monitor_id).await {
+            Ok(monitor) => {
+                self.bus.publish(EventKind::MonitorUpdated(monitor));
+            }
+            Err(e) => tracing::warn!(
+                monitor = %monitor_id,
+                reason = e.reason(),
+                "a monitor whose operation was taken off could not be read again, so no update \
+                 of it was sent"
+            ),
         }
         Ok(())
     }
@@ -494,7 +519,13 @@ impl OperationService {
         let Some(repo_id) = op.repository else {
             return Ok(true);
         };
-        let Some(repo) = self.store.get_repo(repo_id).await? else {
+        let read = self.store.get_repo(repo_id).await.map_err(|e| match e {
+            // Told from the operation's own row, by a fixed sentence: the
+            // parser's words could hold the row's text.
+            StoreError::Corrupt(_) => StoreError::Corrupt(UNREADABLE_REPOSITORY.to_owned()),
+            other => other,
+        });
+        let Some(repo) = read? else {
             return Ok(true);
         };
         match self.agents.new_agent_place(&repo).await {

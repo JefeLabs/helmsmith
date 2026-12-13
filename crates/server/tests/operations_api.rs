@@ -10,13 +10,15 @@ use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use operations_support::{
     dataset_op, desk_row_op, ops_fixture, ops_fixture_on, ops_fixture_with_containers,
-    ops_fixture_with_programs, ops_fixture_without_repos, row_op, selection_op, view_call,
-    wait_for_requests,
+    ops_fixture_with_programs, ops_fixture_without_repos, row_op, selection_op, ticket_monitor,
+    view_call, wait_for_requests,
 };
 use serde_json::{json, Value};
-use smithagents_core::agent::AgentProgram;
+use smithagents_core::agent::{AddSourceControl, AgentProgram, Isolation};
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AlertId, RepoId};
+use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::monitor::MonitorKind;
 use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
     CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
@@ -984,6 +986,94 @@ async fn a_follow_up_whose_operation_cannot_be_read_is_left_out_of_the_list() {
 }
 
 #[tokio::test]
+async fn a_follow_up_whose_repository_cannot_be_read_is_left_out_with_its_own_warning() {
+    let logs = common::logs::logs();
+    let (_dir, fx, raw) = fixture_on_a_file().await;
+    // New agents in containers: the note reads the repository the operation names.
+    let defaults = AgentDefaults {
+        isolation: IsolationSettings {
+            default: Isolation::Container,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    };
+    fx.state
+        .store
+        .set_setting("agent_defaults", &defaults)
+        .await
+        .unwrap_or_else(|e| panic!("the defaults were not saved: {e}"));
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(NewPromptOperation {
+            repository: Some(fx.repo.id),
+            ..row_op("Triage", "{row.title}")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let (status, set) = fx
+        .route(Method::PUT, &path, Some(json!({"operation_id": row.id})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    // Bound, so the statement's own log line does not hold it.
+    sqlx::query("UPDATE repos SET created_at = ? WHERE id = ?")
+        .bind("Marker-5e0c")
+        .bind(fx.repo.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not broken: {e}"));
+    let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
+    assert_eq!((status, all), (StatusCode::OK, json!([])));
+    let said = logs.lines_with(&[
+        "the repository a monitor's operation names cannot be read, so its follow-up is left out",
+        &monitor,
+    ]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    let operation_s = logs.lines_with(&["a monitor's operation cannot be read", &monitor]);
+    assert!(operation_s.is_empty(), "{operation_s:?}");
+    let marked = logs.lines_with(&["Marker-5e0c"]);
+    assert!(marked.is_empty(), "{marked:?}");
+}
+
+#[tokio::test]
+async fn a_monitor_not_read_again_once_its_operation_is_taken_off_is_logged_by_class() {
+    let logs = common::logs::logs();
+    let (_dir, fx, raw) = fixture_on_a_file().await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let (status, set) = fx
+        .route(Method::PUT, &path, Some(json!({"operation_id": row.id})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{set}");
+    // Taking the follow-up off leaves its monitor's row unreadable, between the two reads.
+    sqlx::query(
+        "CREATE TRIGGER broken_after_removal AFTER DELETE ON monitor_follow_ups BEGIN \
+         UPDATE monitors SET spec_json = '{not json' WHERE id = OLD.monitor_id; END",
+    )
+    .execute(&raw)
+    .await
+    .unwrap_or_else(|e| panic!("the trigger was not made: {e}"));
+    let (status, _) = fx.route(Method::DELETE, &path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(fx
+        .state
+        .store
+        .follow_up(&monitor)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .is_none());
+    let said = logs.lines_with(&["could not be read again", &monitor]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("monitor_not_found"), "{said:?}");
+}
+
+#[tokio::test]
 async fn a_monitor_that_cannot_be_read_is_given_no_operation() {
     let (_dir, fx, raw) = fixture_on_a_file().await;
     let monitor = fx.each_monitor_on_open_tickets().await;
@@ -1017,25 +1107,24 @@ async fn a_monitor_that_cannot_be_read_is_given_no_operation() {
         .is_none());
 }
 
+/// The note of `monitor`'s follow-up once it names operation `op`.
+async fn note_of(fx: &operations_support::OpsFx, monitor: &str, op: String) -> Option<String> {
+    let on = OnAlert {
+        operation_id: op,
+        run_cap: CapSetting::Default,
+    };
+    fx.operations()
+        .set_follow_up(monitor, on)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .note
+}
+
 #[tokio::test]
 async fn a_follow_up_s_note_says_why_an_automatic_run_will_not_run() {
     // New agents in containers: a `chat` operation's automatic run may start one.
     let mut fx = ops_fixture_with_containers().await;
     let monitor = fx.each_monitor_on_open_tickets().await;
-    let set = |op: String| {
-        let ops = fx.operations();
-        let monitor = monitor.clone();
-        async move {
-            let on = OnAlert {
-                operation_id: op,
-                run_cap: CapSetting::Default,
-            };
-            ops.set_follow_up(&monitor, on)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"))
-                .note
-        }
-    };
     let chat = fx
         .operations()
         .create(NewPromptOperation {
@@ -1044,7 +1133,7 @@ async fn a_follow_up_s_note_says_why_an_automatic_run_will_not_run() {
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(set(chat.id.clone()).await, None);
+    assert_eq!(note_of(&fx, &monitor, chat.id.clone()).await, None);
     let intent = fx
         .operations()
         .create(NewPromptOperation {
@@ -1053,30 +1142,55 @@ async fn a_follow_up_s_note_says_why_an_automatic_run_will_not_run() {
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(set(intent.id.clone()).await, None);
-    fx.automatic_intents = false;
-    let set = |op: String| {
-        let ops = fx.operations();
-        let monitor = monitor.clone();
-        async move {
-            let on = OnAlert {
-                operation_id: op,
-                run_cap: CapSetting::Default,
-            };
-            ops.set_follow_up(&monitor, on)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"))
-                .note
-        }
-    };
+    assert_eq!(note_of(&fx, &monitor, intent.id.clone()).await, None);
+
+    // A repository with no source control gets an agent in its folder, whatever the defaults.
+    let notes = fx.tmp.path().join("notes");
+    std::fs::create_dir_all(&notes).unwrap_or_else(|e| panic!("no plain folder: {e}"));
+    let plain = fx
+        .state
+        .service
+        .add_repo(&notes, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("the folder was not added: {e}"));
+    let in_its_folder = fx
+        .operations()
+        .create(NewPromptOperation {
+            repository: Some(plain.id),
+            ..row_op("Sort", "{row.title}")
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
-        set(intent.id).await.as_deref(),
+        note_of(&fx, &monitor, in_its_folder.id).await.as_deref(),
+        Some(
+            "an automatic run of this operation will not run: it starts an agent only in a \
+             container, or in a sandbox as a worktree agent"
+        )
+    );
+
+    fx.automatic_intents = false;
+    assert_eq!(
+        note_of(&fx, &monitor, intent.id).await.as_deref(),
         Some(
             "an automatic run of this operation will not run: on this daemon it makes no intent \
              by itself; run it by hand from the alert's row"
         )
     );
-    assert_eq!(set(chat.id).await, None);
+    assert_eq!(note_of(&fx, &monitor, chat.id).await, None);
+
+    // The monitor edited to count its records: a row's operation no longer applies to it.
+    fx.monitors()
+        .update(&monitor, ticket_monitor(MonitorKind::Count))
+        .await
+        .unwrap_or_else(|e| panic!("the monitor was not edited: {e}"));
+    let path = format!("/v1/monitors/{monitor}/on-alert");
+    let (status, read) = fx.route(Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(
+        read["note"],
+        json!("the operation no longer applies to what this monitor watches")
+    );
 
     // A plugin's operation whose plugin is turned off no longer exists.
     let count = fx.count_monitor_on_open_tickets().await;

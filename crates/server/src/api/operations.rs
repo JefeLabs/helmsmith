@@ -5,7 +5,7 @@ use smithagents_core::prompt_operation::{
     PromptOperation, MAX_RECORD_CAP, MAX_RUN_CAP,
 };
 
-use crate::operations::{CallAnswer, OperationError, OperationService};
+use crate::operations::{cap_range, CallAnswer, OperationError, OperationService};
 
 // ------------------------------------------------- prompt-based operations
 //
@@ -210,7 +210,7 @@ fn checked_caps(caps: OperationCaps) -> Result<OperationCaps, ApiError> {
         Some(n) if n > most => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_caps",
-            format!("a {what} cap is 1 to {most}, or null for no limit"),
+            format!("{}, or null for no limit", cap_range(what, most)),
         )),
         other => Ok(other.filter(|&n| n > 0)),
     };

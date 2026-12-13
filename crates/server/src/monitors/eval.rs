@@ -154,6 +154,13 @@ pub async fn evaluate(
         sink: Mutex::new(sink),
     };
     let resolved = resolve(&monitor.target, &monitor.filter, all);
+    // A live alert whose row cannot be read is recovered by its columns,
+    // once, before anything reads the live alerts: it would still hold its
+    // record's place, and a new alert of that record would be refused by the
+    // store.
+    store
+        .settle_unreadable_live_alerts(&monitor.id, now)
+        .await?;
     let found = match resolved.broken {
         Some(why) => Found {
             notes: vec![why.to_owned()],
@@ -161,7 +168,7 @@ pub async fn evaluate(
         },
         None => cx.find(&resolved).await?,
     };
-    let state = settle(store, &monitor.id, found.stale, now).await?;
+    let state = settle(store, &monitor.id, found.stale).await?;
     tracing::debug!(monitor = %monitor.id, kind = monitor.kind.as_str(), "evaluated");
     Ok(Evaluation {
         state,
@@ -171,15 +178,8 @@ pub async fn evaluate(
 }
 
 /// The monitor's state: the highest level among its open alerts, else
-/// `NoData` when it is stale, else `Ok`. A live alert whose row cannot be
-/// read is recovered by its columns at `now` first.
-async fn settle(
-    store: &Store,
-    monitor_id: &str,
-    stale: bool,
-    now: DateTime<Utc>,
-) -> Result<MonitorState, StoreError> {
-    store.settle_unreadable_live_alerts(monitor_id, now).await?;
+/// `NoData` when it is stale, else `Ok`.
+async fn settle(store: &Store, monitor_id: &str, stale: bool) -> Result<MonitorState, StoreError> {
     let live = store.live_alerts(monitor_id).await?;
     let top = live
         .iter()
@@ -326,11 +326,6 @@ impl Cx<'_> {
             })
             .collect();
         notes.extend(left_out);
-        // An unreadable live alert would still hold its record's place: a
-        // new alert of that record would be refused by the store.
-        self.store
-            .settle_unreadable_live_alerts(&self.monitor.id, self.now)
-            .await?;
         let live = self.store.live_alerts(&self.monitor.id).await?;
         let capped = match self.monitor.kind {
             MonitorKind::Each => self.evaluate_each(&read, live).await?,

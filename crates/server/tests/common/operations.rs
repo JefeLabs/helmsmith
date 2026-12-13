@@ -984,7 +984,7 @@ pub fn desk_row_op() -> NewPromptOperation {
 
 /// A person's monitor of `kind` over `tickets:ticket`, the open ones: an
 /// `each` one of level `warn`, a `count` one alerting at 3.
-fn ticket_monitor(kind: MonitorKind) -> NewMonitor {
+pub fn ticket_monitor(kind: MonitorKind) -> NewMonitor {
     let each = kind == MonitorKind::Each;
     NewMonitor {
         label: "Open tickets".into(),

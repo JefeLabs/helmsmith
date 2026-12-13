@@ -25,6 +25,8 @@ pub use files::{remove_call_dir, sweep_call_dirs, write_records, Swept};
 pub use records::{gather, gather_for_alert, record_line, AlertContext, Gather, Gathered, Source};
 pub use service::{CallAnswer, OperationService};
 
+pub(crate) use rules::cap_range;
+
 /// The reason of a `chat` call a previous daemon left `starting` with no
 /// message sent, marked failed at a start.
 pub const STOPPED_BEFORE_START: &str =
