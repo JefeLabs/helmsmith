@@ -770,6 +770,42 @@ mod tests {
         );
     }
 
+    /// With nothing asked, no default refuses a place: a follow-up's note
+    /// and an automatic run read a refusal as a place they may not use, and
+    /// that branch is reached only if this changes.
+    #[test]
+    fn a_new_agent_s_place_with_nothing_asked_is_never_refused() {
+        use smithagents_core::intent::AgentDefaults;
+        let repo = |source_control| Repo {
+            id: smithagents_core::ids::RepoId::new(),
+            path: "/path/to/alpha".into(),
+            source_control,
+            created_at: chrono::Utc::now(),
+        };
+        let git = Some(smithagents_core::agent::SourceControl::Git {
+            default_branch: "main".into(),
+        });
+        let sandboxes = [
+            None,
+            Some(SandboxKind::StrandsBox),
+            Some(SandboxKind::DockerSandboxes),
+        ];
+        for repo in [repo(git), repo(None)] {
+            for isolation in [Folder, Worktree, Container] {
+                for sandbox in sandboxes {
+                    let mut defaults = AgentDefaults::default();
+                    defaults.isolation.default = isolation;
+                    defaults.isolation.sandbox.default = sandbox;
+                    assert!(
+                        default_place(&repo, &defaults).is_ok(),
+                        "plain {} default {isolation:?} sandbox {sandbox:?}",
+                        repo.is_plain()
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_refusal_of_a_folder_carries_the_designs_sentence() {
         let refused = new_agent_isolation(Some(Folder), false, false, Worktree)

@@ -30,6 +30,9 @@ pub(crate) const UNREADABLE_OPERATION: &str = "a stored prompt-based operation c
 const UNREADABLE_FOLLOW_UP: &str = "a stored follow-up of a monitor cannot be read";
 /// The fixed text of a single-row read of a call that cannot be parsed.
 pub(crate) const UNREADABLE_CALL: &str = "a stored operation call cannot be read";
+/// The fixed text of the declared monitors not written as JSON for a count:
+/// a failure of this daemon, never of a stored row.
+const DECLARED_NOT_WRITTEN: &str = "the monitors the plugins declare could not be written as JSON";
 
 /// The most calls one listing gives, and the number it gives with none asked.
 const MAX_CALLS_LISTED: u32 = 200;
@@ -498,14 +501,17 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`]
-    /// when `declared` cannot be written as JSON.
+    /// [`StoreError::Sqlx`] on a database failure. A list of strings is
+    /// always written as JSON; were `declared` ever not, the failure is
+    /// [`StoreError::Corrupt`] with a sentence of its own, an internal error
+    /// that names no stored row.
     pub async fn monitors_running(
         &self,
         operation_id: &str,
         declared: &[String],
     ) -> Result<u64, StoreError> {
-        let declared = serde_json::to_string(declared).map_err(|_| unreadable_follow_up())?;
+        let declared = serde_json::to_string(declared)
+            .map_err(|_| StoreError::Corrupt(DECLARED_NOT_WRITTEN.into()))?;
         let n: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM monitor_follow_ups f WHERE f.operation_id = ? \
              AND (f.monitor_id IN (SELECT id FROM monitors) \

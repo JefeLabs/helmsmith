@@ -665,8 +665,9 @@ fn an_operation_origin_is_outside_records_and_neither_feedback_nor_record() {
       pub async fn remove_follow_up(&self, monitor_id: &str) -> Result<bool, StoreError>;
       pub async fn follow_up(&self, monitor_id: &str) -> Result<Option<OnAlert>, StoreError>;
       pub async fn follow_ups(&self) -> Result<Vec<(String, OnAlert)>, StoreError>;
-      /// How many monitors run `operation_id`, readable rows or not.
-      pub async fn monitors_running(&self, operation_id: &str) -> Result<u64, StoreError>;
+      /// How many monitors run `operation_id`, readable rows or not: a person's, and a plugin's
+      /// in `declared` (the monitors the plugins' manifests declare).
+      pub async fn monitors_running(&self, operation_id: &str, declared: &[String]) -> Result<u64, StoreError>;
 
       // Calls.
       /// Writes `call` and up to 2,000 of `records`, in one transaction. With `automatic`, false
@@ -1864,7 +1865,7 @@ async fn a_persons_operation_is_made_read_changed_and_deleted_through_the_client
 ### Task 10: A monitor's operation, and rows this build cannot read
 
 **Files:**
-- Modify: `crates/server/src/operations/service.rs` (the follow-up calls below), `crates/server/src/operations/rules.rs` (`applies_to_monitor`, `automatic_place`, `defaults_refuse_automatic_chat`, `AUTOMATIC_INTENTS`), `crates/server/src/operations/mod.rs` (`OperationError::InvalidOnAlert(String)`, 400 `invalid_on_alert`), `crates/server/src/store/monitors.rs` (`delete_user_monitor` also deletes the monitor's follow-up, in its transaction; `purge_monitors` leaves out of its stale list every monitor with a row in `monitors`, and deletes the follow-up of each monitor it purges; a follow-up whose monitor has no state row and is not known goes after 30 days by its own `updated_at`, which each purge refreshes while the monitor is known; `monitors_running` counts a person's monitors and the plugins' still declared, never one no longer declared; `Store::settle_unreadable_live_alerts`), `crates/server/src/monitors/eval.rs` (each read of a monitor's live alerts for an evaluation, in `settle` and in the evaluation beside `evaluate_each`/`evaluate_count`, is preceded by `settle_unreadable_live_alerts`), `crates/server/src/api/monitors.rs` and `api/mod.rs` (the routes below), `crates/client/src/api/monitors.rs` (the calls below), the generated files
+- Modify: `crates/server/src/operations/service.rs` (the follow-up calls below), `crates/server/src/operations/rules.rs` (`applies_to_monitor`, `automatic_place`, `defaults_refuse_automatic_chat`, `AUTOMATIC_INTENTS`), `crates/server/src/operations/mod.rs` (`OperationError::InvalidOnAlert(String)`, 400 `invalid_on_alert`), `crates/server/src/store/monitors.rs` (`delete_user_monitor` also deletes the monitor's follow-up, in its transaction; `purge_monitors` leaves out of its stale list every monitor with a row in `monitors`, and deletes the follow-up of each monitor it purges; a follow-up whose monitor has no state row and is not known goes after 30 days by its own `updated_at`, which each purge refreshes while the monitor is known; `monitors_running` counts a person's monitors and the plugins' still declared, never one no longer declared; `Store::settle_unreadable_live_alerts`), `crates/server/src/monitors/eval.rs` (`settle_unreadable_live_alerts` runs once in `evaluate`, before its reads of the monitor's live alerts in `find` and `settle`), `crates/server/src/api/monitors.rs` and `api/mod.rs` (the routes below), `crates/client/src/api/monitors.rs` (the calls below), the generated files
 - Test: `crates/server/tests/monitor_store.rs`, `crates/server/tests/monitor_eval.rs`, `crates/server/tests/operations_api.rs`, `crates/client/tests/operations.rs`; `crates/server/tests/common/operations.rs` (`OpsFx` keeps an `automatic_intents` flag, `true` in every fixture of this file, and `operations()` makes its service `with_automatic_intents(fx.automatic_intents)`)
 
 **Interfaces:**

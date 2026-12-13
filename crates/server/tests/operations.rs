@@ -1990,7 +1990,7 @@ async fn calls_left_starting_with_nothing_sent_are_failed_and_their_agent_closed
     );
     // Closed on the daemon's task scope, after the start step.
     assert!(
-        closed_soon(store, agent).await,
+        closed_soon(store, agent, NO_ENGINE_BOUND).await,
         "the agent never sent its message is still open"
     );
 }
@@ -2010,7 +2010,7 @@ async fn an_agent_left_open_by_an_earlier_start_is_closed_at_the_next() {
         .await
         .unwrap_or_else(|e| panic!("the start step failed: {e}"));
     assert!(
-        closed_soon(store, agent).await,
+        closed_soon(store, agent, NO_ENGINE_BOUND).await,
         "the agent left open is still open"
     );
 }
@@ -2019,6 +2019,11 @@ async fn an_agent_left_open_by_an_earlier_start_is_closed_at_the_next() {
 /// life (a container's clone), not a short one a loaded computer can pass. The condition ends the
 /// wait; the bound only ends a hang.
 const START_BOUND: Duration = CONTAINER_CLONE_TIMEOUT;
+
+/// The most a start test waits for the close of an agent no engine runs (a worktree agent's):
+/// long past any loaded computer's close, short of the engine's bound, so a close that hangs
+/// fails within a minute.
+const NO_ENGINE_BOUND: Duration = Duration::from_secs(60);
 
 /// Waits until `done`, looking every 10 ms, for at most [`START_BOUND`]; panics with `what`
 /// past it.
@@ -2030,10 +2035,10 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Whether `agent` is closed, looking every 10 ms for at most [`START_BOUND`].
-async fn closed_soon(store: &Store, agent: AgentId) -> bool {
+/// Whether `agent` is closed, looking every 10 ms for at most `bound`.
+async fn closed_soon(store: &Store, agent: AgentId, bound: Duration) -> bool {
     let began = Instant::now();
-    while began.elapsed() < START_BOUND {
+    while began.elapsed() < bound {
         let read = store
             .get_agent(agent)
             .await
@@ -2118,7 +2123,7 @@ async fn a_start_does_not_wait_for_the_close_of_an_agent_never_sent_its_message(
         (CallState::Failed, Some(STOPPED_BEFORE_START))
     );
     assert!(
-        closed_soon(store, agent.id).await,
+        closed_soon(store, agent.id, START_BOUND).await,
         "the agent is still open"
     );
 }
