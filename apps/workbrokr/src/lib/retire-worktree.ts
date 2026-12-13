@@ -1650,7 +1650,8 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   if (readToken(admin) === mark.token) {
     // with the folder gone, git drops only the registration. git 2.54 and 2.56.1 were seen to find
     // what to remove by its path, removing with --force a folder made there whose `.git` names a
-    // registration, or another registration naming the path when it is listed first. So the guards
+    // registration, or another registration naming the path when git reads it first (in the order
+    // the file system lists `worktrees` in, hashed on APFS and ext4, not by path). So the guards
     // come first: the registration still names this path (its `gitdir` there and naming it), is
     // not locked, and nothing stands at the path again; each can change while the folder is
     // deleted, and the token moves with the registration. Those gits remove such a registration

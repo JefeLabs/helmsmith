@@ -6,6 +6,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  opendirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -53,6 +54,20 @@ function staleMarkAfter(own: string): string | undefined {
     rmSync(join(marksDir(), name));
   }
   return undefined;
+}
+/**
+ * The names in `dir` in the order the file system gives them, the order git reads
+ * `.git/worktrees` in: hashed on APFS and ext4. `readdirSync` sorts them.
+ */
+function fsOrder(dir: string): string[] {
+  const d = opendirSync(dir);
+  const names: string[] = [];
+  try {
+    for (let e = d.readSync(); e; e = d.readSync()) names.push(e.name);
+  } finally {
+    d.closeSync();
+  }
+  return names;
 }
 /** The token of the one mark there is. */
 const markToken = () =>
@@ -2410,35 +2425,70 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(branchExists('feat/x')).toBe(false);
   });
 
+  /**
+   * Adds another worktree, under a folder name picked so that the file system lists its
+   * registration before this one's (`first`) or after it: of two registrations naming one path,
+   * git removes the one it reads first, in that order (not `git worktree list`'s, which sorts by
+   * path). Its folder, registration and branch, or undefined when none of the names tried is.
+   */
+  function otherListed(first: boolean) {
+    const worktrees = join(repo.main, '.git', 'worktrees');
+    for (let i = 0; i < 16; i++) {
+      const name = `other-${i}`;
+      const branch = `feat/${name}`;
+      const at = addWorktree(join(dirname(wt), name), branch);
+      const order = fsOrder(worktrees);
+      if (order.indexOf(name) < order.indexOf(basename(wt)) === first)
+        return { at, registration: join(worktrees, name), branch };
+      gitIn(repo.main, 'worktree', 'remove', at);
+      gitIn(repo.main, 'branch', '-D', branch);
+    }
+    return undefined;
+  }
+  /** Deletes the folder, then makes the other registration name its path too (a hand edit). */
+  const namedByBoth = (otherRegistration: string) => (p: string) => {
+    rmdirSync(p);
+    writeFileSync(join(otherRegistration, 'gitdir'), `${join(wt, '.git')}\n`);
+  };
+
   it('WORKTREE_INVALID: when git removes another registration that came to name the path, the one holding the mark is kept, with its branch', async (ctx) => {
     push();
-    // another worktree, whose registration git lists before this one's
-    const other = addWorktree(join(dirname(wt), 'aa-other'), 'feat/other');
-    const otherRegistration = join(repo.main, '.git', 'worktrees', 'aa-other');
-    if (listed().indexOf(other) > listed().indexOf(wt)) return ctx.skip();
+    // git reads the other registration first, so removes it
+    const other = otherListed(true);
+    if (!other) return ctx.skip();
     const reg = realpathSync(registration());
-    await expect(
-      retire({
-        removeFolder: (p) => {
-          rmdirSync(p);
-          // a hand edit: the other registration names this path too
-          writeFileSync(join(otherRegistration, 'gitdir'), `${join(wt, '.git')}\n`);
-        },
-      }),
-    ).rejects.toMatchObject({
+    await expect(retire({ removeFolder: namedByBoth(other.registration) })).rejects.toMatchObject({
       code: 'WORKTREE_INVALID',
       details: { worktree: wt, registration: reg },
       message: expect.stringMatching(/retire again to finish/),
     });
     // git took the other one: the check after it can only find that out
-    expect(existsSync(otherRegistration)).toBe(false);
+    expect(existsSync(other.registration)).toBe(false);
     expect(existsSync(registration())).toBe(true);
     expect(branchExists('feat/x')).toBe(true);
+    expect(branchExists(other.branch)).toBe(true);
     expect(marks()).toHaveLength(1);
     // a retire after it finishes
     expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
     expect(existsSync(registration())).toBe(false);
     expect(marks()).toEqual([]);
+  });
+
+  it('…and when git removes the one holding the mark, which it reads first, the retire finishes and keeps the other registration, with its branch', async (ctx) => {
+    push();
+    const other = otherListed(false);
+    if (!other) return ctx.skip();
+    // git took this one, as asked: the branch goes as the rules allow (it is pushed)
+    expect(await retire({ removeFolder: namedByBoth(other.registration) })).toMatchObject({
+      removed: wt,
+      branchDeleted: true,
+    });
+    expect(existsSync(registration())).toBe(false);
+    expect(marks()).toEqual([]);
+    // the other registration, still naming the path, its folder and its branch are kept
+    expect(readFileSync(join(other.registration, 'gitdir'), 'utf8')).toBe(`${join(wt, '.git')}\n`);
+    expect(existsSync(join(other.at, 'README.md'))).toBe(true);
+    expect(branchExists(other.branch)).toBe(true);
   });
 });
 
