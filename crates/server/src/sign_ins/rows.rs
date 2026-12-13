@@ -1773,14 +1773,15 @@ mod tests {
             (agy_out.run, agy_out.help.as_deref(), agy_out.by_daemon),
             (None, Some("Run agy, then type /logout."), false)
         );
-        // A refusal of a turn holds agy: the row reads the hold's sentence.
+        // A refusal of a turn holds agy under the sign-in service, as a
+        // turn's refusal does: the row reads that hold's sentence.
         let held = agents_row(&AgentsFacts {
             hold: Some(HoldView {
                 reason: HoldReason::Refused,
                 since: "2026-12-06T10:00:00Z".parse().unwrap(),
-                owned: false,
+                owned: true,
                 origin: Origin::Turn,
-                digest: None,
+                digest: Some("a".repeat(64)),
             }),
             ..assigned(AgentProgram::Agy, SignInChoice::Machine, None)
         });
@@ -1788,7 +1789,7 @@ mod tests {
             (held.row.state, held.row.message.as_deref(), held.check),
             (
                 SignInState::Refused,
-                Some("agy refused its sign-in, so its agents wait. Sign it in again on this runtime, then press Try again in Settings, Agent defaults."),
+                Some("agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins."),
                 RowCheck::None
             )
         );

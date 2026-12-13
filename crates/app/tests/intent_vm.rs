@@ -833,15 +833,15 @@ fn a_queued_intent_of_a_held_program_says_how_to_fix_it() {
         ),
         (
             SignInHoldReason::Refused,
-            "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins.",
+            "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
         ),
         (
             SignInHoldReason::AccountOnHold,
-            "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins.",
+            "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
         ),
         (
             SignInHoldReason::Organization,
-            "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins.",
+            "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
         ),
         (
             SignInHoldReason::OtherSignIn,
@@ -891,6 +891,33 @@ fn a_queued_intent_of_a_held_program_says_how_to_fix_it() {
         reason_now(&signed_out_of(model, SignInHoldReason::SignedOut), &me),
         HOLDER_TEXT
     );
+}
+
+#[test]
+fn a_queued_agy_intent_of_a_refused_agy_names_try_again() {
+    let mut me = intent("me", IntentState::Queued, Phase::Review);
+    me.program = Some(AgentProgram::Agy);
+    let mut row = common::sign_ins::claude_row(SignInChoice::Machine, &[]);
+    row.id = "agents:agy".into();
+    row.program = Some(AgentProgram::Agy);
+    row.name = "agy".into();
+    for reason in [
+        SignInHoldReason::Refused,
+        SignInHoldReason::AccountOnHold,
+        SignInHoldReason::Organization,
+    ] {
+        let mut overview = common::sign_ins::overview(15);
+        overview
+            .sign_ins
+            .push(common::sign_ins::held(row.clone(), reason));
+        let mut model = model_with(vec![me.clone()], vec![], vec![]);
+        model.apply(Action::SignInsLoaded(overview));
+        assert_eq!(
+            reason_now(&model, &me),
+            "Waiting: agy's sign-in was refused. Sign it in again, then press Try again in Sign-ins.",
+            "{reason:?}"
+        );
+    }
 }
 
 #[test]

@@ -548,7 +548,7 @@ pub fn hold_sentence(program: AgentProgram, reason: HoldReason, owned: bool) -> 
             "{name}'s usage limit is reached, so its agents wait. Settings, Agent defaults, says when {name} is tried again, and has Try again."
         ),
         HoldReason::Refused if owned => format!(
-            "{name} refused the agents' sign-in, so its agents wait. Sign it in again, then Check now in Sign-ins."
+            "{name} refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins."
         ),
         HoldReason::Refused => format!(
             "{name} refused its sign-in, so its agents wait. Sign it in again on this runtime, then press Try again in Settings, Agent defaults."
@@ -557,10 +557,10 @@ pub fn hold_sentence(program: AgentProgram, reason: HoldReason, owned: bool) -> 
             "{name}'s last two runs failed before they began, so its agents wait. Settings, Agent defaults, says when {name} is tried again, and has Try again."
         ),
         HoldReason::AccountOnHold => format!(
-            "the agents' {name} account is on hold, so its agents wait. When it is restored, Check now in Sign-ins."
+            "the agents' {name} account is on hold, so its agents wait. When it is restored, press Try again on its row in Sign-ins."
         ),
         HoldReason::Organization => format!(
-            "the agents' {name} sign-in is not allowed by its organization, so its agents wait. Assign another in Sign-ins."
+            "the agents' {name} sign-in is not allowed by its organization, so its agents wait. Assign another, then press Try again on its row in Sign-ins."
         ),
         HoldReason::SignedOut => format!(
             "{name} is signed out, so its agents wait. Sign in (Sign-ins shows how), then Check now."
@@ -609,11 +609,11 @@ mod tests {
         );
         assert_eq!(
             hold_sentence(p, HoldReason::AccountOnHold, false),
-            "the agents' Claude Code account is on hold, so its agents wait. When it is restored, Check now in Sign-ins."
+            "the agents' Claude Code account is on hold, so its agents wait. When it is restored, press Try again on its row in Sign-ins."
         );
         assert_eq!(
             hold_sentence(p, HoldReason::Organization, false),
-            "the agents' Claude Code sign-in is not allowed by its organization, so its agents wait. Assign another in Sign-ins."
+            "the agents' Claude Code sign-in is not allowed by its organization, so its agents wait. Assign another, then press Try again on its row in Sign-ins."
         );
         assert_eq!(hold_sentence(p, HoldReason::OtherSignIn, false),
             "Claude Code runs with another sign-in than the one assigned to its agents, so they wait. Sign-ins says which; fix it, then Check now.");
@@ -625,7 +625,9 @@ mod tests {
     fn an_owned_refused_has_the_designs_sentence_and_e1s_stays_for_a_hold_with_no_under() {
         let p = AgentProgram::ClaudeCode;
         assert_eq!(hold_sentence(p, HoldReason::Refused, true),
-            "Claude Code refused the agents' sign-in, so its agents wait. Sign it in again, then Check now in Sign-ins.");
+            "Claude Code refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.");
+        assert_eq!(hold_sentence(AgentProgram::Agy, HoldReason::Refused, true),
+            "agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.");
         assert!(hold_sentence(p, HoldReason::Refused, false)
             .contains("press Try again in Settings, Agent defaults"));
         for reason in [

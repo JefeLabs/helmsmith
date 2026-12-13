@@ -2593,6 +2593,146 @@ async fn agys_refused_key_holds_agy_at_once() {
         "log:\n{}",
         daemon.log_text()
     );
+    // agy's row says the one way out that works for it: its row's Try again.
+    assert_eq!(
+        agys_row_message(&client).await.as_deref(),
+        Some(AGY_REFUSED_TEXT),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
+/// What agy's row and status say while a turn's refusal holds it.
+#[cfg(unix)]
+const AGY_REFUSED_TEXT: &str = "agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.";
+
+/// The message of agy's row in the daemon's sign-ins overview.
+#[cfg(unix)]
+async fn agys_row_message(client: &smithagents_client::Client) -> Option<String> {
+    let overview = client
+        .sign_ins()
+        .await
+        .unwrap_or_else(|e| panic!("the sign-ins could not be read: {e}"));
+    overview
+        .sign_ins
+        .into_iter()
+        .find(|row| row.id == "agents:agy")
+        .unwrap_or_else(|| panic!("no row of agy"))
+        .message
+}
+
+/// The way out of a refused agy, through the queue: agy is held by a
+/// turn's refusal, an intent of agy sent then waits, and Try again starts
+/// it with nothing more asked of anyone; its turn answers and the hold is
+/// gone.
+#[cfg(unix)]
+#[tokio::test]
+async fn try_again_on_a_refused_agy_starts_its_waiting_intent() {
+    let tmp = tempfile::tempdir().unwrap();
+    // One intent of agy, complete and not yet sent, on `<tmp>/folder`.
+    let (home, id) =
+        home_with_a_queued_intent(tmp.path(), json!({"queue_limit": null}), None).await;
+    let store = Store::open(&Paths { home: home.clone() }.db_path())
+        .await
+        .unwrap_or_else(|e| panic!("opens the database: {e}"));
+    let mut complete = store
+        .get_intent(id)
+        .await
+        .unwrap_or_else(|e| panic!("reads the intent: {e}"))
+        .unwrap_or_else(|| panic!("no intent {id}"));
+    complete.state = IntentState::Complete;
+    complete.queued_at = None;
+    complete.program = Some(AgentProgram::Agy);
+    store
+        .save_intent(&complete)
+        .await
+        .unwrap_or_else(|e| panic!("keeps the intent: {e}"));
+    drop(store);
+
+    // A turn of an agy agent on another folder is refused for its key.
+    let refuses = [("FAKE_AGY_EXIT", "3")];
+    let agy = agy_stand_in(tmp.path(), "agy_stream_key_refused.jsonl", &refuses);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let info = daemon.wait_for_lockfile(&home).await;
+    let client = smithagents_client::Client::new(&info);
+    let other = tmp.path().join("other");
+    std::fs::create_dir(&other).unwrap_or_else(|e| panic!("no folder: {e}"));
+    let repo = client
+        .add_repo(&other, AddSourceControl::None)
+        .await
+        .unwrap_or_else(|e| panic!("the folder was not added: {e}"));
+    let agent = client
+        .create_agent_with_program(repo.id, AgentProgram::Agy)
+        .await
+        .unwrap_or_else(|e| panic!("no agent of agy: {e}; log:\n{}", daemon.log_text()));
+    send_turn(&client, &daemon, agent.id, "hi").await;
+    let deadline = Instant::now() + PATIENCE;
+    while agys_row_message(&client).await.as_deref() != Some(AGY_REFUSED_TEXT) {
+        assert!(Instant::now() < deadline, "log:\n{}", daemon.log_text());
+        tokio::time::sleep(POLL).await;
+    }
+
+    // The intent sent now waits: queued, with no start error and no agent.
+    let sent = client
+        .send_intent(id)
+        .await
+        .unwrap_or_else(|e| panic!("Send: {e}; log:\n{}", daemon.log_text()));
+    assert_eq!(
+        (sent.state, sent.last_start_error, sent.agent_id),
+        (IntentState::Queued, None, None),
+        "log:\n{}",
+        daemon.log_text()
+    );
+
+    // agy is fixed, and Try again is pressed: nothing else.
+    agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    client
+        .try_again(AgentProgram::Agy)
+        .await
+        .unwrap_or_else(|e| panic!("Try again: {e}; log:\n{}", daemon.log_text()));
+    let deadline = Instant::now() + PATIENCE;
+    let started = loop {
+        let intent = client
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("reads the intent: {e}"));
+        if let (IntentState::Sent, Some(agent)) = (intent.state, intent.agent_id) {
+            break agent;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the intent did not start: {intent:?}; log:\n{}",
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    };
+    // Its turn answers, and that answer lifts agy's hold.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let state = client
+            .get_agent(started)
+            .await
+            .unwrap_or_else(|e| panic!("reads the agent: {e}"))
+            .state;
+        let hold = client
+            .programs()
+            .await
+            .unwrap_or_else(|e| panic!("reads the programs: {e}"))
+            .programs[1]
+            .hold
+            .clone();
+        if state == AgentState::Done && hold.is_none() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{state:?}, {:?}; log:\n{}",
+            hold.map(|hold| (hold.reason, hold.probing)),
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    }
+    assert_eq!(agys_row_message(&client).await, None);
 }
 
 /// A home whose database holds, before any daemon starts, the plan hold

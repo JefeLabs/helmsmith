@@ -137,7 +137,7 @@ The line's description is what the popover says after the line's own text (in th
 
 **A queued intent** says why it waits, on the first of these that applies: its dependencies ("Waiting for a-one to be resolved."); then, on a plain folder, what holds the folder; then its program's sign-in hold, when its program is held by its sign-in (below); then the first hold that applies to it, a `plan` hold of its own program, any other hold on every intent or a disk hold of its own repository, with `spacing` after every other; and with none of these, "Waiting for a free agent slot."
 
-The sign-in hold's three sentences, by the hold's reason: "Waiting: Claude Code's sign-in was refused. Sign it in again, then Check now in Sign-ins." (`refused`, `account_on_hold`, `organization`), "Waiting: Claude Code is not signed in. Sign-ins says how." (`signed_out`, `gone`) and "Waiting: Claude Code uses another sign-in than the one assigned. Sign-ins says which." (`other_sign_in`), with the program's name (agy, Codex) in place of Claude Code's. A hold of `limit` or `failing` has no sentence here yet.
+The sign-in hold's three sentences, by the hold's reason: "Waiting: Claude Code's sign-in was refused. Sign it in again, then press Try again in Sign-ins." (`refused`, `account_on_hold`, `organization`; Try again is on the program's row there, and ends these holds for every program), "Waiting: Claude Code is not signed in. Sign-ins says how." (`signed_out`, `gone`) and "Waiting: Claude Code uses another sign-in than the one assigned. Sign-ins says which." (`other_sign_in`), with the program's name (agy, Codex) in place of Claude Code's. A hold of `limit` or `failing` has no sentence here yet.
 
 | Hold | Sentence |
 | --- | --- |
