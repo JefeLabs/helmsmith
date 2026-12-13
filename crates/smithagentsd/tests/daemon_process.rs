@@ -2558,6 +2558,51 @@ async fn an_agy_agent_answers_on_a_real_daemon() {
     }
 }
 
+/// The value after `flag` in the arguments agy's stand-in recorded for its
+/// last run that was not a plan run (`<dir>/agy-args`).
+#[cfg(unix)]
+fn agys_last_value_of(dir: &Path, flag: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("agy-args"))
+        .unwrap_or_else(|e| panic!("agy recorded no arguments: {e}"));
+    let args: Vec<&str> = text.lines().collect();
+    let at = args.iter().position(|arg| *arg == flag)?;
+    args.get(at + 1).map(|value| (*value).to_owned())
+}
+
+/// An agy agent's own model, set as the app sets it (`PATCH`), is the one
+/// agy is given; once it is taken away, agy is given its default again.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agy_agents_own_model_reaches_agy() {
+    use smithagents_core::agent::AgentPatch;
+    let tmp = tempfile::tempdir().unwrap();
+    let agy = agy_stand_in(tmp.path(), "agy_stream_hello.jsonl", &[]);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let own = "gemini-4-neon-low";
+    for (set, given) in [
+        (Some(own.to_owned()), own.to_owned()),
+        (None, agy_default_model()),
+    ] {
+        let patch = AgentPatch {
+            model: Some(set),
+            ..AgentPatch::default()
+        };
+        client
+            .patch_agent(agent.id, &patch)
+            .await
+            .unwrap_or_else(|e| panic!("PATCH: {e}; log:\n{}", daemon.log_text()));
+        let ended = send_turn(&client, &daemon, agent.id, "hi").await;
+        assert_eq!(ended.state, AgentState::Done, "log:\n{}", daemon.log_text());
+        assert_eq!(
+            agys_last_value_of(tmp.path(), "--model"),
+            Some(given),
+            "log:\n{}",
+            daemon.log_text()
+        );
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn agys_refused_key_holds_agy_at_once() {
