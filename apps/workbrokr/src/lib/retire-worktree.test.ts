@@ -2991,8 +2991,8 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
   });
 
   /** A bare repository's shape (HEAD, objects, refs) committed as test data: tracked content. */
-  const fixtureRepo = () => {
-    const at = join(wt, 'test', 'fixtures', 'repo.git');
+  const fixtureRepo = (folder = 'fixtures') => {
+    const at = join(wt, 'test', folder, 'repo.git');
     for (const [file, text] of [
       ['HEAD', 'ref: refs/heads/main\n'],
       ['objects/.keep', ''],
@@ -3013,8 +3013,9 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
-  it('NESTED_REPOSITORY: that tracked fixture holding a file the person ignores (a .DS_Store) is refused, naming it: no file is exempted', async () => {
-    const at = fixtureRepo();
+  it('NESTED_REPOSITORY: that tracked fixture holding a file the person ignores (a .DS_Store) is refused, naming it: no file is exempted, and the commands it gives, run in a shell, clear it', async () => {
+    // a folder whose name a shell would split, or end a quote in
+    const at = fixtureRepo("it's a fixture");
     // a personal ignore rule, as a global excludes file gives
     writeFileSync(join(repo.main, '.git', 'info', 'exclude'), '.DS_Store\n');
     writeFileSync(join(at, '.DS_Store'), '');
@@ -3026,11 +3027,22 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
       { worktree: wt, path: at, ignored: join(at, '.DS_Store'), more: 0 },
     );
     const { message } = (await err) as Error;
-    expect(message).toContain(`\`git -C ${wt} clean -ndX -- test/fixtures/repo.git\``);
     expect(message).toMatch(/moving the repository out does not/);
+    // the warning comes before the command that deletes
+    expect(message.indexOf('push it elsewhere first')).toBeGreaterThan(-1);
+    expect(message.indexOf('push it elsewhere first')).toBeLessThan(message.indexOf('-fdX'));
+    const list = /`(git -C .+? clean -ndX -- .+?)`/.exec(message)?.[1] ?? '';
+    expect(list).toBe(`git -C '${wt}' clean -ndX -- 'test/it'\\''s a fixture/repo.git'`);
     expect(existsSync(join(at, '.DS_Store'))).toBe(true);
-    // deleted as the refusal says: the retire after finishes
-    gitIn(wt, 'clean', '-q', '-fdX', '--', 'test/fixtures/repo.git');
+    // run as given, in a shell: it lists the entry, then deletes it, and the retire after finishes
+    const sh = (cmd: string) => {
+      const r = spawnSync('sh', ['-c', cmd], { encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+      return r.stdout;
+    };
+    expect(sh(list)).toContain("it's a fixture/repo.git/.DS_Store");
+    expect(existsSync(join(at, '.DS_Store'))).toBe(true);
+    sh(list.replace('-ndX', '-fdX'));
     expect(existsSync(join(at, '.DS_Store'))).toBe(false);
     await retire();
     expect(existsSync(wt)).toBe(false);

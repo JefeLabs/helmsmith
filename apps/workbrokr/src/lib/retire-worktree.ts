@@ -983,10 +983,12 @@ function nestedChecks(
       // the entries stay when its commits are pushed, and its tracked HEAD goes when it is moved
       const { holder, entries } = held;
       const more = entries.length - 1;
-      const clean = `git -C ${holder} clean -ndX -- ${relative(holder, dir)}`;
+      // each path quoted for a POSIX shell, a `'` in it closed, escaped and reopened
+      const quoted = (p: string) => `'${p.replaceAll("'", `'\\''`)}'`;
+      const clean = `git -C ${quoted(holder)} clean -ndX -- ${quoted(relative(holder, dir))}`;
       throw new WorkkitError(
         'NESTED_REPOSITORY',
-        `${dir} is a git repository inside ${e.path} whose HEAD is tracked, but it holds ignored entries, which git status cannot judge: ${entries[0]}${more > 0 ? ` and ${more} more` : ''}. Only deleting them clears this refusal (\`${clean}\` lists them, \`-fdX\` in place of \`-ndX\` deletes them); pushing its commits elsewhere or moving the repository out does not, as the entries stay, or its tracked HEAD goes with it. If they are the repository's own refs and objects, they may hold its only copy of a commit: push it elsewhere first. Then retire again`,
+        `${dir} is a git repository inside ${e.path} whose HEAD is tracked, but it holds ignored entries, which git status cannot judge: ${entries[0]}${more > 0 ? ` and ${more} more` : ''}. Only deleting them clears this refusal; pushing its commits elsewhere or moving the repository out does not, as the entries stay, or its tracked HEAD goes with it. If they are the repository's own refs and objects, they may hold its only copy of a commit: push it elsewhere first. Then \`${clean}\` lists them, and \`-fdX\` in place of \`-ndX\` deletes them; then retire again`,
         { worktree: e.path, path: dir, ignored: entries[0], more },
       );
     }
