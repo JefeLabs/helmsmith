@@ -74,6 +74,13 @@ fn a_reason_is_one_clean_line() {
 }
 
 #[test]
+fn a_reason_blank_once_cleaned_reads_as_no_reason() {
+    let mut c = call(1, CallState::Failed, automatic(1));
+    c.reason = Some(" \u{200b}\n\u{202e} ".into());
+    assert_eq!(notice(&c).text, NO_REASON_TEXT);
+}
+
+#[test]
 fn an_agent_s_info_names_its_operation_and_records() {
     let plugins = plugins_with_github();
     let one = call(1, CallState::Started, CallStarter::Person);

@@ -544,7 +544,7 @@ impl AgentsPane {
 
     /// The tooltip of agent `id`'s row and marker: its card, read each time
     /// it is drawn ([`card_of`]), so no card is built for an agent nobody
-    /// points at. It keeps only the three handles the card reads.
+    /// points at. It keeps only the four handles the card reads.
     fn card_tooltip(&self, id: AgentId) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let sources = CardSources {
             meta: self.services.meta.clone(),

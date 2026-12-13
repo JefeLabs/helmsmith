@@ -1,6 +1,7 @@
 //! Headless checks of the notifications the shell pushes when an automatic
 //! run of a monitor's operation ends live: each told once, a storm told as
-//! its newest three and one count, and nothing told for what a read brings,
+//! its newest three and one count (a later count replacing it), one burst
+//! told one window after its first news, and nothing told for what a read brings,
 //! for a replayed event, for a person's call, for a call still starting or
 //! once the operations are not known.
 //!
@@ -271,6 +272,69 @@ fn a_storm_tells_three_and_counts_the_rest(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn one_burst_waits_one_window_from_its_first_news(cx: &mut TestAppContext) {
+    let opened = open(cx, Vec::new());
+    dispatch_calls(
+        cx,
+        &opened,
+        6,
+        vec![call(1, CallState::NotRun, automatic(1))],
+    );
+    advance(cx, &opened, TELL_WINDOW - Duration::from_millis(50));
+    dispatch_calls(
+        cx,
+        &opened,
+        7,
+        vec![call(2, CallState::Failed, automatic(2))],
+    );
+    assert_eq!(notifications(cx, &opened), 0, "told before the window ends");
+    // The window that the first news began ends now: both are told in it.
+    advance(cx, &opened, Duration::from_millis(50));
+    assert_eq!(
+        notifications(cx, &opened),
+        2,
+        "the second news restarted the wait"
+    );
+    for n in [1, 2] {
+        assert!(
+            text(cx, opened.window, call_notice_id(call_id(n))).is_some(),
+            "call {n} is not told"
+        );
+    }
+    advance(cx, &opened, TELL_WINDOW);
+    assert_eq!(notifications(cx, &opened), 2, "a second tell pass ran");
+}
+
+#[gpui_kit::test]
+fn a_later_count_replaces_the_earlier_one(cx: &mut TestAppContext) {
+    let opened = open(cx, Vec::new());
+    let ended = |numbers: std::ops::Range<u128>| {
+        numbers
+            .map(|n| call(n, CallState::NotRun, automatic(n)))
+            .collect::<Vec<_>>()
+    };
+    dispatch_calls(cx, &opened, 6, ended(1..6));
+    advance(cx, &opened, TELL_WINDOW);
+    assert_eq!(notifications(cx, &opened), 4);
+    assert_eq!(
+        text(cx, opened.window, MORE_RUNS_NOTICE_ID).as_deref(),
+        Some(
+            "2 more automatic runs of monitors' operations ended. Look at the alerts' rows in Alerts."
+        )
+    );
+    dispatch_calls(cx, &opened, 11, ended(6..12));
+    advance(cx, &opened, TELL_WINDOW);
+    // Three more of their own; the count is the same notice, saying the new count.
+    assert_eq!(notifications(cx, &opened), 7, "the count was not replaced");
+    assert_eq!(
+        text(cx, opened.window, MORE_RUNS_NOTICE_ID).as_deref(),
+        Some(
+            "3 more automatic runs of monitors' operations ended. Look at the alerts' rows in Alerts."
+        )
+    );
+}
+
+#[gpui_kit::test]
 fn a_load_and_a_reconnect_tell_nothing(cx: &mut TestAppContext) {
     let ended = || {
         (1..=3)
@@ -281,21 +345,36 @@ fn a_load_and_a_reconnect_tell_nothing(cx: &mut TestAppContext) {
     assert_eq!(model(cx, &opened).calls().len(), 3);
     advance(cx, &opened, TELL_WINDOW);
     assert_eq!(notifications(cx, &opened), 0, "a connect's read was told");
-    // Dropped and connected again: the read brings them again.
+    // Dropped and connected again: the read brings them again, each with a
+    // reason the connect's copy lacks, so the held copies show it was loaded.
     dispatch(
         cx,
         &opened,
         Action::ConnectionChanged(Connection::Reconnecting),
     );
-    opened.fake.answer_calls(Ok(ended()));
+    let again: Vec<OperationCall> = ended()
+        .into_iter()
+        .map(|mut ended| {
+            ended.reason = Some("not run: read again".into());
+            ended
+        })
+        .collect();
+    opened.fake.answer_calls(Ok(again));
     dispatch(
         cx,
         &opened,
         Action::ConnectionChanged(Connection::Connected),
     );
     advance(cx, &opened, TELL_WINDOW);
-    assert!(model(cx, &opened).known());
-    assert_eq!(model(cx, &opened).calls().len(), 3);
+    let held = model(cx, &opened);
+    assert!(held.known() && held.operations_current());
+    assert_eq!(held.calls().len(), 3);
+    assert!(
+        held.calls()
+            .iter()
+            .all(|call| call.reason.as_deref() == Some("not run: read again")),
+        "the reconnect's calls were not loaded"
+    );
     assert_eq!(notifications(cx, &opened), 0, "a reconnect's read was told");
     // An event replayed at a seq already seen.
     dispatch_calls(

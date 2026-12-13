@@ -971,6 +971,15 @@ fn the_card_of_an_operation_s_agent_names_it(cx: &mut TestAppContext) {
             "the card holds {text:?}: {card:?}"
         );
     }
+    let at = |text: &str| {
+        card.iter()
+            .position(|shown| shown == text)
+            .unwrap_or_else(|| panic!("the card holds no {text:?}: {card:?}"))
+    };
+    assert!(
+        at("Folder") < at("Operation"),
+        "the Operation row comes after Folder: {card:?}"
+    );
     rest_on(cx, window, agent_row_id(mars.id));
     let card = card_texts(cx, window).unwrap_or_else(|| panic!("Mars's card shows"));
     assert!(
