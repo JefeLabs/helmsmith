@@ -78,6 +78,9 @@ pub fn can_run(program: AgentProgram) -> bool {
 
 /// Whether a polish pass may run under `program`: one shown to keep its reads
 /// inside the repository's folder.
+/// agy needs a second thing shown before it is turned on here: that it exits
+/// after its result. Its structured run is read to its end, so an agy that
+/// prints its answer and never exits loses it at the pass's 300 s limit.
 /// Exhaustive: a new program is decided here.
 pub fn polishes(program: AgentProgram) -> bool {
     match program {

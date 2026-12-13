@@ -304,8 +304,10 @@ pub fn shown_plan(plan: &[PlanWindow], now: DateTime<Utc>) -> Vec<PlanWindow> {
 }
 
 /// The holds on every intent, the programs a `plan` hold keeps waiting and
-/// the repositories a `disk` hold keeps waiting. A plan hold is its
-/// program's, whatever [`Hold::on_every_intent`] says for the app.
+/// the repositories a `disk` hold keeps waiting. A plan hold is taken by its
+/// program before [`Hold::on_every_intent`] is asked, here for the queue and
+/// in the app's `hold_for` and `runtime_info` alike, so neither side reads
+/// that answer for a plan hold.
 pub fn split(holds: &[Hold]) -> StartGate {
     let mut gate = StartGate::default();
     for hold in holds {
