@@ -1245,6 +1245,43 @@ fn check_asks_the_daemon_and_its_error_shows_under_the_line(cx: &mut TestAppCont
         Some("smithagents-agent:1 is built.")
     );
     assert!(!is_shown(cx, window, BUILD_IMAGE_ID));
+    assert!(
+        is_shown(cx, window, ENGINE_CHECK_ID),
+        "the line offers Check"
+    );
+    assert!(
+        !is_shown(cx, window, ENGINE_ERROR_ID),
+        "a new status clears the failed Check's line"
+    );
+}
+
+/// The Check failed, then nothing wants the engine and no status arrives: its
+/// line offers no Check, so the failure goes with it.
+#[gpui_kit::test]
+fn a_failed_check_s_line_goes_with_its_check(cx: &mut TestAppContext) {
+    let (opened, programs) = open_isolation(
+        cx,
+        isolated(Isolation::Container),
+        Some(programs_status(EngineState::Unknown)),
+    );
+    let window = opened.window;
+    programs.queue(Err(FakeIntents::api_error(
+        503,
+        "programs_unavailable",
+        "the programs' status cannot be read on this runtime",
+    )));
+    click(cx, window, ENGINE_CHECK_ID);
+    assert!(is_shown(cx, window, ENGINE_ERROR_ID), "the failure shows");
+    dispatch(
+        cx,
+        &opened,
+        Action::AgentDefaultsLoaded(isolated(Isolation::Worktree)),
+    );
+    assert!(!is_shown(cx, window, ENGINE_CHECK_ID), "no Check");
+    assert!(
+        !is_shown(cx, window, ENGINE_ERROR_ID),
+        "the failure goes with its Check"
+    );
 }
 
 #[gpui_kit::test]

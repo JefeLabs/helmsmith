@@ -341,7 +341,7 @@ impl SandboxGroup {
     /// failure is kept here.
     fn run_check(&mut self, kind: SandboxKind, window: &mut Window, cx: &mut Context<Self>) {
         if self.check.is_busy() {
-            tracing::debug!(?kind, "a program command is already in flight");
+            tracing::debug!(control = ?kind, "a program command is already in flight");
             return;
         }
         let (command, timeout) = {
