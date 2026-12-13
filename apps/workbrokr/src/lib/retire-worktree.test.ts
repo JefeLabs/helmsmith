@@ -1791,6 +1791,32 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
   });
 
   // as root every folder can be searched
+  it.skipIf(process.getuid?.() === 0)(
+    'FOLDER_UNREADABLE: a registration made unsearchable while the folder was being deleted is not removed: the mark and the branch are kept, and the retire after finishes once it is searchable',
+    async () => {
+      push();
+      const path = realpathSync(registration());
+      try {
+        await expect(
+          retire({
+            removeFolder: (p) => {
+              rmdirSync(p);
+              chmodSync(registration(), 0o000);
+            },
+          }),
+        ).rejects.toMatchObject({ code: 'FOLDER_UNREADABLE', details: { path } });
+      } finally {
+        chmodSync(registration(), 0o755);
+      }
+      expect(existsSync(wt)).toBe(false);
+      expect(existsSync(registration())).toBe(true);
+      expect(marks()).toHaveLength(1);
+      expect(branchExists('feat/x')).toBe(true);
+      expect(await retire()).toMatchObject({ removed: wt, branchDeleted: true });
+      expect(existsSync(registration())).toBe(false);
+    },
+  );
+
   it.skipIf(process.getuid?.() === 0).each([
     ['the registration', () => registration()],
     ['the folder of registrations', () => dirname(registration())],
@@ -2774,6 +2800,7 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
   // the walk judges neither by what it holds, as git judges them, but still checks their devices
   it.for([
     ['a nested clone’s .git folder', '.git/objects/pack', []],
+    ['a nested clone’s .git folder, as the mount itself,', '.git', []],
     ['a bare repository', 'objects/pack', ['--bare']],
   ] as const)(
     'MOUNT_POINT: a mount inside %s is refused on a first retire, as on a rerun',
