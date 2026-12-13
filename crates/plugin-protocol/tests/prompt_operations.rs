@@ -230,3 +230,66 @@ fn a_monitor_s_on_alert_stays_ignored_and_noted() {
         .iter()
         .any(|n| n.to_string().contains("monitors[0].on_alert")));
 }
+
+/// The guide's `## Prompt-based operations` section: from its heading to the
+/// next `## ` heading.
+fn guide_operations_section() -> &'static str {
+    let guide = include_str!("../../../docs/plugins.md");
+    let Some((_, after)) = guide.split_once("\n## Prompt-based operations\n") else {
+        panic!("the guide has no section `## Prompt-based operations`");
+    };
+    after.split("\n## ").next().unwrap_or(after)
+}
+
+/// The guide's manifest example of an operation is a whole manifest that
+/// passes the packer's strict parse with no note, and holds the `triage`
+/// operation on one issue; a later edit of the guide that breaks it fails here.
+#[test]
+fn the_guides_operation_example_parses() {
+    let blocks: Vec<&str> = guide_operations_section()
+        .split("```toml\n")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .filter(|block| block.contains("[[prompt_operations]]"))
+        .collect();
+    assert_eq!(blocks.len(), 1, "one manifest example of an operation");
+    let manifest = Manifest::parse_strict(blocks[0])
+        .unwrap_or_else(|e| panic!("the guide's example does not parse: {e}"));
+    assert!(manifest.notes().is_empty(), "{:?}", manifest.notes());
+    let ops = manifest.prompt_operations();
+    assert_eq!(
+        ops.len(),
+        blocks[0].matches("[[prompt_operations]]").count()
+    );
+    let triage = ops
+        .iter()
+        .find(|op| op.id == "triage")
+        .unwrap_or_else(|| panic!("the example has no `triage` operation"));
+    assert_eq!(
+        (
+            triage.applies_to.resource.as_deref(),
+            triage.applies_to.scope,
+            triage.outcome
+        ),
+        (Some("issue"), OperationScope::Row, OperationOutcome::Chat)
+    );
+}
+
+/// The note the guide quotes for a key a manifest's operation cannot have is
+/// the one the daemon gives.
+#[test]
+fn the_guide_quotes_the_note_for_a_key_an_operation_cannot_have() {
+    let text = manifest_with(&one_op_with("model = \"opus\""));
+    let m = Manifest::parse(&text).unwrap_or_else(|e| panic!("the manifest parses: {e}"));
+    let note = m
+        .notes()
+        .iter()
+        .map(ToString::to_string)
+        .find(|n| n.contains("prompt_operations[0].model"))
+        .unwrap_or_else(|| panic!("no note for the model: {:?}", m.notes()));
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words(guide_operations_section()).contains(&words(&note)),
+        "the guide does not quote `{note}`"
+    );
+}
