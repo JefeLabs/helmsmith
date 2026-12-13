@@ -16,6 +16,7 @@ import {
   rmdirSync,
   rmSync,
   type Stats,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +45,10 @@ export interface RetireWorktreeOptions {
   home?: string;
   /** What deletes one entry at the folder's top level; a test throws from it to cut a removal off. */
   removeEntry?: (path: string) => void;
+  /** What removes the emptied folder (rmdir); a test adds a file first, as a watcher would. */
+  removeFolder?: (path: string) => void;
+  /** The device a folder is on (lstat's `dev`); a test gives one folder another, as a mount has. */
+  deviceOf?: (path: string) => bigint;
 }
 
 export interface RetireWorktreeResult {
@@ -51,6 +56,10 @@ export interface RetireWorktreeResult {
   branch: string;
   branchDeleted: boolean;
   archived: string[];
+  /** Why the branch was kept, as the message says it (`which is checked out in <path>`), if it says. */
+  keptBecause?: string;
+  /** Git's line, when git would not delete the branch. */
+  gitError?: string;
   message: string;
 }
 
@@ -149,8 +158,12 @@ function statusLines(git: Git, admin: string, folder: string): string[] {
     .filter((l) => l.length > 0);
 }
 
-/** Commits on `head` that no other branch, tag or remote-tracking branch holds; local refs only. */
+/**
+ * Commits on `head` that no other branch, tag or remote-tracking branch holds; local refs only. An
+ * unborn branch (`worktree add --orphan`), listed with the zero id, holds none.
+ */
 function unheldCount(git: Git, branch: string, head: string): number {
+  if (/^0+$/.test(head)) return 0;
   const out = git.run([
     'rev-list',
     '--count',
@@ -167,6 +180,18 @@ function unheldCount(git: Git, branch: string, head: string): number {
 }
 
 const within = (outer: string, inner: string) => inner.startsWith(outer + sep);
+
+/**
+ * The path as the file system spells it (`realpath.native`): on a case-insensitive one (macOS),
+ * two spellings of one folder become one, as git keeps a path as it was typed. `p` when gone.
+ */
+function spelled(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
 
 /**
  * A refusal for a folder the walks cannot read (no permission to list it, or to look at what it
@@ -525,12 +550,21 @@ interface Survey {
 
 /**
  * Also refuses a folder that holds entries this user cannot delete (an empty one goes by its
- * parent), the root's parent included; it never enters a `.git` or a bare repository to check.
+ * parent), the root's parent included; it never enters a `.git` or a bare repository to check. And
+ * a mount point (a folder on another device than the root: sshfs, NFS, a bind mount from another
+ * file system), as the removal would cross into it and delete what is there.
  */
-function survey(root: string, own: Set<string>): Survey {
+function survey(root: string, own: Set<string>, deviceOf: (path: string) => bigint): Survey {
   const found: Survey = { repos: [], ignoreFiles: [] };
   deletableIn(dirname(root));
+  const device = deviceOf(root);
   const walk = (dir: string) => {
+    if (dir !== root && deviceOf(dir) !== device)
+      throw new WorkkitError(
+        'MOUNT_POINT',
+        `${dir} is a mount point inside ${root} (another file system), and retiring the worktree would delete what it holds there; unmount it, then retire again`,
+        { worktree: root, path: dir },
+      );
     const entries = entriesOf(dir);
     if (entries.length > 0) deletableIn(dir);
     const has = (name: string, folder: boolean) =>
@@ -633,6 +667,13 @@ function removeAllBut(folder: string, keep: string[], removeEntry: (path: string
   pass('');
 }
 
+/**
+ * Before every git call on a repository found inside the worktree, whose config no git command
+ * wrote for this one: `core.fsmonitor` may name a command, which `git status` runs to refresh the
+ * index (git-config(1)); `-c` overrides every config file (git(1)).
+ */
+const NESTED = ['-c', 'core.fsmonitor=false'];
+
 const NETWORK_SCHEMES = new Set([
   'http',
   'https',
@@ -683,6 +724,7 @@ function isCache(git: Git, dir: string, tips: string[], worktree: string): boole
     if (code !== 'ENOENT' && code !== 'ENOTDIR') return (err as Error).message;
   }
   const r = git.tryRun([
+    ...NESTED,
     '--git-dir',
     dir,
     'config',
@@ -719,7 +761,7 @@ function isCache(git: Git, dir: string, tips: string[], worktree: string): boole
       tips.every(
         (t) =>
           git
-            .tryRun(['--git-dir', gitDir, 'for-each-ref', '--count=1', '--contains', t])
+            .tryRun([...NESTED, '--git-dir', gitDir, 'for-each-ref', '--count=1', '--contains', t])
             .out.trim() !== '',
       )
     );
@@ -730,15 +772,20 @@ function isCache(git: Git, dir: string, tips: string[], worktree: string): boole
  * Refuses a repository inside the worktree whose work the removal would delete. One in an ignored
  * folder (a dependency checkout: SwiftPM's `.build/checkouts` and its bare mirrors in
  * `.build/repositories`, Terraform's `.terraform/modules`, Mix's `deps`) is judged like a
- * submodule: refused only for a change to its tracked files (a bare one has none), a stash, or a
- * commit on its HEAD or a local branch that none of its remote-tracking branches or tags hold
- * (dependency managers check out fetched tags); its untracked files are not work, as the folder is
- * ignored. Remote-tracking means what a fetch writes: `refs/remotes`, and every ref a configured
- * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. A
- * bare one in the exact shape `git clone --bare` leaves is a cache, whose branches count as held
- * (see `isCache`; a clone's `.git` kept under another name has the same shape and is not bare).
- * Any other is refused outright, and so is one that cannot be read. `own`: the `.git` of the
- * worktree and of each initialized submodule.
+ * submodule: refused only for a change to its tracked files (a bare one has none), a stash, a
+ * commit on a local branch that none of its remote-tracking branches hold, or one on its HEAD that
+ * neither they nor a tag hold (dependency managers check out fetched tags, detached; a tag holds no
+ * local branch's commits, as a local tag goes with the repository); its untracked files are not
+ * work, as the folder is ignored. Remote-tracking means what a fetch writes: `refs/remotes`, and
+ * every ref a configured fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds
+ * all its branches. A bare one in the exact shape `git clone --bare` leaves is a cache, whose
+ * branches count as held (see `isCache`; a clone's `.git` kept under another name has the same
+ * shape and is not bare). Any other is refused outright, and so is one that cannot be read. Not a
+ * nested repository: a bare-shaped folder whose `HEAD` its holder tracks (a repository committed
+ * as test data), which `git status` judges. A worktree of this repository found there (moved in
+ * without `git worktree repair`, or listed in another spelling) is refused as WORKTREE_INVALID.
+ * Every git call on one runs with `core.fsmonitor` off: its config may name a command, which
+ * `git status` would run. `own`: the `.git` of the worktree and of each initialized submodule.
  */
 function nestedChecks(
   s: Scene,
@@ -754,15 +801,47 @@ function nestedChecks(
     throw new WorkkitError(
       'NESTED_REPOSITORY',
       `${path} is a git repository in an ignored folder of ${e.path} with ${held}, which would be deleted with it; ${fix}, or move it out or delete it yourself, before retiring the worktree`,
-      { path, ...more },
+      { worktree: e.path, path, ...more },
     );
   }
   function cannotTell(path: string, why: string): never {
     throw new WorkkitError(
       'NESTED_REPOSITORY',
       `workbrokr cannot tell whether ${path}, a git repository inside ${e.path}, holds work of its own (${why}); fix it, or move it out or delete it yourself, before retiring the worktree`,
-      { path, error: why },
+      { worktree: e.path, path, error: why },
     );
+  }
+  // a bare-shaped folder whose HEAD its holder tracks is tracked content, judged by git status
+  const tracked = (dir: string): boolean => {
+    const h = holderOf(e, admin, own, dir);
+    if (typeof h === 'string') return false;
+    const r = s.git.tryRun([
+      '-C',
+      h.holder,
+      '--literal-pathspecs',
+      '--git-dir',
+      h.gitDir,
+      '--work-tree',
+      h.holder,
+      'ls-files',
+      '-z',
+      '--',
+      relative(h.holder, join(dir, 'HEAD')),
+    ]);
+    return r.code === 0 && r.out.length > 0;
+  };
+  const repos = found.filter(({ dir, bare }) => !(bare && tracked(dir)));
+  // a worktree of this repository is no dependency checkout: its own status lists its untracked
+  // files, and its registration holds its HEAD and its index
+  const registrations = canonical(join(s.common, 'worktrees'));
+  for (const { dir, bare } of repos) {
+    const at = bare ? undefined : gitDirAt(dir);
+    if (at?.kind === 'repo' && within(registrations, canonical(at.gitDir)))
+      throw new WorkkitError(
+        'WORKTREE_INVALID',
+        `${e.path} holds ${dir}, a worktree of this repository that git lists at another path (moved in without \`git worktree repair\`, or spelled otherwise); move it out, or repair it and retire it first`,
+        { worktree: e.path, holds: dir },
+      );
   }
   // judged by the ignore rules of the innermost repository holding it: the worktree, or a submodule
   const ignored = (dir: string): boolean | string => {
@@ -780,20 +859,20 @@ function nestedChecks(
     ]);
     return r.code === 0 ? true : r.code === 1 ? false : firstLine(r);
   };
-  const judged = found.map(({ dir, bare }) => ({ dir, bare, ignored: ignored(dir) }));
+  const judged = repos.map(({ dir, bare }) => ({ dir, bare, ignored: ignored(dir) }));
   for (const { dir, ignored } of judged) {
     if (typeof ignored === 'string') cannotTell(dir, ignored);
     if (!ignored)
       throw new WorkkitError(
         'NESTED_REPOSITORY',
         `${dir} is a git repository inside ${e.path}, outside any ignored folder, that is neither the worktree nor one of its submodules, so its work may be held nowhere else; move it out, or delete it yourself, before retiring the worktree`,
-        { path: dir },
+        { worktree: e.path, path: dir },
       );
   }
   for (const { dir, bare } of judged) {
     const at: GitAt = bare ? { kind: 'repo', gitDir: dir } : gitDirAt(dir);
     if (at.kind !== 'repo') cannotTell(dir, at.kind === 'unreadable' ? at.why : 'its .git is gone');
-    const g = (args: string[]) => s.git.tryRun(['--git-dir', at.gitDir, ...args]);
+    const g = (args: string[]) => s.git.tryRun([...NESTED, '--git-dir', at.gitDir, ...args]);
     // found by its shape: git must be able to read it, and says whether it is truly bare (a clone's
     // `.git` kept under another name is not, and keeps its own branches)
     let isBare = false;
@@ -804,6 +883,7 @@ function nestedChecks(
       isBare = r.out.trim() === 'true';
     } else {
       const status = s.git.tryRun([
+        ...NESTED,
         '--no-optional-locks',
         '--git-dir',
         at.gitDir,
@@ -826,7 +906,7 @@ function nestedChecks(
       const listed = g(['ls-files', '-v', '--stage', '-z']);
       if (listed.code !== 0) cannotTell(dir, firstLine(listed));
       const records = listed.out.split('\0').filter((rec) => rec.length > 0);
-      const hidden = hiddenChanged(s.git, at.gitDir, dir, hiddenEntries(records));
+      const hidden = hiddenChanged(s.git, at.gitDir, dir, hiddenEntries(records), NESTED);
       if (typeof hidden === 'string') cannotTell(dir, hidden);
       if (hidden > 0)
         refuse(
@@ -838,12 +918,12 @@ function nestedChecks(
     }
     if (g(['rev-parse', '--verify', '-q', 'refs/stash']).code === 0)
       refuse(dir, 'a stash', 'apply or drop it', { stash: true });
-    const tips: string[] = [];
     const head = g(['rev-parse', '--verify', '-q', 'HEAD']);
-    if (head.code === 0) tips.push(head.out.trim());
+    const headTip = head.code === 0 ? head.out.trim() : undefined;
     const branches = g(['for-each-ref', '--format=%(objectname)', 'refs/heads']);
     if (branches.code !== 0) cannotTell(dir, firstLine(branches));
-    tips.push(...branches.out.split('\n').filter((t) => t.trim()));
+    const branchTips = [...new Set(branches.out.split('\n').filter((t) => t.trim()))];
+    const tips = [...new Set([...(headTip ? [headTip] : []), ...branchTips])];
     if (tips.length === 0) continue; // no commit at all: nothing to lose
     // what a fetch writes: `+refs/*:refs/*` (a mirror) gives `--glob=refs/*`; a destination with no
     // `*` names one ref, under refs/remotes as a rule, and is left out, which can only refuse more
@@ -859,17 +939,29 @@ function nestedChecks(
     // a cache, in the exact shape `git clone --bare` leaves (Bundler's git caches): its branches are
     // its remote's copies. A bare one of any other shape is judged strictly
     if (isBare && refspecs.code === 1) {
-      const cache = isCache(s.git, dir, [...new Set(tips)], e.path);
+      const cache = isCache(s.git, dir, tips, e.path);
       if (typeof cache === 'string') cannotTell(dir, cache);
       if (cache) fetched.push('--branches');
     }
-    const r = g(['rev-list', '--count', ...tips, '--not', '--remotes', '--tags', ...fetched]);
-    const n = Number(r.out.trim());
-    if (r.code !== 0 || r.out.trim() === '' || !Number.isInteger(n)) cannotTell(dir, firstLine(r));
+    const count = (revs: string[]): number => {
+      const r = g(['rev-list', '--count', ...revs]);
+      const n = Number(r.out.trim());
+      if (r.code !== 0 || r.out.trim() === '' || !Number.isInteger(n))
+        cannotTell(dir, firstLine(r));
+      return n;
+    };
+    // a tag holds HEAD's commits, never a local branch's: what HEAD holds beyond its branches is
+    // counted once, so the two counts add up to the commits lost
+    const onBranches =
+      branchTips.length > 0 ? count([...branchTips, '--not', '--remotes', ...fetched]) : 0;
+    const onHead = headTip
+      ? count([headTip, '--not', '--remotes', '--tags', '--branches', ...fetched])
+      : 0;
+    const n = onBranches + onHead;
     if (n > 0)
       refuse(
         dir,
-        `${n} commit${n === 1 ? '' : 's'} on its HEAD or local branches that none of its remote-tracking branches, fetched refs or tags hold`,
+        `${n} commit${n === 1 ? '' : 's'} on its local branches that none of its remote-tracking branches or fetched refs hold, or on its HEAD that no tag holds either`,
         `push ${n === 1 ? 'it' : 'them'}`,
         { commits: n },
       );
@@ -967,6 +1059,22 @@ const notMarked = (folder: string) =>
   );
 
 /**
+ * An error the removal met after the mark: a WorkkitError, or one without an errno (a test's
+ * cut-off), as it is; else REMOVAL_FAILED, naming what could not be deleted. The folder is still
+ * marked (or empty, when its rmdir failed), so a rerun finishes once that is fixed.
+ */
+function removalFailed(worktree: string, err: unknown): unknown {
+  const e = err as NodeJS.ErrnoException;
+  if (err instanceof WorkkitError || typeof e?.code !== 'string') return err;
+  const path = e.path ?? worktree;
+  return new WorkkitError(
+    'REMOVAL_FAILED',
+    `retiring ${worktree} stopped part way: ${path} could not be deleted (${e.code}); the folder is still marked as being retired, so once that is fixed a rerun finishes the removal`,
+    { worktree, path, errno: e.code },
+  );
+}
+
+/**
  * The first regular file below a marked folder, its marker aside, modified after the marker was
  * written (right after the mark, and on the folder's own file system). Only the mtime is compared:
  * folders' times change with the removal's own deletions, and a file's ctime changes whenever
@@ -1007,7 +1115,7 @@ function unchangedSinceMarker(folder: string): 'live' | WorkkitError {
   return new WorkkitError(
     'FOLDER_CHANGED',
     `${folder} holds ${file}, changed after a cut-off \`work retire\` marked the folder for deletion, so it is kept: git status cannot see every new file there. Move it away or delete it yourself, then retire again to finish the removal`,
-    { folder },
+    { folder, file },
   );
 }
 
@@ -1047,6 +1155,7 @@ interface Scene {
   common: string;
   entries: Listed[];
   entry?: Listed;
+  deviceOf: (path: string) => bigint;
 }
 
 /**
@@ -1122,7 +1231,12 @@ function baseBranch(
   if (manifest?.baseBranch === branch) return "which is the manifest's base branch";
   if (manifest?.protectedBranches.includes(branch)) return 'which the manifest protects';
   const other = s.entries.find((x) => x.real !== self && x.branch === branch);
-  return other ? `which is checked out in ${other.path}` : undefined;
+  if (other) return `which is checked out in ${other.path}`;
+  // a bare main repository is listed with no branch, though its HEAD names one
+  const main = s.git.tryRun(['--git-dir', s.common, 'symbolic-ref', '-q', '--short', 'HEAD']);
+  return main.code === 0 && main.out.trim() === branch
+    ? "which is the main repository's HEAD branch"
+    : undefined;
 }
 
 /**
@@ -1147,7 +1261,8 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
       { worktree: main.path },
     );
   const entry = entries.find((e) => e.real === target);
-  const s: Scene = { git, common, entries, entry };
+  const deviceOf = o.deviceOf ?? ((p: string) => statIn(dirname(p), p).dev);
+  const s: Scene = { git, common, entries, entry, deviceOf };
 
   let live: Mark | undefined;
   let liveFile = '';
@@ -1222,36 +1337,63 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     Registry.open(home).removeEfforts((e) => !isOpen(e) && canonical(e.worktree) === target);
 
   const found = foundAt(mark.path, mark.token);
+  const removeFolder = o.removeFolder ?? rmdirSync;
+  const notEmpty = (err: unknown) => {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOTEMPTY' || code === 'EEXIST';
+  };
   if (found === 'marked') {
     const removeEntry =
       o.removeEntry ?? ((p: string) => rmSync(p, { recursive: true, force: true }));
     const last = mark.last ?? [];
-    // in passes, so a cut-off anywhere leaves what is ignored still ignored, and a rerun's status
-    // sees only files taken away: everything but the marker and the ignore files...
-    removeAllBut(mark.path, last, removeEntry);
-    // ...then the ignore files, deepest first, as each ignores only what lies below it, gone by now
-    const depth = (f: string) => f.split(sep).length;
-    for (const f of [...last].sort((a, b) => depth(b) - depth(a)))
-      if (existsSync(join(mark.path, f))) removeEntry(join(mark.path, f));
-    removeAllBut(mark.path, [], removeEntry); // the folders that held them
-    // and the marker last: until the folder is empty it proves itself ours
-    rmSync(join(mark.path, MARKER));
-    rmdirSync(mark.path);
+    const marker = join(mark.path, MARKER);
+    let markerTimes: Stats | undefined;
+    try {
+      // in passes, so a cut-off anywhere leaves what is ignored still ignored, and a rerun's
+      // status sees only files taken away: everything but the marker and the ignore files...
+      removeAllBut(mark.path, last, removeEntry);
+      // ...then the ignore files, deepest first, as each ignores only what lies below it
+      const depth = (f: string) => f.split(sep).length;
+      for (const f of [...last].sort((a, b) => depth(b) - depth(a)))
+        if (existsSync(join(mark.path, f))) removeEntry(join(mark.path, f));
+      removeAllBut(mark.path, [], removeEntry); // the folders that held them
+      // and the marker last: until the folder is empty it proves itself ours
+      markerTimes = lstatSync(marker);
+      rmSync(marker);
+      removeFolder(mark.path);
+    } catch (err) {
+      if (!markerTimes || !notEmpty(err)) throw removalFailed(mark.path, err);
+      // a file arrived after the last pass (a watcher, a dev server): the marker goes back as it
+      // was, so a rerun still knows the folder and judges what arrived by its time
+      writeFileSync(marker, `${mark.token}\n`);
+      // never later than it was: a stat's Date is rounded to the millisecond, up as often as down,
+      // and a file written in between would read as older than the marker
+      const before = new Date(Math.floor(markerTimes.mtimeMs) - 1);
+      utimesSync(marker, before, before);
+      const file = entriesOf(mark.path).find((d) => d.name !== MARKER);
+      const path = file ? join(mark.path, file.name) : mark.path;
+      throw new WorkkitError(
+        'FOLDER_CHANGED',
+        `${mark.path} gained ${path} while its last files were being deleted, so it is kept, still marked: move that away or delete it yourself, then retire again to finish the removal`,
+        { folder: mark.path, file: path },
+      );
+    }
   } else if (found === 'empty') {
     // a plain rmdir, which removes nothing inside: whatever arrived since is refused, not deleted
     try {
-      rmdirSync(mark.path);
+      removeFolder(mark.path);
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ENOTEMPTY' || code === 'EEXIST') throw notMarked(mark.path);
-      throw err;
+      if (notEmpty(err)) throw notMarked(mark.path);
+      throw removalFailed(mark.path, err);
     }
   } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
   if (existsSync(admin) && readToken(admin) === mark.token) {
     // with the folder gone, git drops only the registration; an older git that will not is
     // helped by hand, but only when the registration still names this path and is not locked:
-    // either can change while the folder is deleted, and the token moves with the registration
+    // either can change while the folder is deleted, and the token moves with the registration.
+    // git 2.56 removes such a registration itself, so no test reaches the removal by hand
+    // (its two refusals are tested)
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
     if (r.code !== 0) {
       if (existsSync(join(admin, 'locked')))
@@ -1270,32 +1412,38 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     }
   }
 
-  let kept = '';
+  let keptBecause: string | undefined;
+  let gitError: string | undefined;
   let branchDeleted = false;
   // judged again here, for a rerun of an older mark and a checkout made since
   const stays = baseBranch(s, mark.branch, o.manifest, target);
-  if (stays) kept = `, ${stays}`;
+  if (stays) keptBecause = stays;
   else if (mark.deleteBranch && !o.keepBranch) {
     const tip = git.tryRun(['rev-parse', '--verify', '-q', `refs/heads/${mark.branch}`]);
     if (tip.code !== 0) branchDeleted = true;
     else if (tip.out.trim() !== mark.head || unheldCount(git, mark.branch, mark.head) > 0)
-      kept = ', which moved after the checks';
+      keptBecause = 'which moved after the checks';
     else {
       const del = git.tryRun(['branch', '-q', '-D', mark.branch]);
       branchDeleted = del.code === 0;
-      if (!branchDeleted) kept = `, which git would not delete: ${del.err.trim().split('\n')[0]}`;
+      if (!branchDeleted) {
+        gitError = del.err.trim().split('\n')[0];
+        keptBecause = `which git would not delete: ${gitError}`;
+      }
     }
   }
   rmSync(markFile, { force: true });
 
   const what = branchDeleted
     ? `Removed the worktree ${mark.path} and deleted its branch ${mark.branch}: every commit on it is on another branch, tag or remote-tracking branch`
-    : `Removed the worktree ${mark.path} and kept its branch ${mark.branch}${kept}`;
+    : `Removed the worktree ${mark.path} and kept its branch ${mark.branch}${keptBecause ? `, ${keptBecause}` : ''}`;
   return {
     removed: mark.path,
     branch: mark.branch,
     branchDeleted,
     archived: mark.archived,
+    ...(keptBecause ? { keptBecause } : {}),
+    ...(gitError !== undefined ? { gitError } : {}),
     message: `${what}${live ? '; this finished a removal that was cut off' : ''}.`,
   };
 }
@@ -1306,7 +1454,17 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
  * are kept with it.
  */
 function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last: string[] } {
-  const nested = s.entries.find((x) => x.real !== e.real && within(e.real, x.real));
+  // a worktree moved away and linked back: the marker would be written through the link and never
+  // found at the path, and moving the link away would read as a finished removal
+  if (lstatSync(e.path, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new WorkkitError(
+      'WORKTREE_INVALID',
+      `git lists ${e.path}, which is a symbolic link to ${e.real}; run \`git worktree repair ${e.real}\` so git lists the folder itself, then retire that path`,
+      { worktree: e.path, realPath: e.real },
+    );
+  // compared as the file system spells them: git keeps each path as it was typed
+  const self = spelled(e.real);
+  const nested = s.entries.find((x) => x.real !== e.real && within(self, spelled(x.real)));
   if (nested)
     throw new WorkkitError(
       'WORKTREE_INVALID',
@@ -1318,7 +1476,7 @@ function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last
     throw new WorkkitError(
       'WORKTREE_INVALID',
       `git lists ${e.path}, but its registration under ${join(s.common, 'worktrees')} was not found`,
-      { worktree: e.path },
+      { worktree: e.path, registrations: join(s.common, 'worktrees') },
     );
   const admin = join(s.common, 'worktrees', name);
   // git status runs through the registration and never lists the root's `.git`, which the walk
@@ -1349,7 +1507,7 @@ function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last
   let last: string[] = [];
   if (existsSync(e.path)) {
     own.add(join(e.path, '.git'));
-    const found = survey(e.path, own);
+    const found = survey(e.path, own, s.deviceOf);
     nestedChecks(s, e, admin, own, found.repos);
     // a marker whose mark is gone is this tool's own leftover, never work
     const files = statusLines(s.git, admin, e.path).filter((l) => l !== `?? ${MARKER}`).length;
@@ -1368,6 +1526,41 @@ function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last
         'UNPUSHED',
         `${e.branch} has ${commits} commit${commits === 1 ? '' : 's'} that no other branch, tag or remote-tracking branch holds; push them, or retire with --keep-branch`,
         { worktree: e.path, branch: e.branch, commits },
+      );
+  }
+  // the worktree's own refs (refs/worktree/*) live in its registration and go with it, whatever
+  // becomes of the branch; a commit the branch holds is kept with it, or held elsewhere when it goes
+  const perWorktree = s.git.tryRun([
+    '--git-dir',
+    admin,
+    'for-each-ref',
+    '--format=%(refname) %(objectname)',
+    'refs/worktree/',
+  ]);
+  if (perWorktree.code !== 0)
+    throw new WorkkitError('GIT_FAILED', `git for-each-ref failed: ${perWorktree.err.trim()}`);
+  const refs = perWorktree.out
+    .split('\n')
+    .filter((l) => l.length > 0)
+    .map((l) => l.split(' '));
+  if (refs.length > 0) {
+    const r = s.git.tryRun([
+      'rev-list',
+      '--count',
+      ...refs.map(([, oid]) => oid),
+      '--not',
+      '--branches',
+      '--tags',
+      '--remotes',
+    ]);
+    const n = Number(r.out.trim());
+    if (r.code !== 0 || r.out.trim() === '' || !Number.isInteger(n))
+      throw new WorkkitError('GIT_FAILED', `git rev-list failed: ${r.err.trim()}`);
+    if (n > 0)
+      throw new WorkkitError(
+        'UNPUSHED',
+        `${e.path} has ${n} commit${n === 1 ? '' : 's'} on its own refs (${refs.map(([ref]) => ref).join(', ')}) that no branch, tag or remote-tracking branch holds, and those refs go with its registration; put ${n === 1 ? 'it' : 'them'} on a branch (\`git branch <name> <ref>\`) first, --keep-branch or not`,
+        { worktree: e.path, refs: refs.map(([ref]) => ref), commits: n },
       );
   }
   return { name, last };

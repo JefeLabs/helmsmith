@@ -9,6 +9,16 @@ describe('Git', () => {
   let cleanup = () => {};
   afterEach(() => cleanup());
 
+  it('reads no global or system config in a test run, so the product judges as on any machine', () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const scopes = new Git(f.main)
+      .tryRun(['config', '--list', '--show-scope'])
+      .out.split('\n')
+      .map((line) => line.split('\t')[0]);
+    expect(scopes.filter((scope) => scope === 'global' || scope === 'system')).toEqual([]);
+  });
+
   it('knows the main checkout from a linked worktree', () => {
     const f = makeRepo();
     cleanup = f.cleanup;

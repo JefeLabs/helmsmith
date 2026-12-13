@@ -26,7 +26,15 @@ export function runCli(
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [BIN, ...args], {
       cwd: opts.cwd ?? APP_ROOT,
-      env: { ...process.env, ...opts.env, HELMSMITH_HOME: opts.home, FORCE_COLOR: '0' },
+      // no global or system git config, whoever runs the tests
+      env: {
+        ...process.env,
+        ...opts.env,
+        HELMSMITH_HOME: opts.home,
+        FORCE_COLOR: '0',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';

@@ -18,8 +18,12 @@ describe('WorkkitError', () => {
     'NESTED_REPOSITORY',
     'FOLDER_UNREADABLE',
     'FOLDER_UNWRITABLE',
+    'MOUNT_POINT',
   ] as const)('exits 2 for retire --worktree’s refusal %s', (code) => {
     expect(exitCodeFor(code)).toBe(2);
+  });
+  it('exits 1 for a removal that failed part way, REMOVAL_FAILED: no rule said no', () => {
+    expect(exitCodeFor('REMOVAL_FAILED')).toBe(1);
   });
   it('exits 1 for a malformed call, USAGE', () => {
     expect(exitCodeFor('USAGE')).toBe(1);

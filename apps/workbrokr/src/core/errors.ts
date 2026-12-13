@@ -52,6 +52,13 @@ export type ErrorCode =
    * is deleted, its mark kept.
    */
   | 'FOLDER_UNWRITABLE'
+  /** A folder in the worktree on another file system (a mount), which the removal would cross into. */
+  | 'MOUNT_POINT'
+  /**
+   * Retire's removal could not delete an entry (EBUSY, EPERM): it stopped part way with the folder
+   * still marked, and a rerun finishes once that is fixed. No rule said no: exit 1.
+   */
+  | 'REMOVAL_FAILED'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
   | 'USAGE'
   | 'INTERNAL';
@@ -90,6 +97,7 @@ const REFUSALS = new Set<ErrorCode>([
   'NESTED_REPOSITORY',
   'FOLDER_UNREADABLE',
   'FOLDER_UNWRITABLE',
+  'MOUNT_POINT',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */
