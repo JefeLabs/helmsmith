@@ -25,7 +25,7 @@
 //! returns. There is one read at a time, the active tab's agent's first, and none while the
 //! link is away. A record is drawn as the last turn's only while no turn ended since it was
 //! read, the link has not gone away and no snapshot came since; after a turn ends, only a
-//! record newer than the one drawn before is drawn. When a turn's record was not stored, the
+//! record newer than the one read before is drawn. When a turn's record was not stored, the
 //! bar can draw the record of a turn before it, or no record line.
 
 use std::collections::HashMap;
@@ -678,10 +678,11 @@ impl AgentBar {
         Some(v_flex().w_full().gap_0p5().children(lines))
     }
 
-    /// The record line, `text`, in `color` as the lines under it: a button that opens the sheet
-    /// of the records of `bars_own_agent`, the agent this bar is drawn for, in whichever group
-    /// its panel is. The active tab's agent can be another, as when the button is pressed from
-    /// the keyboard.
+    /// The record line, `text`, in `color` and starting where the lines under it do: a button
+    /// that opens the sheet of the records of `bars_own_agent`, the agent this bar is drawn for,
+    /// in whichever group its panel is. The active tab's agent can be another, as when the
+    /// button is pressed from the keyboard. A line wider than the panel is cut short; its name
+    /// stays whole.
     fn record_line_button(
         bars_own_agent: AgentId,
         text: String,
@@ -689,11 +690,23 @@ impl AgentBar {
         cx: &Context<Self>,
     ) -> AnyElement {
         h_flex()
+            .w_full()
+            .min_w_0()
             .child(
                 Button::new(AGENT_BAR_RECORD_LINE_ID)
-                    .label(text)
+                    .child(
+                        Label::new(text.clone())
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(color)
+                            .truncate(),
+                    )
+                    .accessibility_label(text)
                     .ghost()
                     .xsmall()
+                    .px_0()
+                    .flex_shrink_1()
+                    .min_w_0()
                     .text_color(color)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         record_sheet::open(this.services.clone(), bars_own_agent, window, cx);

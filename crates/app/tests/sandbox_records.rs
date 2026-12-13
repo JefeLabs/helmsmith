@@ -11,7 +11,7 @@ use std::fs;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::bar::{agent_event, label_of, open_tab};
+use common::bar::{agent_event, label_of, open_tab, texts_within};
 use common::hosts::git_repo;
 use common::intents::FakeIntents;
 use common::sandboxes::{
@@ -45,7 +45,7 @@ use smithagents_app::views::chat_panel::chat_panel_id;
 use smithagents_app::views::record_sheet::{
     entry_builds, record_blocked_copy_id, record_blocked_id, record_entry_id, record_row_id,
     record_unplaced_id, DENIED_ONLY_ID, RECORD_SHEET_CLOSE_ID, RECORD_SHEET_EMPTY_ID,
-    RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_NOTE_ID,
+    RECORD_SHEET_ERROR_ID, RECORD_SHEET_HELD_BACK_ID, RECORD_SHEET_ID, RECORD_SHEET_NOTE_ID,
     RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID, RECORD_SHEET_TITLE_ID,
     RECORD_SHEET_TRUNCATED_ID,
 };
@@ -465,6 +465,58 @@ fn a_restored_arrangement_s_shown_sandboxed_agents_are_read(cx: &mut TestAppCont
     assert_eq!(
         record_line_in(cx, window, venus.id).as_deref(),
         Some("Strands Box: 2 allowed, 0 denied.")
+    );
+}
+
+#[gpui_kit::test]
+fn the_record_line_lines_up_with_the_lines_under_it_and_stays_in_its_panel(
+    cx: &mut TestAppContext,
+) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let sentence = "Strands Box's record of this turn could not be read: ".repeat(8);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![row(
+        9,
+        SandboxKind::StrandsBox,
+        RecordState::Unreadable,
+        json!({"sentence": sentence, "said": "Its work is on this computer."}),
+    )]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    let (line, said, panel) = with_window(cx, window, |window, _| {
+        let start = |prefix: &str| {
+            test_support::texts(window)
+                .into_iter()
+                .find(|text| text.text().starts_with(prefix))
+                .map(|text| text.bounds())
+        };
+        (
+            start("Strands Box's record"),
+            start("Its work is"),
+            window
+                .try_find(chat_panel_id(mercury.id))
+                .map(|panel| panel.bounds()),
+        )
+    });
+    let found = (line.is_some(), said.is_some(), panel.is_some());
+    let (Some(line), Some(said), Some(panel)) = (line, said, panel) else {
+        panic!("the record line, the line under it and the panel are drawn: {found:?}");
+    };
+    assert_eq!(
+        line.origin.x, said.origin.x,
+        "the record line starts where the line under it does"
+    );
+    let button = with_window(cx, window, |window, _| {
+        window
+            .try_find(AGENT_BAR_RECORD_LINE_ID)
+            .map(|button| button.bounds())
+    });
+    let Some(button) = button else {
+        panic!("the record line is drawn");
+    };
+    assert!(
+        button.right() <= panel.right(),
+        "the record line stays in its panel: {button:?} in {panel:?}"
     );
 }
 
@@ -1372,6 +1424,55 @@ fn an_empty_list_says_so(cx: &mut TestAppContext) {
         fake.calls.borrow().len(),
         2,
         "no record is read from an empty list"
+    );
+}
+
+#[gpui_kit::test]
+fn an_entry_s_values_are_drawn_under_their_columns(cx: &mut TestAppContext) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let entry = json!({"time": "2026-12-09T10:00:01Z", "result": "deny", "action": "net:connect",
+                       "resource": "blocked.example.com:443", "rule": "no-egress",
+                       "reason": "not on the list"});
+    let (window, _fake) = open_sheet(
+        cx,
+        &mercury,
+        box_row(9, 0, 1),
+        vec![box_row(9, 0, 1)],
+        Ok(record_of(box_row(9, 0, 1), vec![entry])),
+    );
+    let (values, captions) = with_window(cx, window, |window, _| {
+        let values = texts_within(window, &record_entry_id(0));
+        let sheet = texts_within(window, &ElementId::from(RECORD_SHEET_ID));
+        let captions: Vec<_> = COLUMNS
+            .iter()
+            .map(|caption| {
+                sheet
+                    .iter()
+                    .find(|(text, _)| text == caption)
+                    .map(|(_, bounds)| bounds.origin.x)
+            })
+            .collect();
+        (values, captions)
+    });
+    let texts: Vec<&str> = values.iter().map(|(text, _)| text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "2026-12-09T10:00:01Z",
+            "deny",
+            "net:connect",
+            "blocked.example.com:443",
+            "no-egress",
+            "not on the list"
+        ]
+    );
+    let lefts: Vec<_> = values
+        .iter()
+        .map(|(_, bounds)| Some(bounds.origin.x))
+        .collect();
+    assert_eq!(
+        lefts, captions,
+        "each value starts under its column's caption"
     );
 }
 

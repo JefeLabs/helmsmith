@@ -46,7 +46,7 @@ use crate::record_vm::{
 use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::sign_ins_vm::COPY_LABEL;
-use crate::theme_adapter::{region_token_paint, Region};
+use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
@@ -535,10 +535,10 @@ impl RecordSheet {
     fn paint(&self, cx: &App) -> Paint {
         let native = self.services.appearance.read(cx).native_theme();
         Paint {
-            foreground: region_token_paint(native, Region::Center, "popover-foreground", cx),
-            muted: region_token_paint(native, Region::Center, "muted-foreground", cx),
-            destructive: region_token_paint(native, Region::Center, "destructive", cx),
-            warn: region_token_paint(native, Region::Center, "status-warn", cx),
+            foreground: token_paint(native, "popover-foreground", cx),
+            muted: token_paint(native, "muted-foreground", cx),
+            destructive: token_paint(native, "destructive", cx),
+            warn: token_paint(native, "status-warn", cx),
         }
     }
 

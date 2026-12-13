@@ -201,8 +201,8 @@ fn docker_entry(entry: &Value) -> EntryVm {
     };
     let denied = result == "blocked";
     let sandbox = entry.get("sandbox").and_then(Value::as_str);
-    let blocked = denied.then(|| blocked_text(sandbox, &host));
     let command = denied.then(|| blocked_command(sandbox, &host)).flatten();
+    let blocked = denied.then(|| blocked_sentence(command.as_deref()));
     EntryVm {
         time: member(entry, "time"),
         result,
@@ -262,10 +262,15 @@ fn blocked_command(sandbox: Option<&str>, host: &str) -> Option<String> {
         .map(|name| format!("sbx policy allow network --sandbox {name} {host}"))
 }
 
-/// The design's sentence with its command ([`blocked_command`]) when there is one, else
-/// `BLOCKED_TEXT`.
+/// The design's sentence with the command that allows `host` for the sandbox `sandbox`, when
+/// `host` is a plain host name and `sandbox` a sandbox's name, else `BLOCKED_TEXT`.
 pub fn blocked_text(sandbox: Option<&str>, host: &str) -> String {
-    match blocked_command(sandbox, host) {
+    blocked_sentence(blocked_command(sandbox, host).as_deref())
+}
+
+/// The design's sentence with `command` when there is one, else `BLOCKED_TEXT`.
+fn blocked_sentence(command: Option<&str>) -> String {
+    match command {
         Some(command) => {
             format!("{BLOCKED_TEXT} To allow it for this agent, run in a terminal: {command}.")
         }
