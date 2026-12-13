@@ -19,23 +19,25 @@ use common::sandboxes::{
 };
 use common::steps::{click, drawn, with_window};
 use common::tab_groups::{open_tabs_shell_with, TabsShell};
-use common::ui::{fake_connection, open_shell_options};
+use common::ui::{dark_native, fake_connection, open_shell_options, quad_at};
 use gpui_kit::base::{test_support, Placement, Root};
 use gpui_kit::component::dock::{PanelInfo, PanelState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    px, AppContext as _, Axis, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
+    point, px, AppContext as _, Axis, Bounds, ElementId, Entity, Hsla, Pixels, Role, ScrollDelta,
+    TestAppContext, WindowHandle,
 };
 use serde_json::{json, Value};
 use smithagents_app::app_state::AppStateStore;
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::record_vm::{
-    BLOCKED_TEXT, COLUMNS, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
+    BLOCKED_TEXT, COLUMNS, ENTRIES_LABEL, NO_RECORDS_TEXT, SHEET_TITLE, TRUNCATED_TEXT,
 };
 use smithagents_app::sandbox_vm::records_text;
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::{ShellState, DEFAULT_COMMAND_TIMEOUT};
+use smithagents_app::theme_adapter::srgb_to_hsla;
 use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::agent_bar::{
     agent_bar_unplaced_id, AGENT_BAR_HELD_BACK_ID, AGENT_BAR_PLACE_ID, AGENT_BAR_RECORD_LINE_ID,
@@ -2166,6 +2168,244 @@ fn escape_closes_the_sheet_from_its_entries(cx: &mut TestAppContext) {
     with_window(cx, window, |window, cx| window.press("escape", cx));
     cx.run_until_parked();
     assert_eq!(label_of(cx, window, RECORD_SHEET_TITLE_ID), None);
+}
+
+/// Presses `key` where the keyboard is, then lets what it started run.
+fn press_key(cx: &mut TestAppContext, window: WindowHandle<Root>, key: &str) {
+    with_window(cx, window, |window, cx| window.press(key, cx));
+    cx.run_until_parked();
+}
+
+/// Presses Escape; whether the sheet closed.
+fn escape_closes(cx: &mut TestAppContext, window: WindowHandle<Root>) -> bool {
+    press_key(cx, window, "escape");
+    label_of(cx, window, RECORD_SHEET_TITLE_ID).is_none()
+}
+
+/// Opens Venus's sheet on rows 5 and 4, record 5 of forty blocked hosts drawn; the box has
+/// the keyboard, or with `on_last_copy` the last entry's `Copy` has it.
+fn open_two_rows_with_the_keyboard_in_the_entries(
+    cx: &mut TestAppContext,
+    on_last_copy: bool,
+) -> (WindowHandle<Root>, Rc<FakeSandboxes>) {
+    let venus = in_sandbox("Venus", SandboxKind::DockerSandboxes, AgentState::Idle);
+    let (window, fake) = open_sheet(
+        cx,
+        &venus,
+        docker_row(5, 0, 40),
+        vec![docker_row(5, 0, 40), docker_row(4, 0, 40)],
+        Ok(record_of(docker_row(5, 0, 40), vec![blocked_entry(); 40])),
+    );
+    assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));
+    if on_last_copy {
+        press_key(cx, window, "end");
+        assert!(tab_to(cx, window, record_blocked_copy_id(39)));
+    }
+    (window, fake)
+}
+
+#[gpui_kit::test]
+fn a_row_pressed_while_the_entries_have_the_keyboard_leaves_escape_working(
+    cx: &mut TestAppContext,
+) {
+    let (window, fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, false);
+    let _fourth = fake.hold_record();
+    click(cx, window, record_row_id(4));
+    assert!(
+        !drawn(cx, window, RECORD_SHEET_ENTRIES_ID),
+        "no box while row 4 is read"
+    );
+    assert!(escape_closes(cx, window), "Escape still closes the sheet");
+}
+
+/// Whether `id` has the keyboard.
+fn has_keyboard(cx: &mut TestAppContext, window: WindowHandle<Root>, id: ElementId) -> bool {
+    with_window(cx, window, |window, _| {
+        window.try_find(id).and_then(|found| found.focused()) == Some(true)
+    })
+}
+
+#[gpui_kit::test]
+fn a_row_pressed_while_the_entries_have_the_keyboard_leaves_tab_in_the_sheet(
+    cx: &mut TestAppContext,
+) {
+    let (window, fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, false);
+    let _fourth = fake.hold_record();
+    click(cx, window, record_row_id(4));
+    press_key(cx, window, "tab");
+    assert!(
+        has_keyboard(cx, window, record_row_id(5)),
+        "Tab goes on from the sheet, to its first row"
+    );
+}
+
+#[gpui_kit::test]
+fn a_filter_change_while_a_copy_has_the_keyboard_leaves_escape_working(cx: &mut TestAppContext) {
+    let (window, _fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, true);
+    click(cx, window, DENIED_ONLY_ID);
+    assert!(
+        !drawn(cx, window, record_blocked_copy_id(39)),
+        "the list starts again at its top"
+    );
+    assert!(escape_closes(cx, window), "Escape still closes the sheet");
+}
+
+#[gpui_kit::test]
+fn a_new_answer_while_a_copy_has_the_keyboard_leaves_escape_working(cx: &mut TestAppContext) {
+    let (window, fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, true);
+    let fourth = fake.hold_record();
+    click(cx, window, record_row_id(4));
+    let _ = fourth.send(Ok(record_of(
+        docker_row(4, 0, 40),
+        vec![blocked_entry(); 40],
+    )));
+    cx.run_until_parked();
+    assert!(drawn(cx, window, RECORD_SHEET_ENTRIES_ID));
+    assert!(escape_closes(cx, window), "Escape still closes the sheet");
+}
+
+#[gpui_kit::test]
+fn a_failed_read_while_a_copy_has_the_keyboard_leaves_escape_working(cx: &mut TestAppContext) {
+    let (window, fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, true);
+    let fourth = fake.hold_record();
+    click(cx, window, record_row_id(4));
+    let _ = fourth.send(Err(FakeIntents::api_error(
+        500,
+        "internal",
+        "the record could not be read",
+    )));
+    cx.run_until_parked();
+    assert!(label_of(cx, window, RECORD_SHEET_ERROR_ID).is_some());
+    assert!(escape_closes(cx, window), "Escape still closes the sheet");
+}
+
+#[gpui_kit::test]
+fn the_wheel_scrolling_a_focused_copy_away_leaves_the_keys_in_the_entries(cx: &mut TestAppContext) {
+    let (window, _fake) = open_two_rows_with_the_keyboard_in_the_entries(cx, true);
+    with_window(cx, window, |window, cx| {
+        window.within(RECORD_SHEET_ID).scroll(
+            RECORD_SHEET_ENTRIES_ID,
+            ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, window, record_blocked_copy_id(0)));
+    assert!(!drawn(cx, window, record_blocked_copy_id(39)));
+    press_key(cx, window, "end");
+    assert!(
+        drawn(cx, window, record_blocked_copy_id(39)),
+        "the keys still scroll the entries"
+    );
+    assert!(escape_closes(cx, window), "Escape still closes the sheet");
+}
+
+/// Where the first entry's `Copy` stands, if it is drawn.
+fn first_copy_top(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Option<Pixels> {
+    with_window(cx, window, |window, _| {
+        window
+            .try_find(record_blocked_copy_id(0))
+            .map(|found| found.bounds().top())
+    })
+}
+
+#[gpui_kit::test]
+fn down_and_up_scroll_the_entries_a_step(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));
+    let top = first_copy_top(cx, window).unwrap_or_else(|| panic!("the first entry is drawn"));
+    press_key(cx, window, "down");
+    assert_eq!(
+        first_copy_top(cx, window),
+        Some(top - px(20.)),
+        "Down scrolls 20 px"
+    );
+    press_key(cx, window, "up");
+    assert_eq!(first_copy_top(cx, window), Some(top), "Up scrolls back");
+}
+
+#[gpui_kit::test]
+fn tab_goes_round_the_sheets_own_controls_only(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    let controls = [
+        record_row_id(5),
+        DENIED_ONLY_ID.into(),
+        RECORD_SHEET_ENTRIES_ID.into(),
+    ]
+    .into_iter()
+    .chain((0..40).map(record_blocked_copy_id))
+    .collect::<Vec<ElementId>>();
+    assert!(has_keyboard(cx, window, RECORD_SHEET_CLOSE_ID.into()));
+    let mut presses = 0;
+    loop {
+        press_key(cx, window, "tab");
+        presses += 1;
+        if has_keyboard(cx, window, RECORD_SHEET_CLOSE_ID.into()) {
+            break;
+        }
+        assert!(
+            controls
+                .iter()
+                .any(|control| has_keyboard(cx, window, control.clone())),
+            "Tab press {presses} lands on one of the sheet's controls"
+        );
+        assert!(presses < 64, "Tab comes back to Close");
+    }
+}
+
+#[gpui_kit::test]
+fn page_down_and_page_up_scroll_the_entries_a_page(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));
+    let top = first_copy_top(cx, window).unwrap_or_else(|| panic!("the first entry is drawn"));
+    press_key(cx, window, "pagedown");
+    assert!(
+        first_copy_top(cx, window).is_none_or(|paged| paged < top - px(60.)),
+        "Page Down scrolls further than a few steps"
+    );
+    press_key(cx, window, "pageup");
+    assert_eq!(
+        first_copy_top(cx, window),
+        Some(top),
+        "Page Up scrolls back"
+    );
+}
+
+/// The color of the entries' box's left edge, in the last frame.
+fn entries_edge(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Hsla {
+    let entries = bounds_of(cx, window, RECORD_SHEET_ENTRIES_ID);
+    with_window(cx, window, |window, _| {
+        quad_at(window, point(entries.left() + px(0.5), entries.center().y)).border_color
+    })
+}
+
+/// A token's color in the dark theme the tests open the shell in.
+fn token(name: &str) -> Hsla {
+    srgb_to_hsla(dark_native().colors[name])
+}
+
+#[gpui_kit::test]
+fn the_entries_box_is_a_named_list_ringed_while_it_has_the_keyboard(cx: &mut TestAppContext) {
+    let window = open_forty_blocked(cx);
+    let (role, label) = with_window(cx, window, |window, _| {
+        window
+            .try_find(RECORD_SHEET_ENTRIES_ID)
+            .map(|entries| (entries.role(), entries.label().map(str::to_owned)))
+            .unwrap_or_else(|| panic!("the entries' box is drawn"))
+    });
+    assert_eq!(role, Some(Role::List), "the box is a list");
+    assert_eq!(label.as_deref(), Some(ENTRIES_LABEL), "the box is named");
+    assert_eq!(
+        entries_edge(cx, window),
+        token("border"),
+        "no ring without the keyboard"
+    );
+    assert!(tab_to(cx, window, RECORD_SHEET_ENTRIES_ID));
+    assert_eq!(
+        entries_edge(cx, window),
+        token("ring"),
+        "ringed with the keyboard"
+    );
 }
 
 #[gpui_kit::test]

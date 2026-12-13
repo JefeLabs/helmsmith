@@ -25,7 +25,10 @@
 //! and a record whose read failed is read again when its row is pressed. A failure the daemon
 //! or the time limit gave is said, and not read again when the link returns.
 //!
-//! `Close` has the focus when the sheet opens; Escape closes it too.
+//! `Close` has the focus when the sheet opens; Escape closes it too. When the control that has
+//! the keyboard is no longer drawn (a row's press or a read hides the record, a filter change
+//! or the wheel scrolls an entry's `Copy` away), the keyboard goes to the entries' box if it is
+//! drawn, or else to the sheet itself, so Escape and Tab never stop working.
 //!
 //! The app's log holds how many rows a read found and a failure's code, never a record's text.
 
@@ -127,7 +130,7 @@ pub fn record_blocked_copy_id(n: usize) -> ElementId {
 /// was pressed, which need not be the active tab's.
 pub fn open(services: ShellServices, agent: AgentId, window: &mut Window, cx: &mut App) {
     tracing::debug!("a sandboxed agent's record sheet opens");
-    let sheet = cx.new(|cx| RecordSheet::new(services, agent, cx));
+    let sheet = cx.new(|cx| RecordSheet::new(services, agent, window, cx));
     sheet.update(cx, |sheet, cx| sheet.read_rows(cx));
     let first_build = Rc::new(Cell::new(true));
     crate::views::overlay::open_dialog(window, cx, move |dialog, window, cx| {
@@ -456,14 +459,36 @@ struct RecordSheet {
     denied_only: bool,
     /// The entries' box's: it takes the keyboard, which scrolls it.
     entries_focus: FocusHandle,
+    /// The sheet's own, not a tab stop: where the keyboard goes when the control that had it
+    /// is no longer drawn and the entries' box is not drawn either.
+    sheet_focus: FocusHandle,
     close_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RecordSheet {
-    fn new(services: ShellServices, agent: AgentId, cx: &mut Context<Self>) -> Self {
+    fn new(
+        services: ShellServices,
+        agent: AgentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
+            // A focused control in the sheet stops being drawn: a row's press or a read hides
+            // the record, a filter change or the wheel scrolls an entry's `Copy` away. The
+            // keyboard then goes back to the closest of its holders still drawn, the entries'
+            // box or the sheet, so Escape and Tab still work; the shell's own fallback, heard
+            // first, would take it out of the dialog.
+            cx.on_focus_lost(window, |this, window, cx| {
+                let Some(target) = window.focus_lost_restore_target(cx) else {
+                    return;
+                };
+                if target == this.entries_focus || target == this.sheet_focus {
+                    tracing::debug!("the record sheet's focused control is gone; keeping the keyboard in the sheet");
+                    target.focus(window, cx);
+                }
+            }),
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
@@ -488,6 +513,7 @@ impl RecordSheet {
             record: None,
             denied_only: false,
             entries_focus: cx.focus_handle().tab_stop(true),
+            sheet_focus: cx.focus_handle(),
             close_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -797,6 +823,7 @@ impl Render for RecordSheet {
         v_flex()
             .id(RECORD_SHEET_ID)
             .test_support()
+            .track_focus(&self.sheet_focus)
             .w_full()
             .min_w_0()
             .min_h_0()
