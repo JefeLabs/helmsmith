@@ -352,6 +352,59 @@ fn the_texts() {
 }
 
 #[test]
+fn the_secrets_list_s_texts() {
+    assert_eq!(
+        [SECRETS_CAPTION, EDIT_ROUTE_LABEL, WAY_IN_CAPTION],
+        ["Secrets for sandboxed agents", "Edit route", "Way in"]
+    );
+    assert_eq!(
+        [
+            WAY_SIGN_IN,
+            WAY_NOT_CARRIED,
+            WAY_GIVEN,
+            WAY_HELD_BACK,
+            SENT_TO_HOSTS_LABEL
+        ],
+        [
+            "Sign-in, through the tool",
+            "Not given to a sandboxed agent",
+            "Given as it is",
+            "Held back",
+            "Sent to hosts"
+        ]
+    );
+    assert_eq!(
+        [WayChoice::HeldBack, WayChoice::Sent, WayChoice::Given].map(way_label),
+        ["Held back", "Sent to hosts", "Given as it is"]
+    );
+    assert_eq!(
+        [HOSTS_CAPTION, HEADER_CAPTION, HEADER_NAME_CAPTION],
+        ["Hosts", "Header", "Header name"]
+    );
+    assert_eq!(
+        HOSTS_HELP,
+        "Host names such as api.example.com, separated by commas."
+    );
+    assert_eq!(
+        [
+            HeaderChoice::Bearer,
+            HeaderChoice::Token,
+            HeaderChoice::BasicAuth,
+            HeaderChoice::Named
+        ]
+        .map(header_label),
+        ["Bearer", "Token", "Basic auth", "Named header"]
+    );
+    assert_eq!(NOT_TRIED_KEY_TEXT, "Not yet tried with a real key.");
+    assert_eq!(
+        NOT_TRIED_HOST_TEXT,
+        "Not yet tried with a real host in Docker Sandboxes."
+    );
+    assert_eq!(PLAIN_NOTE, "The agent can read this value.");
+    assert_eq!(KEY_WINS_NOTE, "ANTHROPIC_API_KEY is given instead.");
+}
+
+#[test]
 fn each_variable_s_way_in() {
     let names: Vec<AgentVariable> = [
         "ANTHROPIC_API_KEY",

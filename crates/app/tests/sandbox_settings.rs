@@ -11,114 +11,39 @@
 
 mod common;
 
-use std::rc::Rc;
 use std::time::Duration;
 
-use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
-use common::programs::{FakePrograms, ProgramCall};
+use common::intents::{intent, FakeIntents, IntentCall};
+use common::programs::ProgramCall;
+use common::sandbox_part::{
+    click, dispatch, frame, open_with, secrets_of, type_into, with_window, Opened, Setup,
+};
 use common::sandboxes::{inject, plain_route, sandbox_default, tool_status, with_tools};
-use common::secrets::{design_overview, env, variable};
+use common::secrets::design_overview;
 use common::sign_ins::claude_row;
-use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ElementId, Entity, Pixels, TestAppContext, WindowHandle};
-use smithagents_app::app_state::AppStateStore;
+use gpui_kit::{ElementId, Pixels, TestAppContext, WindowHandle};
 use smithagents_app::model::Action;
 use smithagents_app::sandbox_vm::{
     install_url, policy_help, records_text, HeaderChoice, WayChoice, CONTAINER_NOTE, DOCKER_NOTE,
     NOT_TRIED_HOST_TEXT, NOT_TRIED_KEY_TEXT, NO_SANDBOX_LABEL, SANDBOX_HELP, WAY_HELD_BACK,
     WAY_NOT_CARRIED, WAY_SIGN_IN,
 };
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
 use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     secret_note_id, secret_way_id, tool_check_id, tool_error_id, tool_install_id, tool_line_id,
     tool_records_id, tool_warning_id, unplaced_line_id, way_option_id, BOX_POLICY_ERROR_ID,
     BOX_POLICY_HELP_ID, BOX_TOOLS_ERROR_ID, DOCKER_NOTE_ID, ROUTE_CANCEL_ID, ROUTE_EDITOR_ID,
-    ROUTE_ERROR_ID, ROUTE_HEADER_NAME_ID, ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
-    SANDBOX_CONTAINER_NOTE_ID, SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID,
-    SANDBOX_PART_ID,
+    ROUTE_ERROR_ID, ROUTE_HEADER_NAME_ID, ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_HELP_ID,
+    ROUTE_HOSTS_ID, ROUTE_PLAIN_NOTE_ID, ROUTE_SAVE_ID, SANDBOX_CONTAINER_NOTE_ID,
+    SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID, SANDBOX_PART_ID,
 };
-use smithagents_core::agent::{Agent, AgentProgram, Isolation};
+use smithagents_core::agent::{AgentProgram, Isolation};
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sandbox::{not_installed, BoxPolicy, RouteHeader, SandboxKind, SandboxState};
-use smithagents_core::secrets::SecretsOverview;
 use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInsOverview};
-
-const NOW: &str = "2026-12-09T10:00:00-05:00";
-
-struct Opened {
-    window: WindowHandle<Root>,
-    state: Entity<ShellState>,
-    intents: Rc<FakeIntents>,
-    programs: Rc<FakePrograms>,
-    _home: tempfile::TempDir,
-}
-
-/// What the shell holds when it opens.
-#[derive(Default)]
-struct Setup {
-    defaults: Option<AgentDefaults>,
-    programs: Option<ProgramsStatus>,
-    agents: Vec<Agent>,
-    secrets: Option<SecretsOverview>,
-    sign_ins: Option<SignInsOverview>,
-    /// The shell is given no program commands, as with no link.
-    no_program_commands: bool,
-}
-
-/// The shell at `NOW`, connected, with `setup` loaded, Settings on screen,
-/// `FakeIntents` and `FakePrograms` for its commands (as `agent_defaults.rs`'
-/// `open_isolation_with`).
-fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
-    let intents = Rc::new(FakeIntents::default());
-    let programs = Rc::new(FakePrograms::default());
-    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
-    let mut model = model_with(vec![], setup.agents, vec![]);
-    if let Some(defaults) = setup.defaults {
-        model.apply(Action::AgentDefaultsLoaded(defaults));
-    }
-    if let Some(status) = setup.programs {
-        model.apply(Action::ProgramsLoaded(status));
-    }
-    if let Some(overview) = setup.secrets {
-        model.apply(Action::SecretsLoaded(overview));
-    }
-    if let Some(overview) = setup.sign_ins {
-        model.apply(Action::SignInsLoaded(overview));
-    }
-    let (window, shell) = open_shell_options(
-        cx,
-        ShellOptions {
-            model,
-            intent_commands: Some(intents.clone()),
-            program_commands: if setup.no_program_commands {
-                None
-            } else {
-                Some(programs.clone())
-            },
-            app_state: Some(AppStateStore::new(home.path())),
-            clock: Some(fixed_clock(NOW)),
-            ..Default::default()
-        },
-        // Tall enough for every section, with the room the Isolation and
-        // Sandbox groups take.
-        (1200., 4200.),
-    );
-    let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    frame(cx, window);
-    Opened {
-        window,
-        state,
-        intents,
-        programs,
-        _home: home,
-    }
-}
 
 /// The height every Settings test window gives the Sandbox part beyond what
 /// it gave before, so each control below Agent defaults is still drawn. A
@@ -141,58 +66,6 @@ fn answered(cx: &mut TestAppContext, opened: &Opened, defaults: AgentDefaults) {
         .intents
         .answer(Ok(intent("x", IntentState::Draft, Phase::Review)));
     dispatch(cx, opened, Action::AgentDefaultsLoaded(defaults));
-}
-
-/// `design_overview()` with these `[agent_env]` names, each from a variable of the same name.
-fn secrets_of(names: &[&str]) -> SecretsOverview {
-    SecretsOverview {
-        agent_env: names.iter().map(|name| variable(name, env(name))).collect(),
-        ..design_overview()
-    }
-}
-
-fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
-    cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
-        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
-}
-
-fn with_window<R>(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
-) -> R {
-    let mut out = None;
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        out = Some(f(window, cx));
-    })
-    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
-    let Some(out) = out else {
-        panic!("the window gave nothing back");
-    };
-    out
-}
-
-fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
-    let id = id.into();
-    with_window(cx, window, |window, cx| window.click(id, cx));
-    frame(cx, window);
-}
-
-/// Clicks the field `id`, which gives it the focus, and types `typed`.
-fn type_into(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    id: impl Into<ElementId>,
-    typed: &str,
-) {
-    let id = id.into();
-    with_window(cx, window, |window, cx| {
-        window.click(id, cx);
-        window.input(typed, cx);
-    });
-    frame(cx, window);
 }
 
 fn label_of(
@@ -230,13 +103,6 @@ fn checked(
     with_window(cx, window, |window, _| {
         window.within(group).find_by_label(label).checked() == Some(true)
     })
-}
-
-fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
-    opened
-        .state
-        .update(cx, |state, cx| state.dispatch(action, cx));
-    frame(cx, opened.window);
 }
 
 #[gpui_kit::test]
@@ -1051,4 +917,139 @@ fn edit_route_on_the_open_row_keeps_what_was_typed(cx: &mut TestAppContext) {
         Some("registry.npmjs.org")
     );
     assert!(opened.intents.calls.borrow().is_empty());
+}
+
+/// The accessible name of `id`, which its caption says.
+fn name_of(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<String> {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window
+            .try_find(id)
+            .and_then(|element| element.label().map(str::to_owned))
+    })
+}
+
+#[gpui_kit::test]
+fn a_route_sent_to_hosts_says_its_fields(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    assert_eq!(
+        name_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
+        Some("Hosts")
+    );
+    assert_eq!(
+        label_of(cx, window, ROUTE_HOSTS_HELP_ID).as_deref(),
+        Some("Host names such as api.example.com, separated by commas.")
+    );
+    assert!(
+        !is_shown(cx, window, ROUTE_HEADER_NAME_ID),
+        "a bearer header has no name to give"
+    );
+    click(cx, window, header_option_id(HeaderChoice::Named));
+    assert_eq!(
+        name_of(cx, window, ROUTE_HEADER_NAME_ID).as_deref(),
+        Some("Header name")
+    );
+}
+
+#[gpui_kit::test]
+fn a_route_given_as_it_is_says_so_and_is_saved_plain(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    click(cx, window, way_option_id(WayChoice::Given));
+    assert_eq!(
+        label_of(cx, window, ROUTE_PLAIN_NOTE_ID).as_deref(),
+        Some("The agent can read this value.")
+    );
+    assert!(!is_shown(cx, window, ROUTE_HOSTS_ID), "no hosts to give");
+    click(cx, window, ROUTE_SAVE_ID);
+    let mut expected = sandbox_default(None);
+    expected.isolation.sandbox.routes = vec![plain_route("NPM_TOKEN")];
+    assert_eq!(sent(&opened), expected);
+}
+
+#[gpui_kit::test]
+fn held_back_removes_a_stored_route(cx: &mut TestAppContext) {
+    let mut stored = sandbox_default(None);
+    stored.isolation.sandbox.routes = vec![inject(
+        "NPM_TOKEN",
+        &["registry.npmjs.org"],
+        RouteHeader::Bearer,
+    )];
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(stored),
+            secrets: Some(secrets_of(&["NPM_TOKEN"])),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    click(cx, window, edit_route_id(0));
+    click(cx, window, way_option_id(WayChoice::HeldBack));
+    click(cx, window, ROUTE_SAVE_ID);
+    assert_eq!(sent(&opened), sandbox_default(None), "the route is gone");
+    answered(cx, &opened, sandbox_default(None));
+    assert!(!is_shown(cx, window, ROUTE_EDITOR_ID));
+    assert_eq!(
+        label_of(cx, window, secret_way_id(0)).as_deref(),
+        Some(WAY_HELD_BACK)
+    );
+}
+
+#[gpui_kit::test]
+fn another_row_s_edit_route_opens_its_editor_in_place_of_the_first(cx: &mut TestAppContext) {
+    let mut stored = sandbox_default(None);
+    stored.isolation.sandbox.routes = vec![inject(
+        "OCTO_TOKEN",
+        &["api.octo.example"],
+        RouteHeader::Bearer,
+    )];
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(stored),
+            secrets: Some(secrets_of(&["NPM_TOKEN", "OCTO_TOKEN"])),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    click(cx, window, edit_route_id(0));
+    assert!(
+        !is_shown(cx, window, ROUTE_HOSTS_ID),
+        "NPM_TOKEN is held back"
+    );
+    click(cx, window, edit_route_id(1));
+    assert_eq!(
+        label_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
+        Some("api.octo.example"),
+        "the one editor is OCTO_TOKEN's"
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_editor_shows_no_old_refusal(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    opened.intents.queue(Err(FakeIntents::api_error(
+        400,
+        "invalid_sandbox_settings",
+        ROUTE_REFUSED,
+    )));
+    click(cx, window, ROUTE_SAVE_ID);
+    assert_eq!(
+        label_of(cx, window, ROUTE_ERROR_ID).as_deref(),
+        Some(ROUTE_REFUSED)
+    );
+    click(cx, window, ROUTE_CANCEL_ID);
+    click(cx, window, edit_route_id(0));
+    assert!(is_shown(cx, window, ROUTE_EDITOR_ID));
+    assert!(
+        !is_shown(cx, window, ROUTE_ERROR_ID),
+        "the refusal was the editor's before"
+    );
 }

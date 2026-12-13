@@ -16,34 +16,20 @@
 mod common;
 
 use std::io;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use common::intents::{fixed_clock, intent, model_with, FakeIntents};
-use common::programs::FakePrograms;
+use common::intents::{intent, FakeIntents};
+use common::sandbox_part::{click, dispatch, open_with, secrets_of, type_into, Setup};
 use common::sandboxes::{sandbox_default, tool_status, with_tools};
-use common::secrets::{design_overview, env, variable};
-use common::ui::open_shell_options;
-use gpui_kit::base::Root;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
-use smithagents_app::app_state::AppStateStore;
+use gpui_kit::TestAppContext;
 use smithagents_app::model::Action;
 use smithagents_app::sandbox_vm::{HeaderChoice, WayChoice};
-use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::ShellState;
 use smithagents_app::views::settings::{
     box_policy_option_id, box_tool_id, edit_route_id, header_option_id, sandbox_option_id,
     tool_check_id, way_option_id, ROUTE_HEADER_NAME_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
 };
-use smithagents_core::agent::Agent;
-use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
-use smithagents_core::program::ProgramsStatus;
+use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::sandbox::{BoxPolicy, SandboxKind, SandboxState};
-use smithagents_core::secrets::SecretsOverview;
-use smithagents_core::sign_ins::SignInsOverview;
-
-const NOW: &str = "2026-12-09T10:00:00-05:00";
 
 /// The sentences the daemon refuses with: each holds its own marker, and
 /// neither may be in the log.
@@ -87,128 +73,6 @@ fn capture() -> Captured {
     tracing::subscriber::set_global_default(subscriber)
         .unwrap_or_else(|e| panic!("the one subscriber: {e}"));
     captured
-}
-
-struct Opened {
-    window: WindowHandle<Root>,
-    state: Entity<ShellState>,
-    intents: Rc<FakeIntents>,
-    programs: Rc<FakePrograms>,
-    _home: tempfile::TempDir,
-}
-
-/// What the shell holds when it opens.
-#[derive(Default)]
-struct Setup {
-    defaults: Option<AgentDefaults>,
-    programs: Option<ProgramsStatus>,
-    agents: Vec<Agent>,
-    secrets: Option<SecretsOverview>,
-    sign_ins: Option<SignInsOverview>,
-}
-
-/// The shell at `NOW`, connected, with `setup` loaded, Settings on screen,
-/// `FakeIntents` and `FakePrograms` for its commands (`sandbox_settings.rs`'
-/// `open_with`).
-fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
-    let intents = Rc::new(FakeIntents::default());
-    let programs = Rc::new(FakePrograms::default());
-    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch home: {e}"));
-    let mut model = model_with(vec![], setup.agents, vec![]);
-    if let Some(defaults) = setup.defaults {
-        model.apply(Action::AgentDefaultsLoaded(defaults));
-    }
-    if let Some(status) = setup.programs {
-        model.apply(Action::ProgramsLoaded(status));
-    }
-    if let Some(overview) = setup.secrets {
-        model.apply(Action::SecretsLoaded(overview));
-    }
-    if let Some(overview) = setup.sign_ins {
-        model.apply(Action::SignInsLoaded(overview));
-    }
-    let (window, shell) = open_shell_options(
-        cx,
-        ShellOptions {
-            model,
-            intent_commands: Some(intents.clone()),
-            program_commands: Some(programs.clone()),
-            app_state: Some(AppStateStore::new(home.path())),
-            clock: Some(fixed_clock(NOW)),
-            ..Default::default()
-        },
-        // Tall enough for every section, with the room the Isolation and
-        // Sandbox groups take.
-        (1200., 4200.),
-    );
-    let state = shell.read_with(cx, |shell, _| shell.state().clone());
-    frame(cx, window);
-    Opened {
-        window,
-        state,
-        intents,
-        programs,
-        _home: home,
-    }
-}
-
-/// `design_overview()` with these `[agent_env]` names, each from a variable of the same name.
-fn secrets_of(names: &[&str]) -> SecretsOverview {
-    SecretsOverview {
-        agent_env: names.iter().map(|name| variable(name, env(name))).collect(),
-        ..design_overview()
-    }
-}
-
-fn frame(cx: &mut TestAppContext, window: WindowHandle<Root>) {
-    cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
-        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
-}
-
-fn with_window<R>(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
-) -> R {
-    let mut out = None;
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        out = Some(f(window, cx));
-    })
-    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
-    let Some(out) = out else {
-        panic!("the window gave nothing back");
-    };
-    out
-}
-
-fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
-    let id = id.into();
-    with_window(cx, window, |window, cx| window.click(id, cx));
-    frame(cx, window);
-}
-
-/// Clicks the field `id`, which gives it the focus, and types `typed`.
-fn type_into(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    id: impl Into<ElementId>,
-    typed: &str,
-) {
-    let id = id.into();
-    with_window(cx, window, |window, cx| {
-        window.click(id, cx);
-        window.input(typed, cx);
-    });
-    frame(cx, window);
-}
-
-fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
-    opened
-        .state
-        .update(cx, |state, cx| state.dispatch(action, cx));
-    frame(cx, opened.window);
 }
 
 #[gpui_kit::test]
