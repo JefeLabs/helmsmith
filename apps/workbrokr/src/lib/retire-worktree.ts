@@ -1445,8 +1445,11 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     // hand: one without its `gitdir` (git was part way through deleting it), which git lists
     // nowhere, so `worktree remove` cannot name it; and one an older git keeps. Only when the
     // registration still names this path, or none, and is not locked: either can change while the
-    // folder is deleted, and the token moves with the registration. git 2.56 removes one whose
-    // `gitdir` is there itself (its two refusals are tested)
+    // folder is deleted, and the token moves with the registration. git 2.54 and 2.56.1 remove one
+    // whose `gitdir` is there themselves; git's documentation (git-worktree(1), the release notes)
+    // does not say since which version, and this command needs 2.31 or later (`rev-parse
+    // --path-format`). The removal by hand is tested by the registration without its `gitdir`, and
+    // its two refusals by a lock and a repair made while the folder is deleted
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
     if (r.code !== 0) {
       if (existsSync(join(admin, 'locked')))
