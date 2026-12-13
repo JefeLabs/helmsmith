@@ -51,11 +51,14 @@ export function probe(
   env: NodeJS.ProcessEnv,
   timeoutMs: number = PROBE_CAP_MS,
 ): { healthy: boolean; last: string } {
+  // unbounded: a health check that prints a whole page is judged by its exit and last word, and
+  // not killed at spawnSync's 1 MiB
   const r = spawnSync('sh', ['-c', spec.health], {
     cwd,
     env,
     encoding: 'utf8',
     timeout: Math.max(100, timeoutMs),
+    maxBuffer: Number.POSITIVE_INFINITY,
   });
   const out = (r.stdout ?? '').trim();
   const last = out.split(/\s+/).filter(Boolean).pop() ?? '';
@@ -171,11 +174,13 @@ export async function stopServices(o: {
     for (const name of names) {
       const spec = o.m.services[name];
       o.onLog?.(`stopping ${name}: ${spec.stop}`);
+      // unbounded, so a stop command that prints more than 1 MiB is not killed part way
       const r = spawnSync('sh', ['-c', spec.stop], {
         cwd: o.cwd,
         env: o.env,
         encoding: 'utf8',
         timeout: STOP_COMMAND_TIMEOUT_MS,
+        maxBuffer: Number.POSITIVE_INFINITY,
       });
       if (r.error) o.onLog?.(`stop command for ${name} ${r.error.message}`);
     }
