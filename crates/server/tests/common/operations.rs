@@ -1166,6 +1166,19 @@ impl OpsFx {
         }
     }
 
+    /// One automatic `chat` call of a made-up operation and alert, of
+    /// monitor `monitor`, with `state`, made `hours_ago` before the monitors'
+    /// now, with no record.
+    pub async fn insert_automatic_call_of(&self, monitor: &str, state: CallState, hours_ago: i64) {
+        let mut call = self.automatic_call("made-up:op", OperationOutcome::Chat, state, hours_ago);
+        call.started_by = CallStarter::Alert {
+            alert_id: AlertId::new(),
+            monitor_id: monitor.to_owned(),
+            automatic: true,
+        };
+        self.insert_automatic(&call, &[]).await;
+    }
+
     /// One automatic `chat` call of operation `operation_id`, of a made-up
     /// monitor and alert, given ticket `record_id` as its one record.
     pub async fn insert_automatic_call_on(

@@ -522,3 +522,40 @@ async fn the_engine_s_first_pass_asks_the_operation_of_each_alert_it_opens() {
     assert_eq!(calls.len(), 2);
     assert!(calls.iter().all(|c| c.state == CallState::NotRun));
 }
+
+#[tokio::test]
+async fn a_follow_up_s_runs_of_the_day_are_counted_on_the_monitors_clock() {
+    // The monitors' clock runs 25 hours behind the real time: the day is theirs.
+    let fx = ops_fixture_with_follow_ups(1).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "{row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    // A run 2 hours before the monitors' now is of their day; one 25 hours before is not.
+    fx.insert_automatic_call_of(&monitor, CallState::Failed, 2)
+        .await;
+    fx.insert_automatic_call_of(&monitor, CallState::Failed, 25)
+        .await;
+    let one = fx.operations().follow_up(&monitor).await.unwrap().unwrap();
+    assert_eq!(one.runs_last_day, 1);
+    let listed = fx.operations().follow_ups().await.unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|f| (f.monitor_id.as_str(), f.runs_last_day))
+            .collect::<Vec<_>>(),
+        [(monitor.as_str(), 1)]
+    );
+}

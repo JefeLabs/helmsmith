@@ -53,15 +53,20 @@ fn is_plugin_s(id: &str) -> bool {
 struct Seen {
     watched: Vec<Watched>,
     defaults: AgentDefaults,
+    /// The monitors' time: their alerts open on it, so the automatic runs
+    /// those alerts make are counted on it too.
     now: DateTime<Utc>,
 }
 
 impl Seen {
-    async fn now(ops: &OperationService) -> Result<Seen, OperationError> {
+    async fn now(
+        ops: &OperationService,
+        monitors: &MonitorService,
+    ) -> Result<Seen, OperationError> {
         Ok(Seen {
             watched: ops.plugins.monitor_inputs().0,
             defaults: ops.store.agent_defaults().await?,
-            now: Utc::now(),
+            now: monitors.now(),
         })
     }
 }
@@ -321,11 +326,12 @@ impl OperationService {
         &self,
         monitor_id: &str,
     ) -> Result<Option<MonitorFollowUp>, OperationError> {
-        let monitor = self.monitor_service()?.get(monitor_id).await?;
+        let monitors = self.monitor_service()?;
+        let monitor = monitors.get(monitor_id).await?;
         let Some(on_alert) = self.store.follow_up(monitor_id).await? else {
             return Ok(None);
         };
-        let seen = Seen::now(self).await?;
+        let seen = Seen::now(self, monitors).await?;
         Ok(Some(self.shown(&monitor, on_alert, &seen).await?))
     }
 
@@ -337,9 +343,10 @@ impl OperationService {
     /// [`OperationError::Monitor`] when the monitors cannot be listed,
     /// [`OperationError::Store`] on a database failure.
     pub async fn follow_ups(&self) -> Result<Vec<MonitorFollowUp>, OperationError> {
-        let monitors = self.monitor_service()?.list(None).await?;
+        let service = self.monitor_service()?;
+        let monitors = service.list(None).await?;
         let stored = self.store.follow_ups().await?;
-        let seen = Seen::now(self).await?;
+        let seen = Seen::now(self, service).await?;
         let mut shown = Vec::new();
         for (monitor_id, on_alert) in stored {
             let Some(monitor) = monitors.iter().find(|m| m.id == monitor_id) else {
@@ -395,7 +402,7 @@ impl OperationService {
                 MAX_RUN_CAP,
             )));
         }
-        let seen = Seen::now(self).await?;
+        let seen = Seen::now(self, monitors).await?;
         {
             // The operation is not deleted or changed between its check and
             // the write.

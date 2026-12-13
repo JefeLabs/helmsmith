@@ -171,7 +171,8 @@ impl MonitorService {
         self
     }
 
-    fn now(&self) -> DateTime<Utc> {
+    /// The time on the service's clock, the one its alerts open on.
+    pub(crate) fn now(&self) -> DateTime<Utc> {
         (self.clock)()
     }
 
