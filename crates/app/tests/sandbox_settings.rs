@@ -38,7 +38,7 @@ use smithagents_app::views::settings::{
     secret_note_id, secret_way_id, tool_check_id, tool_error_id, tool_install_id, tool_line_id,
     tool_records_id, tool_warning_id, unplaced_line_id, way_option_id, BOX_POLICY_ERROR_ID,
     BOX_POLICY_HELP_ID, BOX_TOOLS_ERROR_ID, DOCKER_NOTE_ID, ROUTE_CANCEL_ID, ROUTE_EDITOR_ID,
-    ROUTE_ERROR_ID, ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
+    ROUTE_ERROR_ID, ROUTE_HEADER_NAME_ID, ROUTE_HEADER_STORED_ID, ROUTE_HOSTS_ID, ROUTE_SAVE_ID,
     SANDBOX_CONTAINER_NOTE_ID, SANDBOX_ERROR_ID, SANDBOX_GROUP_ID, SANDBOX_HELP_ID,
     SANDBOX_PART_ID,
 };
@@ -943,4 +943,112 @@ fn cancel_sends_nothing_and_save_waits_while_another_change_runs(cx: &mut TestAp
         disabled(cx, window, ROUTE_SAVE_ID),
         "one change of the record at a time"
     );
+}
+
+/// The refusal the route saves below meet.
+const ROUTE_REFUSED: &str = "The sandbox settings are not valid: a test's route rule";
+
+/// Two rows, `NPM_TOKEN` then `OCTO_TOKEN`, no route stored, and `NPM_TOKEN`'s
+/// editor open on a route sent to `registry.npmjs.org`.
+fn open_editing_npm(cx: &mut TestAppContext) -> Opened {
+    let opened = open_with(
+        cx,
+        Setup {
+            defaults: Some(sandbox_default(None)),
+            secrets: Some(secrets_of(&["NPM_TOKEN", "OCTO_TOKEN"])),
+            ..Setup::default()
+        },
+    );
+    let window = opened.window;
+    click(cx, window, edit_route_id(0));
+    click(cx, window, way_option_id(WayChoice::Sent));
+    type_into(cx, window, ROUTE_HOSTS_ID, "registry.npmjs.org");
+    opened
+}
+
+/// The daemon refuses the route save in flight.
+fn refuse_route(cx: &mut TestAppContext, opened: &Opened) {
+    opened.intents.answer(Err(FakeIntents::api_error(
+        400,
+        "invalid_sandbox_settings",
+        ROUTE_REFUSED,
+    )));
+    frame(cx, opened.window);
+}
+
+#[gpui_kit::test]
+fn a_refusal_while_the_editor_saves_shows_under_it(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    click(cx, window, ROUTE_SAVE_ID); // no answer yet: in flight
+    click(cx, window, ROUTE_CANCEL_ID);
+    click(cx, window, edit_route_id(1));
+    refuse_route(cx, &opened);
+    assert_eq!(
+        label_of(cx, window, ROUTE_ERROR_ID).as_deref(),
+        Some(ROUTE_REFUSED),
+        "neither Cancel nor another row took the saving editor away"
+    );
+    assert_eq!(
+        label_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
+        Some("registry.npmjs.org"),
+        "the editor is the one that saved"
+    );
+}
+
+#[gpui_kit::test]
+fn the_editor_s_controls_wait_while_it_saves(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    click(cx, window, header_option_id(HeaderChoice::Named));
+    type_into(cx, window, ROUTE_HEADER_NAME_ID, "X-Test-Header");
+    click(cx, window, ROUTE_SAVE_ID); // no answer yet: in flight
+    for id in [
+        ElementId::from(ROUTE_CANCEL_ID),
+        edit_route_id(0),
+        edit_route_id(1),
+        way_option_id(WayChoice::Given),
+        header_option_id(HeaderChoice::Bearer),
+    ] {
+        assert!(
+            disabled(cx, window, id),
+            "a control of the editor is available while it saves"
+        );
+    }
+    click(cx, window, way_option_id(WayChoice::Given));
+    type_into(cx, window, ROUTE_HOSTS_ID, ".more");
+    type_into(cx, window, ROUTE_HEADER_NAME_ID, "-more");
+    assert_eq!(
+        label_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
+        Some("registry.npmjs.org"),
+        "the hosts wait"
+    );
+    assert_eq!(
+        label_of(cx, window, ROUTE_HEADER_NAME_ID).as_deref(),
+        Some("X-Test-Header"),
+        "the header's name waits"
+    );
+    refuse_route(cx, &opened);
+    assert!(
+        !disabled(cx, window, ROUTE_CANCEL_ID),
+        "a refusal frees the editor"
+    );
+    replace_text(cx, window, ROUTE_HOSTS_ID, "npm.example.com");
+    assert_eq!(
+        label_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
+        Some("npm.example.com"),
+        "the hosts take typing again"
+    );
+}
+
+#[gpui_kit::test]
+fn edit_route_on_the_open_row_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let opened = open_editing_npm(cx);
+    let window = opened.window;
+    click(cx, window, edit_route_id(0));
+    assert_eq!(
+        label_of(cx, window, ROUTE_HOSTS_ID).as_deref(),
+        Some("registry.npmjs.org")
+    );
+    assert!(opened.intents.calls.borrow().is_empty());
 }

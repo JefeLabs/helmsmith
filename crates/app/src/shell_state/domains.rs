@@ -2073,9 +2073,10 @@ impl PluginsState {
     }
 }
 
-/// Owned ONLY by [`SecretsState`] and observed by
-/// [`SecretsSection`](crate::views::settings::secrets::SecretsSection) and by
-/// Settings' sandbox routes, the secrets list of the Sandbox part.
+/// Owned ONLY by [`SecretsState`] and observed by four Settings views:
+/// [`SecretsSection`](crate::views::settings::secrets::SecretsSection),
+/// Sign-ins' `SignInsSection` and its `AssignForm`, and the Sandbox part's
+/// secrets list (`SandboxRoutes`).
 #[derive(Default)]
 pub struct SecretsState {
     secrets: Option<SecretsOverview>,

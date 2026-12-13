@@ -190,9 +190,24 @@ impl SandboxRoutes {
             .cloned()
     }
 
+    /// Whether the open editor's save waits for the daemon's answer: the
+    /// editor and every row's `Edit route` wait with it, so its answer always
+    /// has the editor that sent it to show under.
+    fn saving(&self) -> bool {
+        self.editor.as_ref().is_some_and(|editor| editor.saving)
+    }
+
     /// Opens the editor of `variable` in place of any other, filled with its
-    /// stored route.
+    /// stored route. On the row whose editor is open it does nothing, so what
+    /// was typed stays; nothing opens while a save waits.
     fn open_editor(&mut self, variable: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let open_here = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.variable == variable);
+        if open_here || self.saving() {
+            return;
+        }
         let form = route_form(self.stored_route(variable, cx).as_ref());
         self.hosts_input
             .update(cx, |input, cx| input.set_value(form.hosts, window, cx));
@@ -210,6 +225,9 @@ impl SandboxRoutes {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.saving() {
+            return;
+        }
         self.editor = None;
         cx.notify();
     }
@@ -230,9 +248,6 @@ impl SandboxRoutes {
             header: editor.header,
             header_name: self.header_name_input.read(cx).value().to_string(),
         };
-        // The variable, the hosts and the header's name are the owner's:
-        // only the choices are logged.
-        tracing::debug!(way = ?form.way, header = ?form.header, "route saved");
         let change = SandboxChange::Route {
             variable: editor.variable.clone(),
             route: route_of(&editor.variable, &form),
@@ -245,6 +260,11 @@ impl SandboxRoutes {
             coordinator.set_defaults(DefaultsControl::Route, defaults, window, cx);
         });
         let saving = self.coordinator.read(cx).busy() == Some(DefaultsControl::Route);
+        if saving {
+            // The variable, the hosts and the header's name are the owner's:
+            // only the choices are logged.
+            tracing::debug!(way = ?form.way, header = ?form.header, "route saved");
+        }
         if let Some(editor) = self.editor.as_mut() {
             editor.sent = true;
             editor.saving = saving;
@@ -273,8 +293,13 @@ impl SandboxRoutes {
         }
     }
 
+    /// The open editor, unless its save waits for the daemon's answer.
+    fn editor_to_change(&mut self) -> Option<&mut RouteEditor> {
+        self.editor.as_mut().filter(|editor| !editor.saving)
+    }
+
     fn choose_way(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(way), Some(editor)) = (WAYS.get(ix).copied(), self.editor.as_mut()) else {
+        let (Some(way), Some(editor)) = (WAYS.get(ix).copied(), self.editor_to_change()) else {
             return;
         };
         editor.way = way;
@@ -282,7 +307,8 @@ impl SandboxRoutes {
     }
 
     fn step_way(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(next) = next_handle_index(&self.way_handles, false, forward, window) else {
+        let saving = self.saving();
+        let Some(next) = next_handle_index(&self.way_handles, saving, forward, window) else {
             return;
         };
         self.way_handles[next].focus(window, cx);
@@ -290,7 +316,8 @@ impl SandboxRoutes {
     }
 
     fn choose_header(&mut self, ix: usize, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(header), Some(editor)) = (HEADER_CHOICES.get(ix).copied(), self.editor.as_mut())
+        let (Some(header), Some(editor)) =
+            (HEADER_CHOICES.get(ix).copied(), self.editor_to_change())
         else {
             return;
         };
@@ -299,7 +326,8 @@ impl SandboxRoutes {
     }
 
     fn step_header(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(next) = next_handle_index(&self.header_handles, false, forward, window) else {
+        let saving = self.saving();
+        let Some(next) = next_handle_index(&self.header_handles, saving, forward, window) else {
             return;
         };
         self.header_handles[next].focus(window, cx);
@@ -361,6 +389,7 @@ impl SandboxRoutes {
             .editor
             .as_ref()
             .filter(|editor| way.editable && editor.variable == way.name);
+        let saving = self.saving();
         let variable = way.name.clone();
         v_flex()
             .w_full()
@@ -392,6 +421,7 @@ impl SandboxRoutes {
                                 .outline()
                                 .small()
                                 .flex_none()
+                                .disabled(saving)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.open_editor(&variable, window, cx)
                                 })),
@@ -451,7 +481,7 @@ impl SandboxRoutes {
                 WAY_IN_CAPTION,
                 options,
                 &self.way_handles,
-                false,
+                editor.saving,
                 paint,
                 Self::choose_way,
                 Self::step_way,
@@ -487,6 +517,7 @@ impl SandboxRoutes {
                             .label(CANCEL_LABEL)
                             .ghost()
                             .small()
+                            .disabled(editor.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
             )
@@ -518,7 +549,8 @@ impl SandboxRoutes {
                 Input::new(&self.hosts_input)
                     .id(ROUTE_HOSTS_ID)
                     .aria_label(HOSTS_CAPTION)
-                    .small(),
+                    .small()
+                    .disabled(editor.saving),
             )
             .child(
                 Label::new(HOSTS_HELP)
@@ -540,7 +572,7 @@ impl SandboxRoutes {
                 HEADER_CAPTION,
                 options,
                 &self.header_handles,
-                false,
+                editor.saving,
                 paint,
                 Self::choose_header,
                 Self::step_header,
@@ -551,7 +583,8 @@ impl SandboxRoutes {
                     Input::new(&self.header_name_input)
                         .id(ROUTE_HEADER_NAME_ID)
                         .aria_label(HEADER_NAME_CAPTION)
-                        .small(),
+                        .small()
+                        .disabled(editor.saving),
                 )
             })
     }
