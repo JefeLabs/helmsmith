@@ -1156,9 +1156,19 @@ function unchangedSinceMarker(
 
 const TOKEN_FILE = 'workbrokr-retiring';
 const marksDir = (common: string) => join(common, 'workbrokr', 'retiring');
+/**
+ * The token a registration holds: undefined only when it or its token file is not there. One it
+ * cannot search (its folder, or the folder of registrations) is FOLDER_UNREADABLE, as git lists
+ * such a registration nowhere, which would read as after a prune.
+ */
 const readToken = (admin: string) => {
-  const f = join(admin, TOKEN_FILE);
-  return existsSync(f) ? readFileSync(f, 'utf8').trim() : undefined;
+  try {
+    return readFileSync(join(admin, TOKEN_FILE), 'utf8').trim();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw unreadable(admin, err);
+  }
 };
 
 function allMarks(common: string): { file: string; mark: Mark }[] {
@@ -1240,7 +1250,7 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     // (git's documentation does not say it goes only after the folder): stale too, its branch kept,
     // until `git worktree prune` removes it
     const registration = join(s.common, 'worktrees', m.name);
-    if (existsSync(registration) && readToken(registration) === m.token) return 'stale';
+    if (readToken(registration) === m.token) return 'stale';
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
     // `.git` of its own, is finished, or an empty one, as the removal leaves between its marker
     // and the folder
@@ -1448,7 +1458,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     }
   } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
-  if (existsSync(admin) && readToken(admin) === mark.token) {
+  if (readToken(admin) === mark.token) {
     // with the folder gone, git drops only the registration; one an older git keeps is removed by
     // hand, but only when the registration still names this path (its `gitdir` there and naming
     // it) and is not locked: either can change while the folder is deleted, and the token moves

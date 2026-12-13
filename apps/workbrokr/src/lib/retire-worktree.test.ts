@@ -1656,6 +1656,40 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(existsSync(wt)).toBe(false);
   });
 
+  // as root every folder can be searched
+  it.skipIf(process.getuid?.() === 0).each([
+    ['the registration', () => registration()],
+    ['the folder of registrations', () => dirname(registration())],
+  ])(
+    'FOLDER_UNREADABLE: %s it cannot search is no proof of a prune: the rerun refuses, keeps the mark and the branch, and finishes once it can',
+    async (_what, folder) => {
+      push();
+      await expect(
+        retire({
+          removeFolder: (p) => {
+            rmdirSync(p);
+            throw new Error('cut off');
+          },
+        }),
+      ).rejects.toThrow('cut off');
+      // git lists a registration it cannot read nowhere, as after a prune
+      const path = realpathSync(registration());
+      chmodSync(folder(), 0o000);
+      try {
+        expect(listed()).not.toContain(wt);
+        await expect(retire()).rejects.toMatchObject({
+          code: 'FOLDER_UNREADABLE',
+          details: { path },
+        });
+      } finally {
+        chmodSync(folder(), 0o755);
+      }
+      expect(marks()).toHaveLength(1);
+      expect(branchExists('feat/x')).toBe(true);
+      expect((await retire()).message).toMatch(/finished a removal that was cut off/);
+    },
+  );
+
   it('WORKTREE_INVALID: a registration that lost its gitdir after a cut-off no longer proves it names this path: the branch is kept, and `git worktree prune` removes the registration', async () => {
     push();
     await expect(
