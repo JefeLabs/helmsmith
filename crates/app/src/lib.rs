@@ -44,6 +44,7 @@ pub mod monitor_form_vm;
 pub mod monitors;
 pub mod notifier;
 pub mod operations;
+pub mod operations_vm;
 pub mod persistence;
 pub mod plugins_model;
 pub mod pull_request_vm;

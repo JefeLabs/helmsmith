@@ -19,7 +19,8 @@ use smithagents_app::operations::OperationsRead;
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_client::ClientError;
 use smithagents_core::ids::{OperationCallId, RepoId};
-use smithagents_core::plugin::RecordRef;
+use smithagents_core::monitor::{Alert, AlertRecord, Monitor, MonitorKind, MonitorTarget};
+use smithagents_core::plugin::{RecordRef, ResourceStatus};
 use smithagents_core::prompt_operation::{
     CallPreview, CallStarter, CallState, CallTarget, CapSetting, MonitorFollowUp,
     NewPromptOperation, OnAlert, OperationAppliesTo, OperationCall, OperationCallsQuery,
@@ -28,7 +29,7 @@ use smithagents_core::prompt_operation::{
 };
 use uuid::Uuid;
 
-use super::monitors::alert_id;
+use super::monitors::{alert, alert_id, monitor};
 use super::tools::github_status;
 
 /// When call 0 was made; call `n` was made `n` seconds later.
@@ -77,6 +78,63 @@ pub fn plugin_operation(plugin: &str, id: &str, scope: OperationScope) -> Prompt
         resource: "issue".into(),
     };
     op
+}
+
+/// [`operation`] `id`, bound to every resource of `shape` in place of
+/// GitHub's `issue`.
+pub fn shape_operation(id: &str, scope: OperationScope, shape: &str) -> PromptOperation {
+    let mut op = operation(id, scope);
+    op.applies_to.target = OperationTarget::Shape {
+        shape: shape.into(),
+    };
+    op
+}
+
+/// [`operation`] `id`, over GitHub's `pull_request` in place of its `issue`.
+pub fn other_resource_operation(id: &str, scope: OperationScope) -> PromptOperation {
+    let mut op = operation(id, scope);
+    op.applies_to.target = OperationTarget::Resource {
+        plugin_id: "github".into(),
+        resource: "pull_request".into(),
+    };
+    op
+}
+
+/// `tools::github_status()`'s `issue`: labelled `Issues`, of shape `ticket`.
+pub fn github_issue_resource() -> ResourceStatus {
+    github_status()
+        .resources
+        .into_iter()
+        .find(|resource| resource.kind == "issue")
+        .unwrap_or_else(|| panic!("github_status() has no issue"))
+}
+
+/// A person's monitor `id`, labelled `label`, on and of `kind`, over GitHub's
+/// `issue` (as `monitors::monitor` builds one over `pulls`).
+pub fn issue_monitor(id: &str, label: &str, kind: MonitorKind) -> Monitor {
+    Monitor {
+        label: label.into(),
+        kind,
+        target: MonitorTarget::Resource {
+            plugin_id: "github".into(),
+            resource: "issue".into(),
+        },
+        ..monitor(id)
+    }
+}
+
+/// `monitors::alert` `n` of `monitor_id`, about record `record_id` of
+/// GitHub's `issue`.
+pub fn issue_alert(n: u32, monitor_id: &str, record_id: &str) -> Alert {
+    Alert {
+        record: Some(AlertRecord {
+            plugin_id: "github".into(),
+            resource: "issue".into(),
+            id: record_id.into(),
+            title: format!("Issue {record_id}"),
+        }),
+        ..alert(n, monitor_id)
+    }
 }
 
 /// Call `n`'s id: the UUID whose number is `n`.
