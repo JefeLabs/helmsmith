@@ -537,6 +537,16 @@ fn a_save_answered_under_another_dialog_closes_no_dialog(cx: &mut TestAppContext
     with_window(cx, window, |window, cx| window.close_dialog(cx));
     frame(cx, window);
     assert!(!drawn(cx, window, OVER_ID));
+    // Saved, the sheet takes no more edits: its menus and boxes are off.
+    for menu in [OP_APPLIES_TO_ID, OP_PROGRAM_ID, OP_INSERT_ID] {
+        assert!(!enabled(cx, window, menu), "{menu} is still on");
+    }
+    type_into(cx, window, form_control_id("label"), "Changed");
+    assert_eq!(
+        value(cx, window, form_control_id("label")),
+        "Triage this issue",
+        "the Label box took an edit"
+    );
     click(cx, window, OP_CANCEL_ID);
     assert!(
         !drawn(cx, window, OPERATION_SHEET_ID),
@@ -755,6 +765,68 @@ fn a_model_and_level_picked_then_no_longer_listed_are_still_named(cx: &mut TestA
             .last()
             .map(String::as_str),
         Some("High thinking")
+    );
+}
+
+/// A model picked whose program then lists none is still shown, as it is
+/// still sent.
+#[gpui_kit::test]
+fn a_model_picked_then_its_list_empties_is_still_named(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    choose(cx, window, OP_MODEL_ID, 2);
+    assert_eq!(
+        text(cx, window, OP_MODEL_ID).as_deref(),
+        Some("Claude Sonnet")
+    );
+    let mut none = programs_with_models();
+    for entry in &mut none.programs {
+        if entry.program == AgentProgram::ClaudeCode {
+            entry.models.clear();
+        }
+    }
+    dispatch(cx, &opened, Action::ProgramsLoaded(none));
+    assert_eq!(text(cx, window, OP_MODEL_ID).as_deref(), Some("sonnet"));
+    assert_eq!(
+        entries(cx, window, OP_MODEL_ID).last().map(String::as_str),
+        Some("sonnet")
+    );
+}
+
+/// The sheet's content is a group named by its title: the keyboard lands on
+/// it when a press falls between its controls.
+#[gpui_kit::test]
+fn the_sheet_is_named_by_its_title(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    let named = |cx: &mut TestAppContext| {
+        with_window(cx, window, |window, _| {
+            let sheet = window.find(OPERATION_SHEET_ID);
+            (sheet.role(), sheet.label().map(str::to_owned))
+        })
+    };
+    open_sheet(cx, &opened, issue_draft());
+    assert_eq!(
+        named(cx),
+        (
+            Some(Role::Group),
+            Some("New prompt-based operation".to_owned())
+        )
+    );
+    click(cx, window, OP_CANCEL_ID);
+    let stored = operation("op1", OperationScope::Row);
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    assert_eq!(
+        named(cx),
+        (
+            Some(Role::Group),
+            Some("Edit prompt-based operation".to_owned())
+        )
     );
 }
 

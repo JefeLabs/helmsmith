@@ -139,6 +139,8 @@ pub struct InputForm {
     problems: Vec<Problem>,
     /// A line of help under a field, by its key.
     helps: HashMap<String, String>,
+    /// Every control is off ([`set_off`](Self::set_off)).
+    off: bool,
     focus: FocusHandle,
     /// One for each box: an edit takes the problem under its field away.
     _edits: Vec<Subscription>,
@@ -239,6 +241,7 @@ impl InputForm {
             slots,
             problems: Vec::new(),
             helps: HashMap::new(),
+            off: false,
             focus: cx.focus_handle(),
             _edits: edits,
         };
@@ -279,6 +282,12 @@ impl InputForm {
     /// Puts `text` under the field `key`, in small type, as help.
     pub fn set_help(&mut self, key: &str, text: &str, cx: &mut Context<Self>) {
         self.helps.insert(key.to_owned(), text.to_owned());
+        cx.notify();
+    }
+
+    /// Turns every control off, or on again: an off control takes no edit.
+    pub fn set_off(&mut self, off: bool, cx: &mut Context<Self>) {
+        self.off = off;
         cx.notify();
     }
 
@@ -537,6 +546,7 @@ impl InputForm {
                         .id(id)
                         .aria_label(label)
                         .small()
+                        .disabled(self.off)
                         .into_any_element(),
                 ),
             ),
@@ -549,7 +559,12 @@ impl InputForm {
                         .test_support()
                         .aria_label(label.clone())
                         .w_full()
-                        .child(Textarea::new(area).aria_label(label).small())
+                        .child(
+                            Textarea::new(area)
+                                .aria_label(label)
+                                .small()
+                                .disabled(self.off),
+                        )
                         .into_any_element(),
                 ),
             ),
@@ -560,6 +575,7 @@ impl InputForm {
                         .label(label)
                         .small()
                         .checked(*ticked)
+                        .disabled(self.off)
                         .on_click(cx.listener(move |this, ticked: &bool, _, cx| {
                             this.tick(index, *ticked, cx)
                         }))
@@ -594,7 +610,7 @@ impl InputForm {
                                     .outline()
                                     .small()
                                     .dropdown_caret(true)
-                                    .disabled(!usable),
+                                    .disabled(!usable || self.off),
                                 move |menu, _, _| {
                                     choice_menu(
                                         menu,

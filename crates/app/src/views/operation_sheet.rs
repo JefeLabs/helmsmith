@@ -30,7 +30,8 @@
 //!   closes the sheet, goes to the model and is said in the status bar. The
 //!   kit closes only the newest dialog, so while another dialog is over the
 //!   sheet the answer closes nothing: the sheet stays, says it was saved,
-//!   offers no Save, and `Cancel` reads `Close`.
+//!   offers no Save, and `Cancel` reads `Close`. Saved, its menus and boxes
+//!   are off: an edit there would go nowhere.
 //! - **A refusal stays in the sheet,** as the daemon gave it, with every box
 //!   and menu as it was.
 //! - **A create is not idempotent.** A second Save while one is out sends
@@ -43,6 +44,9 @@
 //!   nothing until the answer or the timeout, so no answer is lost.
 //! - **Enter saves nothing and an outside click closes nothing:** what was
 //!   typed is not lost to a stray key or click. Escape and `Cancel` close it.
+//! - **The content is a group named by the sheet's title.** A press between
+//!   its controls puts the keyboard there, and assistive tools then say the
+//!   sheet rather than an unnamed group.
 //!
 //! The log holds whether the sheet edits, a saved operation's id and a
 //! refusal's status and code: never a label, a prompt or the daemon's
@@ -58,8 +62,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, TestSupportExt as _, WeakEntity, Window,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
+    Window,
 };
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::ids::RepoId;
@@ -385,6 +390,8 @@ impl OperationSheet {
         let said = saved_text(&operation.label);
         ShellDispatcher::dispatch(&self.services, Action::OperationUpserted(operation), cx);
         self.saved = true;
+        // Saved, the sheet takes no more edits: they would go nowhere.
+        self.input.update(cx, |input, cx| input.set_off(true, cx));
         self.note = Some(said.clone().into());
         self.services.chrome.update(cx, |chrome, cx| {
             chrome.set_status(StatusMessage::info(said), false, cx);
@@ -603,12 +610,12 @@ impl OperationSheet {
             .model
             .as_deref()
             .filter(|_| self.stored.program == Some(program));
-        let menu = program_model_menu(
-            program,
-            stored,
-            program_status(intents, program),
-            intents.agent_defaults(),
-        )?;
+        let (status, defaults) = (program_status(intents, program), intents.agent_defaults());
+        // A model picked is drawn even when the program lists none, so a
+        // pick is never sent unseen.
+        let menu = program_model_menu(program, stored, status, defaults).or_else(|| {
+            program_model_menu(program, self.draft.model.as_deref(), status, defaults)
+        })?;
         // A model no longer listed is named by its id, as a stored one is.
         Some(
             Menu::choice(
@@ -662,9 +669,14 @@ impl OperationSheet {
         )
     }
 
+    /// The menus are off while a save is out, and for good once saved.
+    fn menus_off(&self) -> bool {
+        self.saving.is_busy() || self.saved
+    }
+
     /// `Applies to`, `Scope`, the two boxes and `Insert a field`.
     fn what_it_says(&self, muted: Hsla, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (off, sheet) = (self.saving.is_busy(), cx.entity().downgrade());
+        let (off, sheet) = (self.menus_off(), cx.entity().downgrade());
         vec![
             captioned(
                 APPLIES_TO_LABEL,
@@ -688,7 +700,7 @@ impl OperationSheet {
     /// `Outcome` and its lines, `Repository`, `Program` and its line, and
     /// `Model` and `Thinking` while a program is chosen.
     fn how_it_runs(&self, muted: Hsla, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let (off, sheet) = (self.saving.is_busy(), cx.entity().downgrade());
+        let (off, sheet) = (self.menus_off(), cx.entity().downgrade());
         let note = intent_note(&self.draft).map(|note| help(OP_INTENT_NOTE_ID, note, muted));
         let choose = self
             .draft
@@ -798,10 +810,19 @@ impl Render for OperationSheet {
                 .text_sm()
                 .text_color(note_color)
         });
+        let title = if self.draft.edit_of.is_some() {
+            EDIT_TITLE
+        } else {
+            NEW_TITLE
+        };
         v_flex()
             .id(OPERATION_SHEET_ID)
             .test_support()
             .track_focus(&self.sheet_focus)
+            // A press between the controls puts the keyboard here: named, so
+            // assistive tools say the sheet rather than an unnamed group.
+            .role(Role::Group)
+            .aria_label(title)
             .w_full()
             .gap_3()
             .children(self.what_it_says(muted, cx))
