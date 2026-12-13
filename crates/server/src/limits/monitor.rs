@@ -417,10 +417,14 @@ impl LimitsMonitor {
         }
     }
 
-    /// The plan notes ([`Self::set_plan_note`]), in program order.
-    fn plan_notes(&self) -> Vec<PlanNote> {
+    /// The plan notes ([`Self::set_plan_note`]), in program order. While agy
+    /// runs on a key (`agy_on_key`, the holds' own answer), agy's is withheld:
+    /// a key's runs are not governed by the plan, so the note would only
+    /// alarm. It stays stored, and shows again once key use turns false.
+    fn plan_notes(&self, agy_on_key: bool) -> Vec<PlanNote> {
         lock(&self.inner.plan_notes)
             .iter()
+            .filter(|(&program, _)| !(agy_on_key && program == AgentProgram::Agy))
             .map(|(&program, message)| PlanNote {
                 program,
                 message: message.clone(),
@@ -485,6 +489,7 @@ impl LimitsMonitor {
             )
         };
         let (last_start, started_at) = self.starts(now);
+        let agy_on_key = self.agy_key.on_key() == Some(true);
         let holds = rules::holds(&Inputs {
             now,
             limits,
@@ -500,7 +505,7 @@ impl LimitsMonitor {
             last_start,
             started_at,
             agy_model: self.agy_model(&defaults),
-            agy_on_key: self.agy_key.on_key() == Some(true),
+            agy_on_key,
         });
         let disks = iter::once(disk_status(None, home_disk))
             .chain(
@@ -519,7 +524,7 @@ impl LimitsMonitor {
             usage: UsageStatus { day, week },
             plan: rules::shown_plan(&plan, now),
             holds,
-            plan_notes: self.plan_notes(),
+            plan_notes: self.plan_notes(agy_on_key),
         })
     }
 
@@ -996,9 +1001,13 @@ impl Drop for Running {
 
 /// Whether `status` says more than `old` did than the machine's numbers
 /// moving: other holds (whatever the numbers in them), other plan readings
-/// shown, or other usage.
+/// shown, other usage, or other plan notes (agy's is withheld while it runs
+/// on a key, and a turn's write of key use publishes nothing itself).
 fn changed(old: &LimitsStatus, status: &LimitsStatus) -> bool {
-    old.plan != status.plan || old.usage != status.usage || !same_holds(&old.holds, &status.holds)
+    old.plan != status.plan
+        || old.usage != status.usage
+        || old.plan_notes != status.plan_notes
+        || !same_holds(&old.holds, &status.holds)
 }
 
 /// The same holds, whatever the machine's numbers in them.

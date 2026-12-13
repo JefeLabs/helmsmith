@@ -1725,8 +1725,9 @@ fn plan_start() -> DateTime<Utc> {
 /// line in `records/runs` for each run but `--version` (counted here, since a
 /// run agy refuses for its folder exits before fake-agy logs it); `control/`
 /// read at each run (`version`, exported as `FAKE_AGY_VERSION`; `refuse`,
-/// which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1` while it is there; `usage`, the
-/// file `/usage` prints); a run's pid in `records/pid`; then `extra`.
+/// which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1` while it is there; `sleep`,
+/// exported as `FAKE_AGY_USAGE_SLEEP`; `usage`, the file `/usage` prints); a
+/// run's pid in `records/pid`; then `extra`.
 fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
     let at = |path: &str| sh_quoted(&tmp.join(path).to_string_lossy());
     let control = at("control");
@@ -1734,6 +1735,7 @@ fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
         "if [ \"$#\" -ne 1 ] || [ \"$1\" != --version ]; then echo run >> {runs}; fi\n\
          if [ -f {control}/version ]; then FAKE_AGY_VERSION=$(cat {control}/version); export FAKE_AGY_VERSION; fi\n\
          if [ -f {control}/refuse ]; then export FAKE_AGY_REFUSE_GEMINI_DIR=1; fi\n\
+         if [ -f {control}/sleep ]; then FAKE_AGY_USAGE_SLEEP=$(cat {control}/sleep); export FAKE_AGY_USAGE_SLEEP; fi\n\
          export FAKE_AGY_CONTROL_DIR={control}\n\
          export FAKE_AGY_PID_FILE={pid}\n",
         runs = at("records/runs"),
@@ -2204,6 +2206,32 @@ async fn a_pinned_unknown_puts_a_note_and_a_reading_takes_it_away() {
         4,
         "and its windows are recorded"
     );
+}
+
+/// Check again pressed while a turn's plan run runs: the pin that run leaves
+/// is forgotten too, so Check again runs agy once more and the note goes.
+#[tokio::test]
+async fn check_again_during_a_turns_plan_run_forgets_the_pin_it_leaves() {
+    let fx = PlanFx::with_limit(&[], Some(Duration::from_secs(2))).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    fx.later(61);
+    // The turn's plan run sleeps past the limit (2 s), so it ends pinned.
+    fx.control("sleep", "30");
+    fx.service
+        .record_run(AgentProgram::Agy, RunEnd::Answered, None)
+        .await;
+    let pid_file = fx.agy.dir("records").join("pid");
+    wait_until("the turn's plan run", Duration::from_secs(15), || {
+        std::fs::read_to_string(&pid_file).is_ok_and(|text| text.trim().parse::<i32>().is_ok())
+    })
+    .await;
+    // Read by that run already; the next reads its four windows.
+    fx.uncontrol("sleep");
+    // Pressed while the turn's run holds the plan run's lock.
+    fx.check().await;
+    assert_eq!(fx.runs(), 3, "Check again ran agy after the turn's run");
+    assert_eq!(fx.plan_notes().await, [], "a reading takes the note away");
 }
 
 #[tokio::test]

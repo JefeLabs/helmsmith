@@ -22,6 +22,7 @@ use tempfile::TempDir;
 
 use super::{FixedClock, LimitsMonitor, MachineProbe, ScriptedProbe, StartGate, WallClock};
 use crate::events::EventBus;
+use crate::harness::agy::AgyKeyUse;
 use crate::programs::plan_unread;
 use crate::store::AGENT_DEFAULTS_KEY;
 use crate::store::{RunKind, RunUsageRow, Store};
@@ -1306,4 +1307,64 @@ async fn a_plan_note_is_listed_until_cleared() {
         service.set_plan_note(program, None).await;
     }
     assert_eq!(f.published().len(), before + 2, "no note to clear");
+}
+
+/// agy's plan note, as the program service sets it.
+fn agy_note() -> PlanNote {
+    PlanNote {
+        program: AgentProgram::Agy,
+        message: "agy's plan limits could not be read. Check again to try again.".into(),
+    }
+}
+
+/// `f`'s monitor given a key-use note of its own, and agy's plan note set.
+async fn noted(f: &Fx) -> (LimitsMonitor, AgyKeyUse) {
+    let key = AgyKeyUse::default();
+    let m = f.m.clone().with_agy_key_use(key.clone());
+    m.set_plan_note(AgentProgram::Agy, Some(plan_unread(AgentProgram::Agy)))
+        .await;
+    (m, key)
+}
+
+/// The plan notes of the last `limits_updated`.
+fn last_notes(f: &Fx) -> Option<Vec<PlanNote>> {
+    f.published().last().map(|status| status.plan_notes.clone())
+}
+
+#[tokio::test]
+async fn a_plan_note_is_withheld_once_agy_runs_on_a_key() {
+    let f = fx().await;
+    let (m, key) = noted(&f).await;
+    let before = f.published().len();
+    // A turn given a key writes it, and publishes nothing; the next sample
+    // publishes the status without the note.
+    key.record(true);
+    m.sample_now().await;
+    assert_eq!(m.status().await.unwrap().plan_notes, []);
+    assert_eq!(f.published().len(), before + 1, "an update is published");
+    assert_eq!(last_notes(&f), Some(vec![]));
+}
+
+#[tokio::test]
+async fn the_plan_note_shows_again_when_agy_leaves_its_key() {
+    let f = fx().await;
+    let (m, key) = noted(&f).await;
+    key.record(true);
+    m.recheck_holds().await;
+    assert_eq!(m.status().await.unwrap().plan_notes, [], "withheld");
+    let before = f.published().len();
+    key.record(false);
+    m.sample_now().await;
+    assert_eq!(m.status().await.unwrap().plan_notes, [agy_note()]);
+    assert_eq!(f.published().len(), before + 1, "an update is published");
+    assert_eq!(last_notes(&f), Some(vec![agy_note()]));
+}
+
+#[tokio::test]
+async fn with_key_use_not_known_the_plan_note_shows() {
+    let f = fx().await;
+    let (m, key) = noted(&f).await;
+    assert_eq!(key.on_key(), None);
+    assert_eq!(m.status().await.unwrap().plan_notes, [agy_note()]);
+    assert_eq!(last_notes(&f), Some(vec![agy_note()]));
 }

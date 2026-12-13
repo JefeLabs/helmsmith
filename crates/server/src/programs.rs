@@ -906,11 +906,14 @@ impl ProgramService {
     }
 
     /// Each program's plan run ([`Self::plan_run`]), one after another; with
-    /// `again` (Check again), each pinned answer is forgotten first. A
-    /// program with no plan run (removed, turned off or no longer found)
-    /// loses its plan note, so a note never outlives the run it speaks of.
+    /// `again` (Check again), each pinned answer is forgotten first, under
+    /// the plan run's lock: a run in progress (a turn's) ends first, so a pin
+    /// it leaves is forgotten too. A program with no plan run (removed,
+    /// turned off or no longer found) loses its plan note, so a note never
+    /// outlives the run it speaks of.
     async fn plan_runs(&self, again: bool) {
         if again {
+            let _one = self.plans.run.lock().await;
             self.plans.last().retain(|_, (_, _, run)| {
                 !matches!(run.answer, PlanRunAnswer::Unknown { pinned: true })
             });
