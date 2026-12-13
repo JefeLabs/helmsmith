@@ -380,24 +380,114 @@ function submoduleChecks(s: Scene, e: Listed, admin: string): Set<string> {
   return initialized;
 }
 
-/**
- * The folder of every git repository below the worktree's root that is neither the worktree itself
- * nor one of its initialized submodules: a `.git` file or folder anywhere, ignored folders
- * included, as `git status` lists no ignored folder and only an untracked one's top. The walk goes
- * on into each, as a dependency checkout may hold repositories of its own.
- */
-function nestedRepositories(root: string, own: Set<string>): string[] {
-  const found: string[] = [];
+/** What the first walk of a worktree finds below its root, ignored folders included. */
+interface Survey {
+  /**
+   * The folder of every git repository that is neither the worktree itself nor one of its
+   * initialized submodules: a `.git` file or folder anywhere, as `git status` lists no ignored
+   * folder and only an untracked one's top. The walk goes on into each, as a dependency checkout
+   * may hold repositories of its own.
+   */
+  repos: string[];
+  /** Every `.gitignore` file (never one inside a `.git`). */
+  ignoreFiles: string[];
+}
+
+function survey(root: string, own: Set<string>): Survey {
+  const found: Survey = { repos: [], ignoreFiles: [] };
   const walk = (dir: string) => {
     for (const d of entriesOf(dir)) {
       const p = join(dir, d.name);
       if (d.name === '.git') {
-        if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.push(dir);
+        if ((d.isFile() || d.isDirectory()) && !own.has(p)) found.repos.push(dir);
       } else if (d.isDirectory()) walk(p);
+      else if (d.name === '.gitignore' && d.isFile()) found.ignoreFiles.push(p);
     }
   };
   walk(root);
   return found;
+}
+
+/**
+ * The innermost repository holding `path`, whose ignore rules apply to it: the worktree, or one of
+ * its initialized submodules (`own` holds the `.git` of each), with its git folder; or why that
+ * cannot be told.
+ */
+function holderOf(
+  e: Listed,
+  admin: string,
+  own: Set<string>,
+  path: string,
+): { holder: string; gitDir: string } | string {
+  const holders = [...own].map(dirname).filter((h) => within(h, path));
+  const holder = holders.sort((a, b) => b.length - a.length)[0];
+  if (holder === e.path) return { holder, gitDir: admin };
+  const at = gitDirAt(holder);
+  if (at.kind === 'repo') return { holder, gitDir: at.gitDir };
+  return at.kind === 'unreadable' ? at.why : `${holder} has no .git`;
+}
+
+/**
+ * The `.gitignore` files the removal deletes in a later pass than everything else (relative to
+ * the worktree): each one whose folder is not ignored, so that a cut-off never leaves ignored files
+ * without the rules that ignore them, and the rerun's `git status` sees only files taken away. One
+ * in an ignored folder goes with that folder, still ignored by the rules above it. When git cannot
+ * tell, the file is kept for the later pass, which is always safe.
+ */
+function deletedLast(
+  s: Scene,
+  e: Listed,
+  admin: string,
+  own: Set<string>,
+  ignoreFiles: string[],
+): string[] {
+  const roots = new Set([...own].map(dirname));
+  const groups = new Map<string, { gitDir: string; folders: string[] }>();
+  for (const folder of new Set(ignoreFiles.map((f) => dirname(f)))) {
+    if (roots.has(folder)) continue; // a repository's root is never ignored by it
+    const h = holderOf(e, admin, own, folder);
+    if (typeof h === 'string') continue;
+    const group = groups.get(h.holder) ?? { gitDir: h.gitDir, folders: [] };
+    group.folders.push(folder);
+    groups.set(h.holder, group);
+  }
+  const ignored = new Set<string>();
+  for (const [holder, { gitDir, folders }] of groups)
+    for (let i = 0; i < folders.length; i += 500) {
+      const r = s.git.tryRun([
+        '-c',
+        'core.quotePath=false',
+        '--git-dir',
+        gitDir,
+        '--work-tree',
+        holder,
+        'check-ignore',
+        '--',
+        ...folders.slice(i, i + 500),
+      ]);
+      // it prints the ignored ones as given (0), or none (1); on any other exit none is told
+      if (r.code === 0) for (const l of r.out.split('\n')) if (l) ignored.add(l);
+    }
+  return ignoreFiles.filter((f) => !ignored.has(dirname(f))).map((f) => relative(e.path, f));
+}
+
+/**
+ * Deletes everything in `folder` but its marker and the files of `keep` (relative to it), entering
+ * only the folders on the way to a kept file; everything else goes whole, by `removeEntry`.
+ */
+function removeAllBut(folder: string, keep: string[], removeEntry: (path: string) => void): void {
+  const kept = new Set(keep);
+  const onTheWay = new Set<string>();
+  for (const f of keep) for (let d = dirname(f); d !== '.'; d = dirname(d)) onTheWay.add(d);
+  const pass = (rel: string) => {
+    for (const d of entriesOf(rel ? join(folder, rel) : folder)) {
+      const r = rel ? join(rel, d.name) : d.name;
+      if (r === MARKER || kept.has(r)) continue;
+      if (d.isDirectory() && onTheWay.has(r)) pass(r);
+      else removeEntry(join(folder, r));
+    }
+  };
+  pass('');
 }
 
 /**
@@ -409,8 +499,7 @@ function nestedRepositories(root: string, own: Set<string>): string[] {
  * folder is ignored. Any other is refused outright, and so is one that cannot be read. `own`: the
  * `.git` of the worktree and of each initialized submodule.
  */
-function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>): void {
-  const found = nestedRepositories(e.path, own);
+function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>, found: string[]): void {
   if (found.length === 0) return;
   const firstLine = (r: { out: string; err: string }) =>
     r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;
@@ -429,16 +518,14 @@ function nestedChecks(s: Scene, e: Listed, admin: string, own: Set<string>): voi
     );
   }
   // judged by the ignore rules of the innermost repository holding it: the worktree, or a submodule
-  const holders = [...own].map(dirname);
   const ignored = (dir: string): boolean | string => {
-    const holder = holders.filter((h) => within(h, dir)).sort((a, b) => b.length - a.length)[0];
-    const at: GitAt = holder === e.path ? { kind: 'repo', gitDir: admin } : gitDirAt(holder);
-    if (at.kind !== 'repo') return at.kind === 'unreadable' ? at.why : `${holder} has no .git`;
+    const h = holderOf(e, admin, own, dir);
+    if (typeof h === 'string') return h;
     const r = s.git.tryRun([
       '--git-dir',
-      at.gitDir,
+      h.gitDir,
       '--work-tree',
-      holder,
+      h.holder,
       'check-ignore',
       '-q',
       '--',
@@ -547,6 +634,8 @@ interface Mark {
   branch: string;
   deleteBranch: boolean;
   archived: string[];
+  /** The `.gitignore` files deleted in a later pass, relative to `path` (absent in older marks). */
+  last?: string[];
 }
 
 /**
@@ -804,7 +893,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     const e = entry as Listed;
     // a branch never deleted keeps its commits, as --keep-branch does
     const stays = e.branch ? baseBranch(s, e.branch, o.manifest, target) : undefined;
-    const name = checks(s, e, Boolean(o.keepBranch) || stays !== undefined);
+    const { name, last } = checks(s, e, Boolean(o.keepBranch) || stays !== undefined);
     const head = e.head as string;
     const branch = e.branch as string;
     const deleteBranch = !o.keepBranch && !stays && unheldCount(git, branch, head) === 0;
@@ -820,7 +909,7 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
     const archived = o.manifest && folder ? archivePaths(main.path, o.manifest, label, e.path) : [];
     const token = randomUUID();
     writeFileSync(join(common, 'worktrees', name, TOKEN_FILE), `${token}\n`);
-    mark = { version: 1, token, name, path: e.path, head, branch, deleteBranch, archived };
+    mark = { version: 1, token, name, path: e.path, head, branch, deleteBranch, archived, last };
     markFile = writeMark(common, mark);
     // after the mark: a cut-off between the two leaves an untouched folder, checked in full again
     if (folder) writeFileSync(join(e.path, MARKER), `${token}\n`);
@@ -831,11 +920,18 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
 
   const found = foundAt(mark.path, mark.token);
   if (found === 'marked') {
-    // everything else first, the marker last: until the folder is empty it proves itself ours
     const removeEntry =
       o.removeEntry ?? ((p: string) => rmSync(p, { recursive: true, force: true }));
-    for (const d of entriesOf(mark.path))
-      if (d.name !== MARKER) removeEntry(join(mark.path, d.name));
+    const last = mark.last ?? [];
+    // in passes, so a cut-off anywhere leaves what is ignored still ignored, and a rerun's status
+    // sees only files taken away: everything but the marker and the ignore files...
+    removeAllBut(mark.path, last, removeEntry);
+    // ...then the ignore files, deepest first, as each ignores only what lies below it, gone by now
+    const depth = (f: string) => f.split(sep).length;
+    for (const f of [...last].sort((a, b) => depth(b) - depth(a)))
+      if (existsSync(join(mark.path, f))) removeEntry(join(mark.path, f));
+    removeAllBut(mark.path, [], removeEntry); // the folders that held them
+    // and the marker last: until the folder is empty it proves itself ours
     rmSync(join(mark.path, MARKER));
     rmdirSync(mark.path);
   } else if (found === 'empty') {
@@ -887,10 +983,11 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
 }
 
 /**
- * Every refusal that keeps work; returns the registration's name. `branchStays`: --keep-branch, or
- * a branch never deleted, whose commits are kept with it.
+ * Every refusal that keeps work; returns the registration's name, and the ignore files the removal
+ * deletes in a later pass. `branchStays`: --keep-branch, or a branch never deleted, whose commits
+ * are kept with it.
  */
-function checks(s: Scene, e: Listed, branchStays: boolean): string {
+function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last: string[] } {
   const nested = s.entries.find((x) => x.real !== e.real && within(e.real, x.real));
   if (nested)
     throw new WorkkitError(
@@ -921,9 +1018,11 @@ function checks(s: Scene, e: Listed, branchStays: boolean): string {
     );
   // before `git status`, which fails on a submodule it cannot read; --keep-branch keeps none of it
   const own = submoduleChecks(s, e, admin);
+  let last: string[] = [];
   if (existsSync(e.path)) {
     own.add(join(e.path, '.git'));
-    nestedChecks(s, e, admin, own);
+    const found = survey(e.path, own);
+    nestedChecks(s, e, admin, own, found.repos);
     // a marker whose mark is gone is this tool's own leftover, never work
     const files = statusLines(s.git, admin, e.path).filter((l) => l !== `?? ${MARKER}`).length;
     if (files > 0)
@@ -932,6 +1031,7 @@ function checks(s: Scene, e: Listed, branchStays: boolean): string {
         `${e.path} has uncommitted changes or untracked files; commit and push them, or delete them, before retiring it`,
         { worktree: e.path, files },
       );
+    last = deletedLast(s, e, admin, own, found.ignoreFiles);
   }
   if (!branchStays) {
     const commits = unheldCount(s.git, e.branch, e.head);
@@ -942,5 +1042,5 @@ function checks(s: Scene, e: Listed, branchStays: boolean): string {
         { worktree: e.path, branch: e.branch, commits },
       );
   }
-  return name;
+  return { name, last };
 }

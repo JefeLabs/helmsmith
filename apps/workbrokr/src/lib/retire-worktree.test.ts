@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -894,6 +895,100 @@ describe('retireWorktree: a removal that was cut off', () => {
     gitIn(repo.main, 'worktree', 'unlock', wt);
     expect((await retire()).removed).toBe(wt);
     expect(existsSync(wt)).toBe(false);
+  });
+});
+
+describe('retireWorktree: a cut-off never leaves ignored files without their ignore rules', () => {
+  beforeEach(() => {
+    // on develop, so every worktree made below has them
+    commitFile(repo.main, '.gitignore', 'node_modules/\ntarget/\n', 'ignore build output');
+    commitFile(repo.main, 'app/.gitignore', 'dist/\n', 'ignore app build output');
+    commitFile(repo.main, 'app/src.txt', 's', 'app');
+  });
+
+  /**
+   * A worktree holding what builds leave, all ignored: node_modules and target (by the root's
+   * rules), app/dist (by app's), and a cache ignored only by its own `.gitignore` of `*`, as
+   * pytest writes it.
+   */
+  function built(name: string): string {
+    const at = addWorktree(join(dirname(repo.main), `wt-${name}`), `feat/${name}`);
+    const files = [
+      'node_modules/a/index.js',
+      'node_modules/a/package.json',
+      'node_modules/b/index.js',
+      'target/debug/app',
+      'target/debug/deps/app.d',
+      'target/release/app',
+      'app/dist/bundle.js',
+      '.pytest_cache/v/lastfailed',
+    ];
+    for (const f of files) {
+      mkdirSync(dirname(join(at, f)), { recursive: true });
+      writeFileSync(join(at, f), f);
+    }
+    writeFileSync(join(at, '.pytest_cache', '.gitignore'), '*\n');
+    expect(gitIn(at, 'status', '--porcelain')).toBe('');
+    return at;
+  }
+  const retireAt = (path: string, o: Partial<RetireWorktreeOptions> = {}) =>
+    retireWorktree({ cwd: repo.main, path, home, keepBranch: true, ...o });
+
+  it('a cut-off in the first pass, node_modules and target half deleted: the rerun finishes', async () => {
+    const at = built('half');
+    const halves = [join(at, 'node_modules'), join(at, 'target')];
+    const done = new Set<string>();
+    await expect(
+      retireAt(at, {
+        removeEntry: (entry) => {
+          if (!halves.includes(entry)) return rmSync(entry, { recursive: true, force: true });
+          // half of it, as a removal killed inside it leaves
+          rmSync(join(entry, readdirSync(entry).sort()[0]), { recursive: true, force: true });
+          done.add(entry);
+          if (done.size === halves.length) throw new Error('cut off');
+        },
+      }),
+    ).rejects.toThrow('cut off');
+    expect(existsSync(join(at, 'node_modules', 'b', 'index.js'))).toBe(true);
+    expect(existsSync(join(at, 'target', 'release', 'app'))).toBe(true);
+    expect(existsSync(join(at, '.gitignore'))).toBe(true);
+    const r = await retireAt(at);
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(at)).toBe(false);
+  });
+
+  it('a cut-off at any step of the removal, in either pass: every rerun finishes', async () => {
+    /** Deletes for real, one file or emptied folder a step, and dies before step `n`. */
+    const dyingAt = (n: number) => {
+      let steps = 0;
+      const remove = (p: string): void => {
+        const folder = lstatSync(p).isDirectory();
+        if (folder) for (const c of readdirSync(p).sort()) remove(join(p, c));
+        if (steps++ === n) throw new Error('cut off');
+        if (folder) rmdirSync(p);
+        else rmSync(p);
+      };
+      return remove;
+    };
+    const stranded: string[] = [];
+    let n = 0;
+    for (; n < 100; n++) {
+      const at = built(`step-${n}`);
+      const cut = await retireAt(at, { removeEntry: dyingAt(n) }).then(
+        () => false,
+        (err: Error) => {
+          if (err.message !== 'cut off') throw err;
+          return true;
+        },
+      );
+      if (!cut) break; // past the last step: the removal ran to its end
+      await retireAt(at).then(
+        (r) => expect(r.message).toMatch(/finished a removal that was cut off/),
+        (err: { code?: string }) => stranded.push(`step ${n}: ${err.code}`),
+      );
+    }
+    expect(n).toBeGreaterThan(15);
+    expect(stranded).toEqual([]);
   });
 });
 
