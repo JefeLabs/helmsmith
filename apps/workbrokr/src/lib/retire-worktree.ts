@@ -243,6 +243,26 @@ function gitDirAt(folder: string): GitAt {
     : { kind: 'unreadable', why: `${dot} names ${gitDir}, which is not a git folder` };
 }
 
+/**
+ * What the `.git` at a worktree's root names, when it is not the worktree's registration `admin`:
+ * the folder itself for a `.git` folder (another repository's) or one that names nothing readable,
+ * else the git folder it names. Undefined when it names `admin`, or is missing (a cut-off took it).
+ */
+function foreignGit(root: string, admin: string): string | undefined {
+  const dot = join(root, '.git');
+  let named: RegExpExecArray | null;
+  try {
+    if (!lstatSync(dot).isFile()) return dot;
+    named = /^gitdir: (.+)$/m.exec(readFileSync(dot, 'utf8'));
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR' ? undefined : dot;
+  }
+  if (!named) return dot;
+  const gitDir = resolve(root, named[1].trim());
+  return canonical(gitDir) === canonical(admin) ? undefined : gitDir;
+}
+
 /** The folder a git folder keeps its refs in: its `commondir` when it is a linked worktree's. */
 function commonOf(gitDir: string): string {
   const file = join(gitDir, 'commondir');
@@ -1110,6 +1130,16 @@ function checks(s: Scene, e: Listed, branchStays: boolean): { name: string; last
       { worktree: e.path },
     );
   const admin = join(s.common, 'worktrees', name);
+  // git status runs through the registration and never lists the root's `.git`, which the walk
+  // exempts as the worktree's own: so it must be, or a repository made again at the path (a fresh
+  // clone after the folder was deleted by hand) would be deleted with it
+  const gitdir = foreignGit(e.path, admin);
+  if (gitdir)
+    throw new WorkkitError(
+      'WORKTREE_INVALID',
+      `${join(e.path, '.git')} is not the worktree's own: it names ${gitdir}, not its registration ${admin}, and would be deleted with the folder; move the folder away or remove it yourself, then \`git worktree prune\``,
+      { worktree: e.path, gitdir },
+    );
   const operation = operationIn(admin);
   if (operation)
     throw new WorkkitError(

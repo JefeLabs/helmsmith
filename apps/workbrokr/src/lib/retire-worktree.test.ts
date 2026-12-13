@@ -214,6 +214,39 @@ describe('retireWorktree: --keep-branch', () => {
 });
 
 describe('retireWorktree: refusals change nothing', () => {
+  it.each([
+    [
+      'a fresh clone made at the path after the folder was deleted by hand',
+      () => {
+        rmSync(wt, { recursive: true, force: true });
+        gitIn(dirname(wt), 'clone', '-q', '-b', 'feat/x', repo.origin, wt);
+        // its own work, which only its repository holds
+        gitIn(wt, 'branch', 'mine');
+        return join(wt, '.git');
+      },
+    ],
+    [
+      'a .git file naming another repository',
+      () => {
+        writeFileSync(join(wt, '.git'), `gitdir: ${repo.origin}\n`);
+        return repo.origin;
+      },
+    ],
+    [
+      'a .git file that names no git folder',
+      () => {
+        writeFileSync(join(wt, '.git'), 'not a gitdir line\n');
+        return join(wt, '.git');
+      },
+    ],
+  ])('WORKTREE_INVALID: the root’s .git is not its registration’s: %s', async (_shape, make) => {
+    push();
+    const gitdir = make();
+    expect(listed()).toContain(wt);
+    await refused(retire(), 'WORKTREE_INVALID', { worktree: wt, gitdir });
+    expect(existsSync(join(wt, '.git'))).toBe(true);
+  });
+
   it('UNPUSHED: commits no other branch, tag or remote-tracking branch holds', async () => {
     commitFile(wt, 'a.txt', 'a', 'unpushed work');
     commitFile(wt, 'b.txt', 'b', 'more');
