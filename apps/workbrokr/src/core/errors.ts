@@ -30,6 +30,11 @@ export type ErrorCode =
   | 'PR_CLOSED'
   | 'RESOURCE_UNKNOWN'
   | 'CURSOR_INVALID'
+  | 'WORKTREE_LOCKED'
+  | 'DETACHED_HEAD'
+  | 'OPERATION_IN_PROGRESS'
+  /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */
+  | 'USAGE'
   | 'INTERNAL';
 
 const REFUSALS = new Set<ErrorCode>([
@@ -57,6 +62,9 @@ const REFUSALS = new Set<ErrorCode>([
   'PR_CLOSED',
   'RESOURCE_UNKNOWN',
   'CURSOR_INVALID',
+  'WORKTREE_LOCKED',
+  'DETACHED_HEAD',
+  'OPERATION_IN_PROGRESS',
 ]);
 
 /** 2 = refused (a rule said no), 1 = something broke. */

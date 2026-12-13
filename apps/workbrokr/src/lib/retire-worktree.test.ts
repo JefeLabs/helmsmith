@@ -1,0 +1,422 @@
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type Effort, Registry, readRegistry, validateManifest } from '../core/index.js';
+import { commitFile, gitIn, makeRepo, minimal } from '../core/testing/index.js';
+import { type RetireWorktreeOptions, retireWorktree } from './retire-worktree.js';
+
+let repo: ReturnType<typeof makeRepo>;
+let home: string;
+/** The linked worktree on feat/x, as git lists it (a real path). */
+let wt: string;
+
+function addWorktree(at: string, branch: string): string {
+  gitIn(repo.main, 'worktree', 'add', '-q', '-b', branch, at);
+  return realpathSync(at);
+}
+const listed = () =>
+  gitIn(repo.main, 'worktree', 'list', '--porcelain')
+    .split('\n')
+    .filter((l) => l.startsWith('worktree '))
+    .map((l) => l.slice('worktree '.length));
+const marks = () => {
+  const dir = join(repo.main, '.git', 'workbrokr', 'retiring');
+  return existsSync(dir) ? readdirSync(dir) : [];
+};
+const branchExists = (b: string) => gitIn(repo.main, 'branch', '--list', b).trim() !== '';
+const tip = (b: string) => gitIn(repo.main, 'rev-parse', b).trim();
+const push = () => gitIn(wt, 'push', '-q', 'origin', 'feat/x');
+const attempt = (cwd: string, ...args: string[]) => {
+  try {
+    gitIn(cwd, ...args);
+  } catch {
+    // stops on its conflict, as meant
+  }
+};
+
+const retire = (o: Partial<RetireWorktreeOptions> = {}) =>
+  retireWorktree({ cwd: repo.main, path: wt, home, ...o });
+
+/** A refusal changes nothing: the folder, its registration and its branch stay, and no mark is left. */
+async function refused(p: Promise<unknown>, code: string, details?: Record<string, unknown>) {
+  await expect(p).rejects.toMatchObject(details ? { code, details } : { code });
+  expect(existsSync(wt)).toBe(true);
+  expect(listed()).toContain(wt);
+  expect(branchExists('feat/x')).toBe(true);
+  expect(marks()).toEqual([]);
+}
+
+/** Run a retire whose folder removal does `partly` and then dies, as a killed process would. */
+async function cutOff(partly: (folder: string) => void, o: Partial<RetireWorktreeOptions> = {}) {
+  await expect(
+    retire({
+      ...o,
+      removeFolder: (folder) => {
+        partly(folder);
+        throw new Error('cut off');
+      },
+    }),
+  ).rejects.toThrow('cut off');
+  expect(marks()).toHaveLength(1);
+}
+
+const effortAt = (worktree: string, state: Effort['state']): Effort => ({
+  id: `eff_${state}`,
+  project: 'demo',
+  area: 'shop/cart',
+  type: 'feature',
+  mode: 'backend',
+  branch: 'feat/x',
+  worktree,
+  owner: { session: 's1', pid: 1 },
+  state,
+  scopes: [],
+  commons: [],
+  leases: [],
+  notices: [],
+  started: '2026-12-01T08:00:00.000Z',
+  lastActivity: '2026-12-01T08:00:00.000Z',
+});
+const withArchive = () =>
+  validateManifest({ ...minimal, archive: { paths: ['.logs'], keepDays: 30, keepPerArea: 5 } });
+
+beforeEach(() => {
+  repo = makeRepo();
+  home = mkdtempSync(join(tmpdir(), 'wk-retire-home-'));
+  wt = addWorktree(join(dirname(repo.main), 'wt-x'), 'feat/x');
+});
+afterEach(() => {
+  repo.cleanup();
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe('retireWorktree: a worktree whose work is held elsewhere', () => {
+  it('removes the folder, its registration and its branch when origin holds every commit', async () => {
+    commitFile(wt, 'a.txt', 'a', 'work');
+    push();
+    const r = await retire();
+    expect(r).toEqual({
+      removed: wt,
+      branch: 'feat/x',
+      branchDeleted: true,
+      archived: [],
+      message: `Removed the worktree ${wt} and deleted its branch feat/x: every commit on it is on another branch, tag or remote-tracking branch.`,
+    });
+    expect(existsSync(wt)).toBe(false);
+    expect(listed()).not.toContain(wt);
+    expect(branchExists('feat/x')).toBe(false);
+    expect(marks()).toEqual([]);
+  });
+
+  it('deletes a branch with no commits of its own', async () => {
+    const r = await retire();
+    expect(r.branchDeleted).toBe(true);
+    expect(branchExists('feat/x')).toBe(false);
+  });
+
+  it('counts a tag or another local branch as holding the commits; no network is asked', async () => {
+    commitFile(wt, 'a.txt', 'a', 'tagged work');
+    gitIn(repo.main, 'tag', 'kept', 'feat/x');
+    gitIn(repo.main, 'remote', 'set-url', 'origin', '/path/to/nowhere.git');
+    expect((await retire()).branchDeleted).toBe(true);
+    const other = addWorktree(join(dirname(repo.main), 'wt-y'), 'feat/y');
+    commitFile(other, 'y.txt', 'y', 'work a local branch holds');
+    gitIn(repo.main, 'branch', 'copy-of-y', 'feat/y');
+    expect((await retire({ path: other })).branchDeleted).toBe(true);
+    expect(tip('kept')).toBeTruthy();
+    expect(branchExists('copy-of-y')).toBe(true);
+  });
+
+  it('deletes ignored files with the folder', async () => {
+    commitFile(wt, '.gitignore', 'build/\n', 'ignore build output');
+    push();
+    mkdirSync(join(wt, 'build'));
+    writeFileSync(join(wt, 'build', 'out.bin'), 'x');
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('takes a relative path, from inside the worktree it removes', async () => {
+    mkdirSync(join(wt, 'sub'));
+    const r = await retire({ cwd: join(wt, 'sub'), path: '..' });
+    expect(r.removed).toBe(wt);
+    expect(existsSync(wt)).toBe(false);
+    expect(listed()).not.toContain(wt);
+  });
+
+  it('resolves a symlink to the worktree, then removes the listed entry, never the link', async () => {
+    const link = join(dirname(repo.main), 'link-to-wt');
+    symlinkSync(wt, link);
+    const r = await retire({ path: link });
+    expect(r.removed).toBe(wt);
+    expect(existsSync(wt)).toBe(false);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+  });
+
+  it('removes the registration and the branch of a worktree whose folder is already gone', async () => {
+    push();
+    rmSync(wt, { recursive: true, force: true });
+    const r = await retire();
+    expect(r.branchDeleted).toBe(true);
+    expect(listed()).not.toContain(wt);
+    expect(branchExists('feat/x')).toBe(false);
+  });
+});
+
+describe('retireWorktree: --keep-branch', () => {
+  it('removes the folder and keeps a branch holding commits nothing else holds', async () => {
+    commitFile(wt, 'a.txt', 'a', 'unpushed work');
+    const before = tip('feat/x');
+    const r = await retire({ keepBranch: true });
+    expect(r).toMatchObject({ removed: wt, branch: 'feat/x', branchDeleted: false });
+    expect(r.message).toBe(`Removed the worktree ${wt} and kept its branch feat/x.`);
+    expect(existsSync(wt)).toBe(false);
+    expect(tip('feat/x')).toBe(before);
+  });
+
+  it('keeps the branch even when every commit on it is held elsewhere', async () => {
+    commitFile(wt, 'a.txt', 'a', 'work');
+    push();
+    expect((await retire({ keepBranch: true })).branchDeleted).toBe(false);
+    expect(branchExists('feat/x')).toBe(true);
+  });
+});
+
+describe('retireWorktree: refusals change nothing', () => {
+  it('UNPUSHED: commits no other branch, tag or remote-tracking branch holds', async () => {
+    commitFile(wt, 'a.txt', 'a', 'unpushed work');
+    commitFile(wt, 'b.txt', 'b', 'more');
+    await refused(retire(), 'UNPUSHED', { worktree: wt, branch: 'feat/x', commits: 2 });
+  });
+
+  it('MAIN_CHECKOUT: the main checkout, by any spelling', async () => {
+    await refused(retire({ path: repo.main }), 'MAIN_CHECKOUT');
+    await refused(retire({ cwd: wt, path: repo.main }), 'MAIN_CHECKOUT');
+    await refused(retire({ cwd: repo.main, path: '.' }), 'MAIN_CHECKOUT');
+  });
+
+  it.each([
+    ['a folder of no repository', () => mkdtempSync(join(tmpdir(), 'wk-plain-'))],
+    [
+      'a subfolder of the worktree',
+      () => {
+        mkdirSync(join(wt, 'src'));
+        return join(wt, 'src');
+      },
+    ],
+    ['a subfolder of the main checkout', () => join(repo.main, '.git')],
+    ['a path that does not exist', () => join(dirname(repo.main), 'nothing-here')],
+  ])('WORKTREE_INVALID: %s', async (_name, make) => {
+    const path = make();
+    await refused(retire({ path }), 'WORKTREE_INVALID');
+  });
+
+  it('WORKTREE_INVALID: a worktree that holds another worktree', async () => {
+    const inner = addWorktree(join(wt, 'inner'), 'feat/inner');
+    await refused(retire(), 'WORKTREE_INVALID', { worktree: wt, holds: inner });
+    expect(existsSync(inner)).toBe(true);
+  });
+
+  it('WORKTREE_LOCKED: a locked worktree', async () => {
+    gitIn(repo.main, 'worktree', 'lock', '--reason', 'on a removable disk', wt);
+    await refused(retire(), 'WORKTREE_LOCKED', { worktree: wt, reason: 'on a removable disk' });
+  });
+
+  it('DETACHED_HEAD: commits on no branch would go with the worktree, --keep-branch or not', async () => {
+    commitFile(wt, 'a.txt', 'a', 'work');
+    gitIn(wt, 'checkout', '-q', '--detach');
+    commitFile(wt, 'b.txt', 'b', 'on no branch');
+    await refused(retire(), 'DETACHED_HEAD', { worktree: wt });
+    await refused(retire({ keepBranch: true }), 'DETACHED_HEAD');
+  });
+
+  describe('OPERATION_IN_PROGRESS', () => {
+    /** feat/x and side both add c.txt, differently. */
+    const conflicting = () => {
+      commitFile(wt, 'c.txt', 'mine', 'mine');
+      const side = addWorktree(join(dirname(repo.main), 'wt-side'), 'side');
+      commitFile(side, 'c.txt', 'theirs', 'theirs');
+    };
+
+    it.each([
+      ['merge', ['merge', 'side']],
+      ['rebase', ['rebase', 'side']],
+      ['cherry-pick', ['cherry-pick', 'side']],
+    ])(
+      'a stopped %s (a rebase leaves HEAD detached: this code still wins)',
+      async (operation, args) => {
+        conflicting();
+        attempt(wt, ...args);
+        await refused(retire({ keepBranch: true }), 'OPERATION_IN_PROGRESS', {
+          worktree: wt,
+          operation,
+        });
+      },
+    );
+
+    it('a bisect', async () => {
+      gitIn(wt, 'bisect', 'start');
+      await refused(retire({ keepBranch: true }), 'OPERATION_IN_PROGRESS', {
+        operation: 'bisect',
+      });
+    });
+  });
+
+  it.each([
+    ['an untracked file', () => writeFileSync(join(wt, 'new.txt'), 'x')],
+    ['a changed tracked file', () => writeFileSync(join(wt, 'README.md'), 'changed')],
+    [
+      'a staged file',
+      () => {
+        writeFileSync(join(wt, 'staged.txt'), 's');
+        gitIn(wt, 'add', 'staged.txt');
+      },
+    ],
+  ])('DIRTY_WORKTREE: %s', async (_name, dirty) => {
+    dirty();
+    await refused(retire({ keepBranch: true }), 'DIRTY_WORKTREE', { worktree: wt, files: 1 });
+  });
+
+  it('EFFORT_OPEN: an open effort works in it, when there is a manifest', async () => {
+    Registry.open(home).addEffort(effortAt(wt, 'active'));
+    await refused(retire({ manifest: withArchive() }), 'EFFORT_OPEN', { owner: 's1' });
+  });
+});
+
+describe('retireWorktree: with a manifest', () => {
+  beforeEach(() => {
+    commitFile(wt, '.gitignore', '.logs/\n', 'ignore logs');
+    push();
+    mkdirSync(join(wt, '.logs'));
+    writeFileSync(join(wt, '.logs', 'run.log'), 'evidence');
+  });
+
+  it("archives the manifest's paths under the effort's label and drops the effort's record", async () => {
+    Registry.open(home).addEffort(effortAt(wt, 'finished'));
+    const r = await retire({ manifest: withArchive() });
+    expect(r.archived).toHaveLength(1);
+    expect(
+      r.archived[0].startsWith(join(realpathSync(repo.main), '.slot-archive', 'shop', 'cart')),
+    ).toBe(true);
+    expect(existsSync(join(r.archived[0], 'run.log'))).toBe(true);
+    expect(readRegistry(home).efforts).toEqual([]);
+  });
+
+  it('archives under _worktree/<its name> when no effort is recorded there, and writes no registry', async () => {
+    const r = await retire({ manifest: withArchive() });
+    expect(
+      r.archived[0].startsWith(join(realpathSync(repo.main), '.slot-archive', '_worktree', 'wt-x')),
+    ).toBe(true);
+    expect(readdirSync(home)).toEqual([]);
+  });
+});
+
+describe('retireWorktree: a removal that was cut off', () => {
+  it('finishes on a rerun that finds the mark, though part of the folder is gone', async () => {
+    commitFile(wt, 'a.txt', 'a', 'work');
+    push();
+    await cutOff((folder) => rmSync(join(folder, 'README.md')));
+    expect(gitIn(wt, 'status', '--porcelain')).toContain(' D README.md');
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branch: 'feat/x', branchDeleted: true });
+    expect(r.message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(wt)).toBe(false);
+    expect(listed()).not.toContain(wt);
+    expect(branchExists('feat/x')).toBe(false);
+    expect(marks()).toEqual([]);
+  });
+
+  it('keeps to what the first run decided: a --keep-branch removal keeps the branch on a rerun without it', async () => {
+    commitFile(wt, 'a.txt', 'a', 'unpushed work');
+    await cutOff((folder) => rmSync(join(folder, 'a.txt')), { keepBranch: true });
+    const r = await retire();
+    expect(r.branchDeleted).toBe(false);
+    expect(branchExists('feat/x')).toBe(true);
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it('finishes after `git worktree prune` dropped the registration of the half-deleted folder', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, '.git'));
+      rmSync(join(folder, 'README.md'));
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    expect(listed()).not.toContain(wt);
+    expect(existsSync(wt)).toBe(true);
+    const r = await retire();
+    expect(r).toMatchObject({ removed: wt, branchDeleted: true });
+    expect(existsSync(wt)).toBe(false);
+    expect(branchExists('feat/x')).toBe(false);
+    expect(marks()).toEqual([]);
+  });
+
+  it('checks in full a new dirty worktree made at the same path, with the same name and HEAD', async () => {
+    push();
+    await cutOff((folder) => {
+      rmSync(join(folder, '.git'));
+      rmSync(join(folder, 'README.md'));
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    rmSync(wt, { recursive: true, force: true });
+    gitIn(repo.main, 'worktree', 'add', '-q', wt, 'feat/x');
+    expect(readdirSync(join(repo.main, '.git', 'worktrees'))).toContain('wt-x');
+    writeFileSync(join(wt, 'notes.txt'), 'mine');
+    await refused(retire(), 'DIRTY_WORKTREE');
+    expect(existsSync(join(wt, 'notes.txt'))).toBe(true);
+  });
+
+  it('…even in the very same folder, whose only change looks like a cut-off: the registration tells them apart', async () => {
+    push();
+    const folder = statSync(wt, { bigint: true });
+    await cutOff((at) => {
+      for (const f of readdirSync(at)) rmSync(join(at, f), { recursive: true, force: true });
+    });
+    gitIn(repo.main, 'worktree', 'prune');
+    gitIn(repo.main, 'worktree', 'add', '-q', wt, 'feat/x');
+    const again = statSync(wt, { bigint: true });
+    expect([again.dev, again.ino]).toEqual([folder.dev, folder.ino]);
+    // new work that is only a deletion: same name, same HEAD, same folder, status " D"
+    rmSync(join(wt, 'README.md'));
+    await refused(retire(), 'DIRTY_WORKTREE');
+    expect(gitIn(wt, 'status', '--porcelain')).toBe(' D README.md\n');
+  });
+
+  it('checks in full when files were added after a cut-off that deleted nothing', async () => {
+    push();
+    await cutOff(() => {});
+    writeFileSync(join(wt, 'new.txt'), 'made after the cut-off');
+    await refused(retire(), 'DIRTY_WORKTREE');
+    expect(existsSync(join(wt, 'new.txt'))).toBe(true);
+  });
+
+  it('checks in full when HEAD moved after the cut-off', async () => {
+    push();
+    await cutOff(() => {});
+    commitFile(wt, 'b.txt', 'b', 'made after the cut-off');
+    await refused(retire(), 'UNPUSHED');
+  });
+
+  it('a lock still refuses with a mark, which stays for the rerun after the unlock', async () => {
+    push();
+    await cutOff((folder) => rmSync(join(folder, 'README.md')));
+    gitIn(repo.main, 'worktree', 'lock', wt);
+    await expect(retire()).rejects.toMatchObject({ code: 'WORKTREE_LOCKED' });
+    expect(marks()).toHaveLength(1);
+    gitIn(repo.main, 'worktree', 'unlock', wt);
+    expect((await retire()).removed).toBe(wt);
+    expect(existsSync(wt)).toBe(false);
+  });
+});

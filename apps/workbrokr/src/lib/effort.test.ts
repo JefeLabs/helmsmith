@@ -316,6 +316,9 @@ describe('finishEffort / reapLeases', () => {
     const done = await finishEffort(ctx, { area: 'shop/cart', park: true });
     expect(done.pushed).toBe(true);
     expect(done.parked).toBe(true);
+    expect(done.message).toBe(
+      'Finished shop/cart: committed its changes as wip(shop/cart), pushed feature/shop/cart; its worktree stays until `work retire --area shop/cart`.',
+    );
     expect(new Git(f.main).remoteBranchExists('feature/shop/cart')).toBe(true);
     expect(ctx.registry.leases()).toEqual([]);
     expect(ctx.runner.calls).toEqual(['start', 'stop']);
@@ -339,6 +342,9 @@ describe('finishEffort / reapLeases', () => {
     const done = await finishEffort(ctx, { area: 'platform/auth' });
     expect(sb.downs).toEqual(['sb_1']);
     expect(done.notices).toBe(2);
+    expect(done.message).toBe(
+      'Finished platform/auth: pushed fix/platform/auth, left 2 notices on other areas; its worktree stays until `work retire --area platform/auth`.',
+    );
     const s = statusFor(ctx, 'shop/cart');
     expect(s.areas[0].notices[0].text).toMatch(/commons auth changed on fix\/platform\/auth/);
   });
@@ -394,6 +400,9 @@ describe('retireArea / auditProject', () => {
     expect(existsSync(r.effort.worktree)).toBe(false);
     expect(new Git(f.main).branchExists('feature/shop/cart')).toBe(false);
     expect(out.archived).toHaveLength(1);
+    expect(out.message).toBe(
+      `Retired shop/cart: removed ${out.removed}; archived 1 path; deleted feature/shop/cart.`,
+    );
     expect(existsSync(join(out.archived[0], 'run.txt'))).toBe(true);
     expect(ctx.registry.efforts({ area: 'shop/cart' })).toEqual([]);
   });
@@ -669,6 +678,9 @@ describe('parallel waves, promote, join ref-counting & squash-merge recovery', (
 
     const finApi = await finishEffort(ctx, { area: 'shop/cart', task: 'api', intoArea: true });
     expect(finApi.mergedIntoArea).toBe(true);
+    expect(finApi.message).toBe(
+      'Finished shop/cart--api: merged feature/shop/cart--api into the area branch; removed its worktree.',
+    );
     expect(existsSync(api.effort.worktree)).toBe(false);
     await finishEffort(
       { ...ctx, owner: { session: 's2', pid: 2 } },
@@ -715,6 +727,7 @@ describe('parallel waves, promote, join ref-counting & squash-merge recovery', (
     expect(joined.effort.participants).toEqual([{ session: 's2', pid: 2 }]);
     const left = await finishEffort(other, { area: 'shop/cart' });
     expect(left.left).toBe(true);
+    expect(left.message).toBe('Left shop/cart; s1 carries on with it.');
     expect(left.pushed).toBe(false);
     expect(ctx.registry.openEffortFor('demo', 'shop/cart')).toBeDefined();
     commitFile(joined.effort.worktree, 'app-ui/app/shop/cart/j.tsx', 'j', 'joined work');

@@ -374,12 +374,18 @@ describe('work plugin sync: refusals and errors', () => {
   afterAll(cleanup);
 
   const body = (stderr: string) => JSON.parse(stderr.trim().split('\n').at(-1) ?? '');
+  /** A failure prints no page: stdout's one document is the same body as stderr's last line. */
+  const failed = (r: { stdout: string; stderr: string }) => {
+    const out = JSON.parse(r.stdout);
+    expect(out).toEqual(body(r.stderr));
+    expect(out).not.toHaveProperty('upserts');
+    return out;
+  };
 
   it('an unknown resource exits 2 with { code, message, details } and prints no page', async () => {
     const r = await sync(home, 'slot');
     expect(r.code).toBe(2);
-    expect(r.stdout).toBe('');
-    expect(body(r.stderr)).toEqual({
+    expect(failed(r)).toEqual({
       code: 'RESOURCE_UNKNOWN',
       message: expect.any(String),
       details: { resource: 'slot', resources: ['effort', 'lease'] },
@@ -390,8 +396,7 @@ describe('work plugin sync: refusals and errors', () => {
     for (const cursor of ['--cursor=', '--cursor=-x']) {
       const r = await sync(home, 'effort', cursor);
       expect(r.code, cursor).toBe(2);
-      expect(r.stdout).toBe('');
-      expect(body(r.stderr).code).toBe('CURSOR_INVALID');
+      expect(failed(r).code).toBe('CURSOR_INVALID');
     }
   });
 
@@ -400,8 +405,7 @@ describe('work plugin sync: refusals and errors', () => {
     writeFileSync(join(broken.home, 'registry.json'), '{ not json');
     const r = await sync(broken.home, 'effort');
     expect(r.code).toBe(1);
-    expect(r.stdout).toBe('');
-    expect(body(r.stderr).code).toBe('INTERNAL');
+    expect(failed(r).code).toBe('INTERNAL');
     expect(readFileSync(join(broken.home, 'registry.json'), 'utf8')).toBe('{ not json');
     broken.cleanup();
   });
