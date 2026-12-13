@@ -246,6 +246,21 @@ describe('retireWorktree: a worktree whose work is held elsewhere', () => {
     expect(existsSync(at)).toBe(false);
     expect(existsSync(registration)).toBe(false);
   });
+
+  it('retires a worktree that git lists in another case, added through a parent path typed so (a case-insensitive file system)', async (ctx) => {
+    const parent = dirname(wt);
+    const upper = join(dirname(parent), basename(parent).toUpperCase());
+    if (!existsSync(upper)) return ctx.skip();
+    const at = join(upper, 'wt-case');
+    gitIn(repo.main, 'worktree', 'add', '-q', '-b', 'feat/case', at);
+    // git keeps the spelling it was given
+    expect(listed()).toContain(at);
+    gitIn(at, 'push', '-q', 'origin', 'feat/case');
+    const r = await retire({ path: at });
+    expect(r).toMatchObject({ removed: at, branchDeleted: true });
+    expect(existsSync(at)).toBe(false);
+    expect(existsSync(join(repo.main, '.git', 'worktrees', 'wt-case'))).toBe(false);
+  });
 });
 
 describe('retireWorktree: --keep-branch', () => {
@@ -1790,6 +1805,54 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ).rejects.toMatchObject({ code: 'WORKTREE_INVALID', details: { worktree: wt } });
     expect(existsSync(registration())).toBe(true);
     expect(listed()).toContain(realpathSync(other));
+    expect(branchExists('feat/x')).toBe(true);
+  });
+
+  it('WORKTREE_INVALID: a folder made again at the path while the old one was being deleted, its .git naming the registration, is kept: git is never asked to remove it', async () => {
+    push();
+    const work = join(wt, 'new.txt');
+    const reg = realpathSync(registration());
+    await expect(
+      retire({
+        removeFolder: (p) => {
+          rmdirSync(p);
+          // what a restore by hand leaves: a worktree git would remove, with --force, whole
+          mkdirSync(p);
+          writeFileSync(join(p, '.git'), `gitdir: ${registration()}\n`);
+          writeFileSync(work, 'new work');
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { worktree: wt, registration: reg },
+    });
+    expect(readFileSync(work, 'utf8')).toBe('new work');
+    expect(existsSync(registration())).toBe(true);
+    expect(branchExists('feat/x')).toBe(true);
+  });
+
+  it('WORKTREE_INVALID: when git removes another registration that came to name the path, the one holding the mark is kept, with its branch', async (ctx) => {
+    push();
+    // another worktree, whose registration git lists before this one's
+    const other = addWorktree(join(dirname(wt), 'aa-other'), 'feat/other');
+    const otherRegistration = join(repo.main, '.git', 'worktrees', 'aa-other');
+    if (listed().indexOf(other) > listed().indexOf(wt)) return ctx.skip();
+    const reg = realpathSync(registration());
+    await expect(
+      retire({
+        removeFolder: (p) => {
+          rmdirSync(p);
+          // a hand edit: the other registration names this path too
+          writeFileSync(join(otherRegistration, 'gitdir'), `${join(wt, '.git')}\n`);
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { worktree: wt, registration: reg },
+    });
+    // git took the other one: the check after it can only find that out
+    expect(existsSync(otherRegistration)).toBe(false);
+    expect(existsSync(registration())).toBe(true);
     expect(branchExists('feat/x')).toBe(true);
   });
 });

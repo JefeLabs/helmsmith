@@ -1476,30 +1476,46 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
   if (readToken(admin) === mark.token) {
-    // with the folder gone, git drops only the registration; one an older git keeps is removed by
-    // hand, but only when the registration still names this path (its `gitdir` there and naming
-    // it) and is not locked: either can change while the folder is deleted, and the token moves
-    // with the registration. git 2.54 and 2.56.1 remove such a registration themselves; git's
-    // documentation (git-worktree(1), the release notes) does not say since which version, and
-    // this command needs 2.31 or later (`rev-parse --path-format`). So no test reaches the removal
-    // by hand; its refusals are tested: a lock, a repair and a lost `gitdir`, each while the
-    // folder is deleted
+    // with the folder gone, git drops only the registration. git finds what to remove by its path,
+    // and removes, with --force, any worktree standing there whose registration names it, so its
+    // guards come first: the registration still names this path (its `gitdir` there and naming
+    // it), is not locked, and nothing stands at the path again; each can change while the folder
+    // is deleted, and the token moves with the registration. git 2.54 and 2.56.1 remove such a
+    // registration themselves; one an older git keeps is removed by hand. git's documentation
+    // (git-worktree(1), the release notes) does not say since which version, and this command
+    // needs 2.31 or later (`rev-parse --path-format`). So no test reaches the removal by hand;
+    // its refusals are tested: a lock, a repair, a lost `gitdir` and a folder made again, each
+    // while the folder is deleted
+    const kept = (why: string) =>
+      new WorkkitError(
+        'WORKTREE_INVALID',
+        `${why}, so the registration ${admin}, which holds the mark of this removal, is kept with its branch; check \`git worktree list\`, then retire again to finish`,
+        { worktree: mark.path, registration: admin },
+      );
+    if (existsSync(join(admin, 'locked')))
+      throw new WorkkitError(
+        'WORKTREE_LOCKED',
+        `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
+        { worktree: mark.path, registration: admin },
+      );
+    if (folderOf(admin) !== canonical(mark.path))
+      throw kept(
+        `the registration no longer names ${mark.path}; the folder at ${mark.path} is gone`,
+      );
+    const stands = () => {
+      try {
+        lstatSync(mark.path);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (stands()) throw kept(`${mark.path} was made again while its folder was being deleted`);
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
-    if (r.code !== 0) {
-      if (existsSync(join(admin, 'locked')))
-        throw new WorkkitError(
-          'WORKTREE_LOCKED',
-          `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
-          { worktree: mark.path, registration: admin },
-        );
-      if (folderOf(admin) !== canonical(mark.path))
-        throw new WorkkitError(
-          'WORKTREE_INVALID',
-          `the registration ${admin} no longer names ${mark.path} (git: ${r.err.trim().split('\n')[0]}), so it is kept with its branch; the folder at ${mark.path} is gone`,
-          { worktree: mark.path, registration: admin },
-        );
-      rmSync(admin, { recursive: true, force: true });
-    }
+    if (r.code !== 0) rmSync(admin, { recursive: true, force: true });
+    // git found the path in another registration that names it too, and removed that one
+    else if (stands() || readToken(admin) === mark.token)
+      throw kept(`git removed another registration that also named ${mark.path}`);
   }
 
   let keptBecause: string | undefined;
