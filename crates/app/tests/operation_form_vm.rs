@@ -10,7 +10,7 @@ use common::operations::{
     defaults_with, github_issue_resource, operation, plugins_with, plugins_with_github, repo_at,
     repo_id, shape_operation,
 };
-use common::tools::github_status;
+use common::tools::{field, github_status, role};
 use serde_json::json;
 use smithagents_app::form_vm::{FieldKind, FormField};
 use smithagents_app::operation_form_vm::{
@@ -180,6 +180,50 @@ fn a_field_s_label_is_shown_as_one_clean_line() {
         !text.contains('\n') && !text.contains('\u{202e}'),
         "{text:?}"
     );
+}
+
+#[test]
+fn a_field_with_no_label_left_is_named_by_its_key() {
+    let mut github = github_status();
+    for resource in &mut github.resources {
+        for field in &mut resource.fields {
+            if field.key == "status" {
+                field.label = " \u{200b}\n".into();
+            }
+        }
+    }
+    let draft = draft_from_table("github", &github_issue_resource());
+    let entries = placeholders(&draft, &plugins_with(vec![github]));
+    assert!(
+        entries.contains(&("status {row.status}".to_owned(), "{row.status}".to_owned())),
+        "{entries:?}"
+    );
+}
+
+#[test]
+fn a_field_or_a_role_named_as_a_built_in_is_not_offered_again() {
+    let mut github = github_status();
+    for resource in &mut github.resources {
+        if resource.kind == "issue" {
+            resource
+                .fields
+                .push(role(field("title", "Headline", "text"), "url"));
+        }
+    }
+    let plugins = plugins_with(vec![github]);
+    let times = |draft: &OperationDraft, placeholder: &str| {
+        placeholders(draft, &plugins)
+            .iter()
+            .filter(|(_, offered)| offered == placeholder)
+            .count()
+    };
+    let own = draft_from_table("github", &github_issue_resource());
+    assert_eq!(times(&own, "{row.title}"), 1, "a field keyed as a built-in");
+    let shaped = draft_from_operation(
+        &shape_operation("op2", OperationScope::Row, "ticket"),
+        &plugins,
+    );
+    assert_eq!(times(&shaped, "{row.url}"), 1, "a role named as a built-in");
 }
 
 #[test]

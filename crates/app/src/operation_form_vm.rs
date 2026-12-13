@@ -185,13 +185,16 @@ pub fn form_fields() -> Vec<FormField> {
 
 /// The insert menu: (entry text, placeholder) for the draft's target and
 /// scope. `One record` offers the built-ins, then a resource's fields
-/// (`<label> {row.<key>}`, in its order) or the roles a shape's resources
-/// give (`<role> {row.<role>}`); the other scopes offer the count alone. A
-/// resource the model does not hold offers the built-ins alone.
+/// (`<label> {row.<key>}`, in its order; a label with nothing left once
+/// cleaned reads as the key) or the roles a shape's resources give
+/// (`<role> {row.<role>}`), leaving out a key or a role a built-in already
+/// names; the other scopes offer the count alone. A resource the model does
+/// not hold offers the built-ins alone.
 pub fn placeholders(draft: &OperationDraft, plugins: &PluginsModel) -> Vec<(String, String)> {
     if draft.applies_to.scope != OperationScope::Row {
         return vec![(COUNT_ENTRY.0.to_owned(), COUNT_ENTRY.1.to_owned())];
     }
+    let shown = |text: &str| shown_text(text, MAX_SHOWN_LABEL_CHARS);
     let named: Vec<(String, String)> = match &draft.applies_to.target {
         OperationTarget::Resource {
             plugin_id,
@@ -203,10 +206,13 @@ pub fn placeholders(draft: &OperationDraft, plugins: &PluginsModel) -> Vec<(Stri
                     .fields
                     .iter()
                     .map(|field| {
-                        (
-                            shown_text(&field.label, MAX_SHOWN_LABEL_CHARS),
-                            field.key.clone(),
-                        )
+                        let label = shown(&field.label);
+                        let label = if label.is_empty() {
+                            shown(&field.key)
+                        } else {
+                            label
+                        };
+                        (label, field.key.clone())
                     })
                     .collect()
             })
@@ -214,17 +220,17 @@ pub fn placeholders(draft: &OperationDraft, plugins: &PluginsModel) -> Vec<(Stri
         OperationTarget::Shape { shape } => plugins
             .shape_roles(shape)
             .into_iter()
-            .map(|role| (shown_text(&role, MAX_SHOWN_LABEL_CHARS), role))
+            .map(|role| (shown(&role), role))
             .collect(),
     };
+    let not_built_in = |(_, key): &(String, String)| !BUILT_INS.iter().any(|(_, own)| own == key);
     BUILT_INS
         .iter()
         .map(|(name, key)| ((*name).to_owned(), (*key).to_owned()))
-        .chain(named)
+        .chain(named.into_iter().filter(not_built_in))
         .map(|(name, key)| {
             let placeholder = format!("{{row.{key}}}");
-            let shown = shown_text(&placeholder, MAX_SHOWN_LABEL_CHARS);
-            (format!("{name} {shown}"), placeholder)
+            (format!("{name} {}", shown(&placeholder)), placeholder)
         })
         .collect()
 }

@@ -51,7 +51,9 @@ impl PluginsModel {
     }
 
     /// The roles the resources of `shape` give their fields, each once, in
-    /// plugin order then field order.
+    /// plugin order then field order. Every plugin held counts, whatever its
+    /// state, as the daemon's check of a shape operation's placeholders
+    /// reads every plugin's resources.
     pub fn shape_roles(&self, shape: &str) -> Vec<String> {
         let mut roles: Vec<String> = Vec::new();
         let fields = self
