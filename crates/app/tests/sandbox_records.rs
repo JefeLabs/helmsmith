@@ -49,6 +49,7 @@ use smithagents_app::views::record_sheet::{
     RECORD_SHEET_NOTE_ID, RECORD_SHEET_OFFLINE_ID, RECORD_SHEET_RECORDS_ID, RECORD_SHEET_SAID_ID,
     RECORD_SHEET_TITLE_ID, RECORD_SHEET_TRUNCATED_ID,
 };
+use smithagents_client::ClientError;
 use smithagents_core::agent::{Agent, AgentState, Repo};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -1747,6 +1748,201 @@ fn a_list_read_given_up_when_the_link_goes_away_is_made_again_when_it_returns(
     );
     assert_eq!(record_reads(&fake), 1);
     assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
+/// Opens Mercury's sheet, its list answering `rows` and its record 4 `record` (or never), with
+/// the shell's state, to move the link.
+fn open_sheet_moved(
+    cx: &mut TestAppContext,
+    rows: Result<Vec<SandboxRecordRow>, LinkError>,
+    record: Option<Result<SandboxRecord, LinkError>>,
+) -> (WindowHandle<Root>, Entity<ShellState>, Rc<FakeSandboxes>) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    fake.queue_rows(rows);
+    if let Some(record) = record {
+        fake.queue_record(record);
+    }
+    click(cx, window, AGENT_BAR_RECORD_LINE_ID);
+    (window, state, fake)
+}
+
+/// How many times the sheet read the list; the bar's own reads ask for one row.
+fn sheet_list_reads(fake: &FakeSandboxes) -> usize {
+    fake.calls
+        .borrow()
+        .iter()
+        .filter(|call| matches!(call, SandboxCall::Records { limit, .. } if *limit > 1))
+        .count()
+}
+
+/// A request that ended before its whole answer came: its connection was lost.
+fn connection_lost() -> LinkError {
+    LinkError::Client(ClientError::Transport(
+        "the connection was reset".to_owned(),
+    ))
+}
+
+/// The link goes away and comes back; the bar's read of its agent then has an answer.
+fn link_away_and_back(cx: &mut TestAppContext, state: &Entity<ShellState>, fake: &FakeSandboxes) {
+    dispatch(
+        cx,
+        state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    dispatch(cx, state, Action::ConnectionChanged(Connection::Connected));
+}
+
+#[gpui_kit::test]
+fn a_record_read_that_finds_the_link_lost_is_read_again_when_it_returns(cx: &mut TestAppContext) {
+    let (window, state, fake) =
+        open_sheet_moved(cx, Ok(vec![box_row(4, 1, 0)]), Some(Err(connection_lost())));
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID),
+        None,
+        "a lost link is not a sentence"
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT),
+        "the sheet says the link is away before the link does"
+    );
+    // On a remote link, the request that found the loss makes the link connect again.
+    dispatch(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    fake.queue_rows(Ok(vec![box_row(4, 1, 0)]));
+    let again = fake.hold_record();
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(record_reads(&fake), 2, "the record is read again");
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID),
+        None,
+        "a read made again is no longer the link's absence"
+    );
+    let _ = again.send(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    cx.run_until_parked();
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_RECORDS_ID).as_deref(),
+        Some(records_text(SandboxKind::StrandsBox))
+    );
+}
+
+#[gpui_kit::test]
+fn a_list_read_that_finds_the_link_lost_is_read_again_when_it_returns(cx: &mut TestAppContext) {
+    let (window, state, fake) = open_sheet_moved(
+        cx,
+        Err(LinkError::Client(ClientError::Connect(
+            "the connection was refused".to_owned(),
+        ))),
+        None,
+    );
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    dispatch(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    // The bar reads its agent again too, and may take either list answer.
+    let held = [fake.hold_rows(), fake.hold_rows()];
+    fake.queue_record(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(sheet_list_reads(&fake), 2, "the list is read again");
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID),
+        None,
+        "a read made again is no longer the link's absence"
+    );
+    for answer in held {
+        let _ = answer.send(Ok(vec![box_row(4, 1, 0)]));
+    }
+    cx.run_until_parked();
+    assert!(label_of(cx, window, record_row_id(4)).is_some());
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_record_read_the_link_had_no_connection_for_says_so_and_its_row_reads_it_again(
+    cx: &mut TestAppContext,
+) {
+    let (window, _state, fake) = open_sheet_moved(
+        cx,
+        Ok(vec![box_row(4, 1, 0)]),
+        Some(Err(LinkError::NotConnected)),
+    );
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT),
+        "no event follows, and the sheet still says the link is away"
+    );
+    fake.queue_record(Ok(record_of(box_row(4, 1, 0), box_entries())));
+    click(cx, window, record_row_id(4));
+    assert_eq!(record_reads(&fake), 2);
+    assert_eq!(label_of(cx, window, RECORD_SHEET_OFFLINE_ID), None);
+    assert!(label_of(cx, window, RECORD_SHEET_RECORDS_ID).is_some());
+}
+
+#[gpui_kit::test]
+fn a_list_read_of_a_stopped_link_says_the_link_is_away(cx: &mut TestAppContext) {
+    let (window, _state, _fake) = open_sheet_moved(cx, Err(LinkError::Stopped), None);
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), None);
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_OFFLINE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+}
+
+#[gpui_kit::test]
+fn a_record_the_client_timed_out_is_not_read_again_when_the_link_returns(cx: &mut TestAppContext) {
+    let (window, state, fake) = open_sheet_moved(
+        cx,
+        Ok(vec![box_row(4, 1, 0)]),
+        Some(Err(LinkError::Client(ClientError::Timeout))),
+    );
+    let said = label_of(cx, window, RECORD_SHEET_ERROR_ID);
+    assert!(said.is_some(), "a timeout is said");
+    link_away_and_back(cx, &state, &fake);
+    assert_eq!(
+        record_reads(&fake),
+        1,
+        "only what the link lost is read again"
+    );
+    assert_eq!(label_of(cx, window, RECORD_SHEET_ERROR_ID), said);
+}
+
+#[gpui_kit::test]
+fn a_list_the_daemon_refused_is_not_read_again_when_the_link_returns(cx: &mut TestAppContext) {
+    let (window, state, fake) = open_sheet_moved(
+        cx,
+        Err(FakeIntents::api_error(
+            500,
+            "internal",
+            "the records could not be listed",
+        )),
+        None,
+    );
+    link_away_and_back(cx, &state, &fake);
+    assert_eq!(
+        sheet_list_reads(&fake),
+        1,
+        "only what the link lost is read again"
+    );
+    assert_eq!(
+        label_of(cx, window, RECORD_SHEET_ERROR_ID).as_deref(),
+        Some("the records could not be listed")
+    );
 }
 
 #[gpui_kit::test]

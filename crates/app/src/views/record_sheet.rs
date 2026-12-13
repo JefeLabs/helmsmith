@@ -16,9 +16,12 @@
 //! One record is read at a time: a new choice replaces the read in flight. An answer is kept
 //! with the record it was asked for and drawn only while that record is still the chosen one,
 //! so a late answer never reads as another record's. A read waits at most the shell's command
-//! timeout and is given up when the link goes away. While the link is away the sheet says so;
-//! what failed then is read again when it returns, and a record whose read failed is read
-//! again when its row is pressed.
+//! timeout and is given up when the link goes away. A read that finds the link lost (it has no
+//! connection, it stopped, or the request could not be made or ended early) is kept as the
+//! link's absence too, never as a sentence. While the link is away, or such a read is kept,
+//! the sheet says the link is away; what failed for that is read again when the link returns,
+//! and a record whose read failed is read again when its row is pressed. A failure the daemon
+//! or the time limit gave is said, and not read again when the link returns.
 //!
 //! `Close` has the focus when the sheet opens; Escape closes it too.
 //!
@@ -41,6 +44,7 @@ use gpui_kit::{
 use smithagents_core::ids::AgentId;
 use smithagents_core::sandbox::{SandboxRecord, SandboxRecordRow};
 
+use crate::link::LinkError;
 use crate::model::Connection;
 use crate::record_vm::{
     record_entries, record_header, row_label, EntryVm, COLUMNS, DENIED_ONLY_LABEL, NO_RECORDS_TEXT,
@@ -63,7 +67,7 @@ pub const RECORD_SHEET_TITLE_ID: &str = "record-sheet-title";
 pub const RECORD_SHEET_EMPTY_ID: &str = "record-sheet-empty";
 /// A failed read's sentence: the list's, or the chosen record's.
 pub const RECORD_SHEET_ERROR_ID: &str = "record-sheet-error";
-/// [`NOT_CONNECTED_TEXT`], drawn while the link is away.
+/// [`NOT_CONNECTED_TEXT`], drawn while the link is away or a read that found it lost is kept.
 pub const RECORD_SHEET_OFFLINE_ID: &str = "record-sheet-offline";
 /// What the chosen record's tool records.
 pub const RECORD_SHEET_RECORDS_ID: &str = "record-sheet-records";
@@ -156,24 +160,41 @@ fn count_entry_build() {
 /// Why a read gave nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Failure {
-    /// The link was away: the offline line says so while it is, and the read is made again
-    /// when it returns.
+    /// The link was away, or the read found it lost: the offline line says so while this is
+    /// kept or the link is away, and the read is made again when the link returns.
     Offline,
     /// The sentence said in the read's place.
     Said(String),
+}
+
+/// Whether `error` says the link was lost: it had no connection, it stopped, or the request
+/// could not be made or ended before its whole answer came.
+fn link_lost(error: &LinkError) -> bool {
+    match error {
+        LinkError::NotConnected | LinkError::Stopped => true,
+        LinkError::Client(error) => error.is_connection_lost(),
+    }
+}
+
+/// Why a read failed with `error`: the link's absence when it says the link was lost, else its
+/// sentence. It is logged by code only.
+fn failure_of(error: &LinkError) -> Failure {
+    if link_lost(error) {
+        tracing::debug!(error = %error.logged(), "a sandbox record read found the link lost");
+        return Failure::Offline;
+    }
+    tracing::debug!(error = %error.logged(), "a sandbox record read failed");
+    Failure::Said(shown_text(
+        &command_error_text(error),
+        MAX_SHOWN_MESSAGE_CHARS,
+    ))
 }
 
 /// A read's answer, or why there is none; its failure is logged by code only.
 fn answer_of<T>(outcome: CommandOutcome<T>) -> Result<T, Failure> {
     match outcome {
         CommandOutcome::Answered(answer) => Ok(answer),
-        CommandOutcome::Error(e) => {
-            tracing::debug!(error = %e.logged(), "a sandbox record read failed");
-            Err(Failure::Said(shown_text(
-                &command_error_text(&e),
-                MAX_SHOWN_MESSAGE_CHARS,
-            )))
-        }
+        CommandOutcome::Error(e) => Err(failure_of(&e)),
         CommandOutcome::TimedOut => {
             tracing::debug!("the daemon did not answer a sandbox record read in time");
             Err(Failure::Said(DAEMON_SILENT_TEXT.to_owned()))
@@ -439,15 +460,28 @@ impl RecordSheet {
         (commands.map(read), conn.command_timeout())
     }
 
-    /// Reads again, once the link is back, what failed while it was away: the list, or else
-    /// the chosen record.
+    /// Whether a read is kept as the link's absence and drawn: the list's, or the chosen
+    /// record's. The offline line is drawn then, even while the link still reads as connected.
+    fn lost_kept(&self) -> bool {
+        let rows = matches!(self.rows, Some(Err(Failure::Offline)));
+        let record = matches!(
+            &self.record,
+            Some((id, Err(Failure::Offline))) if self.chosen == Some(*id)
+        );
+        rows || record
+    }
+
+    /// Reads again, once the link is back, what failed for the link's absence: the list, or
+    /// else the chosen record. What is read again is no longer kept as that absence.
     fn link_returned(&mut self, cx: &mut Context<Self>) {
         if matches!(self.rows, Some(Err(Failure::Offline))) {
+            self.rows = None;
             self.read_rows(cx);
             return;
         }
         if let (Some(chosen), Some((id, Err(Failure::Offline)))) = (self.chosen, &self.record) {
             if *id == chosen {
+                self.record = None;
                 self.read_record(chosen, cx);
             }
         }
@@ -684,7 +718,7 @@ impl Render for RecordSheet {
                     .w_full()
                     .min_w_0(),
             )
-            .when(!self.linked(cx), |sheet| {
+            .when(!self.linked(cx) || self.lost_kept(), |sheet| {
                 sheet.child(line(
                     RECORD_SHEET_OFFLINE_ID,
                     NOT_CONNECTED_TEXT,
