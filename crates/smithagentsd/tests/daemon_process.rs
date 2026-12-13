@@ -30,6 +30,7 @@ use smithagents_core::palette::palette;
 use smithagents_core::plugin::{PluginState, PluginStatus};
 use smithagents_server::paths::Paths;
 use smithagents_server::store::{RunKind, Store};
+use smithagents_test_support::drop_shell_keys;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -89,8 +90,7 @@ impl Daemon {
         // A key in the shell that runs the tests never reaches the daemon:
         // it would make agy run on a key and publish one more event at the
         // start. A pair of `env` below that names one comes later and wins.
-        cmd.env_remove("GEMINI_API_KEY")
-            .env_remove("GOOGLE_API_KEY");
+        drop_shell_keys(&mut cmd);
         match env_home {
             Some(dir) => cmd.env("SMITHAGENTS_HOME", dir),
             None => cmd.env_remove("SMITHAGENTS_HOME"),
@@ -523,7 +523,8 @@ async fn a_secrets_toml_that_cannot_be_used_is_not_read_at_start_and_the_overvie
     let out = File::create(&log).unwrap();
     let err = out.try_clone().unwrap();
     let mut cmd = Command::new(DAEMON);
-    cmd.arg("--home")
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
         .arg(&home)
         .arg("--claude-bin")
         .arg(tmp.path().join("no-claude"))
@@ -709,6 +710,7 @@ async fn version_prints_the_version_line_and_starts_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let mut cmd = tokio::process::Command::new(DAEMON);
+    drop_shell_keys(cmd.as_std_mut());
     cmd.arg("--home")
         .arg(&home)
         .arg("--version")
@@ -1388,7 +1390,7 @@ async fn a_running_submission_keeps_an_idle_daemon_up() {
     let log = tmp.path().join("daemon.log");
     let out = File::create(&log).unwrap();
     let mut daemon = Daemon {
-        child: Command::new(DAEMON)
+        child: drop_shell_keys(&mut Command::new(DAEMON))
             .arg("--home")
             .arg(&home)
             // The events stream below must open before the idle exit: 3 s
@@ -4060,7 +4062,8 @@ async fn the_program_flags_give_the_agent_providers_their_files() {
     let out = File::create(&log_path).unwrap();
     let err = out.try_clone().unwrap();
     let mut cmd = Command::new(DAEMON);
-    cmd.arg("--home")
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
         .arg(&home)
         .args([
             "--claude-bin",
@@ -4169,7 +4172,8 @@ async fn under_the_guard_a_daemon_given_no_claude_bin_runs_no_claude_for_a_turn(
     let out = File::create(&log).unwrap();
     let err = out.try_clone().unwrap();
     let mut cmd = Command::new(DAEMON);
-    cmd.arg("--home")
+    drop_shell_keys(&mut cmd)
+        .arg("--home")
         .arg(&home)
         .stdin(Stdio::null())
         .stdout(out)
@@ -4272,7 +4276,7 @@ async fn a_guarded_daemon_without_a_claude_flag_checks_nothing_and_still_exits_i
     // Not `Daemon::spawn`, which always gives --claude-bin; its Drop still
     // checks the tripwire.
     let mut daemon = Daemon {
-        child: Command::new(DAEMON)
+        child: drop_shell_keys(&mut Command::new(DAEMON))
             .arg("--home")
             .arg(&home)
             .args(smithagents_test_support::no_agy_or_codex(tmp.path()))

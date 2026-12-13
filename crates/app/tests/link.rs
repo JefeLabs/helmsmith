@@ -57,7 +57,8 @@ fn config_with_bin(home: &TestHome, bin: &std::path::Path) -> LinkConfig {
         bin.to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
     );
-    *config.spawn_mut().unwrap() = SpawnOptions {
+    // No key of the shell that runs the tests reaches the daemon.
+    *config.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),
             fake_claude().into(),
@@ -65,7 +66,7 @@ fn config_with_bin(home: &TestHome, bin: &std::path::Path) -> LinkConfig {
             "120".into(),
         ],
         env: Vec::new(),
-    };
+    });
     let spawn = config.spawn_mut().unwrap();
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     config.backoff_min = Duration::from_millis(50);
@@ -1051,10 +1052,10 @@ async fn a_working_agent_is_dead_in_the_snapshot_after_the_daemon_is_killed() {
     let pid_file = home.scratch().join("claude.pid");
     let _cleanup = KillPidFile(pid_file.clone());
     let mut cfg = config(&home);
-    cfg.spawn_mut().unwrap().env = vec![
+    cfg.spawn_mut().unwrap().env.extend([
         ("FAKE_CLAUDE_SLEEP".into(), "30".into()),
         ("FAKE_CLAUDE_PID_FILE".into(), pid_file.clone().into()),
-    ];
+    ]);
     let (_link, mut rx) = DaemonLink::start(cfg).expect("daemon link started");
     until(&mut rx, "connected", |a| {
         (*a == Action::ConnectionChanged(Connection::Connected)).then_some(())

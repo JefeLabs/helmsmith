@@ -81,7 +81,8 @@ fn config(home: &TestHome, commands: &Path) -> LinkConfig {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs = vec![commands.to_owned()];
     dirs.extend(std::env::split_paths(&path));
-    *config.spawn_mut().unwrap() = SpawnOptions {
+    // No key of the shell that runs the tests reaches the daemon.
+    *config.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec![
             "--claude-bin".into(),
             fake_claude().into(),
@@ -92,7 +93,7 @@ fn config(home: &TestHome, commands: &Path) -> LinkConfig {
             ("PATH".into(), std::env::join_paths(dirs).unwrap()),
             ("FAKE_CLAUDE_FIXTURE".into(), HELLO_FIXTURE.into()),
         ],
-    };
+    });
     let spawn = config.spawn_mut().unwrap();
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     config.backoff_min = Duration::from_millis(50);

@@ -31,5 +31,5 @@ pub mod vocabulary;
 #[allow(unused_imports)]
 pub use smithagents_test_support::{
     daemon_bin, fake_claude, git, init_repo, no_agy_or_codex, runs_the_daemon_of, stop_daemon,
-    TestHome,
+    without_shell_keys, TestHome,
 };

@@ -375,15 +375,29 @@ fn local_daemon_options(home: &Path) -> SpawnOptions {
     without_shell_keys(&options)
 }
 
-/// `options` with `GEMINI_API_KEY` and `GOOGLE_API_KEY` given empty values
-/// first, so a key in the shell that runs the tests never reaches the daemon:
-/// on a key, agy's key use publishes one more `limits_updated` at the start,
-/// and the start's events a test counts would depend on the shell. A pair of
-/// `options` that names one comes later and wins. `SpawnOptions` can only add
-/// a variable, so an empty value stands for none: agy's key use reads an
-/// empty `GEMINI_API_KEY` as no key.
+/// The keys of the shell that runs the tests that a test's daemon is never
+/// given: on a key, agy's key use publishes one more `limits_updated` at the
+/// start, and the start's events a test counts would depend on the shell (a
+/// test daemon never sees the shell's real keys).
+pub const SHELL_KEYS: [&str; 2] = ["GEMINI_API_KEY", "GOOGLE_API_KEY"];
+
+/// `cmd`, a test's own start of the daemon, with [`SHELL_KEYS`] removed from
+/// the environment it inherits. A test's own `env` of one, set after this,
+/// wins.
+pub fn drop_shell_keys(cmd: &mut Command) -> &mut Command {
+    for key in SHELL_KEYS {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
+/// `options` with [`SHELL_KEYS`] given empty values first, for a start
+/// through `ensure_daemon_with` or a link config, so no key of the shell
+/// reaches the daemon. A pair of `options` that names one comes later and
+/// wins. `SpawnOptions` can only add a variable, so an empty value stands for
+/// none: agy's key use reads an empty `GEMINI_API_KEY` as no key.
 pub fn without_shell_keys(options: &SpawnOptions) -> SpawnOptions {
-    let mut env: Vec<(OsString, OsString)> = ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+    let mut env: Vec<(OsString, OsString)> = SHELL_KEYS
         .into_iter()
         .map(|name| (name.into(), OsString::new()))
         .collect();
@@ -401,7 +415,30 @@ mod tests {
 
     use smithagents_client::SpawnOptions;
 
-    use super::{local_daemon_options, without_shell_keys};
+    use super::{drop_shell_keys, local_daemon_options, without_shell_keys};
+
+    #[test]
+    fn a_tests_own_start_drops_the_shells_keys() {
+        let mut cmd = std::process::Command::new("/made-up/smithagentsd");
+        drop_shell_keys(&mut cmd).env("GOOGLE_API_KEY", "made-up-key");
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            envs,
+            [
+                ("GEMINI_API_KEY".to_owned(), None),
+                ("GOOGLE_API_KEY".to_owned(), Some("made-up-key".to_owned())),
+            ],
+            "both removed; the test's own, set after, wins"
+        );
+    }
 
     #[test]
     fn a_local_daemon_gets_no_key_from_the_shell() {

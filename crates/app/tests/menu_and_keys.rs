@@ -297,10 +297,11 @@ fn quit_leaves_the_daemon_running(cx: &mut TestAppContext) {
         common::daemon_bin().to_owned(),
         env!("CARGO_PKG_VERSION").to_owned(),
     );
-    *link.spawn_mut().unwrap() = SpawnOptions {
+    // No key of the shell that runs the tests reaches the daemon.
+    *link.spawn_mut().unwrap() = common::without_shell_keys(&SpawnOptions {
         args: vec!["--claude-bin".into(), common::fake_claude().into()],
         ..SpawnOptions::default()
-    };
+    });
     let spawn = link.spawn_mut().unwrap();
     spawn.args.extend(common::no_agy_or_codex(home.path()));
     let (_window, shell) = open_shell_options(

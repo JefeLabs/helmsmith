@@ -31,9 +31,9 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 pub use daemon::{
-    local_daemon, no_mise_installed, no_program_looked_up, pid_alive, runs_the_daemon_of,
-    stop_a_starting_daemon, stop_daemon, wait_until_ended, without_shell_keys, TestHome,
-    READY_PATIENCE,
+    drop_shell_keys, local_daemon, no_mise_installed, no_program_looked_up, pid_alive,
+    runs_the_daemon_of, stop_a_starting_daemon, stop_daemon, wait_until_ended, without_shell_keys,
+    TestHome, READY_PATIENCE, SHELL_KEYS,
 };
 pub use docker::{FakeDocker, FakeDockerCall};
 pub use fake_box::{FakeBox, FakeBoxCall};
