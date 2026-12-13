@@ -547,6 +547,49 @@ fn a_read_given_up_when_the_link_goes_away_is_made_again_after(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn an_answer_that_comes_as_the_link_goes_away_is_read_again_when_it_returns(
+    cx: &mut TestAppContext,
+) {
+    let mercury = in_sandbox("Mercury", SandboxKind::StrandsBox, AgentState::Idle);
+    let fake = Rc::new(FakeSandboxes::default());
+    let held = fake.hold_rows();
+    let (window, state) = open_bar(cx, with_sandboxes(vec![mercury.clone()], vec![], &fake));
+    open_tab(cx, &state, mercury.id);
+    // The answer is ready when the link goes away, and the read sees it before the drop.
+    assert!(
+        held.send(Ok(vec![box_row(1, 1, 0)])).is_ok(),
+        "the read waits"
+    );
+    dispatch(
+        cx,
+        &state,
+        Action::ConnectionChanged(Connection::Reconnecting),
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID),
+        None,
+        "while the link is away, what came may not be the last turn's record"
+    );
+    fake.queue_rows(Ok(vec![box_row(2, 5, 1)]));
+    // As the link does: its snapshot, then its word that it is connected.
+    dispatch(
+        cx,
+        &state,
+        Action::Snapshot {
+            agents: vec![mercury.clone()],
+            repos: vec![],
+            latest_seq: 2,
+        },
+    );
+    dispatch(cx, &state, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(fake.calls.borrow().len(), 2, "the agent is read again");
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID).as_deref(),
+        Some("Strands Box: 5 allowed, 1 denied.")
+    );
+}
+
+#[gpui_kit::test]
 fn nothing_is_read_while_the_link_is_away_and_every_shown_agent_is_read_when_it_returns(
     cx: &mut TestAppContext,
 ) {
@@ -601,6 +644,11 @@ fn nothing_is_read_while_the_link_is_away_and_every_shown_agent_is_read_when_it_
         "nothing is read before the link says it is connected"
     );
     shell.dispatch(cx, Action::ConnectionChanged(Connection::Connected));
+    assert_eq!(
+        fake.calls.borrow().len(),
+        5,
+        "each shown agent is read once when the link returns"
+    );
     assert_eq!(
         record_line_in(cx, shell.window, venus.id).as_deref(),
         Some("Strands Box: 3 allowed, 0 denied.")
@@ -791,6 +839,20 @@ fn a_failed_read_after_a_turn_draws_no_line(cx: &mut TestAppContext) {
         label_of(cx, window, AGENT_BAR_RECORD_LINE_ID),
         None,
         "the turn before's record is not drawn as the last"
+    );
+    // A change of the agents that ends no turn makes the failed read again, and it finds the
+    // same row: still the turn before's.
+    fake.queue_rows(Ok(vec![box_row(1, 1, 0)]));
+    agent_event(cx, &state, update_of(&mercury, AgentState::Idle), 3);
+    assert_eq!(
+        fake.calls.borrow().len(),
+        3,
+        "the failed read is made again"
+    );
+    assert_eq!(
+        label_of(cx, window, AGENT_BAR_RECORD_LINE_ID),
+        None,
+        "a failed read keeps the count its row was read at"
     );
 }
 

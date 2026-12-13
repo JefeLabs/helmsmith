@@ -19,9 +19,11 @@
 //! worktree agent's work is, the record's line, what followed the turn, and what the agent
 //! was not given. The newest record is read when the agent's tab is shown in any group and was
 //! not read since its last turn ended, so a turn that ended behind another tab is read when its
-//! tab returns. There is one read at a time, the active tab's agent's first. A record is drawn as the last turn's only while no turn ended since it was read,
-//! the link has not gone away and no snapshot came since; after a turn ends, only a record
-//! newer than the one before is drawn, so an earlier turn's record never reads as the last.
+//! tab returns. There is one read at a time, the active tab's agent's first, and none while the
+//! link is away. A record is drawn as the last turn's only while no turn ended since it was
+//! read, the link has not gone away and no snapshot came since; after a turn ends, only a
+//! record newer than the one drawn before is drawn. When a turn's record was not stored, the
+//! bar can draw the record of a turn before it, or no record line.
 
 use std::collections::HashMap;
 
@@ -122,7 +124,7 @@ struct KeptRecord {
     floor: Option<i64>,
     /// The link went away, a snapshot came, or a read failed since `row` was read.
     stale: bool,
-    /// The last read failed: it is made again only once the agents change.
+    /// The last read failed: it is made again once the agents change or the link returns.
     failed: bool,
 }
 
@@ -294,7 +296,8 @@ impl AgentBar {
 
     /// Keeps the newest record of `id`, read when `at` of its turns had ended (none when it
     /// has none). An answer that comes after a turn ended is not kept, and the agent is read
-    /// again. A failed read leaves no record drawn and is made again once the agents change.
+    /// again. A failed read leaves no record drawn and is made again once the agents change or
+    /// the link returns.
     fn finish_record_read(
         &mut self,
         id: AgentId,
@@ -318,7 +321,8 @@ impl AgentBar {
     }
 
     /// Keeps the newest of `rows`, read of `id` when `at` of its turns had ended, unless the
-    /// agent closed or a turn ended since.
+    /// agent closed or a turn ended since. An answer that comes once the link has gone away is
+    /// taken as a failed read, made again when the link returns: turns may end unseen.
     fn record_answered(
         &mut self,
         id: AgentId,
@@ -327,10 +331,13 @@ impl AgentBar {
         cx: &Context<Self>,
     ) {
         let agents = self.services.agents.read(cx);
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
         if !agents.has_agent(id) {
             tracing::debug!(agent = %id, "a sandbox record came after its agent closed");
         } else if agents.turns_ended(id) != at {
             tracing::debug!(agent = %id, "a turn ended while its sandbox record was read");
+        } else if !connected {
+            self.record_failed(id, at);
         } else {
             self.keep_record(id, at, rows.into_iter().next());
         }
