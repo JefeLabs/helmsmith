@@ -510,10 +510,15 @@ fn send_is_off_while_the_app_is_not_connected(cx: &mut TestAppContext) {
 fn a_refused_message_comes_back_to_an_empty_box_and_the_chat_says_why(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth);
-    h.fake.refuse(turn_in_progress());
+    let answer = h.fake.later();
     type_text(cx, h.window, "hello");
     press(cx, h.window, "enter");
     assert_eq!(h.sent(), sent(earth.id, "hello"));
+    // Another client's turn began meanwhile: the agent is seen working.
+    h.set_state(cx, &earth, AgentState::Working, 2);
+    let refused = answer.send(Err(turn_in_progress()));
+    assert!(refused.is_ok(), "the send still waits for its answer");
+    frame(cx, h.window);
     assert_eq!(box_text(cx, h.window), "hello");
     assert_eq!(
         label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
@@ -542,6 +547,11 @@ fn a_refused_message_is_added_to_new_typing(cx: &mut TestAppContext) {
     assert!(refused.is_ok(), "the send still waits for its answer");
     frame(cx, h.window);
     assert_eq!(box_text(cx, h.window), "new\nhello");
+    assert_eq!(
+        label_of(cx, h.window, CHAT_NOTICE_LINE_ID).as_deref(),
+        Some("a turn is already in progress for this agent"),
+        "no turn was seen: the daemon's sentence"
+    );
     input(cx, h.window, "!");
     assert_eq!(
         box_text(cx, h.window),
