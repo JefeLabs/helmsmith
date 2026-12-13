@@ -21,15 +21,19 @@ Docker Sandboxes runs on Apple silicon Macs with macOS 14 or later. It also runs
 2. Sign in to Docker: `sbx login`.
 3. Choose a network preset: `sbx policy init balanced`, or `allow-all`, or `deny-all`. The preset applies to all your sandboxes. There are three: Open lets the sandbox reach every host; Balanced denies by default and allows AI providers, package managers, code hosts and registries; Locked Down allows only what kits allow. Balanced is the one to choose.
 
-Then press **Check** on Docker Sandboxes' line in **Settings → Agent defaults → Sandbox**. Its block there says `The first agent downloads its image (about 380 MB). Its network preset is yours, set in a terminal.`
+Then choose Docker Sandboxes in **Settings → Agent defaults → Sandbox**, and press **Check** on its line. Its block there says `The first agent downloads its image (about 380 MB). Its network preset is yours, set in a terminal.`
 
 Each sandbox has at most 4 CPUs and 8 GiB of memory, and never more than this computer's CPUs or half its memory.
 
-Not yet tried: on a machine that is signed out while sbx's own daemon runs, or that has no network preset, the line is expected to say `Docker Sandboxes could not be checked. Press Check.`
+Not yet tried: on a machine that is signed out while sbx's own daemon runs, or that has no network preset, Check is expected to leave the line at `Docker Sandboxes has not been checked yet. Press Check.`, and New agent and a message are expected to be refused with `Docker Sandboxes could not be checked. Press Check.`
 
 ### Its sandbox and your branch
 
-A worktree agent works in its sandbox's own copy of the repository. Its branch `agent/<name>` is made on this computer when the agent is made. After each turn, the sandbox's commits are put on that branch, even after an amend or a rebase, unless the branch has moved here or is checked out here. Then the agent says so, and the commits wait under `refs/sandboxes/NAME/BRANCH` until the agent is closed: `This computer's BRANCH has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH.`
+A worktree agent works in its sandbox's own copy of the repository. Its branch, `agent/<name>-<8 hex>` or the branch chosen for an intent's agent, is made on this computer when the agent is made. After each turn, the sandbox's commits are put on that branch, even after an amend or a rebase. In three cases they are not, and the agent says which. In the first two, the commits wait under `refs/sandboxes/NAME/BRANCH` until the agent is closed. In these refs, and in `sandbox-NAME` and `--sandbox NAME` below, `NAME` is the agent's sandbox's name.
+
+- The branch has moved here or is checked out here: `This computer's BRANCH has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH.`
+- SmithAgents cannot tell where it last left the branch: `SmithAgents cannot tell where it last left this computer's BRANCH, so the sandbox's commits were not put on it. They are under refs/sandboxes/NAME/BRANCH.`
+- The commits could not be copied here, with the reason (such as `its repository was busy`) in place of `REASON`: `The sandbox's commits on BRANCH could not be copied to this computer: REASON. SmithAgents tries again after the next turn and when the agent is closed.`
 
 A folder agent works in the folder itself. A linked worktree's folder is refused: `Docker Sandboxes cannot guard this folder: it is a linked worktree, whose git folder is outside it. Choose the worktree isolation for this repository.`
 
@@ -43,10 +47,10 @@ While an agent's sandbox is open, do not delete its branch on this computer and 
 
 sbx is Docker Sandboxes' program on this computer, which SmithAgents runs for each turn. The key is the agent's Anthropic API key: each turn gives sbx `ANTHROPIC_API_KEY` from Secrets. `Not yet tried with a real key.` What becomes of the key after the turn is said at the head of this section.
 
-An inject route with a `bearer` or `token` header, or a named header, is given to the agent as a placeholder that it passes in that header; the value itself is not given to the agent. Two routes are not given, and Settings' secrets list and the turn's record each say so:
+An inject route with a `bearer` or `token` header, or a named header, is given to the agent as a placeholder that it passes in that header; the value itself is not given to the agent. These are not given, and Settings' secrets list and the turn's record each say so:
 
 - A `basic_auth` route stored before: `Docker Sandboxes cannot place the header of NAME: change each route's header to bearer, token or a named header.`
-- A route named one of sbx's own names: `Docker Sandboxes sets NAME itself, so a route of that name is not given: rename the variable.`
+- A variable named one of sbx's own names, with a route or without: `Docker Sandboxes sets NAME itself, so a route of that name is not given: rename the variable.`
 
 `Not yet tried with a real host in Docker Sandboxes.`
 
@@ -60,12 +64,14 @@ When sbx's log was reset since the last turn, the record shows sbx's totals as t
 
 ### Closing
 
-The close asks the sandbox first. It is refused while the sandbox holds changes that are not committed, or commits on the agent's branch that this computer lacks; the second question says which:
+The close asks the sandbox first: whether it holds changes that are not committed, then whether the commit it has checked out is on this computer's branch. The close is refused with one of these:
 
-- `This agent's sandbox holds changes that are not committed, and they are lost when it is closed. Send it a message to commit them, or close it and discard them.`
-- `This agent's sandbox holds commits that are not on this computer's BRANCH. They are under refs/sandboxes/NAME/BRANCH until the agent is closed. Close it and discard them only if you do not need them.`
+- Changes that are not committed: `This agent's sandbox holds changes that are not committed, and they are lost when it is closed. Send it a message to commit them, or close it and discard them.`
+- Commits this computer's branch lacks, copied here: `This agent's sandbox holds commits that are not on this computer's BRANCH. They are under refs/sandboxes/NAME/BRANCH until the agent is closed. Close it and discard them only if you do not need them.`
+- Such commits that could not be copied here: `This agent's sandbox holds commits that are not on this computer's BRANCH, and they could not be copied here. Close it and discard them only if you do not need them.`
+- The sandbox could not be asked: `This agent's sandbox could not be asked whether it holds work that is not on this computer. Close it and discard that work only if you do not need it.`
 
-Commits on other branches inside the sandbox, and stashes, are not asked about. **Close and discard** closes it anyway and removes `refs/sandboxes/NAME/`.
+Commits on a branch the sandbox does not have checked out, and stashes, are not asked about. **Close and discard** closes it anyway and removes `refs/sandboxes/NAME/`.
 
 A message or a close can be refused with `This agent's sandbox is being cleared up after its last turn; try again in a moment.` for up to 45 seconds, until about three minutes after a turn's end. When a message is refused this way while no turn runs, the chat shows that sentence.
 
@@ -101,7 +107,7 @@ A sandbox is chosen when the agent is made, and the agent keeps it for its life.
 
 ## Strands Box
 
-Strands Box runs on Apple silicon Macs with macOS 15 or later, and on Linux. SmithAgents does not install it: in a terminal, run `brew install --cask strands-agents/tap/box` (on Linux, see its install page), then press **Check** on Strands Box's line in **Settings → Agent defaults → Sandbox**.
+Strands Box runs on Apple silicon Macs with macOS 15 or later, and on Linux. SmithAgents does not install it: in a terminal, run `brew install --cask strands-agents/tap/box` (on Linux, see its install page). Then choose Strands Box in **Settings → Agent defaults → Sandbox**, and press **Check** on its line.
 
 Its block there sets the **Policy** of new agents:
 
@@ -111,7 +117,7 @@ Its block there sets the **Policy** of new agents:
 
 Its **Tools** are `git`, `cargo` and `npm`, of which at least one stays checked.
 
-A boxed worktree agent's branch sits in a folder of its own (`agent/<hex8>/<name>`, `intent/<hex8>/<slug>`), so it can move its own branch and no other. In Strands Box, git prints an error about `packed-refs.lock` after each commit or branch change; the change is made. A boxed agent cannot delete a branch or fetch. Strands Box guards a worktree of a repository whose branches are files, not a reftable.
+A boxed worktree agent's branch sits in a folder of its own (`agent/<hex8>/<name>`, `intent/<hex8>/<slug>`), so it can move its own branch and no other. In Strands Box, git prints an error about `packed-refs.lock` after each commit or branch change; the change is made. A boxed agent cannot delete a branch. Strands Box has been tried only with repositories whose branches are stored as files, git's default.
 
 `cargo` works in a box made after Rust was installed; a toolchain installed later reaches only the agents made after it. After a Claude Code update removes the version an agent was made with, its turns fail with box's error: make a new agent.
 
@@ -126,13 +132,15 @@ Closing a Strands Box agent removes its profile, and SmithAgents keeps the recor
 | `Sign-in, through the tool` | A sign-in both tools carry, with `Not yet tried with a real key.` |
 | `Sign-in, through Strands Box only` | A sign-in Strands Box alone carries, with `Not yet tried with a real key.` |
 | `Not given to a sandboxed agent` | A program's sign-in that no sandbox is given. |
-| `Sent to HOSTS` | An inject route: the hosts it names get the value in a header. |
+| `Sent to HOSTS` | An inject route: the hosts it names get the value in a header, with `Not yet tried with a real host in Docker Sandboxes.` |
 | `Given as it is` | A plain route, with `The agent can read this value.` |
 | `Held back` | No route: the variable is not given. |
 
 A variable that is held back is not given to a sandboxed agent, and the turn's record says `Not given to this sandboxed agent: NAME, NAME. Give each a route in Settings to pass it.`
 
 The sign-in folder the daemon gives Claude Code (**Assign…** in Settings, Sign-ins) cannot reach a sandbox: there the sign-in must be a variable. With the sign-in in a folder or in the machine's own login, New agent and each message to a sandboxed agent are refused with `Claude Code's sign-in on this runtime is kept in a folder or in the machine's own login, which a sandbox cannot use. In Settings, Sign-ins, assign Claude Code a token from claude setup-token (Strands Box only), or choose the machine's own sign-in there and add ANTHROPIC_API_KEY in Settings, Secrets; every Claude Code agent of this runtime then uses that key.`
+
+With the sign-in a variable the tool does not carry, the refusal is the tool's own. A Docker Sandboxes agent whose only sign-in is `CLAUDE_CODE_OAUTH_TOKEN` is refused with `Claude Code's sign-in on this runtime is a variable Docker Sandboxes does not carry: it carries ANTHROPIC_API_KEY only. Add ANTHROPIC_API_KEY in Settings, Secrets; every Claude Code agent of this runtime then uses that key.`
 
 Each tool carries these sign-ins, each `Not yet tried with a real key.`:
 
@@ -147,8 +155,8 @@ A route no sandbox tool can give (a `basic_auth` header, or a name both tools se
 
 Strands Box is not given a `token` or `basic_auth` route; it is given `bearer` and a named header. What it does not place, the secrets list and its records say:
 
-- `Strands Box cannot place the header of NAME: change each route's header to bearer or a named header.`
-- `Strands Box sets NAME itself, so a route of that name is not given: rename the variable.`
+- A `token` or `basic_auth` route: `Strands Box cannot place the header of NAME: change each route's header to bearer or a named header.`
+- A variable named one of box's own names, with a route or without: `Strands Box sets NAME itself, so a route of that name is not given: rename the variable.`
 
 A plain route's value stays in box's run folder in the daemon's home until that turn's box is cleaned, right after its record, or at the daemon's next start. Closing the agent removes all of it.
 
