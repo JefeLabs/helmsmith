@@ -100,18 +100,19 @@ function listWorktrees(git: Git): Listed[] {
   return entries;
 }
 
+/** The folder a registration (`<common>/worktrees/<name>`) names, canonical; undefined if none. */
+function folderOf(registration: string): string | undefined {
+  const file = join(registration, 'gitdir');
+  if (!existsSync(file)) return undefined;
+  // `worktree.useRelativePaths` stores it relative to the registration
+  return canonical(dirname(resolve(registration, readFileSync(file, 'utf8').trim())));
+}
+
 /** The name of the registration (`<common>/worktrees/<name>`) whose gitdir points into `real`. */
 function registrationOf(common: string, real: string): string | undefined {
   const dir = join(common, 'worktrees');
   if (!existsSync(dir)) return undefined;
-  for (const name of readdirSync(dir)) {
-    const file = join(dir, name, 'gitdir');
-    if (!existsSync(file)) continue;
-    // `worktree.useRelativePaths` stores it relative to the registration
-    const gitFile = resolve(join(dir, name), readFileSync(file, 'utf8').trim());
-    if (canonical(dirname(gitFile)) === real) return name;
-  }
-  return undefined;
+  return readdirSync(dir).find((name) => folderOf(join(dir, name)) === real);
 }
 
 /** What a stopped operation leaves in a worktree's own git folder; its commits live only there. */
@@ -860,6 +861,11 @@ function judge(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
 function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
   const found = foundAt(m.path, m.token);
   if (!s.entry) {
+    // a registration that still holds the token lives on at another path (`git worktree move`,
+    // or `mv` and `git worktree repair`): the worktree moved away, and nothing here is the
+    // removal's to finish. A cut-off leaves the path listed, and a prune takes the registration.
+    const registration = join(s.common, 'worktrees', m.name);
+    if (existsSync(registration) && readToken(registration) === m.token) return 'stale';
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
     // `.git` of its own, is finished, or an empty one, as the removal leaves between its marker
     // and the folder
@@ -1033,9 +1039,24 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   const admin = join(common, 'worktrees', mark.name);
   if (existsSync(admin) && readToken(admin) === mark.token) {
     // with the folder gone, git drops only the registration; an older git that will not is
-    // helped by hand, as the token proves the registration is this one
+    // helped by hand, but only when the registration still names this path and is not locked:
+    // either can change while the folder is deleted, and the token moves with the registration
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
-    if (r.code !== 0) rmSync(admin, { recursive: true, force: true });
+    if (r.code !== 0) {
+      if (existsSync(join(admin, 'locked')))
+        throw new WorkkitError(
+          'WORKTREE_LOCKED',
+          `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
+          { worktree: mark.path, registration: admin },
+        );
+      if (folderOf(admin) !== canonical(mark.path))
+        throw new WorkkitError(
+          'WORKTREE_INVALID',
+          `the registration ${admin} names another folder than ${mark.path} (git: ${r.err.trim().split('\n')[0]}), so it is kept with its branch; the folder at ${mark.path} is gone`,
+          { worktree: mark.path, registration: admin },
+        );
+      rmSync(admin, { recursive: true, force: true });
+    }
   }
 
   let kept = '';

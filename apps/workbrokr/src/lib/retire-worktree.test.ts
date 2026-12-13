@@ -1062,6 +1062,65 @@ describe('retireWorktree: a removal that was cut off', () => {
   });
 });
 
+describe('retireWorktree: a rerun never touches a worktree that moved away', () => {
+  const registration = () => join(repo.main, '.git', 'worktrees', basename(wt));
+  /** Deletes for real; on its first call, does `then` (another process acting meanwhile). */
+  const meanwhile = (then: () => void) => {
+    let first = true;
+    return (entry: string) => {
+      if (first) then();
+      first = false;
+      rmSync(entry, { recursive: true, force: true });
+    };
+  };
+
+  it('WORKTREE_INVALID: a rerun at the old path of a worktree moved after a cut-off drops its mark and touches nothing', async () => {
+    push();
+    await cutOff(() => {});
+    const moved = join(dirname(wt), 'wt-moved');
+    gitIn(repo.main, 'worktree', 'move', wt, moved);
+    const at = realpathSync(moved);
+    await expect(retire()).rejects.toMatchObject({ code: 'WORKTREE_INVALID' });
+    expect(listed()).toContain(at);
+    expect(existsSync(registration())).toBe(true);
+    expect(gitIn(at, 'status', '--porcelain')).toBe(`?? ${MARKER}\n`);
+    expect(branchExists('feat/x')).toBe(true);
+    expect(marks()).toEqual([]);
+  });
+
+  it('WORKTREE_LOCKED: a registration locked while its folder was being deleted is kept, with the mark, and a rerun finishes once unlocked', async () => {
+    push();
+    await expect(
+      retire({ removeEntry: meanwhile(() => gitIn(repo.main, 'worktree', 'lock', wt)) }),
+    ).rejects.toMatchObject({ code: 'WORKTREE_LOCKED', details: { worktree: wt } });
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(registration())).toBe(true);
+    expect(branchExists('feat/x')).toBe(true);
+    expect(marks()).toHaveLength(1);
+    gitIn(repo.main, 'worktree', 'unlock', wt);
+    expect((await retire()).message).toMatch(/finished a removal that was cut off/);
+    expect(existsSync(registration())).toBe(false);
+  });
+
+  it('WORKTREE_INVALID: a registration repointed at another folder while this one was being deleted is kept', async () => {
+    push();
+    const other = join(dirname(wt), 'wt-repaired');
+    await expect(
+      retire({
+        removeEntry: meanwhile(() => {
+          // what `mv` and `git worktree repair` do to a worktree moved by hand
+          mkdirSync(other);
+          writeFileSync(join(other, '.git'), `gitdir: ${registration()}\n`);
+          gitIn(repo.main, 'worktree', 'repair', other);
+        }),
+      }),
+    ).rejects.toMatchObject({ code: 'WORKTREE_INVALID', details: { worktree: wt } });
+    expect(existsSync(registration())).toBe(true);
+    expect(listed()).toContain(realpathSync(other));
+    expect(branchExists('feat/x')).toBe(true);
+  });
+});
+
 describe('retireWorktree: a cut-off never leaves ignored files without their ignore rules', () => {
   beforeEach(() => {
     // on develop, so every worktree made below has them
