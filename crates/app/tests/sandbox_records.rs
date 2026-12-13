@@ -1131,13 +1131,15 @@ fn the_line_pressed_from_the_keyboard_opens_the_sheet_of_its_own_bar_s_agent(
     let mut focused = false;
     for _ in 0..64 {
         focused = with_window(cx, shell.window, |window, cx| {
-            window.press("tab", cx);
-            window.render_frame(cx);
-            window
+            let focused = window
                 .within(chat_panel_id(mercury))
                 .try_find(AGENT_BAR_RECORD_LINE_ID)
                 .and_then(|line| line.focused())
-                == Some(true)
+                == Some(true);
+            if !focused {
+                window.press("tab", cx);
+            }
+            focused
         });
         if focused {
             break;

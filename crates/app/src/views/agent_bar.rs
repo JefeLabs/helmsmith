@@ -647,7 +647,12 @@ impl AgentBar {
             .get(&agent.id)
             .and_then(|kept| kept.drawn(turns));
         if let Some(record) = drawn {
-            lines.push(Self::record_line_button(agent.id, record_line(record), cx));
+            lines.push(Self::record_line_button(
+                agent.id,
+                record_line(record),
+                muted,
+                cx,
+            ));
             let notes = record_notes(record);
             lines.extend(
                 notes
@@ -673,16 +678,23 @@ impl AgentBar {
         Some(v_flex().w_full().gap_0p5().children(lines))
     }
 
-    /// The record line, `text`: a button that opens the sheet of the records of `bars_own_agent`,
-    /// the agent this bar is drawn for, in whichever group its panel is. The active tab's agent
-    /// can be another, as when the button is pressed from the keyboard.
-    fn record_line_button(bars_own_agent: AgentId, text: String, cx: &Context<Self>) -> AnyElement {
+    /// The record line, `text`, in `color` as the lines under it: a button that opens the sheet
+    /// of the records of `bars_own_agent`, the agent this bar is drawn for, in whichever group
+    /// its panel is. The active tab's agent can be another, as when the button is pressed from
+    /// the keyboard.
+    fn record_line_button(
+        bars_own_agent: AgentId,
+        text: String,
+        color: Hsla,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         h_flex()
             .child(
                 Button::new(AGENT_BAR_RECORD_LINE_ID)
                     .label(text)
                     .ghost()
                     .xsmall()
+                    .text_color(color)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         record_sheet::open(this.services.clone(), bars_own_agent, window, cx);
                     })),
