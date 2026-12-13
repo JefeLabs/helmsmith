@@ -41,6 +41,12 @@
 //!   anything else, and Start is never offered again. With the sheet closed,
 //!   a notice in the window says where the call's agent or intent is, or why
 //!   it was not started; nothing opens by itself.
+//! - **A call made is never made twice, and closes only this sheet.** Once
+//!   one was made, Start is never offered again, whatever is drawn. The kit
+//!   closes only the newest dialog, so while another dialog is over the sheet
+//!   (a remote action's run sheet opens by itself), the call's answer closes
+//!   nothing: the sheet stays, says where the agent or intent is, opens
+//!   nothing, offers no Start, and `Cancel` reads `Close`.
 //! - **Keys.** `Cancel` has the focus when the sheet opens. Enter, wherever
 //!   the keyboard is in the sheet but on Start (where it does nothing), and
 //!   Escape close it and do nothing else; a click outside closes nothing. When the
@@ -86,6 +92,7 @@ use crate::operations_vm::{on_text, operation_name, CalledOn};
 use crate::record_actions_vm::{
     AGENT_STARTED_TEXT, AGENT_STARTED_TITLE, INTENT_CREATED_TEXT, INTENT_CREATED_TITLE,
 };
+use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::token_paint;
@@ -94,7 +101,7 @@ use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_T
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::keys::without_enter;
 use crate::views::run_sheet::SHEET_WIDTH;
-use crate::views::{answered, pane_heading};
+use crate::views::{answered, close_own_dialog, pane_heading};
 
 /// The sheet's content, drawn while it is open.
 pub const CALL_SHEET_ID: &str = "call-sheet";
@@ -375,6 +382,10 @@ struct CallSheet {
     refused: Option<String>,
     /// The model stopped holding the operation: it is never offered again.
     gone: bool,
+    /// A Start's answer was a call, of this outcome: Start is never offered again. The
+    /// sheet, still drawn under another dialog or while it leaves, says where the call's
+    /// agent or intent is.
+    made: Option<OperationOutcome>,
     /// The dialog is gone or going.
     closed: bool,
     /// The sheet's own, not a tab stop: where the keyboard goes when the control that has it
@@ -439,6 +450,7 @@ impl CallSheet {
             silent: false,
             refused: None,
             gone: false,
+            made: None,
             closed: false,
             sheet_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
@@ -559,7 +571,8 @@ impl CallSheet {
         let Some(shown) = self.shown() else {
             return false;
         };
-        if shown.hidden || self.starting || self.silent || self.gone || !self.linked(cx) {
+        let ended = self.made.is_some() || self.closed;
+        if ended || shown.hidden || self.starting || self.silent || self.gone || !self.linked(cx) {
             return false;
         }
         let operations = self.services.plugins.read(cx).operations();
@@ -647,9 +660,10 @@ impl CallSheet {
         });
     }
 
-    /// Start's answer with the sheet open: a call made closes the sheet and opens what it made;
-    /// a refusal is said, and Start is offered again; no answer is said, and Start is never
-    /// offered again.
+    /// Start's answer with the sheet open: a call made closes the sheet and opens what it made
+    /// (while another dialog is over the sheet, the sheet stays, says where it is and opens
+    /// nothing); a refusal is said, and Start is offered again; no answer is said, and Start is
+    /// never offered again.
     fn start_answered(
         &mut self,
         answer: Option<Result<OperationCall, LinkError>>,
@@ -659,8 +673,13 @@ impl CallSheet {
         self.starting = false;
         match answer {
             Some(Ok(call)) => {
+                self.made = Some(call.outcome);
+                if !close_own_dialog(&self.sheet_focus, window, cx) {
+                    tracing::debug!("a call was made under another dialog; the sheet stays");
+                    cx.notify();
+                    return;
+                }
                 self.closed = true;
-                window.close_dialog(cx);
                 match (call.outcome, call.agent_id, call.intent_id) {
                     (OperationOutcome::Chat, Some(agent), _) => {
                         open_when_known(&self.services, agent, cx);
@@ -709,6 +728,13 @@ impl CallSheet {
     /// refusal. The first that holds.
     fn said(&self, paint: &Paint, cx: &App) -> Option<Said> {
         let say = |text: String, color: Hsla, retry: Option<Retry>| Said { text, color, retry };
+        if let Some(outcome) = self.made {
+            let text = match outcome {
+                OperationOutcome::Chat => AGENT_STARTED_TEXT,
+                OperationOutcome::Intent => INTENT_CREATED_TEXT,
+            };
+            return Some(say(text.to_owned(), paint.foreground, None));
+        }
         if self.silent {
             let outcome = self
                 .shown()
@@ -926,15 +952,23 @@ impl CallSheet {
     /// `Cancel`, which closes the sheet and never the call, and Start, which Enter never
     /// presses.
     fn buttons(&self, cx: &Context<Self>) -> impl IntoElement {
-        let start = without_enter(
-            Button::new(CALL_START_ID)
-                .label(START_LABEL)
-                .primary()
-                .disabled(!self.start_offered(cx))
-                .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
-        );
+        // Once a call was made, Start is gone and Cancel reads Close.
+        let start = self.made.is_none().then(|| {
+            without_enter(
+                Button::new(CALL_START_ID)
+                    .label(START_LABEL)
+                    .primary()
+                    .disabled(!self.start_offered(cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            )
+        });
+        let cancel_label = if self.made.is_some() {
+            CLOSE_LABEL
+        } else {
+            CANCEL_LABEL
+        };
         let cancel = Button::new(CALL_CANCEL_ID)
-            .label(CANCEL_LABEL)
+            .label(cancel_label)
             .outline()
             .track_focus(&self.cancel_focus)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -946,7 +980,7 @@ impl CallSheet {
             .gap_2()
             .justify_end()
             .child(cancel)
-            .child(start)
+            .children(start)
     }
 }
 

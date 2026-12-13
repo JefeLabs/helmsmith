@@ -3,7 +3,8 @@
 //! operation, the target and the repository previewed, once, never on Enter;
 //! a Start that got no answer never offers Start again; a refusal is said and
 //! Start is offered again; what Start made opens, or, with the sheet closed,
-//! a notice says where it is; Start waits while the operations are not known
+//! a notice says where it is; a call made is never made again, and under
+//! another dialog closes neither; Start waits while the operations are not known
 //! or not current, and stops for good when the operation is gone; a message
 //! holding a character that cannot be shown is never started; a long message
 //! is drawn whole; and the keyboard is never lost.
@@ -29,10 +30,13 @@ use common::operations::{
 };
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::base::Root;
+use gpui_kit::component::label::Label;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     px, AppContext as _, Bounds, ElementId, InputEvent as _, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, TestAppContext, WindowHandle,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, TestAppContext,
+    WindowHandle,
 };
 use smithagents_app::call_vm::{
     start_silent_text, start_text, FILE_TEXT, HIDDEN_MESSAGE_TEXT, OPERATION_CHANGED_TEXT,
@@ -42,6 +46,7 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operations::OperationsRead;
 use smithagents_app::operations_vm::{records_target, CalledOn};
 use smithagents_app::record_actions_vm::AGENT_STARTED_TEXT;
+use smithagents_app::sheet_vm::CLOSE_LABEL;
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::{ChromeEvent, ShellServices, ShellState};
 use smithagents_app::table_vm::LOADING_TEXT;
@@ -771,6 +776,83 @@ fn a_sheet_still_leaving_when_start_answers_tells_the_answer(cx: &mut TestAppCon
     );
 }
 
+/// The id of a dialog a test opens over the sheet, as a remote action's run sheet opens by
+/// itself.
+const OVER_ID: &str = "over-dialog";
+
+/// Opens a dialog over whatever the window shows.
+fn open_over(cx: &mut TestAppContext, window: WindowHandle<Root>) {
+    with_window(cx, window, |window, cx| {
+        window.open_dialog(cx, |dialog, _, _| {
+            dialog.child(Label::new("Over the sheet").id(OVER_ID))
+        });
+    });
+    frame(cx, window);
+}
+
+/// A dialog opened over the sheet while Start waits: the call's answer closes neither. The
+/// sheet says where the agent is, offers no Start, and closes when the person closes it.
+#[gpui_kit::test]
+fn a_call_made_under_another_dialog_closes_no_dialog(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    let venus = agent("Venus");
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    let (asked, count) = counted(request());
+    open_sheet(cx, &opened, asked);
+    opened.fake.hold_answers();
+    opened.fake.answer_start(Ok(started(Some(venus.id))));
+    click(cx, window, CALL_START_ID);
+    open_over(cx, window);
+    opened.fake.release();
+    frame(cx, window);
+    assert!(drawn(cx, window, OVER_ID), "the other dialog stays open");
+    assert!(drawn(cx, window, CALL_SHEET_ID), "and so does the sheet");
+    assert_eq!(said(cx, &opened).as_deref(), Some(AGENT_STARTED_TEXT));
+    assert!(!drawn(cx, window, CALL_START_ID), "Start is gone");
+    assert_eq!(
+        text(cx, window, CALL_CANCEL_ID).as_deref(),
+        Some(CLOSE_LABEL)
+    );
+    assert_eq!(count.get(), 1, "on_started is called once");
+    with_window(cx, window, |window, cx| window.close_dialog(cx));
+    frame(cx, window);
+    assert!(!drawn(cx, window, OVER_ID));
+    assert!(!drawn(cx, window, CALL_START_ID), "Start stays gone");
+    click(cx, window, CALL_CANCEL_ID);
+    assert!(!drawn(cx, window, CALL_SHEET_ID), "Close closes the sheet");
+    assert_eq!(starts(&opened.fake).len(), 1, "one Start");
+}
+
+/// With motion on, the sheet is still drawn while it leaves: after the call was made, or
+/// after Cancel, Start is not offered, and a press of it sends nothing.
+#[gpui_kit::test]
+fn start_is_sent_once_while_the_sheet_leaves(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    cx.update(|cx| cx.set_reduce_motion(false));
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    opened.fake.answer_start(Ok(started(None)));
+    open_sheet(cx, &opened, request());
+    advance(cx, &opened, Duration::from_secs(1));
+    click(cx, window, CALL_START_ID);
+    assert!(drawn(cx, window, CALL_SHEET_ID), "the sheet is leaving");
+    assert!(!start_on(cx, &opened), "the call was made");
+    assert_eq!(starts(&opened.fake).len(), 1);
+    advance(cx, &opened, Duration::from_secs(1));
+    assert!(!drawn(cx, window, CALL_SHEET_ID), "the sheet is gone");
+
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    opened.fake.answer_start(Ok(started(None)));
+    open_sheet(cx, &opened, request());
+    advance(cx, &opened, Duration::from_secs(1));
+    assert!(start_on(cx, &opened));
+    click(cx, window, CALL_CANCEL_ID);
+    assert!(drawn(cx, window, CALL_SHEET_ID), "the sheet is leaving");
+    assert!(!start_on(cx, &opened), "Cancel was pressed");
+    click(cx, window, CALL_START_ID);
+    assert_eq!(starts(&opened.fake).len(), 1, "nothing more is sent");
+}
 #[gpui_kit::test]
 fn a_sheet_closed_before_a_refusal_or_no_answer_tells_it(cx: &mut TestAppContext) {
     let opened = open(cx);

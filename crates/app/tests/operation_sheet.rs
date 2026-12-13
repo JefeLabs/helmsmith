@@ -9,7 +9,7 @@
 //! prompt's caret, the count for a scope over many records; the outcome says
 //! that a monitor never makes an intent, and nothing offers to; the model and
 //! thinking menus wait for a program; Enter saves nothing, and a save that is
-//! out cannot be closed.
+//! out cannot be closed; a save answered under another dialog closes neither.
 //!
 //! Every shell here is offline and connected, its operation commands a
 //! [`FakeOperations`] that answered the connect's reads; a wait is the test
@@ -28,8 +28,12 @@ use common::programs::{entry_of, programs_with_models};
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
+use gpui_kit::component::label::Label;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
+use gpui_kit::{
+    AppContext as _, ElementId, Entity, ParentElement as _, Role, TestAppContext, WindowHandle,
+};
 use smithagents_app::chat_vm::{program_effort_menu, program_model_menu};
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::operation_form_vm::{
@@ -37,6 +41,7 @@ use smithagents_app::operation_form_vm::{
     INTENT_OFF_TEXT, NEW_TITLE, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL, SAVE_SILENT_TEXT,
 };
 use smithagents_app::operations::OperationsModel;
+use smithagents_app::sheet_vm::CLOSE_LABEL;
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::ShellServices;
 use smithagents_app::views::input_form::{form_control_id, form_problem_id};
@@ -447,6 +452,54 @@ fn a_refusal_stays_in_the_sheet_as_the_daemon_said_it(cx: &mut TestAppContext) {
     assert!(drawn(cx, window, OPERATION_SHEET_ID));
     assert!(enabled(cx, window, OP_SAVE_ID));
     assert_eq!(creates(&opened.fake).len(), 1);
+}
+
+/// The id of a dialog a test opens over the sheet, as a remote action's run sheet opens by
+/// itself.
+const OVER_ID: &str = "over-dialog";
+
+/// A dialog opened over the sheet while a create is out: the answer closes neither. The sheet
+/// says it was saved, offers no Save, and closes when the person closes it.
+#[gpui_kit::test]
+fn a_save_answered_under_another_dialog_closes_no_dialog(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    let mut saved = operation("op9", OperationScope::Row);
+    saved.label = "Triage this issue".into();
+    opened.fake.answer_operation(Ok(saved));
+    opened.fake.hold_answers();
+    fill(cx, window, "Triage this issue", "Look at {row.title}");
+    click(cx, window, OP_SAVE_ID);
+    with_window(cx, window, |window, cx| {
+        window.open_dialog(cx, |dialog, _, _| {
+            dialog.child(Label::new("Over the sheet").id(OVER_ID))
+        });
+    });
+    frame(cx, window);
+    opened.fake.release();
+    frame(cx, window);
+    assert!(drawn(cx, window, OVER_ID), "the other dialog stays open");
+    assert!(
+        drawn(cx, window, OPERATION_SHEET_ID),
+        "and so does the sheet"
+    );
+    assert!(model(cx, &opened).operation("op9").is_some());
+    assert_eq!(
+        text(cx, window, OP_SAID_ID).as_deref(),
+        Some("Saved the prompt-based operation Triage this issue.")
+    );
+    assert!(!drawn(cx, window, OP_SAVE_ID), "Save is gone");
+    assert_eq!(text(cx, window, OP_CANCEL_ID).as_deref(), Some(CLOSE_LABEL));
+    with_window(cx, window, |window, cx| window.close_dialog(cx));
+    frame(cx, window);
+    assert!(!drawn(cx, window, OVER_ID));
+    click(cx, window, OP_CANCEL_ID);
+    assert!(
+        !drawn(cx, window, OPERATION_SHEET_ID),
+        "Close closes the sheet"
+    );
+    assert_eq!(creates(&opened.fake).len(), 1, "one create");
 }
 
 #[gpui_kit::test]

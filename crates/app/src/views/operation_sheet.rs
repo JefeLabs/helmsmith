@@ -17,7 +17,10 @@
 //! - **Save checks first.** Every problem is drawn under its box and nothing
 //!   is sent. Otherwise one create (an update for an edit) goes to the
 //!   daemon, the menus and Save are off while it is out, and the answer
-//!   closes the sheet, goes to the model and is said in the status bar.
+//!   closes the sheet, goes to the model and is said in the status bar. The
+//!   kit closes only the newest dialog, so while another dialog is over the
+//!   sheet the answer closes nothing: the sheet stays, says it was saved,
+//!   offers no Save, and `Cancel` reads `Close`.
 //! - **A refusal stays in the sheet,** as the daemon gave it, with every box
 //!   and menu as it was.
 //! - **A create is not idempotent.** A second Save while one is out sends
@@ -44,9 +47,9 @@ use gpui_kit::component::{
     h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
 };
 use gpui_kit::{
-    div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, TestSupportExt as _, WeakEntity, Window,
+    div, px, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, TestSupportExt as _, WeakEntity, Window,
 };
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::ids::RepoId;
@@ -67,10 +70,12 @@ use crate::operation_form_vm::{
     SCOPE_LABEL, THINKING_LABEL,
 };
 use crate::operations_vm::{applies_to_text, outcome_text, scope_text};
+use crate::sheet_vm::CLOSE_LABEL;
 use crate::shell_state::{ConnectionEvent, IntentsState, ShellDispatcher, ShellServices};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, StatusMessage, NOT_CONNECTED_TEXT};
+use crate::views::close_own_dialog;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::input_form::{menu_entry, InputForm};
 use crate::views::keys::without_enter;
@@ -93,7 +98,7 @@ pub const OP_INTENT_OFF_ID: &str = "operation-intent-off";
 pub const OP_INTENT_NOTE_ID: &str = "operation-intent-note";
 pub const OP_PROGRAM_HELP_ID: &str = "operation-program-help";
 pub const OP_RECORD_CAP_HELP_ID: &str = "operation-record-cap-help";
-/// A refusal's sentence, or what no answer says.
+/// A refusal's sentence, what no answer says, or that the operation was saved.
 pub const OP_SAID_ID: &str = "operation-said";
 pub const OP_SAVE_ID: &str = "operation-save";
 pub const OP_CANCEL_ID: &str = "operation-cancel";
@@ -174,8 +179,14 @@ struct OperationSheet {
     /// A create got no answer: it may have been made, so Save stays off (an
     /// update is idempotent and may be sent again).
     silent: bool,
+    /// The save was answered: Save is gone for good. The sheet, still drawn
+    /// under another dialog or while it leaves, says it was saved.
+    saved: bool,
     /// The dialog is gone.
     closed: bool,
+    /// The content's own, not a tab stop: the dialog has the keyboard
+    /// somewhere in it while it is the newest dialog.
+    sheet_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -220,7 +231,9 @@ impl OperationSheet {
             note: None,
             saving: CommandSlot::new(),
             silent: false,
+            saved: false,
             closed: false,
+            sheet_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }
@@ -274,7 +287,7 @@ impl OperationSheet {
 
     /// Checks the boxes and, when they are fine, sends the save.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving.is_busy() || self.silent {
+        if self.saving.is_busy() || self.silent || self.saved {
             return;
         }
         // A box of spaces only is as empty as an empty one.
@@ -335,17 +348,7 @@ impl OperationSheet {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            CommandOutcome::Answered(operation) => {
-                tracing::debug!(id = %operation.id, "an operation was saved");
-                let said = saved_text(&operation.label);
-                ShellDispatcher::dispatch(&self.services, Action::OperationUpserted(operation), cx);
-                self.services.chrome.update(cx, |chrome, cx| {
-                    chrome.set_status(StatusMessage::info(said), false, cx);
-                });
-                if !self.closed {
-                    window.close_dialog(cx);
-                }
-            }
+            CommandOutcome::Answered(operation) => self.on_saved(operation, window, cx),
             CommandOutcome::Error(error) => {
                 tracing::warn!(error = %error.logged(), "an operation was refused");
                 let text = shown_text(&command_error_text(&error), MAX_SHOWN_MESSAGE_CHARS);
@@ -360,6 +363,29 @@ impl OperationSheet {
             }
         }
         cx.notify();
+    }
+
+    /// The answer of a save: it goes to the model and is said, Save is gone
+    /// for good, and the sheet closes when it is the newest dialog. Under
+    /// another dialog it stays, saved, until the person closes it: the kit
+    /// would close the other one.
+    fn on_saved(
+        &mut self,
+        operation: PromptOperation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(id = %operation.id, "an operation was saved");
+        let said = saved_text(&operation.label);
+        ShellDispatcher::dispatch(&self.services, Action::OperationUpserted(operation), cx);
+        self.saved = true;
+        self.note = Some(said.clone().into());
+        self.services.chrome.update(cx, |chrome, cx| {
+            chrome.set_status(StatusMessage::info(said), false, cx);
+        });
+        if !self.closed && !close_own_dialog(&self.sheet_focus, window, cx) {
+            tracing::debug!("an operation was saved under another dialog; the sheet stays");
+        }
     }
 }
 
@@ -695,15 +721,23 @@ impl OperationSheet {
         } else {
             SAVE_NEW_LABEL
         };
-        let save = without_enter(
-            Button::new(OP_SAVE_ID)
-                .label(label)
-                .primary()
-                .disabled(!submittable)
-                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-        );
+        // Once saved, Save is gone and Cancel reads Close.
+        let save = (!self.saved).then(|| {
+            without_enter(
+                Button::new(OP_SAVE_ID)
+                    .label(label)
+                    .primary()
+                    .disabled(!submittable)
+                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+            )
+        });
+        let cancel_label = if self.saved {
+            CLOSE_LABEL
+        } else {
+            CANCEL_LABEL
+        };
         let cancel = Button::new(OP_CANCEL_ID)
-            .label(CANCEL_LABEL)
+            .label(cancel_label)
             .outline()
             .disabled(self.saving.is_busy())
             .on_click(cx.listener(|this, _, window, cx| {
@@ -715,7 +749,7 @@ impl OperationSheet {
             .gap_2()
             .justify_end()
             .child(cancel)
-            .child(save)
+            .children(save)
     }
 }
 
@@ -724,15 +758,21 @@ impl Render for OperationSheet {
         let native = self.services.appearance.read(cx).native_theme();
         let muted = token_paint(native, "muted-foreground", cx);
         let destructive = token_paint(native, "destructive", cx);
+        let note_color = if self.saved {
+            token_paint(native, "popover-foreground", cx)
+        } else {
+            destructive
+        };
         let said = self.note.clone().map(|note| {
             Label::new(note)
                 .id(OP_SAID_ID)
                 .text_sm()
-                .text_color(destructive)
+                .text_color(note_color)
         });
         v_flex()
             .id(OPERATION_SHEET_ID)
             .test_support()
+            .track_focus(&self.sheet_focus)
             .w_full()
             .gap_3()
             .children(self.what_it_says(muted, cx))
