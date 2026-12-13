@@ -12,12 +12,12 @@ use common::operations::{
 };
 use common::tools::{field, github_status, role};
 use serde_json::json;
-use smithagents_app::form_vm::{FieldKind, FormField, Problem};
+use smithagents_app::form_vm::{Entry, FieldKind, FormField, Problem};
 use smithagents_app::operation_form_vm::{
-    blank_problems, cap_items, cap_text, ceiling_text, draft_from_operation, draft_from_table,
-    form_fields, intent_note, new_operation, placeholders, program_items, repository_items,
-    saved_text, set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL, KEY_PROMPT,
-    RECORD_CAP_CHOICES, RUN_CAP_CHOICES,
+    blank_problems, cap_items, cap_text, ceiling_text, checked_values, draft_from_operation,
+    draft_from_table, form_fields, intent_note, new_operation, placeholders, program_items,
+    repository_items, saved_text, set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL,
+    KEY_PROMPT, RECORD_CAP_CHOICES, RUN_CAP_CHOICES,
 };
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_core::agent::{AgentProgram, Effort};
@@ -473,6 +473,44 @@ fn a_box_of_spaces_only_is_required() {
     assert_eq!(
         blank_problems(&json!({"label": " Triage ", "prompt": "Look at {row.title}"})),
         []
+    );
+}
+
+#[test]
+fn every_box_s_problem_is_said_at_one_press() {
+    let problem = |key: &str, text: &str| Problem {
+        key: key.into(),
+        text: text.into(),
+    };
+    let typed = |label: &str, prompt: &str| [Entry::Text(label.into()), Entry::Text(prompt.into())];
+    let label_required = problem(KEY_LABEL, "Label is required.");
+    let prompt_required = problem(KEY_PROMPT, "Prompt is required.");
+    // The form refused the empty Label: the Prompt of spaces is said with it.
+    assert_eq!(
+        checked_values(Err(vec![label_required.clone()]), &typed("", "  ")),
+        Err(vec![label_required.clone(), prompt_required.clone()])
+    );
+    // The form refused the empty Prompt: the Label of spaces comes first.
+    assert_eq!(
+        checked_values(Err(vec![prompt_required.clone()]), &typed(" \n", "")),
+        Err(vec![label_required.clone(), prompt_required.clone()])
+    );
+    // A problem the form said is said once, in its own words.
+    let too_long = problem(KEY_LABEL, "Label is too long.");
+    assert_eq!(
+        checked_values(Err(vec![too_long.clone()]), &typed("  ", "Look")),
+        Err(vec![too_long])
+    );
+    // The form took both: a blank one is still required.
+    let values = json!({"label": "Triage", "prompt": " "});
+    assert_eq!(
+        checked_values(Ok(values), &typed("Triage", " ")),
+        Err(vec![prompt_required])
+    );
+    let values = json!({"label": "Triage", "prompt": "Look"});
+    assert_eq!(
+        checked_values(Ok(values.clone()), &typed("Triage", "Look")),
+        Ok(values)
     );
 }
 

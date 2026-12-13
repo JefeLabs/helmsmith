@@ -16,7 +16,7 @@ use smithagents_core::prompt_operation::{
     OperationTarget, PromptOperation, AUTOMATIC_AT_ONCE, AUTOMATIC_RUNS_A_DAY,
 };
 
-use crate::form_vm::{FieldKind, FormField, Problem};
+use crate::form_vm::{Entry, FieldKind, FormField, Problem};
 use crate::plugins_model::PluginsModel;
 use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::view_models::repo_title;
@@ -349,6 +349,45 @@ pub fn blank_problems(values: &Value) -> Vec<Problem> {
             key: field.key,
         })
         .collect()
+}
+
+/// What Save sends: `checked`'s values (the form's own checks of the boxes)
+/// when every box holds text once trimmed. `entries` are what the boxes hold,
+/// in [`form_fields`]' order.
+///
+/// # Errors
+///
+/// Every problem at one press, in the fields' order: those of `checked`,
+/// and, for each of `Label` and `Prompt` that is blank once trimmed and not
+/// already said, `<field> is required.`.
+pub fn checked_values(
+    checked: Result<Value, Vec<Problem>>,
+    entries: &[Entry],
+) -> Result<Value, Vec<Problem>> {
+    let fields = form_fields();
+    let typed: serde_json::Map<String, Value> = fields
+        .iter()
+        .zip(entries)
+        .filter_map(|(field, entry)| match entry {
+            Entry::Text(text) => Some((field.key.clone(), Value::String(text.clone()))),
+            Entry::Bool(_) | Entry::Choice(_) => None,
+        })
+        .collect();
+    let blank = blank_problems(&Value::Object(typed));
+    match checked {
+        Ok(values) if blank.is_empty() => Ok(values),
+        Ok(_) => Err(blank),
+        Err(said) => {
+            let unsaid: Vec<Problem> = blank
+                .into_iter()
+                .filter(|problem| said.iter().all(|other| other.key != problem.key))
+                .collect();
+            let mut problems = said;
+            problems.extend(unsaid);
+            problems.sort_by_key(|problem| fields.iter().position(|f| f.key == problem.key));
+            Err(problems)
+        }
+    }
 }
 
 /// Field `key`'s text in `values`, trimmed; empty when it holds none.

@@ -62,7 +62,7 @@ use crate::chat_vm::{program_effort_menu, program_model_menu};
 use crate::form_vm::Entry;
 use crate::model::{Action, Connection};
 use crate::operation_form_vm::{
-    blank_problems, cap_items, form_fields, intent_note, new_operation, placeholders,
+    cap_items, checked_values, form_fields, intent_note, new_operation, placeholders,
     program_items, repository_items, saved_text, set_program, OperationDraft, APPLIES_TO_LABEL,
     CANCEL_LABEL, CHOOSE_PROGRAM_TEXT, EDIT_TITLE, INSERT_LABEL, INTENT_OFF_TEXT, KEY_PROMPT,
     MODEL_LABEL, NEW_TITLE, OUTCOME_LABEL, PROGRAM_LABEL, RECORD_CAP_CHOICES, RECORD_CAP_HELP,
@@ -290,15 +290,11 @@ impl OperationSheet {
         if self.saving.is_busy() || self.silent || self.saved {
             return;
         }
-        // A box of spaces only is as empty as an empty one.
-        let checked = self.input.read(cx).values(cx).and_then(|values| {
-            let blank = blank_problems(&values);
-            if blank.is_empty() {
-                Ok(values)
-            } else {
-                Err(blank)
-            }
-        });
+        // A box of spaces only is as empty as an empty one, and every box's problem is said.
+        let checked = {
+            let input = self.input.read(cx);
+            checked_values(input.values(cx), &input.entries(cx))
+        };
         let values = match checked {
             Ok(values) => values,
             Err(problems) => {

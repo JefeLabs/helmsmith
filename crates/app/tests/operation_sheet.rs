@@ -426,6 +426,25 @@ fn a_box_of_spaces_only_is_required_and_nothing_is_sent(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn one_press_says_every_box_that_is_required(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    // The Label empty and the Prompt of spaces only: both said at once.
+    type_into(cx, window, form_control_id("prompt"), "  ");
+    click(cx, window, OP_SAVE_ID);
+    assert_eq!(
+        text(cx, window, form_problem_id("label")).as_deref(),
+        Some("Label is required.")
+    );
+    assert_eq!(
+        text(cx, window, form_problem_id("prompt")).as_deref(),
+        Some("Prompt is required.")
+    );
+    assert!(creates(&opened.fake).is_empty());
+}
+
+#[gpui_kit::test]
 fn a_refusal_stays_in_the_sheet_as_the_daemon_said_it(cx: &mut TestAppContext) {
     let opened = open(cx);
     open_sheet(cx, &opened, issue_draft());
