@@ -48,7 +48,8 @@ export type ErrorCode =
   | 'FOLDER_UNREADABLE'
   /**
    * A folder in the worktree that retire can list but not enter or write (root-owned build output),
-   * so its removal would stop part way: refused before anything is marked.
+   * so its removal would stop part way: refused before anything is marked, or on a rerun before more
+   * is deleted, its mark kept.
    */
   | 'FOLDER_UNWRITABLE'
   /** A malformed call (an unknown or missing option): the caller's mistake, exit 1 as commander's own. */

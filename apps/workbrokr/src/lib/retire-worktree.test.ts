@@ -428,13 +428,16 @@ describe.skipIf(process.getuid?.() === 0)('retireWorktree: a folder it cannot de
 
   it('FOLDER_UNWRITABLE: a rerun refuses one before deleting more, keeps its mark, and finishes once it can', async () => {
     const dir = build();
+    // beside it, what a removal that has started would delete
+    const sibling = join(wt, 'target', 'release', 'x');
+    mkdirSync(dirname(sibling));
+    writeFileSync(sibling, 'x');
     await cutOff((folder) => rmSync(join(folder, 'README.md')));
     chmodSync(dir, 0o555);
     try {
-      await expect(retire()).rejects.toMatchObject({
-        code: 'FOLDER_UNWRITABLE',
-        details: { path: dir },
-      });
+      const err = await retire().catch((e: unknown) => e);
+      expect(existsSync(sibling)).toBe(true);
+      expect(err).toMatchObject({ code: 'FOLDER_UNWRITABLE', details: { path: dir } });
       expect(marks()).toHaveLength(1);
       expect(existsSync(join(dir, 'app'))).toBe(true);
       expect(existsSync(join(wt, '.gitignore'))).toBe(true);
