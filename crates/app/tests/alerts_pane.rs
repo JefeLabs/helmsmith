@@ -2,8 +2,9 @@
 //! after Changes (its count of open alerts that are not muted and its dot in
 //! the worst tone), the pane that says whose alerts and monitors these are,
 //! the note that stands in for the rows while the lists are not known (never
-//! "none" then), the rows with their cells in their tokens, `Try again`, and
-//! the bottom pane it shares with Changes and a plugin's tool.
+//! "none" then), the rows with their cells in their tokens, `Try again`, the
+//! bottom pane it shares with Changes and a plugin's tool, and the lines that
+//! say what a monitor runs when it alerts and what an alert's operation did.
 //!
 //! Every shell here is offline, its monitor commands a [`FakeMonitors`], its
 //! clock fixed; a wait is the test executor's clock.
@@ -17,7 +18,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::DateTime;
-use common::monitors::{alert, alert_id, monitor, FakeMonitors, MonitorCall};
+use common::monitors::{alert, alert_id, event, monitor, FakeMonitors, MonitorCall};
+use common::operations::{
+    automatic, call, caps, follow_up, issue_alert, issue_monitor, operation, FakeOperations,
+};
 use common::tools::github_status;
 use common::ui::{
     applied_selected_tile, dark_native, open_shell_options, painted_at, painted_at_centre_of,
@@ -28,14 +32,17 @@ use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{px, AppContext as _, ElementId, Entity, TestAppContext, WindowHandle};
 use smithagents_app::alerts_vm::{CAP_TEXT, NO_ALERTS_TEXT, NO_MONITORS_TEXT, UNREAD_TEXT};
 use smithagents_app::layout_store::BottomPaneLayout;
+use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection};
+use smithagents_app::operations::OperationsRead;
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{Clock, ShellState};
 use smithagents_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use smithagents_app::tools_vm::{tool_button_id, tool_dot_id};
 use smithagents_app::view_models::NOT_CONNECTED_TEXT;
 use smithagents_app::views::alerts::{
-    alert_level_dot_id, alert_mute_line_id, alert_row_id, monitor_enable_id, monitor_failure_id,
+    alert_level_dot_id, alert_mute_line_id, alert_operation_line_id, alert_row_id,
+    monitor_enable_id, monitor_failure_id, monitor_follow_up_line_id, monitor_on_alert_id,
     monitor_row_id, monitor_state_dot_id, ALERTS_CLOSE_ID, ALERTS_NOTE_ID, ALERTS_OF_ID,
     ALERTS_RECOVERED_ID, ALERTS_RECOVERED_NOTE_ID, ALERTS_TITLE_ID, ALERTS_TRY_AGAIN_ID,
     ALERTS_VIEW_ID,
@@ -43,7 +50,11 @@ use smithagents_app::views::alerts::{
 use smithagents_app::views::changes::CHANGES_VIEW_ID;
 use smithagents_app::views::rail::{RAIL_ALERTS_DOT_ID, RAIL_ALERTS_ID, RAIL_CHANGES_ID};
 use smithagents_app::views::tool_table::TOOL_TABLE_ID;
-use smithagents_core::monitor::{Alert, AlertLevel, AlertRecord, Monitor, MonitorState};
+use smithagents_core::event::EventKind;
+use smithagents_core::monitor::{
+    Alert, AlertLevel, AlertRecord, Monitor, MonitorKind, MonitorState,
+};
+use smithagents_core::prompt_operation::{CallState, MonitorFollowUp, OperationScope};
 
 const NOW: &str = "2026-12-06T09:00:00Z";
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -755,4 +766,125 @@ fn the_shell_without_commands_still_draws_the_pane_and_says_not_connected(cx: &m
     );
     assert!(!says(cx, window, NO_ALERTS_TEXT));
     assert!(!says(cx, window, NO_MONITORS_TEXT));
+}
+
+/// Operation commands whose connect's reads answer `triage` (a chat on one
+/// of GitHub's issues), `follow_ups`, the caps 2000 and 5 and no call.
+fn operations_answering(
+    follow_ups: Result<Vec<MonitorFollowUp>, LinkError>,
+) -> (FakeOperations, ShellOptions) {
+    let fake = FakeOperations::default();
+    fake.answer_operations(Ok(vec![operation("triage", OperationScope::Row)]));
+    fake.answer_follow_ups(follow_ups);
+    fake.answer_caps(Ok(caps(Some(2000), Some(5))));
+    fake.answer_calls(Ok(Vec::new()));
+    let options = ShellOptions {
+        operation_commands: Some(Rc::new(fake.clone())),
+        ..Default::default()
+    };
+    (fake, options)
+}
+
+/// Read 50, numbered past the watch's own: `triage` when `operations`, else
+/// none (refused), and `follow_ups`.
+fn read_number(operations: bool, follow_ups: Vec<MonitorFollowUp>) -> Action {
+    Action::OperationsRead(OperationsRead {
+        number: 50,
+        operations: operations.then(|| vec![operation("triage", OperationScope::Row)]),
+        follow_ups: Some(follow_ups),
+        caps: Some(caps(Some(2000), Some(5))),
+        calls: None,
+        failure: (!operations).then(|| "internal error".to_owned()),
+    })
+}
+
+#[gpui_kit::test]
+fn a_monitor_s_row_says_what_it_runs(cx: &mut TestAppContext) {
+    let mut runs = follow_up("m1", "triage");
+    runs.runs_last_day = 2;
+    let (_, options) = operations_answering(Ok(vec![runs]));
+    let stale = issue_monitor("m1", "Stale issues", MonitorKind::Each);
+    let opened = open_with(cx, answering(vec![stale], Vec::new()), options, true);
+    open_alerts(cx, &opened);
+    let window = opened.window;
+    assert_eq!(
+        text(cx, window, monitor_follow_up_line_id("m1", 0)).as_deref(),
+        Some("When it alerts: Triage triage")
+    );
+    assert_eq!(
+        text(cx, window, monitor_follow_up_line_id("m1", 1)).as_deref(),
+        Some("Run cap: Default (5). Automatic runs in the last 24 hours: 2.")
+    );
+    assert!(!drawn(cx, window, monitor_follow_up_line_id("m1", 2)));
+    assert!(drawn(cx, window, monitor_on_alert_id("m1")));
+    // The row's name is as it was.
+    assert_eq!(
+        text(cx, window, monitor_row_id("m1")).as_deref(),
+        Some("Stale issues, github: issue, OK")
+    );
+}
+
+#[gpui_kit::test]
+fn nothing_is_said_of_a_monitor_s_operation_while_it_is_not_known(cx: &mut TestAppContext) {
+    let (_, options) = operations_answering(Err(FakeOperations::api_error(
+        500,
+        "internal",
+        "internal error",
+    )));
+    let stale = issue_monitor("m1", "Stale issues", MonitorKind::Each);
+    let opened = open_with(cx, answering(vec![stale], Vec::new()), options, true);
+    open_alerts(cx, &opened);
+    let window = opened.window;
+    assert!(!drawn(cx, window, monitor_follow_up_line_id("m1", 0)));
+    assert!(drawn(cx, window, monitor_on_alert_id("m1")));
+    // Read, the line is drawn; with the operations not known, it is not:
+    // it would name the operation from a list that is not known.
+    dispatch(
+        cx,
+        &opened,
+        read_number(true, vec![follow_up("m1", "triage")]),
+    );
+    assert!(drawn(cx, window, monitor_follow_up_line_id("m1", 0)));
+    dispatch(
+        cx,
+        &opened,
+        read_number(false, vec![follow_up("m1", "triage")]),
+    );
+    assert!(!drawn(cx, window, monitor_follow_up_line_id("m1", 0)));
+}
+
+#[gpui_kit::test]
+fn an_alert_s_row_says_what_its_operation_did(cx: &mut TestAppContext) {
+    let (_, options) = operations_answering(Ok(Vec::new()));
+    let stale = issue_monitor("m1", "Stale issues", MonitorKind::Each);
+    let opened = open_with(
+        cx,
+        answering(vec![stale], vec![issue_alert(1, "m1", "42")]),
+        options,
+        true,
+    );
+    open_alerts(cx, &opened);
+    let window = opened.window;
+    let id = alert_id(1);
+    assert!(!drawn(cx, window, alert_operation_line_id(id)));
+    let named = text(cx, window, alert_row_id(id));
+    let mut ended = call(1, CallState::NotRun, automatic(1));
+    ended.reason = Some("not run: the runtime's new agents do not work in a container".into());
+    dispatch(
+        cx,
+        &opened,
+        event(1, EventKind::OperationCallUpdated(ended)),
+    );
+    assert_eq!(
+        text(cx, window, alert_operation_line_id(id)).as_deref(),
+        Some(
+            "Operation Triage this issue: not run: the runtime's new agents do not work in a \
+             container"
+        )
+    );
+    assert_eq!(
+        text(cx, window, alert_row_id(id)),
+        named,
+        "the row's name changed"
+    );
 }

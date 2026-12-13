@@ -15,7 +15,7 @@ use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, OperationCommands};
 use smithagents_app::model::{Action, ShellModel};
-use smithagents_app::operations::OperationsRead;
+use smithagents_app::operations::{OperationsModel, OperationsRead};
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_client::ClientError;
 use smithagents_core::agent::{AgentProgram, Isolation, Repo};
@@ -316,6 +316,21 @@ pub fn loaded() -> OperationsRead {
         calls: Some(Vec::new()),
         failure: None,
     }
+}
+
+/// A model that loaded `operations` and `caps`, with no follow-up and no
+/// call.
+pub fn loaded_with(operations: Vec<PromptOperation>, caps: OperationCaps) -> OperationsModel {
+    let mut model = OperationsModel::default();
+    model.load(OperationsRead {
+        number: 1,
+        operations: Some(operations),
+        follow_ups: Some(Vec::new()),
+        caps: Some(caps),
+        calls: Some(Vec::new()),
+        failure: None,
+    });
+    model
 }
 
 /// One operation command, as the app sent it.

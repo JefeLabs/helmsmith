@@ -12,7 +12,11 @@
 //! `Turn off`, and `Delete…` for a person's monitor. A button is disabled
 //! while its command is out. `Edit…` opens the monitor's sheet
 //! ([`crate::views::monitor_sheet`]); a person's monitor has it, a plugin's
-//! has not.
+//! has not. `When it alerts…` opens the sheet of what the monitor runs when
+//! it alerts ([`crate::views::on_alert_sheet`]): every monitor has it while
+//! prompt-based operations are offered (connected, with operation commands,
+//! the operations known), and a press opens nothing once the model no longer
+//! holds the monitor.
 
 use std::rc::Rc;
 
@@ -32,7 +36,7 @@ use smithagents_core::prompt_operation::{CallTarget, PromptOperation};
 use super::commands::{Change, Recovered, Request, Row, RowKey};
 use super::{
     alert_mute_choice_id, alert_mute_id, monitor_delete_id, monitor_edit_id, monitor_enable_id,
-    monitor_mute_id, recovered_row_id, AlertsView, Paint, ALERTS_RECOVERED_ID,
+    monitor_mute_id, monitor_on_alert_id, recovered_row_id, AlertsView, Paint, ALERTS_RECOVERED_ID,
     ALERTS_RECOVERED_NOTE_ID,
 };
 use crate::alerts_vm::{
@@ -41,6 +45,7 @@ use crate::alerts_vm::{
     TURN_OFF_LABEL, TURN_ON_LABEL, UNMUTE_LABEL,
 };
 use crate::monitor_form_vm::draft_from_monitor;
+use crate::on_alert_vm::WHEN_IT_ALERTS_LABEL;
 use crate::operations_vm::{alert_operations, placed, CalledOn};
 use crate::shell_state::PluginsState;
 use crate::table_vm::LOADING_TEXT;
@@ -200,10 +205,13 @@ impl AlertsView {
         let enable = self.enable_button(row, cx);
         let edit = row.editable.then(|| self.edit_button(&id, cx));
         let delete = row.editable.then(|| self.delete_button(&id, cx));
+        let on_alert = operations_offered(&self.services, cx).then(|| on_alert_button(&id, cx));
         h_flex()
+            .flex_wrap()
             .gap_2()
             .child(mute)
             .child(enable)
+            .children(on_alert)
             .children(edit)
             .children(delete)
             .into_any_element()
@@ -399,6 +407,43 @@ impl AlertsView {
             .children(
                 (!row.record.is_empty()).then(|| cut(row.record.clone(), paint.muted).w_full()),
             )
+    }
+}
+
+/// `When it alerts…`, which opens the sheet of what monitor `id` runs when it
+/// alerts: a person's monitor or a plugin's, on or off, muted or not.
+fn on_alert_button(id: &str, cx: &mut Context<AlertsView>) -> AnyElement {
+    let target = id.to_owned();
+    Button::new(monitor_on_alert_id(id))
+        .label(WHEN_IT_ALERTS_LABEL)
+        .accessibility_label(WHEN_IT_ALERTS_LABEL)
+        .outline()
+        .small()
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_on_alert(&target, window, cx);
+        }))
+        .into_any_element()
+}
+
+impl AlertsView {
+    /// Opens the sheet of what monitor `id` runs when it alerts; nothing when
+    /// it is no longer offered or the model no longer holds the monitor.
+    fn open_on_alert(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self
+            .services
+            .plugins
+            .read(cx)
+            .monitors()
+            .monitor(id)
+            .is_some();
+        if !held || !operations_offered(&self.services, cx) {
+            tracing::debug!(
+                monitor = %id,
+                "a monitor's When it alerts was pressed after it was no longer offered"
+            );
+            return;
+        }
+        crate::views::on_alert_sheet::open(self.services.clone(), id.to_owned(), window, cx);
     }
 }
 

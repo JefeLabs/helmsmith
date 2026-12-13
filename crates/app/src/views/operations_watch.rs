@@ -26,7 +26,11 @@
 //! calls, while they have not answered) once more, but only while
 //! connected, never while a read is out, and no sooner than [`REREAD_GAP`]
 //! after the last read began, so a burst of events is read once. An event that arrives while a read is out leaves the mark set,
-//! so exactly one more read follows it.
+//! so exactly one more read follows it. A follow-up's note follows the
+//! runtime's agent defaults, which the daemon publishes no event for: when
+//! the defaults read change from one record to a different one, the watch
+//! marks the follow-ups to be read again (`Action::FollowUpsStale`, which
+//! leaves the operations current). The defaults' first read marks nothing.
 //!
 //! When the connection drops, the reads in flight are given up, the watch is
 //! idle and it marks the model stale (`Action::OperationsStale`): what the
@@ -64,6 +68,7 @@ use gpui_kit::{
     Window,
 };
 use smithagents_core::ids::OperationCallId;
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::prompt_operation::{
     MonitorFollowUp, OperationCall, OperationCallsQuery, OperationCaps, PromptOperation,
 };
@@ -125,6 +130,8 @@ struct Answers {
 /// Reads the shell's operations, follow-ups, caps and calls; made by the shell.
 pub struct OperationsWatch {
     services: ShellServices,
+    /// The agent defaults as last read; kept while they are not read.
+    defaults: Option<AgentDefaults>,
     read: OperationsReadState,
     caps_failure: Option<String>,
     task: Option<Task<()>>,
@@ -144,11 +151,12 @@ pub struct OperationsWatch {
 }
 
 impl OperationsWatch {
-    /// Watches `services.connection` and `services.plugins`, and reads at
-    /// once when it is connected.
+    /// Watches `services.connection`, `services.plugins` and the agent
+    /// defaults, and reads at once when it is connected.
     pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
         let told = services.plugins.read(cx).operations().last_serial();
+        let defaults = services.intents.read(cx).agent_defaults().cloned();
         let subscriptions = vec![
             cx.subscribe(
                 &services.connection,
@@ -158,8 +166,10 @@ impl OperationsWatch {
                 },
             ),
             cx.observe(&services.plugins, |this, _, cx| this.wake(cx)),
+            cx.observe(&services.intents, |this, _, cx| this.defaults_changed(cx)),
         ];
         let mut watch = Self {
+            defaults,
             services,
             read: OperationsReadState::Idle,
             caps_failure: None,
@@ -176,6 +186,24 @@ impl OperationsWatch {
             watch.read_again(cx);
         }
         watch
+    }
+
+    /// A follow-up's note follows the runtime's agent defaults, and the
+    /// daemon publishes nothing when they change: when they go from one
+    /// record read to a different one, the follow-ups are marked to be read
+    /// again (the operations stay current). Their first read marks nothing,
+    /// and while they are not read the last ones read are kept.
+    fn defaults_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = self.services.intents.read(cx).agent_defaults().cloned() else {
+            return;
+        };
+        let Some(before) = self.defaults.replace(now.clone()) else {
+            return;
+        };
+        if before != now {
+            tracing::debug!("the agent defaults changed; the follow-ups are read again");
+            ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
+        }
     }
 
     /// Where the last read stands; `Failed` carries the reason as a person reads it.

@@ -5,8 +5,10 @@
 //! names a value, the tell of a burst of automatic runs, a create from the
 //! editor refused with a sentence that quotes the prompt, a create from the
 //! editor answered with an operation of a secret label, a delete from
-//! Settings refused, and a call previewed and started from its sheet (its
-//! message and its record's id secrets).
+//! Settings refused, a call previewed and started from its sheet (its
+//! message and its record's id secrets), and a monitor's operation read,
+//! refused, saved and taken off from its sheet (the monitor's label, the
+//! follow-up's note and the refusal's sentence secrets).
 //! Headless (`#[gpui_kit::test]`): no daemon, no real window.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log
@@ -24,8 +26,10 @@ use std::time::Duration;
 
 use common::monitors::event;
 use common::operations::{
-    automatic, call, call_id, caps, github_issue_resource, operation, preview, FakeOperations,
+    automatic, call, call_id, caps, follow_up, github_issue_resource, issue_monitor, operation,
+    preview, FakeOperations,
 };
+use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
@@ -37,6 +41,10 @@ use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use smithagents_app::views::call_sheet::{self, CallRequest, CALL_SHEET_ID, CALL_START_ID};
 use smithagents_app::views::input_form::form_control_id;
+use smithagents_app::views::on_alert_sheet::{
+    self, on_alert_choice_id, ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAID_ID,
+    ON_ALERT_SAVE_ID, ON_ALERT_SHEET_ID,
+};
 use smithagents_app::views::operation_sheet::{
     self, OPERATION_SHEET_ID, OP_CANCEL_ID, OP_SAID_ID, OP_SAVE_ID,
 };
@@ -46,10 +54,11 @@ use smithagents_app::views::settings::{
 };
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::AgentId;
-use smithagents_core::prompt_operation::{CallStarter, CallState, OperationScope};
+use smithagents_core::monitor::MonitorKind;
+use smithagents_core::prompt_operation::{CallStarter, CallState, CapSetting, OperationScope};
 
 /// Values no log line may hold.
-const NEVER: [&str; 8] = [
+const NEVER: [&str; 11] = [
     "Secret Label",
     "Secret prompt",
     "Secret reason",
@@ -58,6 +67,9 @@ const NEVER: [&str; 8] = [
     "cannot be read",
     "names {count}",
     "take it off",
+    "Secret Monitor",
+    "Secret note",
+    "Secret refusal",
 ];
 
 /// The daemon's fixed sentence when a stored operation cannot be read.
@@ -222,9 +234,27 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
         refused.contains("follow_ups") && refused.contains("500 internal"),
         "the refusal's list, status and code are not logged"
     );
+    a_burst_told(cx, window, &shell, &captured);
 
-    // A burst of three automatic runs that did not run, their labels and
-    // reasons secrets: told, and logged by their ids, state and counts.
+    // The window grows to hold the whole sheet, and then Settings to its last
+    // section.
+    cx.simulate_window_resize(window.into(), size(px(1200.), px(4800.)));
+    frame(cx, window);
+    an_editor_s_refusal(cx, window, &shell, &fake, &captured);
+    an_editor_s_save(cx, window, &shell, &fake, &captured);
+    a_delete_s_refusal(cx, window, &shell, &fake, &captured);
+    a_call_previewed_and_started(cx, window, &shell, &fake, &captured);
+    a_monitor_s_operation_set(cx, window, &shell, &fake, &captured);
+}
+
+/// A burst of three automatic runs that did not run, their labels and
+/// reasons secrets: told, and logged by their ids, state and counts.
+fn a_burst_told(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+    captured: &Captured,
+) {
     let ended: Vec<Action> = (1..=3)
         .map(|n| {
             let mut ended = call(n, CallState::NotRun, automatic(n));
@@ -262,15 +292,6 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
     for value in NEVER {
         assert!(!log.contains(value), "the log holds a value it must not");
     }
-
-    // The window grows to hold the whole sheet, and then Settings to its last
-    // section.
-    cx.simulate_window_resize(window.into(), size(px(1200.), px(4800.)));
-    frame(cx, window);
-    an_editor_s_refusal(cx, window, &shell, &fake, &captured);
-    an_editor_s_save(cx, window, &shell, &fake, &captured);
-    a_delete_s_refusal(cx, window, &shell, &fake, &captured);
-    a_call_previewed_and_started(cx, window, &shell, &fake, &captured);
 }
 
 /// A create from the editor, refused with the daemon's own sentence, which
@@ -482,6 +503,116 @@ fn a_call_previewed_and_started(
         started.contains(&call_id(9).to_string()) && started.contains(&agent.to_string()),
         "the call's and the agent's ids are not logged"
     );
+    for value in NEVER {
+        assert!(!log.contains(value), "the log holds a value it must not");
+    }
+}
+
+/// Monitor `m1`, labelled with a secret, read from its sheet to run
+/// `secret-op` with a secret note: its run cap changed, refused once with a
+/// secret sentence, saved, then taken off, and logged by the monitor's and
+/// the operation's ids, whether one was read, and the refusal's status and
+/// code.
+fn a_monitor_s_operation_set(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    shell: &Entity<Shell>,
+    fake: &FakeOperations,
+    captured: &Captured,
+) {
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        state.dispatch(
+            Action::PluginsLoaded {
+                plugins: vec![github_status()],
+                tools: Vec::new(),
+            },
+            cx,
+        );
+        state.dispatch(
+            Action::MonitorsLoaded {
+                monitors: vec![issue_monitor("m1", "Secret Monitor", MonitorKind::Each)],
+                alerts: Vec::new(),
+                capped: false,
+            },
+            cx,
+        );
+    });
+    frame(cx, window);
+    let mut read = follow_up("m1", "secret-op");
+    read.note = Some("Secret note".into());
+    fake.answer_on_alert(Ok(Some(read.clone())));
+    let open = |cx: &mut TestAppContext| {
+        let services = services.clone();
+        with_window(cx, window, |window, cx| {
+            on_alert_sheet::open(services, "m1".into(), window, cx)
+        });
+        frame(cx, window);
+    };
+    open(cx);
+    // A run cap of its own: refused once, then saved.
+    click(cx, window, ON_ALERT_RUN_CAP_ID);
+    click(cx, window, on_alert_choice_id(ON_ALERT_RUN_CAP_ID, 1));
+    fake.answer_set_on_alert(Err(FakeOperations::api_error(
+        400,
+        "invalid_on_alert",
+        "Secret refusal",
+    )));
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert!(
+        drawn(cx, window, ON_ALERT_SAID_ID),
+        "the refusal did not reach the sheet"
+    );
+    let mut saved = read.clone();
+    saved.on_alert.run_cap = CapSetting::NoLimit;
+    fake.answer_set_on_alert(Ok(saved.clone()));
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert!(
+        !drawn(cx, window, ON_ALERT_SHEET_ID),
+        "the save was not answered"
+    );
+    // Then taken off.
+    fake.answer_on_alert(Ok(Some(saved)));
+    open(cx);
+    click(cx, window, ON_ALERT_OPERATION_ID);
+    click(cx, window, on_alert_choice_id(ON_ALERT_OPERATION_ID, 0));
+    fake.answer_remove_on_alert(Ok(()));
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert!(
+        !drawn(cx, window, ON_ALERT_SHEET_ID),
+        "the taking off was not answered"
+    );
+    assert_monitor_s_operation_logged(&captured.text());
+}
+
+/// The log of [`a_monitor_s_operation_set`]: ids, whether one was read, and
+/// the refusal's status and code; nothing in [`NEVER`].
+fn assert_monitor_s_operation_logged(log: &str) {
+    let lines_with =
+        |text: &str| -> Vec<&str> { log.lines().filter(|line| line.contains(text)).collect() };
+    let opens = lines_with("a monitor's operation sheet opens");
+    assert!(
+        opens.len() == 2 && opens.iter().all(|line| line.contains("m1")),
+        "the sheet's monitor is not logged"
+    );
+    let reads = lines_with("a monitor's operation read");
+    assert!(
+        reads.len() == 2 && reads.iter().all(|line| line.contains("set=true")),
+        "whether the monitor runs one is not logged"
+    );
+    let refused = line_with(log, "a monitor's operation was refused");
+    assert!(
+        refused.contains("400") && refused.contains("invalid_on_alert"),
+        "the refusal's status and code are not logged"
+    );
+    let set = line_with(log, "a monitor's operation saved");
+    assert!(
+        set.contains("m1") && set.contains("secret-op"),
+        "the monitor's and the operation's ids are not logged"
+    );
+    let off = line_with(log, "a monitor's operation taken off");
+    assert!(off.contains("m1"), "the monitor's id is not logged");
     for value in NEVER {
         assert!(!log.contains(value), "the log holds a value it must not");
     }

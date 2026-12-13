@@ -28,6 +28,7 @@ pub mod intents;
 pub(crate) mod keys;
 pub(crate) mod model_text;
 pub mod monitor_sheet;
+pub mod on_alert_sheet;
 pub mod operation_buttons;
 pub mod operation_sheet;
 pub mod operations_watch;
