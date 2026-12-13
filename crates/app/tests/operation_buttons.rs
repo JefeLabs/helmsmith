@@ -543,6 +543,45 @@ fn marks_are_offered_for_a_selection_operation_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_refused_read_keeps_the_marks(cx: &mut TestAppContext) {
+    let selection = own("own-selection", OperationScope::Selection);
+    let (opened, view) = shown(cx, vec![selection], github_status());
+    let window = opened.window;
+    click(cx, window, mark_id(0));
+    click(cx, window, mark_id(1));
+    assert_eq!(marked(cx, &view), ["i-1", "i-2"]);
+    // A read refused: the list is no longer known, which is not "none".
+    let refused = OperationsRead {
+        operations: None,
+        failure: Some(STORE_SENTENCE.into()),
+        ..read_number(Vec::new())
+    };
+    dispatch(cx, &opened, Action::OperationsRead(refused));
+    assert!(
+        !opened
+            .services
+            .plugins
+            .read_with(cx, |plugins, _| plugins.operations().known()),
+        "the list is still known"
+    );
+    assert_eq!(
+        marked(cx, &view),
+        ["i-1", "i-2"],
+        "a refused read cleared the marks"
+    );
+    assert!(
+        drawn(cx, window, mark_id(2)),
+        "the marks are no longer offered"
+    );
+    assert!(drawn(cx, window, TOOL_SELECTION_ID));
+    assert!(!drawn(
+        cx,
+        window,
+        operation_button_id(Place::Selection, "own-selection")
+    ));
+}
+
+#[gpui_kit::test]
 fn a_dataset_call_takes_the_table_s_query(cx: &mut TestAppContext) {
     let (opened, _) = shown(
         cx,
@@ -571,10 +610,10 @@ fn a_dataset_call_takes_the_table_s_query(cx: &mut TestAppContext) {
         [CallTarget::View {
             plugin_id: "github".into(),
             resource: "issue".into(),
-            q: None,
+            q: last.q.clone(),
             sort: last.sort.clone(),
             filter: last.filter.clone(),
-            parent: None,
+            parent: last.parent.clone(),
         }]
     );
     assert!(last.sort.is_some(), "the table reads in no sort");

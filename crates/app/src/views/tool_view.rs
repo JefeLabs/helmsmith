@@ -197,6 +197,9 @@ pub struct ToolView {
     /// selection bar, by the operation's id.
     toolbar_operation_focus: HashMap<String, FocusHandle>,
     selection_operation_focus: HashMap<String, FocusHandle>,
+    /// Whether a `selection` operation offered the marks when the operations
+    /// were last known.
+    operation_marks: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -297,6 +300,7 @@ impl ToolView {
             action_focus: HashMap::new(),
             toolbar_operation_focus: HashMap::new(),
             selection_operation_focus: HashMap::new(),
+            operation_marks: false,
             _subscriptions: subscriptions,
         };
         view.offer_marks(cx);
@@ -306,24 +310,30 @@ impl ToolView {
 
     /// The marks are offered while the view's resource has an action or a
     /// prompt-based operation that takes a selection, as the model holds
-    /// them: a drop of the link keeps them.
+    /// them: a drop of the link keeps them. While the operations are not
+    /// known (a read refused), the operations' part stays as it was last
+    /// known, so a refused read never clears a person's selection.
     fn offer_marks(&mut self, cx: &mut Context<Self>) {
-        let offered = {
+        let (action, operation) = {
             let table = self.table.read(cx).delegate();
-            let action = self
-                .services
-                .plugins
-                .read(cx)
+            let state = self.services.plugins.read(cx);
+            let action = state
                 .plugins()
                 .plugin(table.plugin())
                 .is_some_and(|plugin| {
                     !selection_actions(plugin, &table.view().resource).is_empty()
                 });
-            action
-                || !self
+            let operation = state.operations().known().then(|| {
+                !self
                     .view_operations(OperationScope::Selection, cx)
                     .is_empty()
+            });
+            (action, operation)
         };
+        if let Some(operation) = operation {
+            self.operation_marks = operation;
+        }
+        let offered = action || self.operation_marks;
         self.table.update(cx, |table, cx| {
             table.delegate_mut().set_marks_offered(offered, cx)
         });
@@ -990,9 +1000,8 @@ impl ToolView {
     fn selection_request(&self, id: &str, drawn: &[String], cx: &App) -> Option<CallRequest> {
         let resource = self.operations_resource(cx)?;
         let table = self.table.read(cx).delegate();
-        // The bar is drawn only while a record is marked: `drawn` is never empty.
         let ids: Vec<String> = table.marked().into_iter().map(|target| target.id).collect();
-        if ids.as_slice() != drawn {
+        if ids.is_empty() || ids.as_slice() != drawn {
             return None;
         }
         let operation = self

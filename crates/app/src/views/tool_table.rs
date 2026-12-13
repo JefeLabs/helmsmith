@@ -1020,7 +1020,7 @@ impl ToolTable {
     }
 }
 
-/// Says that a selection holds the most records one action takes, in a
+/// Says that a selection holds the most records a selection takes, in a
 /// notification of the window's own.
 pub(crate) fn say_selection_full(window: &mut Window, cx: &mut App) {
     notify_text(NotificationType::Warning, SELECTION_FULL_TEXT, window, cx);

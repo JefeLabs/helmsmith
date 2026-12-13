@@ -606,7 +606,7 @@ fn notify(
 }
 
 /// A notification with `text` alone, in place of the start's: a selection
-/// of more records than one action takes.
+/// of more records than a selection takes.
 pub(crate) fn notify_text(
     kind: NotificationType,
     text: &str,
