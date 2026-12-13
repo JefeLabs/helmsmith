@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use common::intents::{intent, model_with};
+use common::operations::{call, loaded};
 use common::programs::programs_status;
 use common::sandboxes::{tool_status, with_tools};
+use common::tools::github_status;
 use common::ui::{
     agent, dark_native, fake_connection, open_shell, open_shell_options, painted_at, quad_at,
     theme_state, todays_surface, token_background,
@@ -35,6 +37,7 @@ use smithagents_app::app_state::{AppState, AppStateStore};
 use smithagents_app::layout_store::COMPACT_LEFT_PANE_WIDTH;
 use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
+use smithagents_app::operations::OperationsRead;
 use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla, Region};
@@ -62,6 +65,7 @@ use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{EngineState, ProgramsStatus};
+use smithagents_core::prompt_operation::{CallStarter, CallState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
 use smithagents_theme::regions::Part;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
@@ -939,6 +943,44 @@ fn hovering_a_marker_shows_its_card(cx: &mut TestAppContext) {
             agent.name
         );
     }
+}
+
+#[gpui_kit::test]
+fn the_card_of_an_operation_s_agent_names_it(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Working);
+    let mars = agent_with("Mars", 1, 260.0, AgentState::Idle);
+    let mut model = connected(vec![mercury.clone(), mars.clone()], vec![]);
+    model.apply(Action::PluginsLoaded {
+        plugins: vec![github_status()],
+        tools: Vec::new(),
+    });
+    let mut made = call(1, CallState::Started, CallStarter::Person);
+    made.agent_id = Some(mercury.id);
+    model.apply(Action::OperationsRead(OperationsRead {
+        calls: Some(vec![made]),
+        ..loaded()
+    }));
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+
+    rest_on(cx, window, agent_row_id(mercury.id));
+    let card = card_texts(cx, window).unwrap_or_else(|| panic!("Mercury's card shows"));
+    for text in ["Operation", "Triage this issue, on Issues 42"] {
+        assert!(
+            card.iter().any(|shown| shown == text),
+            "the card holds {text:?}: {card:?}"
+        );
+    }
+    rest_on(cx, window, agent_row_id(mars.id));
+    let card = card_texts(cx, window).unwrap_or_else(|| panic!("Mars's card shows"));
+    assert!(
+        card.iter().any(|shown| shown == "Mars"),
+        "Mars's card shows: {card:?}"
+    );
+    assert!(
+        !card.iter().any(|shown| shown == "Operation"),
+        "another agent's card names an operation: {card:?}"
+    );
 }
 
 #[gpui_kit::test]

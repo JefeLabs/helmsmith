@@ -38,30 +38,65 @@
 //! The watch only reads: it asks the daemon for the four lists and for
 //! nothing else.
 //!
+//! The watch also tells the model's news, the live ends of automatic runs,
+//! in the window's notifications. The shell hands it the window each time
+//! the plugins change ([`OperationsWatch::tell_news`]); the first news not
+//! told waits [`TELL_WINDOW`] for the rest of its burst, then the newest
+//! [`MAX_RUN_NOTICES`] are posted each keyed by its call, and the rest are
+//! one count keyed once. `told` (the last serial told) then moves to the
+//! model's last serial. While the operations are not known nothing is told
+//! and `told` follows the last serial, so what was untold is dropped.
+//!
 //! The app's log holds whether a read reads the calls, the counts of what it
-//! read, and a failed list's name with the refusal's status and code;
+//! read, a failed list's name with the refusal's status and code, and a
+//! tell's counts with each posted call's id and state;
 //! nothing an operation, a follow-up or a call holds, and never a refusal's
 //! sentence.
 
 use std::time::{Duration, Instant};
 
 use futures::future::{join4, OptionFuture};
-use gpui_kit::{Context, Subscription, Task};
+use gpui_kit::component::label::Label;
+use gpui_kit::component::notification::{Notification, NotificationType};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
+use gpui_kit::{
+    App, Context, ElementId, IntoElement as _, SharedString, Styled as _, Subscription, Task,
+    Window,
+};
+use smithagents_core::ids::OperationCallId;
 use smithagents_core::prompt_operation::{
     MonitorFollowUp, OperationCall, OperationCallsQuery, OperationCaps, PromptOperation,
 };
 
+use crate::call_vm::{
+    automatic_notice, more_runs_text, CallNotice, CallNoticeKind, MAX_RUN_NOTICES, MORE_RUNS_TITLE,
+};
 use crate::link::LinkError;
 use crate::model::{Action, Connection};
 use crate::operations::OperationsRead;
 use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT};
-use crate::views::alerts_watch::REREAD_GAP;
+use crate::views::alerts_watch::{REREAD_GAP, TELL_WINDOW};
 use crate::views::answered;
 
 /// How many calls a connect reads.
 pub const CALLS_READ: u32 = 200;
+
+/// The id of the text (a `Label`) of the one notice that counts a burst's
+/// rest; it keys the notice too.
+pub const MORE_RUNS_NOTICE_ID: &str = "operation-call-notice-more";
+
+/// The id of the text (a `Label`) of the automatic run `call`'s notice; it
+/// keys the notice too.
+pub fn call_notice_id(call: OperationCallId) -> ElementId {
+    ElementId::Name(format!("operation-call-notice-{call}").into())
+}
+
+/// Keys an automatic run's notice, with the call's id: told again, it replaces its own.
+struct CallNoticeKey;
+/// Keys the one notice that counts a burst's rest: a later count replaces it.
+struct MoreRunsKey;
 
 /// Where the last read stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +135,10 @@ pub struct OperationsWatch {
     /// The calls have not answered since the watch was made or the
     /// connection last dropped: every read asks for them.
     calls_due: bool,
+    /// The model's last serial of news told, or dropped untold.
+    told: u64,
+    /// The one timer that waits out [`TELL_WINDOW`] for the rest of a burst.
+    tell_timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -108,6 +147,7 @@ impl OperationsWatch {
     /// once when it is connected.
     pub(crate) fn new(services: ShellServices, cx: &mut Context<Self>) -> Self {
         let connected = services.connection.read(cx).connection() == Connection::Connected;
+        let told = services.plugins.read(cx).operations().last_serial();
         let subscriptions = vec![
             cx.subscribe(
                 &services.connection,
@@ -127,6 +167,8 @@ impl OperationsWatch {
             last_start: None,
             number: 0,
             calls_due: true,
+            told,
+            tell_timer: None,
             _subscriptions: subscriptions,
         };
         if connected {
@@ -143,6 +185,94 @@ impl OperationsWatch {
     /// Why the caps' last read failed, as a person reads it; `None` once they are read.
     pub fn caps_failure(&self) -> Option<&str> {
         self.caps_failure.as_deref()
+    }
+
+    /// Follows the model's news: while the operations are not known, what is
+    /// untold is dropped; untold news starts the one timer that tells it in
+    /// `window` when [`TELL_WINDOW`] ends.
+    pub(crate) fn tell_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (known, last) = {
+            let operations = self.services.plugins.read(cx).operations();
+            (operations.known(), operations.last_serial())
+        };
+        if !known {
+            self.told = last;
+            return;
+        }
+        if last > self.told && self.tell_timer.is_none() {
+            let timer = cx.background_executor().timer(TELL_WINDOW);
+            self.tell_timer = Some(cx.spawn_in(window, async move |this, cx| {
+                timer.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.tell_timer = None;
+                    this.tell(window, cx);
+                });
+            }));
+        }
+    }
+
+    /// Tells everything above the last serial told, in one go: the newest
+    /// [`MAX_RUN_NOTICES`] each in its own notification, and the rest in one
+    /// count. Tells nothing while the operations are not known.
+    fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (posted, total, last) = {
+            let operations = self.services.plugins.read(cx).operations();
+            let last = operations.last_serial();
+            if !operations.known() {
+                self.told = last;
+                return;
+            }
+            let held: Vec<_> = operations
+                .news()
+                .iter()
+                .filter(|news| news.serial > self.told)
+                .collect();
+            let posted: Vec<(OperationCallId, CallNotice)> = held
+                [held.len().saturating_sub(MAX_RUN_NOTICES)..]
+                .iter()
+                .filter_map(|news| automatic_notice(&news.call).map(|said| (news.call.id, said)))
+                .collect();
+            (posted, last - self.told.min(last), last)
+        };
+        self.told = last;
+        if total == 0 {
+            return;
+        }
+        // The ids and states of the ones posted, and the counts: all the log may say.
+        tracing::debug!(total, posted = posted.len(), "automatic runs told");
+        for (call, said) in &posted {
+            tracing::debug!(call = %call, state = %logged_state(said.kind), "an automatic run told");
+        }
+        let rest = total.saturating_sub(u64::try_from(posted.len()).unwrap_or(u64::MAX));
+        for (call, said) in posted {
+            let kind = match said.kind {
+                CallNoticeKind::Started => NotificationType::Success,
+                CallNoticeKind::NotRun => NotificationType::Warning,
+                CallNoticeKind::Failed => NotificationType::Error,
+            };
+            let id = call_notice_id(call);
+            push(
+                Notification::new().id1::<CallNoticeKey>(id.clone()),
+                kind,
+                said.title,
+                said.text,
+                id,
+                window,
+                cx,
+            );
+        }
+        if rest > 0 {
+            let id = ElementId::Name(MORE_RUNS_NOTICE_ID.into());
+            push(
+                Notification::new().id1::<MoreRunsKey>(id.clone()),
+                NotificationType::Info,
+                MORE_RUNS_TITLE.to_owned(),
+                more_runs_text(rest),
+                id,
+                window,
+                cx,
+            );
+        }
     }
 
     /// Reads now (`Try again`): nothing while a read is out, not connected, or with no commands.
@@ -312,4 +442,40 @@ fn kept<T>(list: &'static str, answer: Answer<T>) -> (Option<T>, Option<String>)
             (None, Some(DAEMON_SILENT_TEXT.to_owned()))
         }
     }
+}
+
+/// The call's state as the daemon names it, for the log.
+fn logged_state(kind: CallNoticeKind) -> &'static str {
+    match kind {
+        CallNoticeKind::Started => "started",
+        CallNoticeKind::NotRun => "not_run",
+        CallNoticeKind::Failed => "failed",
+    }
+}
+
+/// Pushes `notification` into `window` as `kind`, with `title` and `text`,
+/// the text a `Label` with the id `label_id`.
+fn push(
+    notification: Notification,
+    kind: NotificationType,
+    title: String,
+    text: String,
+    label_id: ElementId,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let text: SharedString = text.into();
+    window.push_notification(
+        notification
+            .with_type(kind)
+            .title(SharedString::from(title))
+            .content(move |_, _, cx| {
+                Label::new(text.clone())
+                    .id(label_id.clone())
+                    .text_sm()
+                    .text_color(cx.theme().popover_foreground)
+                    .into_any_element()
+            }),
+        cx,
+    );
 }

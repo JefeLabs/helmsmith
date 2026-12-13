@@ -86,11 +86,11 @@ use gpui_kit::{
 use smithagents_core::ids::AgentId;
 use smithagents_theme::native::NativeTheme;
 
-use crate::agent_card_vm::{agent_card, AgentCardVm};
+use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
 use crate::shell_state::{
-    ChromeState, ConnectionEvent, IntentsState, ShellDispatcher, ShellServices,
+    ChromeState, ConnectionEvent, IntentsState, PluginsState, ShellDispatcher, ShellServices,
     WorkspaceAgentsState, WorkspaceMeta,
 };
 use crate::theme_adapter::{
@@ -550,6 +550,7 @@ impl AgentsPane {
             meta: self.services.meta.clone(),
             agents: self.services.agents.clone(),
             intents: self.services.intents.clone(),
+            plugins: self.services.plugins.clone(),
         };
         move |window, cx| {
             let sources = sources.clone();
@@ -936,18 +937,21 @@ fn landing_line(style: StyleRefinement, from: usize, ix: usize, color: Hsla) -> 
     }
 }
 
-/// What an agent's card reads: the runtime shown, the agents, and the
-/// intents with the runtime's agent defaults.
+/// What an agent's card reads: the runtime shown, the agents, the intents
+/// with the runtime's agent defaults, and the plugins with the calls of
+/// prompt-based operations.
 #[derive(Clone)]
 struct CardSources {
     meta: Entity<WorkspaceMeta>,
     agents: Entity<WorkspaceAgentsState>,
     intents: Entity<IntentsState>,
+    plugins: Entity<PluginsState>,
 }
 
 /// The card of agent `id` as `sources` have it now: its intent, the
-/// runtime's agent defaults, and the runtime as the runtime selector names
-/// it. `None` once the agent is gone.
+/// runtime's agent defaults, the runtime as the runtime selector names it,
+/// and after the folder's line the call of a prompt-based operation that
+/// made it, when one is held. `None` once the agent is gone.
 fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> {
     let runtime = sources
         .meta
@@ -957,12 +961,12 @@ fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> 
     let intents = sources.intents.read(cx);
     let agent = sources.agents.read(cx).agent(id)?;
     let intent = agent.intent_id.and_then(|intent| intents.intent(intent));
-    Some(agent_card(
-        agent,
-        intent,
-        &runtime,
-        intents.agent_defaults(),
-    ))
+    let mut card = agent_card(agent, intent, &runtime, intents.agent_defaults());
+    let plugins = sources.plugins.read(cx);
+    if let Some(call) = plugins.operations().call_of_agent(id) {
+        card.details.push(operation_detail(call, plugins.plugins()));
+    }
+    Some(card)
 }
 
 /// The card ([`AgentCardVm`]) inside the kit's tooltip, at a fixed width:

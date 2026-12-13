@@ -252,6 +252,7 @@ const OUTSIDE_REGIONS: &[(&str, &str)] = &[
         "the pull request's form, a dialog",
     ),
     ("views/action_runs_watch.rs", "the runs' notices"),
+    ("views/operations_watch.rs", "the automatic runs' notices"),
     ("views/agents/close.rs", "Close agent's questions, dialogs"),
     ("views/workspaces/remove.rs", "Remove…'s question, a dialog"),
     (

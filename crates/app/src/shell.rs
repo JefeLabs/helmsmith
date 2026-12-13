@@ -901,6 +901,8 @@ impl Shell {
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
                 this.runs_watch
                     .update(cx, |watch, cx| watch.tell_news(window, cx));
+                this.operations_watch
+                    .update(cx, |watch, cx| watch.tell_news(window, cx));
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
                 cx.notify();

@@ -1,8 +1,8 @@
 //! What the app logs of prompt-based operations: ids, counts and a refusal's
 //! status and code, and nothing an operation or the daemon said (an
-//! operation's label or prompt, a refusal's sentence). Flows so far: the
-//! watch's read, and a read the daemon refuses with a sentence that names a
-//! value.
+//! operation's label or prompt, a refusal's sentence, a run's reason). Flows
+//! so far: the watch's read, a read the daemon refuses with a sentence that
+//! names a value, and the tell of a burst of automatic runs.
 //! Headless (`#[gpui_kit::test]`): no daemon, no real window.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log
@@ -18,17 +18,25 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::operations::{caps, operation, FakeOperations};
+use common::monitors::event;
+use common::operations::{automatic, call, call_id, caps, operation, FakeOperations};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, WindowHandle};
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::shell::ShellOptions;
-use smithagents_core::prompt_operation::OperationScope;
+use smithagents_app::views::alerts_watch::TELL_WINDOW;
+use smithagents_core::event::EventKind;
+use smithagents_core::prompt_operation::{CallState, OperationScope};
 
 /// Values no log line may hold.
-const NEVER: [&str; 3] = ["Secret Label", "Secret prompt", "cannot be read"];
+const NEVER: [&str; 4] = [
+    "Secret Label",
+    "Secret prompt",
+    "Secret reason",
+    "cannot be read",
+];
 
 /// The daemon's fixed sentence when a stored operation cannot be read.
 const STORE_SENTENCE: &str = "a stored prompt-based operation cannot be read";
@@ -120,6 +128,9 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
     assert!(held.known(), "the read was not loaded");
 
     let log = captured.text();
+    for value in NEVER {
+        assert!(!log.contains(value), "the log holds a value it must not");
+    }
     // The read is logged by whether it reads the calls, then by its counts:
     // the follow-ups' count is absent, since their read was refused.
     let reading = line_with(&log, "reading the prompt-based operations");
@@ -142,6 +153,43 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
         refused.contains("follow_ups") && refused.contains("500 internal"),
         "the refusal's list, status and code are not logged"
     );
+
+    // A burst of three automatic runs that did not run, their labels and
+    // reasons secrets: told, and logged by their ids, state and counts.
+    let ended: Vec<Action> = (1..=3)
+        .map(|n| {
+            let mut ended = call(n, CallState::NotRun, automatic(n));
+            ended.label = "Secret Label Triage".into();
+            ended.reason = Some("not run: Secret reason".into());
+            let seq = 5 + u64::try_from(n).unwrap_or_else(|e| panic!("a seq: {e}"));
+            event(seq, EventKind::OperationCallUpdated(ended))
+        })
+        .collect();
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| state.dispatch_all(ended, cx));
+    frame(cx, window);
+    cx.executor().advance_clock(TELL_WINDOW);
+    frame(cx, window);
+
+    let log = captured.text();
+    let told = line_with(&log, "automatic runs told");
+    assert!(
+        told.contains("total=3") && told.contains("posted=3"),
+        "the tell's counts are not logged"
+    );
+    let each: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("an automatic run told"))
+        .collect();
+    assert_eq!(each.len(), 3, "each run told is not logged once");
+    for n in 1..=3 {
+        let id = call_id(n).to_string();
+        assert!(
+            each.iter()
+                .any(|line| line.contains(&id) && line.contains("state=not_run")),
+            "a run told is not logged by its id and state"
+        );
+    }
     for value in NEVER {
         assert!(!log.contains(value), "the log holds a value it must not");
     }

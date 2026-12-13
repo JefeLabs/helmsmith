@@ -14,7 +14,9 @@ use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, OperationCommands};
+use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::operations::OperationsRead;
+use smithagents_app::plugins_model::PluginsModel;
 use smithagents_client::ClientError;
 use smithagents_core::ids::{OperationCallId, RepoId};
 use smithagents_core::plugin::RecordRef;
@@ -27,6 +29,7 @@ use smithagents_core::prompt_operation::{
 use uuid::Uuid;
 
 use super::monitors::alert_id;
+use super::tools::github_status;
 
 /// When call 0 was made; call `n` was made `n` seconds later.
 pub const CALL_TIME: &str = "2026-12-13T09:00:00Z";
@@ -147,6 +150,44 @@ pub fn caps(record: Option<u32>, run: Option<u32>) -> OperationCaps {
         record_cap: record,
         run_cap: run,
     }
+}
+
+/// The plugins as a model holds them once `tools::github_status()` is loaded:
+/// GitHub's `issue` is labelled `Issues`.
+pub fn plugins_with_github() -> PluginsModel {
+    let mut model = ShellModel::new();
+    model.apply(Action::PluginsLoaded {
+        plugins: vec![github_status()],
+        tools: Vec::new(),
+    });
+    model.plugins().clone()
+}
+
+/// `call`, given the records `ids` of GitHub's `issue`, `count` of them in all.
+pub fn with_records(call: OperationCall, ids: &[&str], count: u64) -> OperationCall {
+    OperationCall {
+        records: ids
+            .iter()
+            .map(|id| RecordRef {
+                plugin_id: "github".into(),
+                resource: "issue".into(),
+                id: (*id).into(),
+            })
+            .collect(),
+        record_count: count,
+        ..call
+    }
+}
+
+/// `call`, given three records of two resources: issues `1` and `2` and pull request `3`.
+pub fn with_mixed_resources(call: OperationCall) -> OperationCall {
+    let mut call = with_records(call, &["1", "2"], 3);
+    call.records.push(RecordRef {
+        plugin_id: "github".into(),
+        resource: "pull_request".into(),
+        id: "3".into(),
+    });
+    call
 }
 
 /// Read 1 of a connect: two operations (`op1` on a row, `op2` on a
