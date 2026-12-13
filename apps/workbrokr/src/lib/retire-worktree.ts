@@ -633,6 +633,99 @@ function removeAllBut(folder: string, keep: string[], removeEntry: (path: string
   pass('');
 }
 
+const NETWORK_SCHEMES = new Set([
+  'http',
+  'https',
+  'ssh',
+  'git',
+  'ftp',
+  'ftps',
+  'git+ssh',
+  'ssh+git',
+]);
+
+/**
+ * Where a remote URL fetches from, read as git reads it: the network (a URL with a network scheme,
+ * or `host:path` as scp writes it), a local path (`file:///…`, or a path: no `:`, or a `/` before
+ * the first, relative ones from `base`), or somewhere workbrokr cannot place (a remote helper's
+ * `x::`, any other scheme).
+ */
+function sourceOf(url: string, base: string): 'network' | 'unknown' | { local: string } {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) return 'unknown';
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(url);
+  if (scheme) {
+    const name = scheme[1].toLowerCase();
+    if (name === 'file')
+      return url.startsWith('file:///') ? { local: url.slice('file://'.length) } : 'unknown';
+    return NETWORK_SCHEMES.has(name) ? 'network' : 'unknown';
+  }
+  const colon = url.indexOf(':');
+  const slash = url.indexOf('/');
+  if (colon < 0 || (slash >= 0 && slash < colon)) return { local: resolve(base, url) };
+  return colon === 0 ? 'unknown' : 'network';
+}
+
+/**
+ * Whether a bare repository with no fetch refspec (the caller checks) is a cache, whose branches
+ * are its remote's copies: the exact shape `git clone --bare` leaves, as Bundler's git caches have.
+ * It has no linked worktrees and no `core.worktree`, and remotes with a URL, none a mirror (with no
+ * fetch refspec, a mirror is pushed to, never fetched from); each URL is on the network, or a
+ * repository outside the worktree whose refs hold every one of `tips`. Not a cache: a bare clone
+ * with worktrees, a clone's `.git` made bare (it keeps its refspec), a push mirror, a copy of a
+ * repository that is gone or lacks its commits, a push target filled from one. The reason, when
+ * workbrokr cannot tell.
+ */
+function isCache(git: Git, dir: string, tips: string[], worktree: string): boolean | string {
+  try {
+    if (readdirSync(join(dir, 'worktrees')).length > 0) return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return (err as Error).message;
+  }
+  const r = git.tryRun([
+    '--git-dir',
+    dir,
+    'config',
+    '--get-regexp',
+    '^(core\\.worktree|remote\\..*\\.(url|mirror))$',
+  ]);
+  if (r.code === 1) return false; // none configured: no remote
+  if (r.code !== 0) return r.err.trim().split('\n')[0] || `git printed "${r.out.trim()}"`;
+  const urls: string[] = [];
+  for (const line of r.out.split('\n').filter((l) => l.length > 0)) {
+    const space = line.indexOf(' ');
+    const key = space < 0 ? line : line.slice(0, space);
+    const value = space < 0 ? '' : line.slice(space + 1);
+    if (key === 'core.worktree') return false;
+    if (key.endsWith('.mirror')) {
+      // anything but a plain false counts, as a value-less key is true
+      if (space < 0 || !/^(false|no|off|0)$/i.test(value.trim())) return false;
+    } else urls.push(value);
+  }
+  if (urls.length === 0) return false;
+  const top = canonical(worktree);
+  return urls.every((url) => {
+    const from = sourceOf(url, dir);
+    if (typeof from === 'string') return from === 'network';
+    // a copy inside the worktree goes with it
+    const real = canonical(from.local);
+    if (real === top || real.startsWith(top + sep)) return false;
+    const at = gitDirAt(from.local);
+    const gitDir = at.kind === 'repo' ? at.gitDir : at.kind === 'none' ? from.local : undefined;
+    // a commit it lacks, or holds on no ref, makes `for-each-ref --contains` print nothing or
+    // fail, as does a path that is gone
+    return (
+      gitDir !== undefined &&
+      tips.every(
+        (t) =>
+          git
+            .tryRun(['--git-dir', gitDir, 'for-each-ref', '--count=1', '--contains', t])
+            .out.trim() !== '',
+      )
+    );
+  });
+}
+
 /**
  * Refuses a repository inside the worktree whose work the removal would delete. One in an ignored
  * folder (a dependency checkout: SwiftPM's `.build/checkouts` and its bare mirrors in
@@ -641,11 +734,11 @@ function removeAllBut(folder: string, keep: string[], removeEntry: (path: string
  * commit on its HEAD or a local branch that none of its remote-tracking branches or tags hold
  * (dependency managers check out fetched tags); its untracked files are not work, as the folder is
  * ignored. Remote-tracking means what a fetch writes: `refs/remotes`, and every ref a configured
- * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. One
- * git reports as bare with a configured remote URL is a cache, whose branches count as held (a
- * clone's `.git` kept under another name has the same shape and is not bare). Any other is
- * refused outright, and so is one that cannot be read. `own`: the `.git` of the worktree and of
- * each initialized submodule.
+ * fetch refspec's destination matches, so a mirror's `+refs/*:refs/*` holds all its branches. A
+ * bare one in the exact shape `git clone --bare` leaves is a cache, whose branches count as held
+ * (see `isCache`; a clone's `.git` kept under another name has the same shape and is not bare).
+ * Any other is refused outright, and so is one that cannot be read. `own`: the `.git` of the
+ * worktree and of each initialized submodule.
  */
 function nestedChecks(
   s: Scene,
@@ -763,13 +856,12 @@ function nestedChecks(
       .map((v) => v.slice(v.indexOf(':') + 1))
       .filter((dst) => dst.includes('*'))
       .map((dst) => `--glob=${dst}`);
-    // a bare one with a remote is a cache (`git clone --bare` sets a URL and no fetch refspec, as
-    // Bundler's and similar git caches have): its branches are the remote's copies; one with no
-    // remote is judged strictly
-    if (isBare) {
-      const urls = g(['config', '--get-regexp', '^remote\\..*\\.url$']);
-      if (urls.code > 1) cannotTell(dir, firstLine(urls)); // 1: none configured
-      if (urls.code === 0 && urls.out.trim()) fetched.push('--branches');
+    // a cache, in the exact shape `git clone --bare` leaves (Bundler's git caches): its branches are
+    // its remote's copies. A bare one of any other shape is judged strictly
+    if (isBare && refspecs.code === 1) {
+      const cache = isCache(s.git, dir, [...new Set(tips)], e.path);
+      if (typeof cache === 'string') cannotTell(dir, cache);
+      if (cache) fetched.push('--branches');
     }
     const r = g(['rev-list', '--count', ...tips, '--not', '--remotes', '--tags', ...fetched]);
     const n = Number(r.out.trim());

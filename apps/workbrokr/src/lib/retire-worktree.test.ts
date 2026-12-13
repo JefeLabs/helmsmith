@@ -686,7 +686,7 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
         '2',
       ],
     ])(
-      'a cache: one in an ignored folder with a remote counts its branches as held: %s',
+      'a cache: one in an ignored folder whose remote is a local repository holding its tips counts its branches as held: %s',
       async (_shape, how, unheld) => {
         ignoring('.build/\n');
         const bare = join(wt, '.build', 'repositories', 'copy');
@@ -702,6 +702,146 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
         expect(existsSync(wt)).toBe(false);
       },
     );
+
+    /** A bare clone in `.build/repositories`, as `git clone --bare` leaves it, its URL set to `url`. */
+    const bareCopy = (name: string, url?: string, from = upstream) => {
+      const bare = join(wt, '.build', 'repositories', name);
+      gitIn(wt, 'clone', '-q', '--bare', from, bare);
+      if (url !== undefined) gitIn(bare, 'config', 'remote.origin.url', url);
+      return bare;
+    };
+    /** What a strict judgement counts: commits on HEAD or a branch that no remote-tracking ref or tag holds. */
+    const strictly = (bare: string) =>
+      Number(
+        gitIn(
+          wt,
+          '--git-dir',
+          bare,
+          'rev-list',
+          '--count',
+          'HEAD',
+          '--branches',
+          '--not',
+          '--remotes',
+          '--tags',
+        ).trim(),
+      );
+    const network = 'https://example.invalid/dep.git';
+
+    it.each([
+      ['an https URL', network],
+      ['an ssh URL', 'ssh://git@example.invalid/dep.git'],
+      ['a host:path, as scp writes it', 'git@example.invalid:dep.git'],
+    ])('a cache whose remote is %s counts its branches as held', async (_kind, url) => {
+      ignoring('.build/\n');
+      const bare = bareCopy('copy', url);
+      expect(strictly(bare)).toBe(1);
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    it('a cache whose remote is a file:// URL to a repository holding its tips counts its branches as held', async () => {
+      ignoring('.build/\n');
+      const bare = bareCopy('copy', `file://${upstream}`);
+      expect(strictly(bare)).toBe(1);
+      await retire();
+      expect(existsSync(wt)).toBe(false);
+    });
+
+    // each shape differs from a cache in one way only, and holds what exists nowhere else
+    it.each<[string, () => string]>([
+      [
+        'a fetch refspec: a clone’s .git made bare by hand (core.bare true), its unpushed commit with it',
+        () => {
+          const clone = join(wt, '.build', 'work');
+          gitIn(wt, 'clone', '-q', upstream, clone);
+          commitFile(clone, 'Local.swift', '// mine', 'not pushed');
+          const bare = join(wt, '.build', 'repositories', 'converted.git');
+          mkdirSync(dirname(bare), { recursive: true });
+          renameSync(join(clone, '.git'), bare);
+          rmSync(clone, { recursive: true, force: true });
+          gitIn(bare, 'config', 'core.bare', 'true');
+          gitIn(bare, 'config', 'remote.origin.url', network);
+          return bare;
+        },
+      ],
+      [
+        'linked worktrees: a bare clone with its worktrees elsewhere, a branch only there',
+        () => {
+          const bare = bareCopy('.bare', network);
+          const linked = join(dirname(repo.main), 'feature');
+          gitIn(bare, 'worktree', 'add', '-q', '-b', 'feature', linked);
+          commitFile(linked, 'Feature.swift', '// new', 'only on feature');
+          return bare;
+        },
+      ],
+      [
+        'core.worktree: a bare folder serving a work tree elsewhere',
+        () => {
+          const bare = bareCopy('config', network);
+          gitIn(bare, 'config', 'core.worktree', dirname(repo.main));
+          return bare;
+        },
+      ],
+      [
+        'a push mirror (remote add --mirror=push): its branches are pushed out, never fetched in',
+        () => {
+          const bare = bareCopy('backup');
+          gitIn(bare, 'remote', 'remove', 'origin');
+          gitIn(bare, 'remote', 'add', '--mirror=push', 'origin', network);
+          return bare;
+        },
+      ],
+      [
+        'a local URL whose repository is gone (git clone --bare of a clone, the clone deleted)',
+        () => {
+          const original = join(dirname(repo.main), 'original');
+          gitIn(dirname(repo.main), 'clone', '-q', upstream, original);
+          commitFile(original, 'Local.swift', '// mine', 'not pushed');
+          const bare = bareCopy('original.git', undefined, original);
+          rmSync(original, { recursive: true, force: true });
+          return bare;
+        },
+      ],
+      [
+        'a local URL whose repository lacks its tips (a push target between clones)',
+        () => {
+          const bare = bareCopy('hub');
+          const clone = join(dirname(repo.main), 'pusher');
+          gitIn(dirname(repo.main), 'clone', '-q', bare, clone);
+          commitFile(clone, 'Shared.swift', '// shared', 'pushed to the hub only');
+          gitIn(clone, 'push', '-q', 'origin', 'HEAD:main');
+          return bare;
+        },
+      ],
+      [
+        'a local URL inside the worktree, which goes with it',
+        () => {
+          const source = bareCopy('a', network);
+          return bareCopy('b', undefined, source);
+        },
+      ],
+      [
+        'a second remote whose local URL is gone',
+        () => {
+          const bare = bareCopy('two', network);
+          // a URL alone, as `git clone --bare` sets one: `remote add` would set a fetch refspec too
+          gitIn(bare, 'config', 'remote.old.url', join(dirname(repo.main), 'gone.git'));
+          return bare;
+        },
+      ],
+      [
+        "a URL workbrokr cannot place (a remote helper's x::)",
+        () => bareCopy('helper', 'ext::git %S dep'),
+      ],
+    ])('NESTED_REPOSITORY: no cache, so judged strictly: %s', async (_habit, make) => {
+      ignoring('.build/\n');
+      const bare = make();
+      expect(gitIn(wt, '--git-dir', bare, 'rev-parse', '--is-bare-repository').trim()).toBe('true');
+      const n = strictly(bare);
+      expect(n).toBeGreaterThan(0);
+      await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', { path: bare, commits: n });
+    });
 
     it('NESTED_REPOSITORY: a git folder of the same shape that git says is not bare (a clone’s .git kept under another name) is no cache', async () => {
       ignoring('.build/\n');
