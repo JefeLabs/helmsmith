@@ -1236,15 +1236,11 @@ function judgeMark(s: Scene, m: Mark): 'live' | 'stale' | WorkkitError {
     // a registration that still holds the token lives on at another path (`git worktree move`,
     // or `mv` and `git worktree repair`): the worktree moved away, and nothing here is the
     // removal's to finish. A cut-off leaves the path listed, and a prune takes the registration.
-    // One without its `gitdir`, which git lists nowhere, is one git was part way through
-    // deleting, after the folder: the removal's own, finished below
+    // One without its `gitdir`, which git lists nowhere, cannot show that it still names this path
+    // (git's documentation does not say it goes only after the folder): stale too, its branch kept,
+    // until `git worktree prune` removes it
     const registration = join(s.common, 'worktrees', m.name);
-    if (
-      existsSync(registration) &&
-      readToken(registration) === m.token &&
-      existsSync(join(registration, 'gitdir'))
-    )
-      return 'stale';
+    if (existsSync(registration) && readToken(registration) === m.token) return 'stale';
     // git no longer knows the path (`git worktree prune` ran): only the marked folder, without a
     // `.git` of its own, is finished, or an empty one, as the removal leaves between its marker
     // and the folder
@@ -1453,15 +1449,14 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
   } else if (found !== 'gone') throw notMarked(mark.path); // taken since the checks: the mark stays
   const admin = join(common, 'worktrees', mark.name);
   if (existsSync(admin) && readToken(admin) === mark.token) {
-    // with the folder gone, git drops only the registration. One it will not drop is removed by
-    // hand: one without its `gitdir` (git was part way through deleting it), which git lists
-    // nowhere, so `worktree remove` cannot name it; and one an older git keeps. Only when the
-    // registration still names this path, or none, and is not locked: either can change while the
-    // folder is deleted, and the token moves with the registration. git 2.54 and 2.56.1 remove one
-    // whose `gitdir` is there themselves; git's documentation (git-worktree(1), the release notes)
-    // does not say since which version, and this command needs 2.31 or later (`rev-parse
-    // --path-format`). The removal by hand is tested by the registration without its `gitdir`, and
-    // its two refusals by a lock and a repair made while the folder is deleted
+    // with the folder gone, git drops only the registration; one an older git keeps is removed by
+    // hand, but only when the registration still names this path (its `gitdir` there and naming
+    // it) and is not locked: either can change while the folder is deleted, and the token moves
+    // with the registration. git 2.54 and 2.56.1 remove such a registration themselves; git's
+    // documentation (git-worktree(1), the release notes) does not say since which version, and
+    // this command needs 2.31 or later (`rev-parse --path-format`). So no test reaches the removal
+    // by hand; its refusals are tested: a lock, a repair and a lost `gitdir`, each while the
+    // folder is deleted
     const r = git.tryRun(['worktree', 'remove', '--force', mark.path]);
     if (r.code !== 0) {
       if (existsSync(join(admin, 'locked')))
@@ -1470,11 +1465,10 @@ export async function retireWorktree(o: RetireWorktreeOptions): Promise<RetireWo
           `${mark.path} was locked while its folder was being deleted: the folder is gone and its registration ${admin} is kept; \`git worktree unlock\` it, then retire again to finish`,
           { worktree: mark.path, registration: admin },
         );
-      const named = folderOf(admin);
-      if (named !== undefined && named !== canonical(mark.path))
+      if (folderOf(admin) !== canonical(mark.path))
         throw new WorkkitError(
           'WORKTREE_INVALID',
-          `the registration ${admin} names another folder than ${mark.path} (git: ${r.err.trim().split('\n')[0]}), so it is kept with its branch; the folder at ${mark.path} is gone`,
+          `the registration ${admin} no longer names ${mark.path} (git: ${r.err.trim().split('\n')[0]}), so it is kept with its branch; the folder at ${mark.path} is gone`,
           { worktree: mark.path, registration: admin },
         );
       rmSync(admin, { recursive: true, force: true });

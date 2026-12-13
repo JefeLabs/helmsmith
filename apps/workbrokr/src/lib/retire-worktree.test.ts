@@ -1625,7 +1625,7 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     expect(existsSync(wt)).toBe(false);
   });
 
-  it('…but a registration git was part way through deleting, its token there and its gitdir gone, is the removal’s own: a rerun finishes it, the branch as decided', async () => {
+  it('WORKTREE_INVALID: a registration that lost its gitdir after a cut-off no longer proves it names this path: the branch is kept, and `git worktree prune` removes the registration', async () => {
     push();
     await expect(
       retire({
@@ -1637,15 +1637,31 @@ describe('retireWorktree: a rerun never touches a worktree that moved away', () 
     ).rejects.toThrow('cut off');
     expect(existsSync(wt)).toBe(false);
     expect(marks()).toHaveLength(1);
-    // as a `git worktree remove` cut off while deleting the registration leaves it; git then
-    // lists it nowhere, and will not remove it
+    // as a `git worktree remove` cut off while deleting the registration leaves it, or a hand
+    // edit; git then lists it nowhere
     rmSync(join(registration(), 'gitdir'));
     expect(listed()).not.toContain(wt);
-    const r = await retire();
-    expect(r.message).toMatch(/finished a removal that was cut off/);
-    expect(r.branchDeleted).toBe(true);
-    expect(existsSync(registration())).toBe(false);
+    // the mark goes stale, as for a moved worktree: dropped, and the full checks refuse
+    await expect(retire()).rejects.toMatchObject({
+      code: 'WORKTREE_INVALID',
+      details: { path: wt },
+    });
     expect(marks()).toEqual([]);
+    expect(existsSync(registration())).toBe(true);
+    expect(branchExists('feat/x')).toBe(true);
+    gitIn(repo.main, 'worktree', 'prune');
+    expect(existsSync(registration())).toBe(false);
+    expect(branchExists('feat/x')).toBe(true);
+  });
+
+  it('WORKTREE_INVALID: a registration that lost its gitdir while its folder was being deleted is kept, with its branch', async () => {
+    push();
+    await expect(
+      retire({ removeEntry: meanwhile(() => rmSync(join(registration(), 'gitdir'))) }),
+    ).rejects.toMatchObject({ code: 'WORKTREE_INVALID', details: { worktree: wt } });
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(registration())).toBe(true);
+    expect(branchExists('feat/x')).toBe(true);
   });
 
   it('WORKTREE_LOCKED: a registration locked while its folder was being deleted is kept, with the mark, and a rerun finishes once unlocked', async () => {
