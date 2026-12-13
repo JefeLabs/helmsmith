@@ -415,6 +415,17 @@ impl PlanRuns {
     }
 }
 
+/// Which kept answers a plan run takes instead of checking or running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// [`ProgramService::plan_run`]'s: a commands' answer younger than
+    /// [`USABLE_FOR`]; a plan run younger than [`PLAN_RUN_EVERY`], or
+    /// pinned.
+    YoungOrPinned,
+    /// [`ProgramService::plan_run_kept`]'s: both at any age.
+    AnyAge,
+}
+
 /// A probe claim's place in the program's slot: its own number, the agent
 /// its start made, and whether the start went through.
 #[derive(Debug, Clone, Copy)]
@@ -831,6 +842,25 @@ impl ProgramService {
     /// folder and log), so another program's provider that declares a run of
     /// its own has none.
     pub async fn plan_run(&self, program: AgentProgram) -> Option<PlanRun> {
+        self.plan_run_with(program, Kept::YoungOrPinned).await
+    }
+
+    /// A sign-in check nobody asked for: agy's file and version from the held
+    /// answer of its commands' check, whatever its age (a check of them only
+    /// when none is held), then the last plan run of that file and version,
+    /// whatever its age, so the check adds no run of its own; with none kept
+    /// (the daemon's start, or the first check after an install through
+    /// SmithAgents finds a new file or version), a new run, as `plan_run`
+    /// makes one. `None` as `plan_run`.
+    pub async fn plan_run_kept(&self, program: AgentProgram) -> Option<PlanRun> {
+        self.plan_run_with(program, Kept::AnyAge).await
+    }
+
+    /// [`Self::plan_run`]'s body, taking what `kept` says is kept: for
+    /// `AnyAge`, the held answer of agy's commands whatever its age
+    /// ([`Self::held_or_checked`]) and its last plan run of the same file
+    /// and version whatever its age.
+    async fn plan_run_with(&self, program: AgentProgram, kept: Kept) -> Option<PlanRun> {
         if program != AgentProgram::Agy {
             return None;
         }
@@ -844,11 +874,14 @@ impl ProgramService {
         if let Derived::Refused(_) = self.derive_found(program, None) {
             return None;
         }
-        let held = self
-            .plugins
-            .checked_commands(&provider.plugin_id, USABLE_FOR)
-            .await
-            .ok()?;
+        let held = match kept {
+            Kept::YoungOrPinned => self
+                .plugins
+                .checked_commands(&provider.plugin_id, USABLE_FOR)
+                .await
+                .ok()?,
+            Kept::AnyAge => self.held_or_checked(&provider.plugin_id).await?,
+        };
         let Derived::Run(run) = self.derive_found(program, Some(&held)) else {
             // The check may have found a change (a program now missing or
             // too old) that every client is told of.
@@ -856,7 +889,7 @@ impl ProgramService {
             return None;
         };
         let _one = self.plans.run.lock().await;
-        if let Some(kept) = self.kept_plan_run(&run) {
+        if let Some(kept) = self.kept_plan_run(&run, kept) {
             return Some(kept);
         }
         let answer = run_plan(
@@ -896,9 +929,10 @@ impl ProgramService {
     }
 
     /// The last plan run of `run`'s program when it ran `run`'s file and
-    /// version and is pinned or younger than [`PLAN_RUN_EVERY`] by the
-    /// service's clock (one from a later time than now is not).
-    fn kept_plan_run(&self, run: &ProgramRun) -> Option<PlanRun> {
+    /// version and, as `rule` says, is pinned or younger than
+    /// [`PLAN_RUN_EVERY`] by the service's clock (one from a later time than
+    /// now is not), or is of any age.
+    fn kept_plan_run(&self, run: &ProgramRun, rule: Kept) -> Option<PlanRun> {
         let now = self.clock.now();
         let last = self.plans.last();
         let (file, version, kept) = last.get(&run.program)?;
@@ -906,7 +940,17 @@ impl ProgramService {
             .to_std()
             .is_ok_and(|age| age < PLAN_RUN_EVERY);
         let pinned = matches!(kept.answer, PlanRunAnswer::Unknown { pinned: true });
-        (*file == run.file && *version == run.version && (pinned || young)).then(|| kept.clone())
+        let taken = rule == Kept::AnyAge || pinned || young;
+        (*file == run.file && *version == run.version && taken).then(|| kept.clone())
+    }
+
+    /// The held answer of plugin `id`'s commands' check, whatever its age;
+    /// a check of them (younger than [`USABLE_FOR`]) only when none is held.
+    async fn held_or_checked(&self, id: &str) -> Option<CommandsChecked> {
+        if let Ok(Some(held)) = self.plugins.held_commands(id) {
+            return Some(held);
+        }
+        self.plugins.checked_commands(id, USABLE_FOR).await.ok()
     }
 
     /// Records a plan run's readings, seen at `at`, through the limits
@@ -1328,6 +1372,33 @@ impl ProgramService {
             Derived::Refused(unusable) => Err(unusable),
             // Nothing is known of its command: this daemon cannot run it.
             Derived::Unchecked => Err(Unusable::Unsupported { program }),
+        }
+    }
+
+    /// `runnable` for a sign-in check nobody asked for: from the held answer
+    /// of `program`'s commands' check, whatever its age, so it runs no
+    /// version check of its own; `runnable` itself only when none is held
+    /// (the daemon's start, or after the program's plugin is installed,
+    /// turned on or given settings) or the held answer does not name the
+    /// program's command.
+    ///
+    /// # Errors
+    /// What `runnable` refuses: under the guard, turned off or not ready
+    /// before any answer is read; then what the held answer says.
+    pub async fn runnable_held(&self, program: AgentProgram) -> Result<ProgramRun, Unusable> {
+        let held = self.provider(program).and_then(|provider| {
+            self.plugins
+                .held_commands(&provider.plugin_id)
+                .ok()
+                .flatten()
+        });
+        let Some(held) = held else {
+            return self.runnable(program).await;
+        };
+        match self.derive(program, Some(&held)) {
+            Derived::Run(run) => Ok(run),
+            Derived::Refused(unusable) => Err(unusable),
+            Derived::Unchecked => self.runnable(program).await,
         }
     }
 

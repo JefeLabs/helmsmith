@@ -96,13 +96,14 @@ pub struct RowPlan {
 /// What a check of one row runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowCheck {
-    /// Nothing runs: the agents row of a program that has no check yet (agy,
-    /// which this daemon runs) or that this daemon cannot run (Codex). Check
-    /// now lifts no hold of such a program; a turn's refusal of it is ended
-    /// by Try again on its row.
+    /// Nothing runs: the agents row of a program this daemon cannot run
+    /// (Codex). Check now lifts no hold of such a program; a turn's refusal
+    /// of it is ended by Try again on its row.
     None,
     /// `claude auth status --json`.
     ClaudeCode,
+    /// agy's: its plan run (`agy -p /usage`), read as a sign-in.
+    Agy,
     /// A1's check of these plugins' secrets, then the declared check, if
     /// any.
     Plugin {
@@ -990,16 +991,16 @@ impl Inner {
         }
     }
 
-    /// The `gone` rule for every agents row, checked or not (agy and Codex
-    /// are never checked): the rows' own facts decide, with no reading.
-    /// Takes the hold lock.
+    /// The `gone` rule for every agents row, checked or not (Codex is never
+    /// checked): the rows' own facts decide, with no reading. Takes the hold
+    /// lock.
     ///
     /// `assigned` is the program an assignment was just kept for: its `gone`
     /// hold is not lifted here while the program is still assigned, for no
     /// check has read the new assignment (the check that follows does), so
     /// the queue is not woken to start under it unchecked. A program that no
-    /// check ever reads (agy, Codex) has nothing to wait for: it reads
-    /// `unknown` at once, which lifts the hold.
+    /// check ever reads (Codex) has nothing to wait for: it reads `unknown`
+    /// at once, which lifts the hold.
     async fn reconcile_every_row(&self, assigned: Option<AgentProgram>) {
         let _one_hold_at_a_time = self.holds.lock().await;
         let record = self.record().await;
@@ -3404,7 +3405,7 @@ mod tests {
     }
 
     /// The agents row of `program` with `choice` assigned and `variables`
-    /// in `[agent_env]`; the rows of agy and Codex have no check.
+    /// in `[agent_env]`; the row of Codex has no check.
     fn assigned_row(program: AgentProgram, choice: SignInChoice, variables: &[&str]) -> RowPlan {
         let mut plan = agents_row(&AgentsFacts {
             program,
@@ -3418,7 +3419,7 @@ mod tests {
             gone: choice == SignInChoice::Secrets && variables.is_empty(),
             ..claude_facts()
         });
-        if program != AgentProgram::ClaudeCode {
+        if program == AgentProgram::Codex {
             plan.check = RowCheck::None;
         }
         plan
@@ -3568,7 +3569,7 @@ mod tests {
             let held = (program, None, HoldReason::Gone, under_check.clone());
             assert!(asked.contains(&held), "{program:?}: {asked:?}");
         }
-        assert_eq!(fake.calls("agents:codex") + fake.calls("agents:agy"), 0);
+        assert_eq!(fake.calls("agents:codex"), 0);
         // The pointers come back: every `gone` hold is lifted.
         for program in AgentProgram::ALL {
             hold_in(&fake, program, set_by(HoldReason::Gone, Origin::Check));
@@ -3590,6 +3591,48 @@ mod tests {
         bus.publish(EventKind::SecretsUpdated {});
         until_asked(&fake, 3, true).await;
         handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn agys_row_is_checked_at_the_start_and_codexs_is_not() {
+        let (fake, svc, bus) = service(vec![
+            assigned_row(AgentProgram::Agy, SignInChoice::Machine, &[]),
+            codex_row(),
+        ]);
+        let handle = svc.start(&bus);
+        fake.until_started("agents:agy").await;
+        assert_eq!(fake.calls("agents:codex"), 0);
+        handle.shutdown().await;
+    }
+
+    #[test]
+    fn a_turn_newer_than_agys_check_reads_signed_in_until_a_later_check() {
+        let plan = assigned_row(AgentProgram::Agy, SignInChoice::Machine, &[]);
+        let check = Checked {
+            state: SignInState::Unknown,
+            message: Some(agy::KEY_ASSIGNED.into()),
+            at: at(),
+            readings: None,
+        };
+        let ran = TurnNote {
+            at: at() + chrono::TimeDelta::seconds(1),
+            found: Found::Ran,
+            login_ends_at: None,
+        };
+        let row = merged_with_turn(&plan, Some(&check), Some(&ran), false);
+        assert_eq!(
+            (row.state, row.message.as_deref()),
+            (SignInState::SignedIn, None)
+        );
+        let later = Checked {
+            at: at() + chrono::TimeDelta::seconds(2),
+            ..check.clone()
+        };
+        let row = merged_with_turn(&plan, Some(&later), Some(&ran), false);
+        assert_eq!(
+            (row.state, row.message.as_deref()),
+            (SignInState::Unknown, Some(agy::KEY_ASSIGNED))
+        );
     }
 
     #[tokio::test]

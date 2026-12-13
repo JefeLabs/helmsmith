@@ -22,6 +22,7 @@ use smithagents_core::secrets::{SecretOrigin, SecretsOverview, SignInRules};
 use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInState};
 use smithagents_plugin_host::{CommandRunError, Secret};
 
+use super::agy;
 use super::assignment::{digest, under, Origin};
 use super::claude::{
     env_outcome, folder_not_made_outcome, gone_outcome, in_effect, outcome, run_auth_command,
@@ -35,7 +36,7 @@ use super::rows::{agents_row, ordered, plugin_row, provider_row, AgentsFacts, Ho
 use super::{Checked, DeclaredCheck, RowCheck, RowPlan, SignInError, SignInOptions, SignInSources};
 use crate::plugins::{ManagerError, PluginManager};
 use crate::program_hold::{hold_sentence, HoldRecord};
-use crate::programs::{ProgramService, Unusable};
+use crate::programs::{PlanRunAnswer, ProgramService, Unusable};
 use crate::secrets::{
     AgentEnv, AgentEnvSource, EnvRefusal, GitCredential, HeldGit, SecretsService, SkipFn,
 };
@@ -391,6 +392,35 @@ impl DaemonSources {
         (checked, word)
     }
 
+    /// agy's check of `row`, and the word its end is logged as: what the
+    /// held answer of agy's commands refuses; then what is assigned that
+    /// `/usage` does not check (a key, Google Cloud credentials, or a
+    /// sign-in gone from Secrets, read from names alone as Claude Code's
+    /// is); then agy's kept plan run, or a new one when none is kept.
+    async fn check_agy(&self, row: &RowPlan, record: &SignInsRecord) -> (Checked, String) {
+        if let Err(unusable) = self.programs.runnable_held(AgentProgram::Agy).await {
+            return (unusable_outcome(&unusable, Utc::now()), NOT_RUN.into());
+        }
+        let named = row
+            .row
+            .agents
+            .as_ref()
+            .is_some_and(|agents| !agents.variables.is_empty());
+        let gone = record.assignment(AgentProgram::Agy).choice == SignInChoice::Secrets && !named;
+        let credential = self.programs.agy_credential().await;
+        if let Some(checked) = agy::before_run(gone, credential, Utc::now()) {
+            return (checked, NOT_RUN.into());
+        }
+        let run = self.programs.plan_run_kept(AgentProgram::Agy).await;
+        let word = match run.as_ref().map(|run| &run.answer) {
+            Some(PlanRunAnswer::Read(_) | PlanRunAnswer::Refused(_)) => CHECKED,
+            Some(PlanRunAnswer::Unknown { .. } | PlanRunAnswer::RefusesOwnFolder) => UNREADABLE,
+            None => NOT_RUN,
+        };
+        let checked = agy::run_outcome(run.as_ref(), named, Utc::now());
+        (checked, word.into())
+    }
+
     /// What the row `id` of a plugin or provider reads now, from the secrets
     /// as they are: its state and sentence, at this moment. `None` when the
     /// row is no longer derived (the plugin went).
@@ -520,6 +550,11 @@ impl SignInSources for DaemonSources {
             RowCheck::None => None,
             RowCheck::ClaudeCode => {
                 let (checked, word) = self.check_claude(record, options).await;
+                self.log_end(id, &word);
+                Some(checked)
+            }
+            RowCheck::Agy => {
+                let (checked, word) = self.check_agy(row, record).await;
                 self.log_end(id, &word);
                 Some(checked)
             }
@@ -683,8 +718,9 @@ impl SignInSources for DaemonSources {
     }
 
     async fn sign_out(&self, program: AgentProgram) -> Result<(), SignInError> {
-        // Until A2 plan 4, Claude Code's `auth logout` is the one sign-out
-        // the daemon runs.
+        // Claude Code's `auth logout` is the one sign-out the daemon runs:
+        // agy has no command that signs out and no folder of the daemon's
+        // own, and Codex's waits for its adapter.
         if program != AgentProgram::ClaudeCode {
             let unusable = Unusable::Unsupported { program };
             return Err(SignInError::ProgramUnavailable(unusable.for_message()));
