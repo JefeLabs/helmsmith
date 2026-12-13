@@ -795,6 +795,54 @@ fn a_model_picked_then_its_list_empties_is_still_named(cx: &mut TestAppContext) 
     );
 }
 
+/// A thinking level picked, or stored, whose program then lists none is
+/// still shown, as it is still sent.
+#[gpui_kit::test]
+fn a_level_picked_or_stored_then_its_list_empties_is_still_named(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    choose(cx, window, OP_THINKING_ID, 3);
+    let default = entries(cx, window, OP_THINKING_ID)[0].clone();
+    let mut none = programs_with_models();
+    for entry in &mut none.programs {
+        if entry.program == AgentProgram::ClaudeCode {
+            entry.efforts.clear();
+        }
+    }
+    dispatch(cx, &opened, Action::ProgramsLoaded(none));
+    assert_eq!(
+        text(cx, window, OP_THINKING_ID).as_deref(),
+        Some("High thinking"),
+        "a level picked is hidden"
+    );
+    assert_eq!(
+        entries(cx, window, OP_THINKING_ID),
+        [default.clone(), "High thinking".to_owned()]
+    );
+    // An operation stored with that level, edited.
+    click(cx, window, OP_CANCEL_ID);
+    let mut stored = operation("op1", OperationScope::Row);
+    stored.program = Some(AgentProgram::ClaudeCode);
+    stored.effort = Some(Effort::High);
+    let draft = opened.services.plugins.read_with(cx, |plugins, _| {
+        draft_from_operation(&stored, plugins.plugins())
+    });
+    open_sheet(cx, &opened, draft);
+    assert_eq!(
+        text(cx, window, OP_THINKING_ID).as_deref(),
+        Some("High thinking"),
+        "a level stored is hidden"
+    );
+    let both = [default.clone(), "High thinking".to_owned()];
+    assert_eq!(entries(cx, window, OP_THINKING_ID), both);
+    // The default picked, the level stored is still offered.
+    choose(cx, window, OP_THINKING_ID, 0);
+    assert_eq!(text(cx, window, OP_THINKING_ID), Some(default));
+    assert_eq!(entries(cx, window, OP_THINKING_ID), both);
+}
+
 /// The sheet's content is a group named by its title: the keyboard lands on
 /// it when a press falls between its controls.
 #[gpui_kit::test]

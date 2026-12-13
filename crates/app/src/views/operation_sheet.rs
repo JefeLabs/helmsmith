@@ -65,6 +65,7 @@ use gpui_kit::{
 };
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::ids::RepoId;
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::ProgramStatus;
 use smithagents_core::prompt_operation::{
     CapSetting, OperationOutcome, OperationScope, OperationTarget, PromptOperation,
@@ -403,6 +404,15 @@ impl OperationSheet {
 /// One of the sheet's menus.
 type Menu<T> = sheet_menu::Menu<OperationSheet, T>;
 
+/// The thinking menu's first entry, as the composer's names it: the
+/// runtime's level for `program`, or `Default thinking`.
+fn default_effort_item(program: AgentProgram, defaults: Option<&AgentDefaults>) -> String {
+    match defaults.and_then(|defaults| defaults.programs.of(program).effort) {
+        Some(effort) => format!("Default ({})", effort_item(effort)),
+        None => "Default thinking".to_owned(),
+    }
+}
+
 /// The entry of `program` in the daemon's programs status, as the composer
 /// reads it.
 fn program_status(intents: &IntentsState, program: AgentProgram) -> Option<&ProgramStatus> {
@@ -545,16 +555,27 @@ impl OperationSheet {
             .stored
             .effort
             .filter(|_| self.stored.program == Some(program));
-        let menu = program_effort_menu(
+        let defaults = intents.agent_defaults();
+        let items = match program_effort_menu(
             program,
             stored,
             program_status(intents, program),
-            intents.agent_defaults(),
-        )?;
+            defaults,
+        ) {
+            Some(menu) => menu.items,
+            // A level stored or picked is drawn even when the program lists
+            // none, so a level is never sent unseen.
+            None if stored.is_some() || self.draft.effort.is_some() => {
+                let mut items = vec![(None, default_effort_item(program, defaults))];
+                items.extend(stored.map(|level| (Some(level), effort_item(level))));
+                items
+            }
+            None => return None,
+        };
         Some(
             Menu::choice(
                 OP_THINKING_ID,
-                menu.items,
+                items,
                 self.draft.effort,
                 |sheet, effort, _, cx| sheet.set_effort(effort, cx),
             )
