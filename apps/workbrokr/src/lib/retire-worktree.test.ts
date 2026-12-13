@@ -2806,8 +2806,15 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
       'NESTED_REPOSITORY',
       { worktree: wt, path: at, ignored: join(at, '.DS_Store'), more: 0 },
     );
-    expect(((await err) as Error).message).toMatch(/delete what is stray/);
+    const { message } = (await err) as Error;
+    expect(message).toContain(`\`git -C ${wt} clean -ndX -- test/fixtures/repo.git\``);
+    expect(message).toMatch(/moving the repository out does not/);
     expect(existsSync(join(at, '.DS_Store'))).toBe(true);
+    // deleted as the refusal says: the retire after finishes
+    gitIn(wt, 'clean', '-q', '-fdX', '--', 'test/fixtures/repo.git');
+    expect(existsSync(join(at, '.DS_Store'))).toBe(false);
+    await retire();
+    expect(existsSync(wt)).toBe(false);
   });
 
   it('NESTED_REPOSITORY: a bare repository whose HEAD is tracked but whose refs and objects are ignored, given a commit git status cannot see', async () => {
@@ -2833,10 +2840,21 @@ describe('retireWorktree: what a worktree holds beyond its branch', () => {
       { worktree: wt, path: at, ignored: expect.stringMatching(/^.+\/repo\.git\/.+/) },
     );
     expect(((await err) as { details: { more: number } }).details.more).toBeGreaterThan(0);
-    expect(((await err) as Error).message).toMatch(/only copy of a commit/);
+    expect(((await err) as Error).message).toMatch(
+      /only copy of a commit: push it elsewhere first/,
+    );
     expect(gitIn(wt, '--git-dir', at, 'log', '-1', '--format=%s', 'main').trim()).toBe(
       'held only in the fixture, once pushed there',
     );
+    // pushed elsewhere, which alone does not clear it, then deleted: the retire after finishes
+    gitIn(wt, '--git-dir', at, 'push', '-q', repo.origin, 'main:refs/heads/from-fixture');
+    await expect(retire()).rejects.toMatchObject({ code: 'NESTED_REPOSITORY' });
+    gitIn(wt, 'clean', '-q', '-fdX', '--', 'test/fixtures/repo.git');
+    await retire();
+    expect(existsSync(wt)).toBe(false);
+    expect(
+      gitIn(repo.main, '--git-dir', repo.origin, 'log', '-1', '--format=%s', 'from-fixture').trim(),
+    ).toBe('held only in the fixture, once pushed there');
   });
 
   it('DIRTY_WORKTREE: a change in that tracked fixture is judged by git status', async () => {

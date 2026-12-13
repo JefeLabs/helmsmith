@@ -849,7 +849,7 @@ function nestedChecks(
   // long as nothing under it is ignored: a status lists no ignored file, and a push into a real
   // bare repository whose refs and objects are ignored changes nothing it lists. What is ignored
   // in one, as `ls-files` lists it (a folder whole), is kept for the refusal
-  const ignoredIn = new Map<string, string[]>();
+  const ignoredIn = new Map<string, { holder: string; entries: string[] }>();
   const tracked = (dir: string): boolean => {
     const h = holderOf(e, admin, own, dir);
     if (typeof h === 'string') return false;
@@ -881,7 +881,7 @@ function nestedChecks(
       .split('\0')
       .filter((p) => p.length > 0)
       .map((p) => join(h.holder, p));
-    if (entries.length > 0) ignoredIn.set(dir, entries);
+    if (entries.length > 0) ignoredIn.set(dir, { holder: h.holder, entries });
     return entries.length === 0;
   };
   const repos = found.filter(({ dir, bare }) => !(bare && tracked(dir)));
@@ -920,11 +920,14 @@ function nestedChecks(
     if (typeof ignored === 'string') cannotTell(dir, ignored);
     const held = ignoredIn.get(dir);
     if (!ignored && held) {
-      const more = held.length - 1;
+      // the entries stay when its commits are pushed, and its tracked HEAD goes when it is moved
+      const { holder, entries } = held;
+      const more = entries.length - 1;
+      const clean = `git -C ${holder} clean -ndX -- ${relative(holder, dir)}`;
       throw new WorkkitError(
         'NESTED_REPOSITORY',
-        `${dir} is a git repository inside ${e.path} whose HEAD is tracked, but it holds ignored entries, which git status cannot judge: ${held[0]}${more > 0 ? ` and ${more} more` : ''} (\`git ls-files --others --ignored --exclude-standard --directory\` lists them); delete what is stray, such as a file the system or an editor leaves, but if they are the repository's own refs and objects, they may hold its only copy of a commit: push it elsewhere, or move the repository out; then retire again`,
-        { worktree: e.path, path: dir, ignored: held[0], more },
+        `${dir} is a git repository inside ${e.path} whose HEAD is tracked, but it holds ignored entries, which git status cannot judge: ${entries[0]}${more > 0 ? ` and ${more} more` : ''}. Only deleting them clears this refusal (\`${clean}\` lists them, \`-fdX\` in place of \`-ndX\` deletes them); pushing its commits elsewhere or moving the repository out does not, as the entries stay, or its tracked HEAD goes with it. If they are the repository's own refs and objects, they may hold its only copy of a commit: push it elsewhere first. Then retire again`,
+        { worktree: e.path, path: dir, ignored: entries[0], more },
       );
     }
     if (!ignored)
