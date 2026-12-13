@@ -305,7 +305,9 @@ function hiddenEntries(records: string[]): string[] {
  * How many of `paths` (hidden entries of the repository at `gitDir`, relative to `workTree`)
  * differ from the index, as `git status` would judge them without their bits: through a copy of
  * the index with the bits cleared, so git applies its own filters, modes and links. Paths absent
- * from disk are not compared (a sparse checkout leaves them out). The reason, when git cannot tell.
+ * from disk are not compared (a sparse checkout leaves them out). The paths go on stdin, and the
+ * diff takes none, keeping only their names: they may be more than one argument list holds
+ * (`core.ignoreStat` marks every file git adds assume-unchanged). The reason, when git cannot tell.
  */
 function hiddenChanged(
   git: Git,
@@ -340,17 +342,21 @@ function hiddenChanged(
       '--work-tree',
       workTree,
     ];
-    // one bit a call: when both flags are given, update-index applies only the last
+    // one bit a call: when both flags are given, update-index applies only the last; `--stdin`
+    // comes last of its options
+    const paths = present.map((p) => `${p}\0`).join('');
     for (const flag of ['--no-skip-worktree', '--no-assume-unchanged']) {
-      const clear = git.tryRun([...base, 'update-index', flag, '--', ...present], env);
+      const clear = git.tryRun([...base, 'update-index', flag, '-z', '--stdin'], env, paths);
       if (clear.code !== 0) return why(clear);
     }
+    // every file, as git status compares them, submodules aside (no hidden entry is one)
     const diff = git.tryRun(
-      [...base, 'diff', '--no-ext-diff', '--name-only', '-z', '--', ...present],
+      [...base, 'diff', '--no-ext-diff', '--ignore-submodules=all', '--name-only', '-z'],
       env,
     );
     if (diff.code !== 0) return why(diff);
-    return diff.out.split('\0').filter((p) => p.length > 0).length;
+    const hidden = new Set(present);
+    return diff.out.split('\0').filter((p) => hidden.has(p)).length;
   } catch (err) {
     return (err as Error).message;
   } finally {

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -15,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Effort, Git, Registry, readRegistry, validateManifest } from '../core/index.js';
 import { commitFile, gitIn, makeRepo, minimal } from '../core/testing/index.js';
@@ -258,6 +259,38 @@ describe('retireWorktree: refusals change nothing', () => {
       expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('a local edit');
     },
   );
+
+  it('DIRTY_WORKTREE: a hidden edit among more hidden files than fit in one argument list (core.ignoreStat marks each file git adds assume-unchanged)', async (ctx) => {
+    // the system's limit on a command's arguments and environment
+    const argMax = Number(spawnSync('getconf', ['ARG_MAX'], { encoding: 'utf8' }).stdout);
+    if (!(argMax > 0 && argMax <= 4 * 1024 * 1024)) ctx.skip();
+    // long paths keep the files few, each well under macOS's PATH_MAX of 1024 bytes
+    const deep = join(wt, ...['a', 'b', 'c'].map((c) => c.repeat(200)));
+    mkdirSync(deep, { recursive: true });
+    const name = (i: number) => `${String(i).padStart(6, '0')}-${'f'.repeat(150)}`;
+    const count = Math.ceil((argMax * 1.1) / (relative(wt, join(deep, name(0))).length + 1));
+    for (let i = 0; i < count; i++) writeFileSync(join(deep, name(i)), '');
+    gitIn(wt, 'config', 'core.ignoreStat', 'true');
+    gitIn(wt, 'add', '.');
+    gitIn(wt, 'commit', '-q', '-m', 'many files');
+    push();
+    const hidden = gitIn(wt, 'ls-files', '-v')
+      .split('\n')
+      .filter((l) => /^[a-z] /.test(l));
+    expect(hidden.length).toBeGreaterThanOrEqual(count);
+    writeFileSync(join(deep, name(7)), 'a local edit');
+    expect(gitIn(wt, 'status', '--porcelain')).toBe('');
+    await refused(retire(), 'DIRTY_WORKTREE', { worktree: wt, files: 1, hidden: true });
+  });
+
+  it('DIRTY_WORKTREE: counts the hidden edits only, beside an ordinary one', async () => {
+    commitFile(wt, 'other.txt', 'o', 'another file');
+    push();
+    gitIn(wt, 'update-index', '--skip-worktree', 'README.md');
+    writeFileSync(join(wt, 'README.md'), 'a local edit');
+    writeFileSync(join(wt, 'other.txt'), 'an ordinary edit');
+    await refused(retire(), 'DIRTY_WORKTREE', { worktree: wt, files: 1, hidden: true });
+  });
 
   it('…and retires one whose hidden files hold what the index does, or are absent, as a sparse checkout leaves them', async () => {
     commitFile(wt, 'gone.txt', 'g', 'a file the sparse checkout leaves out');

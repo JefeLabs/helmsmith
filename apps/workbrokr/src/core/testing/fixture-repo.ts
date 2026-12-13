@@ -14,6 +14,8 @@ export function gitIn(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {
     cwd,
     stdio: 'pipe',
+    // all of it, as Git.tryRun reads it: a test's file list may pass the default 1 MiB
+    maxBuffer: Number.POSITIVE_INFINITY,
     env: { ...process.env, ...IDENTITY, GIT_CONFIG_GLOBAL: '/dev/null' },
   }).toString();
 }

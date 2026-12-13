@@ -26,16 +26,22 @@ export class Git {
   constructor(readonly cwd: string) {}
 
   /**
-   * `env`: variables to add to the inherited environment, as GIT_INDEX_FILE. All of what git prints
-   * is read: past spawnSync's default of 1 MiB, Node kills git and keeps what came so far, and a
-   * large repository's file list or status passes that.
+   * `env`: variables to add to the inherited environment, as GIT_INDEX_FILE. `input`: what git reads
+   * on stdin, as paths too many for one argument list. All of what git prints is read: past
+   * spawnSync's default of 1 MiB, Node kills git and keeps what came so far, and a large
+   * repository's file list or status passes that.
    */
-  tryRun(args: string[], env?: NodeJS.ProcessEnv): { code: number; out: string; err: string } {
+  tryRun(
+    args: string[],
+    env?: NodeJS.ProcessEnv,
+    input?: string,
+  ): { code: number; out: string; err: string } {
     const r = spawnSync('git', args, {
       cwd: this.cwd,
       encoding: 'utf8',
       env: env ? { ...process.env, ...env } : undefined,
       maxBuffer: Number.POSITIVE_INFINITY,
+      input,
     });
     return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
   }
