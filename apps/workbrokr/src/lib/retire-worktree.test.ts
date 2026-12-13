@@ -1036,8 +1036,37 @@ describe('retireWorktree: a dependency checkout in an ignored folder is judged l
       expect(existsSync(wt)).toBe(false);
     });
 
-    // the walk, which enters a bare repository to check its devices, refuses it first; `isCache`
-    // still refuses one it cannot read, which no test reaches now
+    // made unreadable after the walk, at the first git call naming it, so `isCache` reads it so
+    it.skipIf(process.getuid?.() === 0)(
+      'NESTED_REPOSITORY: one whose `worktrees` folder cannot be read when `isCache` reads it, as workbrokr cannot tell whether it has linked worktrees',
+      async () => {
+        ignoring('.build/\n');
+        const bare = bareCopy('copy', network);
+        const worktrees = join(bare, 'worktrees');
+        mkdirSync(worktrees);
+        const tryRun = Git.prototype.tryRun;
+        const spy = vi.spyOn(Git.prototype, 'tryRun').mockImplementation(function (
+          this: Git,
+          args,
+          env,
+          input,
+        ) {
+          if (args.includes(bare)) chmodSync(worktrees, 0o000);
+          return tryRun.call(this, args, env, input);
+        });
+        try {
+          await refused(retire({ keepBranch: true }), 'NESTED_REPOSITORY', {
+            path: bare,
+            error: expect.stringContaining('EACCES'),
+          });
+        } finally {
+          spy.mockRestore();
+          chmodSync(worktrees, 0o755);
+        }
+      },
+    );
+
+    // the walk, which enters a bare repository to check its devices, refuses it first
     it.skipIf(process.getuid?.() === 0)(
       'FOLDER_UNREADABLE: one whose `worktrees` folder cannot be read, as workbrokr cannot tell whether it has linked worktrees',
       async () => {
