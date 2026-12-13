@@ -5,6 +5,7 @@ use common::intents::intent;
 use common::sandboxes::{in_sandbox, sandbox_default, tool_status};
 use smithagents_app::link::{LinkError, LinkErrorKind, LinkFailure};
 use smithagents_app::model::{Action, Connection, ShellModel};
+use smithagents_app::record_vm::place_line;
 use smithagents_app::tabs::TabError;
 use smithagents_app::view_models::{
     agent_initial, agent_marks, agent_rows, agent_rows_from, banner_text, center_rect,
@@ -2322,6 +2323,35 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
         Duration::from_secs(900),
         "never less than the command's own timeout"
     );
+}
+
+#[test]
+fn the_place_line_is_a_docker_sandboxes_worktree_agent_s_only() {
+    let alpha = repo_with_git("/path/to/alpha");
+    let in_sbx = Agent {
+        repo_id: alpha.id,
+        ..in_sandbox("Mercury", SandboxKind::DockerSandboxes, AgentState::Idle)
+    };
+    assert_eq!(
+        place_line(&in_sbx, Some(&alpha)).as_deref(),
+        Some("agent/Mercury in /path/to/alpha (in its sandbox)")
+    );
+    assert_eq!(
+        place_line(
+            &Agent {
+                branch: None,
+                ..in_sbx.clone()
+            },
+            Some(&alpha)
+        ),
+        None
+    );
+    let boxed = Agent {
+        repo_id: alpha.id,
+        ..in_sandbox("Venus", SandboxKind::StrandsBox, AgentState::Idle)
+    };
+    assert_eq!(place_line(&boxed, Some(&alpha)), None);
+    assert_eq!(place_line(&in_sbx, None), None);
 }
 
 #[test]

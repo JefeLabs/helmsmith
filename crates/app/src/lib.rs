@@ -46,6 +46,7 @@ pub mod persistence;
 pub mod plugins_model;
 pub mod pull_request_vm;
 pub mod record_actions_vm;
+pub mod record_vm;
 pub mod remote_runner;
 pub mod sandbox_vm;
 pub mod secrets_vm;

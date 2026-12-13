@@ -4,15 +4,16 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, RecordAnswer, RecordsAnswer, SandboxCommands};
 use smithagents_core::agent::{Agent, AgentState};
-use smithagents_core::ids::AgentId;
+use smithagents_core::ids::{AgentId, MessageId};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::{EngineState, ProgramsStatus};
 use smithagents_core::sandbox::{
-    AgentSandbox, BoxPolicy, RouteHeader, RouteKind, SandboxKind, SandboxRecord, SandboxRecordRow,
-    SandboxState, SandboxStatus, SecretRoute,
+    AgentSandbox, BoxPolicy, RecordState, RouteHeader, RouteKind, SandboxKind, SandboxRecord,
+    SandboxRecordRow, SandboxState, SandboxStatus, SecretRoute,
 };
 
 use super::programs::programs_status;
@@ -142,4 +143,49 @@ pub fn in_sandbox(name: &str, kind: SandboxKind, state: AgentState) -> Agent {
         }),
         ..agent(name)
     }
+}
+
+/// Record `id` of `kind`, kept in `state` for a turn that ended at 10:00 UTC on 2026-12-09,
+/// its summary read from `summary`.
+pub fn row(
+    id: i64,
+    kind: SandboxKind,
+    state: RecordState,
+    summary: serde_json::Value,
+) -> SandboxRecordRow {
+    let ended_at: DateTime<Utc> = "2026-12-09T10:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("the turn's end: {e}"));
+    SandboxRecordRow {
+        id,
+        message_id: MessageId::new(),
+        provider: kind,
+        started_at: ended_at - TimeDelta::minutes(1),
+        ended_at,
+        state,
+        summary: serde_json::from_value(summary)
+            .unwrap_or_else(|e| panic!("a record's summary: {e}")),
+    }
+}
+
+/// A Strands Box row of a read record: `permit` allowed, `deny` denied.
+pub fn box_row(id: i64, permit: u64, deny: u64) -> SandboxRecordRow {
+    let counts = serde_json::json!({"result": {"permit": permit, "deny": deny}});
+    row(
+        id,
+        SandboxKind::StrandsBox,
+        RecordState::Read,
+        serde_json::json!({ "counts": counts }),
+    )
+}
+
+/// A Docker Sandboxes row of a read record: `allowed` hosts allowed, `blocked` blocked.
+pub fn docker_row(id: i64, allowed: u64, blocked: u64) -> SandboxRecordRow {
+    let counts = serde_json::json!({"hosts": {"allowed": allowed, "blocked": blocked}});
+    row(
+        id,
+        SandboxKind::DockerSandboxes,
+        RecordState::Read,
+        serde_json::json!({ "counts": counts }),
+    )
 }
