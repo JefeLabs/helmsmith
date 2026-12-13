@@ -250,6 +250,10 @@ const OUTSIDE_REGIONS: &[(&str, &str)] = &[
         "views/call_sheet.rs",
         "the call sheet of a prompt-based operation, a dialog, and its notices",
     ),
+    (
+        "views/on_alert_sheet.rs",
+        "the sheet of what a monitor runs when it alerts, a dialog",
+    ),
     ("views/fields_sheet.rs", "the fields sheet"),
     (
         "views/input_form.rs",
