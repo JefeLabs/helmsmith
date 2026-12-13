@@ -2926,6 +2926,35 @@ async fn agys_credential_is_read_from_the_names_now() {
     );
 }
 
+#[tokio::test]
+async fn agys_credential_needs_agys_provider() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap_or_else(|e| panic!("no home: {e}"));
+    let plugins = embedded_plugins()
+        .into_iter()
+        .filter(|plugin| plugin.manifest.id().as_ref() != AGY_PLUGIN_ID)
+        .collect();
+    let manager = manager_of(plugins, CommandFinder::new(Vec::new())).await;
+    let secrets = SecretsService::new(
+        &Paths { home },
+        &[],
+        CommandFinder::new(Vec::new()),
+        EventBus::new(64),
+        None,
+    );
+    let inherited = vec![(
+        OsString::from("GEMINI_API_KEY"),
+        OsString::from("made-up-inherited-key"),
+    )];
+    let service = ProgramService::new(manager).with_agent_env_names(secrets, inherited);
+    assert_eq!(
+        service.agy_credential().await,
+        None,
+        "names given, but no provider of agy's"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // A service with holds
 

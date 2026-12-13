@@ -1307,7 +1307,10 @@ async fn a_refusal_on_a_failed_usages_output_reads_too_but_not_at_exit_0() {
 fn plan_log_text(env: &Env) -> String {
     let usage_log = std::fs::read_to_string(env.file("usage-log")).unwrap_or_default();
     let run = usage_log.lines().last().unwrap_or_default();
-    let log = run.split(' ').nth(3).unwrap_or_default();
+    let log = run
+        .split(' ')
+        .nth(3)
+        .unwrap_or_else(|| panic!("no run's log in the usage log: {usage_log:?}"));
     std::fs::read_to_string(log).unwrap_or_else(|e| panic!("the run's own log: {e}"))
 }
 
