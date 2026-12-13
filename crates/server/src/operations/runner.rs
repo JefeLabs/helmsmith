@@ -562,7 +562,8 @@ async fn fail(
     fail_as(svc, call, made, dir, e, reason).await
 }
 
-/// [`write_failed`] by `e`'s fixed code; `e` back.
+/// Closes the agent `made` (if one was), then [`write_failed`] by `e`'s
+/// fixed code; `e` back.
 async fn fail_as(
     svc: &OperationService,
     call: OperationCall,
@@ -571,22 +572,74 @@ async fn fail_as(
     e: OperationError,
     reason: String,
 ) -> OperationError {
+    if let Some(agent) = made {
+        svc.intents.discard_agent(agent).await;
+    }
     write_failed(svc, call, made, dir, e.reason(), reason).await;
     e
 }
 
+/// Settles an automatic call its run left `starting`, as a start settles
+/// one the last daemon left: an `intent` call whose intent was made (the
+/// call names it, or the newest intent whose stored origin names the call)
+/// is written `started` and names it; any other is [`fail_unrecorded`].
+///
+/// # Errors
+///
+/// [`OperationError::Store`] when the intent cannot be looked up or the call
+/// written `started`: the call is left `starting`, and the next start
+/// settles it.
+pub(super) async fn settle_unrecorded(
+    svc: &OperationService,
+    mut call: OperationCall,
+) -> Result<(), OperationError> {
+    let made = match (call.outcome, call.intent_id) {
+        (OperationOutcome::Intent, Some(intent)) => Some(intent),
+        (OperationOutcome::Intent, None) => svc.store.intent_of_call(call.id).await?,
+        (OperationOutcome::Chat, _) => None,
+    };
+    let Some(intent) = made else {
+        fail_unrecorded(svc, call).await;
+        return Ok(());
+    };
+    call.intent_id = Some(intent);
+    mark_started(svc, &mut call).await?;
+    tracing::info!(
+        call = %call.id,
+        intent = %intent,
+        "a call of a prompt-based operation left starting names the intent it made, so it was marked started"
+    );
+    svc.bus.publish(EventKind::OperationCallUpdated(call));
+    Ok(())
+}
+
 /// Writes an automatic call its run left `starting` failed with
 /// [`RUN_UNRECORDED`], as [`write_failed`] does: the agent it names closed,
-/// its folder removed.
-pub(super) async fn fail_unrecorded(svc: &OperationService, call: OperationCall) {
+/// unless the run's own failure closed it already, and its folder removed.
+async fn fail_unrecorded(svc: &OperationService, call: OperationCall) {
     let dir = svc.intents.paths().operation_call_dir(call.id);
     let made = call.agent_id;
+    if let Some(agent) = made {
+        if !closed_already(svc, agent).await {
+            svc.intents.discard_agent(agent).await;
+        }
+    }
     let reason = RUN_UNRECORDED.to_owned();
     write_failed(svc, call, made, &dir, "run_unrecorded", reason).await;
 }
 
-/// Closes the agent `made` (if one was), removes the call's folder, marks
-/// the call failed with `reason`, publishes it and logs it by its id and
+/// Whether the agent `agent` is closed, or gone. One that cannot be read is
+/// taken as open, so its close is tried and any refusal logged.
+async fn closed_already(svc: &OperationService, agent: AgentId) -> bool {
+    match svc.store.get_agent(agent).await {
+        Ok(Some(found)) => found.closed_at.is_some(),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
+/// Removes the call's folder, marks the call failed with `reason`, naming
+/// the agent `made` (if one was), publishes it and logs it by its id and
 /// the fixed `code`. An intent the call names is kept. A write that fails
 /// is logged by its class.
 async fn write_failed(
@@ -597,9 +650,6 @@ async fn write_failed(
     code: &'static str,
     reason: String,
 ) {
-    if let Some(agent) = made {
-        svc.intents.discard_agent(agent).await;
-    }
     if let Err(removed) = remove_call_dir(dir) {
         not_removed(Some(call.id), removed.kind());
     }

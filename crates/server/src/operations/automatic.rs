@@ -483,9 +483,11 @@ impl AutomaticRuns {
     /// Runs the claimed call `call`'s `run` in the daemon's task scope and
     /// waits for it. However it ended, by a panic or by a return that left
     /// its call `starting` (a write of its outcome that failed), a call
-    /// still `starting` is then written failed with [`RUN_UNRECORDED`], any
-    /// agent it names closed, so its slot is free again. A call that cannot
-    /// be read back is warned by its monitor's and alert's ids.
+    /// still `starting` is then settled, so its slot is free again: an
+    /// `intent` call whose intent was made is `started` and names it; any
+    /// other is written failed with [`RUN_UNRECORDED`], any agent it names
+    /// closed. A call that cannot be read back or settled is warned by its
+    /// monitor's and alert's ids, and left for the next start.
     async fn supervise<F>(self, monitor: String, alert: AlertId, call: OperationCallId, run: F)
     where
         F: Future<Output = ()> + Send + 'static,
@@ -497,23 +499,22 @@ impl AutomaticRuns {
                 Ok::<(), Infallible>(())
             })
             .await;
-        match ended {
-            // A panic is logged there, never its payload.
-            Ok(()) | Err(_) => {}
-        }
-        match self.svc.store.call(call).await {
+        // A panic is logged there, never its payload; the call says the rest.
+        let _ = ended;
+        let settled = match self.svc.store.call(call).await {
             Ok(Some(left)) if left.state == CallState::Starting => {
-                runner::fail_unrecorded(&self.svc, left).await;
+                runner::settle_unrecorded(&self.svc, left).await
             }
-            Ok(_) => {}
-            Err(e) => {
-                tracing::warn!(
-                    monitor = %monitor,
-                    alert = %alert,
-                    reason = e.class(),
-                    "a monitor's operation could not be recorded"
-                );
-            }
+            Ok(_) => Ok(()),
+            Err(e) => Err(OperationError::Store(e)),
+        };
+        if let Err(e) = settled {
+            tracing::warn!(
+                monitor = %monitor,
+                alert = %alert,
+                reason = e.reason(),
+                "a monitor's operation could not be recorded"
+            );
         }
     }
 
@@ -752,13 +753,16 @@ mod tests {
 
     use smithagents_core::agent::{AddSourceControl, Repo};
     use smithagents_core::ids::AgentId;
+    use smithagents_core::intent::{
+        CreateIntentRequest, IntentOrigin, OperationCallOrigin, SeedInput,
+    };
     use smithagents_plugin_host::StaticSecrets;
     use tempfile::TempDir;
 
     use super::*;
     use crate::events::{DeltaHub, EventBus};
     use crate::harness::fake::FakeHarness;
-    use crate::intents::{IntentService, IntentServiceConfig};
+    use crate::intents::{CreateExtras, IntentService, IntentServiceConfig};
     use crate::paths::Paths;
     use crate::plugins::{ManagerConfig, PluginManager};
     use crate::repo_coord::RepoCoordinator;
@@ -822,9 +826,13 @@ mod tests {
         (tmp, AutomaticRuns::new(svc, tasks), repo)
     }
 
-    /// An automatic `chat` call of monitor `m1`, claimed `starting`, naming
-    /// `agent` when one is given.
-    async fn claimed(runs: &AutomaticRuns, agent: Option<AgentId>) -> OperationCall {
+    /// An automatic call of monitor `m1` with `outcome`, claimed `starting`,
+    /// naming `agent` when one is given.
+    async fn claimed(
+        runs: &AutomaticRuns,
+        agent: Option<AgentId>,
+        outcome: OperationOutcome,
+    ) -> OperationCall {
         let now = Utc::now();
         let call = OperationCall {
             id: OperationCallId::new(),
@@ -836,7 +844,7 @@ mod tests {
                 automatic: true,
             },
             state: CallState::Starting,
-            outcome: OperationOutcome::Chat,
+            outcome,
             agent_id: agent,
             intent_id: None,
             records: Vec::new(),
@@ -893,7 +901,7 @@ mod tests {
             .create_agent(repo.id)
             .await
             .unwrap_or_else(|e| panic!("no agent: {e}"));
-        let call = claimed(&runs, Some(agent.id)).await;
+        let call = claimed(&runs, Some(agent.id), OperationOutcome::Chat).await;
         let dir = runs.svc.intents.paths().operation_call_dir(call.id);
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("no records folder: {e}"));
         assert_eq!(starting(&runs).await, 1);
@@ -921,7 +929,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_that_returns_leaving_its_call_starting_ends_it_failed() {
         let (_tmp, runs, _repo) = runs().await;
-        let call = claimed(&runs, None).await;
+        let call = claimed(&runs, None, OperationOutcome::Chat).await;
         supervised(&runs, &call, async {}).await;
         let settled = call_of(&runs, call.id).await;
         assert_eq!(
@@ -934,7 +942,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_that_wrote_its_call_is_left_as_it_wrote_it() {
         let (_tmp, runs, _repo) = runs().await;
-        let call = claimed(&runs, None).await;
+        let call = claimed(&runs, None, OperationOutcome::Chat).await;
         let store = runs.svc.store.clone();
         let mut written = call.clone();
         written.state = CallState::NotRun;
@@ -950,6 +958,138 @@ mod tests {
         assert_eq!(
             (settled.state, settled.reason.as_deref()),
             (CallState::NotRun, Some("not run: a made-up refusal"))
+        );
+    }
+
+    /// An intent in `repo` whose stored origin names the call `call`.
+    async fn intent_naming(
+        runs: &AutomaticRuns,
+        repo: &Repo,
+        call: OperationCallId,
+    ) -> smithagents_core::intent::Intent {
+        let req = CreateIntentRequest {
+            repo_id: Some(repo.id),
+            kind: None,
+            seed: SeedInput::Text("Sort the tickets.".to_owned()),
+        };
+        let extras = CreateExtras {
+            origin: Some(IntentOrigin::Operation(OperationCallOrigin {
+                call_id: call,
+                operation_id: "made-up:op".to_owned(),
+                label: "Triage".to_owned(),
+                records: Vec::new(),
+                record_count: 0,
+            })),
+            ..CreateExtras::default()
+        };
+        runs.svc
+            .intents
+            .create_with(req, extras)
+            .await
+            .unwrap_or_else(|e| panic!("no intent: {e}"))
+    }
+
+    #[tokio::test]
+    async fn an_intent_run_whose_intent_was_made_ends_started_naming_it() {
+        // The run made its intent, then both writes of its outcome failed:
+        // the stored call is still `starting` and names no intent; only the
+        // intent's stored origin names the call.
+        let (_tmp, runs, repo) = runs().await;
+        let call = claimed(&runs, None, OperationOutcome::Intent).await;
+        let intent = intent_naming(&runs, &repo, call.id).await;
+        supervised(&runs, &call, async {}).await;
+        let settled = call_of(&runs, call.id).await;
+        assert_eq!(
+            (settled.state, settled.intent_id, settled.reason.as_deref()),
+            (CallState::Started, Some(intent.id), None)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_intent_run_that_made_no_intent_of_its_own_ends_failed() {
+        // Another call's intent is not this call's.
+        let (_tmp, runs, repo) = runs().await;
+        let call = claimed(&runs, None, OperationOutcome::Intent).await;
+        intent_naming(&runs, &repo, OperationCallId::new()).await;
+        supervised(&runs, &call, async {}).await;
+        let settled = call_of(&runs, call.id).await;
+        assert_eq!(
+            (settled.state, settled.intent_id, settled.reason.as_deref()),
+            (CallState::Failed, None, Some(UNRECORDED))
+        );
+    }
+
+    /// A log written into memory.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| panic!("the log is poisoned: {e}"))
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_the_run_closed_already_is_not_closed_again() {
+        // The run's own failure closed its agent, then its write of the call
+        // failed: the call names the agent, which is closed.
+        let (_tmp, runs, repo) = runs().await;
+        let agent = runs
+            .svc
+            .agents
+            .create_agent(repo.id)
+            .await
+            .unwrap_or_else(|e| panic!("no agent: {e}"));
+        runs.svc
+            .agents
+            .close_agent(agent.id)
+            .await
+            .unwrap_or_else(|e| panic!("the agent did not close: {e}"));
+        let call = claimed(&runs, Some(agent.id), OperationOutcome::Chat).await;
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        // With a second dispatcher alive, `tracing` asks every dispatcher
+        // about each line, the capture among them, whatever ran beside it.
+        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
+        let logging = tracing::subscriber::set_default(subscriber);
+        supervised(&runs, &call, async {}).await;
+        drop(logging);
+        drop(second);
+        let settled = call_of(&runs, call.id).await;
+        assert_eq!(
+            (settled.state, settled.agent_id, settled.reason.as_deref()),
+            (CallState::Failed, Some(agent.id), Some(UNRECORDED))
+        );
+        let logs = String::from_utf8(
+            captured
+                .0
+                .lock()
+                .unwrap_or_else(|e| panic!("the log is poisoned: {e}"))
+                .clone(),
+        )
+        .unwrap_or_else(|e| panic!("the log is not UTF-8: {e}"));
+        let id = call.id.to_string();
+        assert!(
+            logs.lines()
+                .any(|l| l.contains(&id) && l.contains("run_unrecorded")),
+            "the failure is logged: {logs}"
+        );
+        assert!(
+            !logs.contains("could not close the agent"),
+            "the closed agent is not closed again: {logs}"
         );
     }
 }

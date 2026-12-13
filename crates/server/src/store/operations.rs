@@ -188,6 +188,22 @@ fn stored_count(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
+/// The query, a string literal, of the newest intent whose stored origin
+/// names the call `$call` (an SQL expression: a column or a `?`). An origin
+/// that is not JSON names none: the `CASE`, which SQLite does not reorder,
+/// keeps `json_extract` from reading it.
+macro_rules! newest_intent_naming {
+    ($call:literal) => {
+        concat!(
+            "SELECT i.id FROM intents i WHERE i.origin_json IS NOT NULL AND ",
+            "CASE WHEN json_valid(i.origin_json) THEN ",
+            "json_extract(i.origin_json, '$.operation.call_id') = ",
+            $call,
+            " ELSE 0 END ORDER BY i.created_at DESC, i.id DESC LIMIT 1"
+        )
+    };
+}
+
 /// Writes the first [`MAX_CALL_RECORDS_KEPT`] of `records` for call `call_id`,
 /// in order, in the transaction `conn` is in.
 async fn write_records(
@@ -930,14 +946,11 @@ impl Store {
         let mut tx = self.state.begin_write().await?;
         // The intent is made before its call is written `started`: a stop
         // between the two leaves an intent whose call names none.
-        sqlx::query(
-            "UPDATE operation_calls SET intent_id = \
-             (SELECT i.id FROM intents i WHERE i.origin_json IS NOT NULL AND \
-              CASE WHEN json_valid(i.origin_json) THEN \
-              json_extract(i.origin_json, '$.operation.call_id') = operation_calls.id ELSE 0 END \
-              ORDER BY i.created_at DESC, i.id DESC LIMIT 1) \
-             WHERE state = 'starting' AND outcome = 'intent' AND intent_id IS NULL",
-        )
+        sqlx::query(concat!(
+            "UPDATE operation_calls SET intent_id = (",
+            newest_intent_naming!("operation_calls.id"),
+            ") WHERE state = 'starting' AND outcome = 'intent' AND intent_id IS NULL"
+        ))
         .execute(&mut *tx)
         .await?;
         let started = sqlx::query(
@@ -976,6 +989,24 @@ impl Store {
             failed,
             unsent: unsent.iter().filter_map(|id| id.parse().ok()).collect(),
         })
+    }
+
+    /// The newest intent whose stored origin names the call `call` (an
+    /// origin that is not JSON names none), as a start's settling finds it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlx`] on a database failure, [`StoreError::Corrupt`] for
+    /// an id it cannot read.
+    pub async fn intent_of_call(
+        &self,
+        call: OperationCallId,
+    ) -> Result<Option<IntentId>, StoreError> {
+        let found: Option<String> = sqlx::query_scalar(newest_intent_naming!("?"))
+            .bind(call.to_string())
+            .fetch_optional(self.state.reader())
+            .await?;
+        found.as_deref().map(parse_id).transpose()
     }
 
     /// Removes the calls made before `before` whose agent is closed or that

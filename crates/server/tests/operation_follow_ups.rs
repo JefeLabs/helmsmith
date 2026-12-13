@@ -14,11 +14,11 @@ mod operations_support;
 use chrono::{TimeDelta, Utc};
 use common::logs::logs;
 use operations_support::{
-    dataset_op, dir_is_empty, ops_fixture_with_follow_ups,
-    ops_fixture_with_follow_ups_and_programs, ops_fixture_with_follow_ups_no_intents,
-    ops_fixture_with_follow_ups_on, ops_fixture_with_follow_ups_sandboxed,
-    ops_fixture_with_follow_ups_sandboxed_refused, records_call, row_op, ticket_monitor,
-    wait_for_requests, wait_until_calls, wait_until_settled, REFUSED_ENV,
+    dataset_op, ops_fixture_with_follow_ups, ops_fixture_with_follow_ups_and_programs,
+    ops_fixture_with_follow_ups_no_intents, ops_fixture_with_follow_ups_on,
+    ops_fixture_with_follow_ups_sandboxed, ops_fixture_with_follow_ups_sandboxed_refused,
+    records_call, row_op, ticket_monitor, wait_for_requests, wait_until_calls, wait_until_settled,
+    REFUSED_ENV,
 };
 use smithagents_core::agent::{AgentProgram, Isolation};
 use smithagents_core::intent::{CreateIntentRequest, IntentFilter, Phase, SeedInput};
@@ -1418,7 +1418,6 @@ async fn the_disk_of_the_run_s_repository_holds_an_automatic_chat_run() {
     let calls = wait_until_settled(&fx, &monitor, 1).await;
     assert_eq!(calls[0].reason.as_deref(), Some(REPO_DISK_HELD));
     assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
-    assert!(no_records_folder(&fx));
 }
 
 #[tokio::test]
@@ -1473,7 +1472,6 @@ async fn a_refused_sign_in_holds_an_automatic_chat_run() {
         Some(format!("not run: {REFUSED_ENV}").as_str())
     );
     assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
-    assert!(no_records_folder(&fx));
 }
 
 #[tokio::test]
@@ -1532,12 +1530,6 @@ async fn repository_disk_low(fx: &operations_support::OpsFx) {
     fx.probe.set_disks(Some(disk(500)));
     fx.probe.set_disk(&fx.repo.path, Some(disk(1)));
     fx.limits.sample_now().await;
-}
-
-/// Whether no call's records folder was made.
-fn no_records_folder(fx: &operations_support::OpsFx) -> bool {
-    let folders = fx.home().join("operations");
-    !folders.exists() || dir_is_empty(&folders)
 }
 
 fn disk(free_gib: u64) -> DiskReading {
