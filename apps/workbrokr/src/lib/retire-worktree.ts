@@ -593,8 +593,9 @@ const notMarked = (folder: string) =>
  * The first regular file below a marked folder, its marker aside, modified after the marker was
  * written (right after the mark, and on the folder's own file system). Only the mtime is compared:
  * folders' times change with the removal's own deletions, and a file's ctime changes whenever
- * another hard link to it is deleted (pnpm's store hard-links identical files), here or in another
- * worktree. So a file moved or copied in with its old mtime is not seen.
+ * another hard link to it is deleted, here or in another worktree (pnpm hard-links from its store
+ * where the file system cannot clone, as on ext4; cargo links its incremental objects). So a file
+ * moved or copied in with its old mtime is not seen.
  */
 function changedAfterMarker(folder: string): string | undefined {
   const marker = join(folder, MARKER);

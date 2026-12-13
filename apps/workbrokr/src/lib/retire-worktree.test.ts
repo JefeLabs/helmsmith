@@ -668,7 +668,7 @@ describe('retireWorktree: a removal that was cut off', () => {
   // the hard-link shapes below are each made with link(2) alone; neither tool is run
   it.each([
     [
-      'pnpm: a package file linked from the store, whose link in another worktree is deleted',
+      'pnpm on ext4: a package file linked from the store, whose link in another worktree is deleted',
       'node_modules/\n',
       () => {
         const store = join(dirname(repo.main), 'store', 'license');
