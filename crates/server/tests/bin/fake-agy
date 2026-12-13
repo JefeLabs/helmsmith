@@ -52,6 +52,9 @@
 #   FAKE_AGY_USAGE_LOG       each `-p /usage` run appends "$*", one line
 #   FAKE_AGY_REFUSE_GEMINI_DIR  with --gemini_dir in argv: an agy that does not know
 #                            the flag (an error on stderr, exit 1)
+#   FAKE_AGY_LOG_LINE        a line every run given --log-file writes there before
+#                            its made-up one (the real agy's log has lines a reader
+#                            could mistake for a reading)
 # `-p /usage` is a run that spends nothing: it records no ARGS_FILE and reads no
 # stdin, only its folder and the names of its environment. Every run that is given
 # --log-file writes one made-up line there, as agy writes its log.
@@ -85,7 +88,12 @@ if [ -n "$FAKE_AGY_REFUSE_GEMINI_DIR" ] && [ -n "$has_gemini_dir" ]; then
   exit 1
 fi
 if [ -n "$log_file" ]; then
-  printf 'a made-up log line\n' > "$log_file"
+  {
+    if [ -n "$FAKE_AGY_LOG_LINE" ]; then
+      printf '%s\n' "$FAKE_AGY_LOG_LINE"
+    fi
+    printf 'a made-up log line\n'
+  } > "$log_file"
 fi
 # What the environment holds is written before any other branch: one that exits
 # early still has it recorded. awk reads the names and values from its own

@@ -503,11 +503,42 @@ fn fake_agy_writes_usages_standard_error_and_takes_its_controls() {
     let controlled = [
         ("FAKE_AGY_CONTROL_DIR", text(&control)),
         ("FAKE_AGY_USAGE_EXIT", "1"),
+        ("FAKE_AGY_USAGE_STDERR", "error: authentication required"),
     ];
     let out = run(dir.path(), &args, &controlled);
     assert_eq!(
         (out.status.code(), out.stderr.as_slice()),
         (Some(0), &b"made-up text\n"[..])
+    );
+    // Changed between two runs on the one folder: the second reads the new.
+    std::fs::write(control.join("usage_exit"), "2\n").unwrap();
+    std::fs::write(control.join("usage_stderr"), "other made-up text").unwrap();
+    let out = run(dir.path(), &args, &controlled);
+    assert_eq!(
+        (out.status.code(), out.stderr.as_slice()),
+        (Some(2), &b"other made-up text\n"[..])
+    );
+}
+
+#[test]
+fn fake_agy_writes_the_log_line_it_is_given_before_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("a.log");
+    let args = ["--log-file", text(&log), "-p", "/usage"];
+    run(
+        dir.path(),
+        &args,
+        &[("FAKE_AGY_LOG_LINE", "a made-up line of agy's log")],
+    );
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "a made-up line of agy's log\na made-up log line\n"
+    );
+    run(dir.path(), &args, &[]);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "a made-up log line\n",
+        "only when given"
     );
 }
 

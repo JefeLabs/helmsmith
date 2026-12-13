@@ -1303,25 +1303,37 @@ async fn a_refusal_on_a_failed_usages_output_reads_too_but_not_at_exit_0() {
     );
 }
 
+/// The text of the log the last plan run of `env` was given (`--log-file`).
+fn plan_log_text(env: &Env) -> String {
+    let usage_log = std::fs::read_to_string(env.file("usage-log")).unwrap_or_default();
+    let run = usage_log.lines().last().unwrap_or_default();
+    let log = run.split(' ').nth(3).unwrap_or_default();
+    std::fs::read_to_string(log).unwrap_or_else(|e| panic!("the run's own log: {e}"))
+}
+
 #[tokio::test]
 async fn agys_not_logged_in_line_is_never_a_reading() {
-    // agy's log says this in every signed-in run: nothing reads it.
+    // agy's log says this in every signed-in run, as its standard error
+    // might: nothing reads it.
     let line = "You are not logged into Antigravity";
-    let env = setup(&[("FAKE_AGY_USAGE_STDERR", line)]);
+    let env = setup(&[("FAKE_AGY_USAGE_STDERR", line), ("FAKE_AGY_LOG_LINE", line)]);
     let got = plan(&env, RUN_LIMIT).await;
     assert!(
         matches!(&got, PlanRunAnswer::Read(readings) if readings.len() == 4),
         "{got:?}"
     );
+    assert!(plan_log_text(&env).contains(line), "the run's log has it");
     let env = setup(&[
         ("FAKE_AGY_USAGE", "/dev/null"),
         ("FAKE_AGY_USAGE_STDERR", line),
+        ("FAKE_AGY_LOG_LINE", line),
         ("FAKE_AGY_USAGE_EXIT", "1"),
     ]);
     assert_eq!(
         plan(&env, RUN_LIMIT).await,
         PlanRunAnswer::Unknown { pinned: false }
     );
+    assert!(plan_log_text(&env).contains(line), "the run's log has it");
 }
 
 #[tokio::test]
@@ -1334,6 +1346,34 @@ async fn a_failure_that_names_neither_refusal_is_unknown() {
     assert_eq!(
         plan(&env, RUN_LIMIT).await,
         PlanRunAnswer::Unknown { pinned: false }
+    );
+}
+
+#[tokio::test]
+async fn agys_own_folder_refusal_reads_before_a_refusal_of_its_sign_in() {
+    let env = setup(&[
+        ("FAKE_AGY_USAGE", "/dev/null"),
+        (
+            "FAKE_AGY_USAGE_STDERR",
+            "error: unknown flag: --gemini_dir\nerror: authentication required",
+        ),
+        ("FAKE_AGY_USAGE_EXIT", "1"),
+    ]);
+    assert_eq!(plan(&env, RUN_LIMIT).await, PlanRunAnswer::RefusesOwnFolder);
+}
+
+#[tokio::test]
+async fn a_refusal_on_standard_error_reads_before_one_on_the_output() {
+    let (env, _usage) = with_usage_and(
+        &[
+            ("FAKE_AGY_USAGE_STDERR", "error: authentication required"),
+            ("FAKE_AGY_USAGE_EXIT", "1"),
+        ],
+        "API key not valid\n",
+    );
+    assert_eq!(
+        plan(&env, RUN_LIMIT).await,
+        PlanRunAnswer::Refused(Refusal::NotSignedIn)
     );
 }
 
