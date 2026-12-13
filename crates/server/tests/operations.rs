@@ -1616,6 +1616,48 @@ async fn a_held_program_makes_nothing_and_says_why() {
         .is_empty());
 }
 
+/// What a call answers once `{row.assignee}` names nothing of the ticket.
+const ASSIGNEE_GONE: &str = "the prompt names {row.assignee}, which is not a built-in member or a \
+                             field of what the operation applies to";
+
+#[tokio::test]
+async fn a_placeholder_an_override_took_away_refuses_the_call() {
+    let fx = ops_fixture().await;
+    fx.assignee_override(true).await;
+    let op = fx
+        .operations()
+        .create(row_op("Triage", "Triage {row.assignee}: {row.title}"))
+        .await
+        .unwrap();
+    // Taken away after the operation was saved: the call checks it again.
+    fx.assignee_override(false).await;
+    for call in [records_preview(&["T3"]), records_call(&["T3"])] {
+        let e = fx.operations().call(&op.id, call).await.unwrap_err();
+        assert_eq!(
+            (e.code(), e.message()),
+            ("invalid_call", ASSIGNEE_GONE.to_owned())
+        );
+    }
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx
+        .state
+        .store
+        .calls(&OperationCallsQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(fx.harness.requests().is_empty());
+    // Given back, the same call runs.
+    fx.assignee_override(true).await;
+    assert!(matches!(
+        fx.operations()
+            .call(&op.id, records_call(&["T3"]))
+            .await
+            .unwrap(),
+        CallAnswer::Started(_)
+    ));
+}
+
 #[tokio::test]
 async fn a_call_waits_for_its_program_s_start_gate() {
     let fx = ops_fixture().await;

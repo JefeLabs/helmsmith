@@ -728,6 +728,42 @@ async fn an_operation_that_no_longer_applies_to_its_edited_monitor_is_not_run() 
 }
 
 #[tokio::test]
+async fn an_automatic_run_whose_placeholder_an_override_took_away_is_not_run() {
+    let fx = ops_fixture_with_follow_ups_sandboxed(3).await; // T1, T3 open
+    fx.assignee_override(true).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let row = fx
+        .operations()
+        .create(row_op("Triage", "Triage {row.assignee}: {row.title}"))
+        .await
+        .unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: row.id,
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    // Taken away after the follow-up was set: each run checks it again.
+    fx.assignee_override(false).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 2).await;
+    let reason = "not run: the prompt names {row.assignee}, which is not a built-in member or a \
+                  field of what the operation applies to";
+    assert!(
+        calls
+            .iter()
+            .all(|c| c.state == CallState::NotRun && c.reason.as_deref() == Some(reason)),
+        "{calls:?}"
+    );
+    assert!(fx.state.store.list_agents(true).await.unwrap().is_empty());
+    assert!(fx.harness.requests().is_empty());
+}
+
+#[tokio::test]
 async fn an_unreadable_intent_of_an_automatic_run_counts_as_polishing() {
     // T1 open. The intent of an automatic run, still in its first pass (its program's starts are
     // held, so no pass writes it), then made unreadable; two more automatic runs still starting.

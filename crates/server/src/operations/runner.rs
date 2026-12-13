@@ -26,7 +26,7 @@ use smithagents_plugin_protocol::Role;
 use super::compose::{compose, Composed, RecordsPlace};
 use super::files::{remove_call_dir, write_records};
 use super::records::{gather, Gather, Gathered};
-use super::rules::automatic_place;
+use super::rules::{automatic_place, check_call_prompt};
 use super::service::OperationService;
 use super::{OperationError, RUN_UNRECORDED};
 use crate::intents::{CreateExtras, IntentError};
@@ -132,9 +132,10 @@ pub(super) struct Found {
 ///
 /// # Errors
 ///
-/// The records' refusals ([`gather`]), the repository's
-/// (`repo_not_found`, `RepositoryGone`, `NoRepository`), the place's and
-/// the message's ([`compose`]), and the store's.
+/// The records' refusals ([`gather`]), the prompt's placeholders checked
+/// again against the records' resources ([`check_call_prompt`]), the
+/// repository's (`repo_not_found`, `RepositoryGone`, `NoRepository`), the
+/// place's and the message's ([`compose`]), and the store's.
 pub(crate) async fn prepare(
     svc: &OperationService,
     op: PromptOperation,
@@ -150,6 +151,7 @@ pub(crate) async fn prepare(
         now: Utc::now(),
     };
     let gathered = gather(&g, &op, target, cap).await?;
+    check_call_prompt(&op, &gathered.sources)?;
     let repo = repository_of(svc, &op, repository, &gathered).await?;
     let program = program_of(svc, &op).await?;
     let place = svc.agents.new_agent_place(&repo).await?;

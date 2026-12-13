@@ -15,6 +15,7 @@ use smithagents_plugin_protocol::{
     ResourceDecl, Shape,
 };
 
+use super::records::Source;
 use super::OperationError;
 use crate::monitors::Watched;
 use crate::plugins::DeclaredOperation;
@@ -73,6 +74,34 @@ pub(crate) async fn check_new(
     }
     check_turn_settings(new)?;
     check_record_cap(&new.record_cap)
+}
+
+/// A call's check of `op`'s prompt again, against each resource its records
+/// came from as this daemon reads it now (`sources`, overrides included): a
+/// key that no longer names anything of the record's resource (a role an
+/// override took away, a field a plugin's update dropped) refuses the call,
+/// as does a role a shape operation names that the record's own resource
+/// gives no field. With no source, the rules that need none (the length,
+/// the hidden characters, the scope's placeholders).
+///
+/// # Errors
+///
+/// [`OperationError::InvalidCall`] with the prompt's own sentence, which
+/// quotes nothing but a checked key.
+pub(crate) fn check_call_prompt(
+    op: &PromptOperation,
+    sources: &[Source],
+) -> Result<(), OperationError> {
+    let scope = to_decl_scope(op.applies_to.scope);
+    let check = |decl: Option<&ResourceDecl>| {
+        check_prompt(&op.prompt, scope, |key| row_key_known(decl, key))
+    };
+    let checked = if sources.is_empty() {
+        check(None)
+    } else {
+        sources.iter().try_for_each(|s| check(Some(&s.decl)))
+    };
+    checked.map_err(|why| OperationError::InvalidCall(why.to_string()))
 }
 
 /// The label: shown text of 1 to 128 characters, none of them hidden.

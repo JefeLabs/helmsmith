@@ -27,7 +27,9 @@ use smithagents_core::prompt_operation::{
 
 use super::compose::handed_refs;
 use super::records::{gather_for_alert, Gather};
-use super::rules::{applies_to_monitor, automatic_place, NO_LONGER_APPLIES, OPERATION_GONE};
+use super::rules::{
+    applies_to_monitor, automatic_place, check_call_prompt, NO_LONGER_APPLIES, OPERATION_GONE,
+};
 use super::runner::{self, probing_sentence, Found, Prepared};
 use super::service::{ChatPlace, OperationService};
 use super::OperationError;
@@ -582,9 +584,10 @@ impl AutomaticRuns {
 
     /// What the claimed run works with: the records its alert hands, read
     /// at the evaluation's time (a call claimed with none, a `count`
-    /// monitor's, is given them and their counts), the repository (the
-    /// operation's own, the records', then the one used last), its program
-    /// and a new agent's place in that repository.
+    /// monitor's, is given them and their counts), the prompt's
+    /// placeholders checked again against the records' resources, the
+    /// repository (the operation's own, the records', then the one used
+    /// last), its program and a new agent's place in that repository.
     async fn found(
         &self,
         claimed: &Claimed,
@@ -611,6 +614,7 @@ impl AutomaticRuns {
             call.updated_at = Utc::now();
             self.svc.store.update_call(call).await?;
         }
+        check_call_prompt(&op, &gathered.sources)?;
         let repo = runner::repository_of(&self.svc, &op, None, &gathered).await?;
         let program = runner::program_of(&self.svc, &op).await?;
         let place = self.svc.agents.new_agent_place(&repo).await?;

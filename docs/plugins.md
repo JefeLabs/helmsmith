@@ -2064,10 +2064,14 @@ code in a prompt survives.
 
 The placeholders are checked when a manifest is loaded, against its own
 declaration, and when a person's operation is saved, against the resource as
-this daemon's [overrides](#overrides-of-the-vocabulary) make it then. At a
-call a value is read the same way, so a key that no longer names anything of
-the record (a role an override took away) is replaced with nothing. The
-sentences: `the
+this daemon's [overrides](#overrides-of-the-vocabulary) make it then. They
+are checked again at each call, against the resource the records come from
+as this daemon reads it then: a key that no longer names anything of it (a
+role an override took away, a field a plugin's update dropped) refuses the
+call (`invalid_call`, with the sentence below) and nothing is made, and an
+automatic run is not run with that sentence. Over a shape, a role is checked
+against the record's own resource, so a role that resource gives no field
+refuses the call too. The sentences: `the
 prompt must be 1 to 20000 characters`, `the prompt holds a character that
 draws nothing or reorders the text around it; only line breaks and tabs may`,
 `the prompt names {row.<key>}, but an operation on more than one record is
@@ -2348,9 +2352,10 @@ from several places):
   hours, the most it starts`
 - `not run: ` followed by another refusal's own sentence: of the place, when
   the operation's repository is no longer added or a new agent of it is
-  refused its place; or, once the run goes on, of its records, its
-  repository, its place, its message or its program's checks (an unusable
-  program, a sign-in that cannot be put together).
+  refused its place; or, once the run goes on, of its records, its prompt's
+  [placeholders](#placeholders), its repository, its place, its message or
+  its program's checks (an unusable program, a sign-in that cannot be put
+  together).
 
 A run that started making its agent or intent and was then refused is
 `failed`, not `not_run`: it counts toward the run cap and the ceiling. A run

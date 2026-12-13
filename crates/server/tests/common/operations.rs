@@ -1496,6 +1496,24 @@ impl OpsFx {
         self.seed(TICKETS, "ticket", vec![item]).await;
     }
 
+    /// This daemon's overrides of the `tickets` plugin: with `assignee`, the
+    /// tickets' `body` field given the role `assignee`, so `{row.assignee}`
+    /// names it; without, none.
+    pub async fn assignee_override(&self, assignee: bool) {
+        let overrides = if assignee {
+            json!({"resources": [{"kind": "ticket", "fields": [{"key": "body", "role": "assignee"}]}]})
+        } else {
+            json!({"resources": []})
+        };
+        let overrides = serde_json::from_value(overrides)
+            .unwrap_or_else(|e| panic!("the overrides do not read: {e}"));
+        self.state
+            .plugins
+            .set_vocabulary("tickets", overrides)
+            .await
+            .unwrap_or_else(|e| panic!("the overrides were not set: {e}"));
+    }
+
     /// The records `target` names for `op`, as the operations part reads them at
     /// this moment.
     pub async fn gather(
