@@ -110,6 +110,28 @@ fn runtimes_of(list: &WorkspaceList) -> Vec<Workspace> {
     list.workspaces().to_vec()
 }
 
+/// The `shape` of every runtime object of `file`, entry by entry: its
+/// `runtime`'s, then each item's of its `more_runtimes`; `None` where the
+/// object holds none.
+fn shapes_of(file: &Value) -> Vec<Vec<Option<Value>>> {
+    file["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            std::iter::once(&entry["runtime"])
+                .chain(entry["more_runtimes"].as_array().into_iter().flatten())
+                .map(|runtime| runtime.get("shape").cloned())
+                .collect()
+        })
+        .collect()
+}
+
+/// The JSON of the bytes `written`.
+fn json_of(written: &[u8]) -> Value {
+    serde_json::from_slice(written).unwrap_or_else(|e| panic!("the file is JSON: {e}"))
+}
+
 /// The items of every `more_runtimes` of `file` that this version keeps as
 /// read, each written out with its keys in their order.
 fn kept_items(file: &Value) -> Vec<String> {
@@ -253,6 +275,22 @@ fn an_older_app_reads_what_this_one_writes_and_keeps_every_runtime() {
         store.save(&list).unwrap();
         let written = fs::read(store.path()).unwrap();
 
+        // Studio's usable runtimes are written with the shapes they were read
+        // with; its kept items, and the lone runtimes of Local and build box,
+        // with none.
+        let read_studio = list.get(&id(STUDIO)).unwrap();
+        assert!(read_studio.usable().count() >= 2, "{case}");
+        let studio_shapes = read_studio
+            .runtimes()
+            .iter()
+            .map(|entry| entry.known().map(|runtime| json!(runtime.shape.as_str())))
+            .collect();
+        assert_eq!(
+            shapes_of(&json_of(&written)),
+            [vec![None], studio_shapes, vec![None]],
+            "{case}"
+        );
+
         // Read whole: before any edit, the older app writes it back byte for byte.
         let older = older_app::read(&written).expect(case);
         assert_eq!(
@@ -300,6 +338,12 @@ fn an_older_app_reads_what_this_one_writes_and_keeps_every_runtime() {
         assert_eq!(studio["pinned"], true, "{case}");
         assert_eq!(studio["runtime"]["nice"], 1, "{case}");
         assert_eq!(studio["more_runtimes"][0]["zone"], "west", "{case}");
+        // And every runtime object's `shape` is as this version wrote it.
+        assert_eq!(
+            shapes_of(&read_json(&store.path())),
+            shapes_of(&json_of(&written)),
+            "{case}"
+        );
 
         older_app_removes_studio(home, &again.list, case);
     }
@@ -518,6 +562,12 @@ fn older_app_edits_and_removes(written: &[u8], list: &WorkspaceList, case: &str)
         "{case}"
     );
     assert_eq!(runtimes_of(&again.list), runtimes_of(&expected), "{case}");
+    // Every runtime object's `shape` is as this version wrote it.
+    assert_eq!(
+        shapes_of(&read_json(&path)),
+        shapes_of(&json_of(written)),
+        "{case}"
+    );
     older_app_removes_studio(home, &again.list, case);
 }
 
@@ -551,6 +601,16 @@ fn an_older_app_reads_a_list_whose_runtimes_were_added_and_removed() {
             .map(Vec::len),
         Some(2)
     );
+    // Studio's runtimes hold their shapes; the one runtime of each other
+    // Workspace holds none.
+    let studio_holding = |shapes: &[&str]| {
+        let studio = shapes.iter().map(|shape| Some(json!(shape))).collect();
+        vec![vec![None], studio, vec![None]]
+    };
+    assert_eq!(
+        shapes_of(&json_of(&written)),
+        studio_holding(&["circle", "triangle", "square"])
+    );
     older_app_edits_and_removes(&written, &list, "two runtimes added");
 
     // Then removes Studio's first runtime and saves.
@@ -561,6 +621,10 @@ fn an_older_app_reads_a_list_whose_runtimes_were_added_and_removed() {
     let studio = &read_json(&store.path())["workspaces"][1];
     assert_eq!(studio["runtime"]["name"], "gpu box");
     assert_eq!(studio["more_runtimes"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        shapes_of(&json_of(&written)),
+        studio_holding(&["triangle", "square"])
+    );
     older_app_edits_and_removes(&written, &list, "the first runtime removed");
 
     // A kept item after the first, whose first is removed: the older app

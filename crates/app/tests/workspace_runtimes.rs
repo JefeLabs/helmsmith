@@ -9,8 +9,9 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 use smithagents_app::workspaces::{
-    AddRefused, Kept, Place, PlaceRefused, RemoveRefused, RuntimeEntry, RuntimeId, RuntimeRef,
-    SshRuntime, WorkspaceId, WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
+    next_shape, AddRefused, Kept, Place, PlaceRefused, RemoveRefused, RuntimeEntry, RuntimeId,
+    RuntimeRef, RuntimeShape, SshRuntime, WorkspaceId, WorkspaceList, WorkspacesStore,
+    WORKSPACES_FILE,
 };
 use smithagents_client::remote::{Destination, RemoteHome};
 
@@ -398,7 +399,7 @@ fn the_writer_adds_only_what_differs_from_todays_file() {
     off["connect"] = json!(false);
     let mut on = off.clone();
     on["connect"] = json!(true);
-    for (item, expected) in [
+    for (item, mut expected) in [
         (off.clone(), off.clone()),
         (on, {
             let mut without = off;
@@ -411,10 +412,14 @@ fn the_writer_adds_only_what_differs_from_todays_file() {
         let mut list = load(file(vec![local(), far]));
         assert!(list.rename(&id(B), "Build box".into()));
         let written = saved(&list);
+        // Two runtimes: each ends with its shape.
+        expected["shape"] = json!("triangle");
+        let mut first = ssh_json();
+        first["shape"] = json!("circle");
         let more = &written["workspaces"][1]["more_runtimes"][0];
         assert_eq!(more, &expected);
         assert_eq!(keys(more), keys(&expected));
-        assert_eq!(written["workspaces"][1]["runtime"], ssh_json());
+        assert_eq!(written["workspaces"][1]["runtime"], first);
     }
 }
 
@@ -519,15 +524,17 @@ fn rename_and_update_runtime_keep_every_other_key() {
     );
     assert_eq!(studio["pinned"], true);
     assert_eq!(studio["name"], "Lab");
+    // Two usable runtimes: each ends with its shape.
     assert_eq!(
         studio["runtime"],
-        json!({"nice": 5, "kind": "local", "name": "Laptop"})
+        json!({"nice": 5, "kind": "local", "name": "Laptop", "shape": "circle"})
     );
-    assert_eq!(keys(&studio["runtime"]), ["nice", "kind", "name"]);
+    assert_eq!(keys(&studio["runtime"]), ["nice", "kind", "name", "shape"]);
     let mut usable_moved = usable.clone();
     usable_moved["https_port"] = json!(8443);
+    usable_moved["shape"] = json!("triangle");
     assert_eq!(studio["more_runtimes"][0], usable_moved);
-    assert_eq!(keys(&studio["more_runtimes"][0]), keys(&usable));
+    assert_eq!(keys(&studio["more_runtimes"][0]), keys(&usable_moved));
     for (index, kept) in [(1, &newer), (2, &unreadable)] {
         assert_eq!(&studio["more_runtimes"][index], kept);
         assert_eq!(
@@ -664,7 +671,7 @@ fn adding_a_runtime_appends_it_with_an_id_of_its_own_in_the_designs_shape() {
     assert_eq!(keys(studio), ["id", "name", "runtime", "more_runtimes"]);
     assert_eq!(
         studio["runtime"],
-        json!({"kind": "local"}),
+        json!({"kind": "local", "shape": "circle"}),
         "the first runtime is as it was"
     );
     let item = &studio["more_runtimes"][0];
@@ -680,7 +687,8 @@ fn adding_a_runtime_appends_it_with_an_id_of_its_own_in_the_designs_shape() {
             "data_path",
             "https_port",
             "https_listen",
-            "https_address"
+            "https_address",
+            "shape"
         ]
     );
     assert_eq!(
@@ -708,7 +716,7 @@ fn adding_a_runtime_appends_it_with_an_id_of_its_own_in_the_designs_shape() {
         .is_ok());
     assert_eq!(
         saved(&list)["workspaces"][0]["runtime"],
-        json!({"kind": "local"}),
+        json!({"kind": "local", "shape": "circle"}),
         "its first runtime stays as it was"
     );
     // A runtime added afterwards never has the Workspace's id either.
@@ -840,6 +848,9 @@ fn removing_a_runtime_takes_it_out_of_the_list_and_keeps_every_other_key() {
         keys(studio),
         ["id", "pinned", "name", "runtime", "more_runtimes"]
     );
+    // Two runtimes left: lab box keeps the shape it was read with.
+    let mut lab = lab;
+    lab["shape"] = json!("square");
     assert_eq!(studio["more_runtimes"], json!([lab]));
     assert_eq!(
         list.remove_runtime(&id(A), &by_id(R1)),
@@ -1178,5 +1189,401 @@ fn a_local_runtime_elsewhere_is_known() {
     assert!(
         list.local_runtime_elsewhere(&WorkspaceId::local()),
         "Studio is on this computer"
+    );
+}
+
+// ---- A runtime's shape -------------------------------------------------------
+
+/// A runtime on another machine at `destination`, with the form's defaults.
+fn far(destination: &str) -> Place {
+    let parsed = Destination::parse(destination)
+        .unwrap_or_else(|e| panic!("{destination} is a destination: {e}"));
+    Place::Ssh(SshRuntime::new(parsed))
+}
+
+/// [`ssh`] of id `runtime` on `destination`, with the keys of `extra` last.
+fn item(runtime: &str, destination: &str, extra: Value) -> Value {
+    let mut object = ssh(json!({"id": runtime}));
+    object["destination"] = json!(destination);
+    if let (Value::Object(object), Value::Object(extra)) = (&mut object, extra) {
+        object.extend(extra);
+    }
+    object
+}
+
+/// The shapes of the usable runtimes of Workspace `workspace` of `list`, in
+/// order.
+fn shapes_of(list: &WorkspaceList, workspace: &str) -> Vec<RuntimeShape> {
+    let workspace =
+        WorkspaceId::parse(workspace).unwrap_or_else(|| panic!("{workspace} is a Workspace id"));
+    list.get(&workspace)
+        .unwrap_or_else(|| panic!("{workspace} is listed"))
+        .usable()
+        .map(|runtime| runtime.shape)
+        .collect()
+}
+
+/// The runtime objects of Workspace `workspace` in the saved file `written`:
+/// its `runtime`, then each item of its `more_runtimes`.
+fn objects_of<'a>(written: &'a Value, workspace: &str) -> Vec<&'a Value> {
+    let entry = written["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["id"] == workspace)
+        .unwrap_or_else(|| panic!("{workspace} is in {written}"));
+    std::iter::once(&entry["runtime"])
+        .chain(entry["more_runtimes"].as_array().into_iter().flatten())
+        .collect()
+}
+
+/// The `shape` a saved runtime object holds, if any.
+fn shape_of(object: &Value) -> Option<&Value> {
+    object.get("shape")
+}
+
+#[test]
+fn the_shapes_are_given_in_the_owners_order() {
+    use RuntimeShape::{Circle, Pentagon, Square, Star, Triangle};
+    assert_eq!(
+        RuntimeShape::ORDER,
+        [Circle, Triangle, Square, Pentagon, Star]
+    );
+    assert_eq!(next_shape([]), Circle);
+    assert_eq!(next_shape([Circle]), Triangle);
+    assert_eq!(next_shape([Circle, Square]), Triangle);
+    assert_eq!(next_shape(RuntimeShape::ORDER), Circle, "all five held");
+    assert_eq!(
+        next_shape(RuntimeShape::ORDER.into_iter().chain([Circle])),
+        Triangle
+    );
+    assert_eq!(
+        next_shape([Triangle, Triangle, Circle, Square, Pentagon, Star]),
+        Circle
+    );
+    assert_eq!(
+        RuntimeShape::ORDER.map(RuntimeShape::as_str),
+        ["circle", "triangle", "square", "pentagon", "star"]
+    );
+    for shape in RuntimeShape::ORDER {
+        assert_eq!(
+            RuntimeShape::parse(shape.as_str()),
+            Some(shape),
+            "{shape:?}"
+        );
+    }
+    for text in ["hexagon", "Circle", ""] {
+        assert_eq!(RuntimeShape::parse(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn an_added_runtime_takes_the_next_shape() {
+    let mut list = load(file(vec![studio()]));
+    let gpu = list
+        .add_runtime(&id(A), None, far("dev@gpu.example"), None)
+        .unwrap();
+    let lab = list
+        .add_runtime(&id(A), None, far("dev@lab.example"), None)
+        .unwrap();
+    let studio = list.get(&id(A)).unwrap();
+    assert_eq!(
+        [&gpu, &lab].map(|added| studio.find(added).map(|runtime| runtime.shape)),
+        [Some(RuntimeShape::Triangle), Some(RuntimeShape::Square)]
+    );
+    let written = saved(&list);
+    let objects = objects_of(&written, A);
+    assert_eq!(
+        objects
+            .iter()
+            .map(|object| shape_of(object))
+            .collect::<Vec<_>>(),
+        [
+            Some(&json!("circle")),
+            Some(&json!("triangle")),
+            Some(&json!("square"))
+        ]
+    );
+    for object in objects {
+        assert_eq!(keys(object).last(), Some(&"shape"), "{object}");
+    }
+}
+
+#[test]
+fn a_file_without_shapes_reads_them_in_order_and_writes_them_at_the_next_save() {
+    use RuntimeShape::{Circle, Square, Triangle};
+    let more = vec![
+        item(R1, "dev@gpu.example", json!({})),
+        item(R2, "dev@lab.example", json!({})),
+    ];
+    let list = load(file(vec![local(), studio_with(more), build_box()]));
+    assert_eq!(shapes_of(&list, A), [Circle, Triangle, Square]);
+    let written = saved(&list);
+    let objects = objects_of(&written, A);
+    assert_eq!(
+        objects
+            .iter()
+            .map(|object| shape_of(object))
+            .collect::<Vec<_>>(),
+        [
+            Some(&json!("circle")),
+            Some(&json!("triangle")),
+            Some(&json!("square"))
+        ]
+    );
+    for object in objects {
+        assert_eq!(keys(object).last(), Some(&"shape"), "{object}");
+    }
+    assert_eq!(written["workspaces"][0], local(), "one runtime: no shape");
+    assert_eq!(
+        written["workspaces"][2],
+        build_box(),
+        "one runtime: no shape"
+    );
+    assert_eq!(shapes_of(&load(written), A), [Circle, Triangle, Square]);
+}
+
+#[test]
+fn a_one_runtime_workspace_is_written_without_a_shape() {
+    // The built-in Workspace is always in the list, so it is in the file too.
+    let today = file(vec![local(), studio(), build_box()]);
+    assert_eq!(saved(&load(today.clone())), today);
+
+    let mut list = WorkspaceList::local_only();
+    let lab = list.add("Lab".into(), None, Place::ThisComputer, None);
+    assert_eq!(shapes_of(&list, lab.as_str()), [RuntimeShape::Circle]);
+    assert_eq!(
+        saved(&list)["workspaces"][1],
+        json!({"id": lab.as_str(), "name": "Lab", "runtime": {"kind": "local"}})
+    );
+
+    // A shape on a lone runtime: a readable one is not written, any other is
+    // kept as it came. Either way it is the circle, and an Add gives the
+    // next shape.
+    for (stored, kept) in [
+        (json!("star"), None),
+        (json!("hexagon"), Some(json!("hexagon"))),
+    ] {
+        let entry = json!({"id": A, "name": "Studio",
+                           "runtime": {"kind": "local", "shape": stored}});
+        let mut list = load(file(vec![local(), entry]));
+        assert_eq!(shapes_of(&list, A), [RuntimeShape::Circle], "{stored}");
+        let written = saved(&list);
+        assert_eq!(
+            shape_of(&written["workspaces"][1]["runtime"]),
+            kept.as_ref(),
+            "{stored}"
+        );
+        list.add_runtime(&id(A), None, far("dev@gpu.example"), None)
+            .unwrap();
+        assert_eq!(
+            shapes_of(&list, A),
+            [RuntimeShape::Circle, RuntimeShape::Triangle],
+            "{stored}"
+        );
+        let written = saved(&list);
+        let objects = objects_of(&written, A);
+        assert_eq!(
+            shape_of(objects[0]),
+            Some(kept.as_ref().unwrap_or(&json!("circle"))),
+            "{stored}"
+        );
+        assert_eq!(shape_of(objects[1]), Some(&json!("triangle")), "{stored}");
+        assert_eq!(
+            shapes_of(&load(written), A),
+            [RuntimeShape::Circle, RuntimeShape::Triangle],
+            "{stored}"
+        );
+    }
+}
+
+#[test]
+fn removing_the_first_runtime_keeps_every_other_shape() {
+    use RuntimeShape::{Circle, Square, Triangle};
+    let more = vec![
+        item(R1, "dev@gpu.example", json!({})),
+        item(R2, "dev@lab.example", json!({})),
+    ];
+    let mut list = load(file(vec![local(), studio_with(more)]));
+    assert_eq!(shapes_of(&list, A), [Circle, Triangle, Square]);
+    assert_eq!(list.remove_runtime(&id(A), &studios_first()), Ok(()));
+    assert_eq!(shapes_of(&list, A), [Triangle, Square]);
+    let written = saved(&list);
+    let objects = objects_of(&written, A);
+    assert_eq!(objects[0]["id"], R1, "the next is in `runtime`");
+    assert_eq!(
+        objects
+            .iter()
+            .map(|object| shape_of(object))
+            .collect::<Vec<_>>(),
+        [Some(&json!("triangle")), Some(&json!("square"))]
+    );
+    assert_eq!(shapes_of(&load(written), A), [Triangle, Square]);
+}
+
+#[test]
+fn a_removal_that_leaves_one_runtime_makes_it_the_circle() {
+    use RuntimeShape::{Circle, Triangle};
+    let gpu = item(
+        R1,
+        "dev@gpu.example",
+        json!({"zone": "west", "shape": "triangle"}),
+    );
+    let entry = json!({"id": A, "name": "Studio",
+                       "runtime": {"kind": "local", "shape": "circle"}, "more_runtimes": [gpu]});
+    let mut list = load(file(vec![local(), entry]));
+    assert_eq!(shapes_of(&list, A), [Circle, Triangle]);
+    assert_eq!(list.remove_runtime(&id(A), &studios_first()), Ok(()));
+    assert_eq!(shapes_of(&list, A), [Circle], "the one left is the circle");
+    let written = saved(&list);
+    let runtime = &written["workspaces"][1]["runtime"];
+    assert_eq!(runtime["id"], R1);
+    assert_eq!(shape_of(runtime), None, "{runtime}");
+    assert_eq!(runtime["zone"], "west", "its other keys stay");
+    assert_eq!(shapes_of(&load(written), A), [Circle]);
+    // A runtime added afterwards takes the next shape: the one already there
+    // keeps its look.
+    list.add_runtime(&id(A), None, Place::ThisComputer, None)
+        .unwrap();
+    assert_eq!(shapes_of(&list, A), [Circle, Triangle]);
+}
+
+#[test]
+fn a_sixth_runtime_repeats_the_shapes_fewest_first() {
+    use RuntimeShape::{Circle, Pentagon, Square, Star, Triangle};
+    let mut list = load(file(vec![local(), studio()]));
+    for n in 0..5 {
+        list.add_runtime(&id(A), None, far(&format!("dev@host-{n}.example")), None)
+            .unwrap();
+    }
+    assert_eq!(
+        shapes_of(&list, A),
+        [Circle, Triangle, Square, Pentagon, Star, Circle]
+    );
+    list.add_runtime(&id(A), None, far("dev@host-5.example"), None)
+        .unwrap();
+    assert_eq!(shapes_of(&list, A).last(), Some(&Triangle));
+}
+
+#[test]
+fn an_unreadable_shape_is_kept_as_it_came_and_counted() {
+    use RuntimeShape::{Circle, Pentagon, Square, Triangle};
+    for unreadable in [json!("hexagon"), json!(3)] {
+        let second = item(R1, "dev@gpu.example", json!({"shape": unreadable}));
+        let third = item(R2, "dev@lab.example", json!({"shape": "triangle"}));
+        let mut list = load(file(vec![
+            local(),
+            studio_with(vec![second.clone(), third]),
+        ]));
+        // The readable value is held first; then the others are given in order.
+        assert_eq!(
+            shapes_of(&list, A),
+            [Circle, Square, Triangle],
+            "{unreadable}"
+        );
+        let written = saved(&list);
+        let objects = objects_of(&written, A);
+        assert_eq!(shape_of(objects[0]), Some(&json!("circle")), "{unreadable}");
+        assert_eq!(
+            serde_json::to_string(objects[1]).unwrap(),
+            serde_json::to_string(&second).unwrap(),
+            "byte for byte: {unreadable}"
+        );
+        assert_eq!(
+            shape_of(objects[2]),
+            Some(&json!("triangle")),
+            "{unreadable}"
+        );
+        assert_eq!(
+            shapes_of(&load(written), A),
+            [Circle, Square, Triangle],
+            "{unreadable}"
+        );
+        let added = list
+            .add_runtime(&id(A), None, far("dev@build.example"), None)
+            .unwrap();
+        assert_eq!(
+            list.get(&id(A))
+                .unwrap()
+                .find(&added)
+                .map(|runtime| runtime.shape),
+            Some(Pentagon),
+            "{unreadable}"
+        );
+    }
+}
+
+#[test]
+fn a_kept_runtimes_shape_counts_as_held() {
+    let kept = json!({"id": R1, "kind": "orbital", "shape": "circle"});
+    let mut list = load(file(vec![local(), studio_with(vec![kept.clone()])]));
+    let studio = list.get(&id(A)).unwrap();
+    assert!(studio.runtimes()[1].known().is_none(), "kept");
+    assert_eq!(
+        studio
+            .runtimes()
+            .iter()
+            .map(RuntimeEntry::shape)
+            .collect::<Vec<_>>(),
+        [Some(RuntimeShape::Triangle), Some(RuntimeShape::Circle)]
+    );
+    let added = list
+        .add_runtime(&id(A), None, far("dev@gpu.example"), None)
+        .unwrap();
+    assert_eq!(
+        list.get(&id(A))
+            .unwrap()
+            .find(&added)
+            .map(|runtime| runtime.shape),
+        Some(RuntimeShape::Square)
+    );
+    let written = saved(&list);
+    assert_eq!(
+        serde_json::to_string(objects_of(&written, A)[1]).unwrap(),
+        serde_json::to_string(&kept).unwrap(),
+        "exactly as read"
+    );
+    // A kept runtime's shape that is not one of the five is no shape.
+    let other = json!({"id": R1, "kind": "orbital", "shape": "hexagon"});
+    let list = load(file(vec![local(), studio_with(vec![other])]));
+    assert_eq!(list.get(&id(A)).unwrap().runtimes()[1].shape(), None);
+}
+
+#[test]
+fn two_runtimes_may_share_a_shape() {
+    let first = json!({"kind": "local", "shape": "star"});
+    let second = item(R1, "dev@gpu.example", json!({"shape": "star"}));
+    let entry = json!({"id": A, "name": "Studio", "runtime": first, "more_runtimes": [second]});
+    let today = file(vec![local(), entry]);
+    let list = load(today.clone());
+    assert_eq!(
+        shapes_of(&list, A),
+        [RuntimeShape::Star, RuntimeShape::Star]
+    );
+    assert_eq!(
+        serde_json::to_string(&saved(&list)).unwrap(),
+        serde_json::to_string(&today).unwrap(),
+        "saved as they came"
+    );
+}
+
+#[test]
+fn a_lone_runtime_left_holding_a_shape_reads_the_circle() {
+    // As an app that does not know shapes leaves the second of two runtimes
+    // this version saved, once it removed the first: in `runtime`, alone,
+    // with the shape it was given beside the first.
+    let runtime = item(R1, "dev@gpu.example", json!({"shape": "triangle"}));
+    let entry = json!({"id": A, "name": "Studio", "runtime": runtime});
+    let mut list = load(file(vec![local(), entry]));
+    assert_eq!(shapes_of(&list, A), [RuntimeShape::Circle]);
+    let written = saved(&list);
+    let runtime = &written["workspaces"][1]["runtime"];
+    assert_eq!(runtime["id"], R1);
+    assert_eq!(shape_of(runtime), None, "{runtime}");
+    list.add_runtime(&id(A), None, Place::ThisComputer, None)
+        .unwrap();
+    assert_eq!(
+        shapes_of(&list, A),
+        [RuntimeShape::Circle, RuntimeShape::Triangle]
     );
 }

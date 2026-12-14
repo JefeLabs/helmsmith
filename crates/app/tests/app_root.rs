@@ -8300,15 +8300,17 @@ fn rename_saves_the_name_and_nothing_else(cx: &mut TestAppContext) {
     fs::write(home.join(WORKSPACES_FILE), list.to_string()).unwrap();
     let TwoOpened { window, root, .. } = open_listed(cx, &home);
     activate(cx, window);
-    // The app writes the list once in its own way, changing nothing: build
-    // box keeps its name.
+    // The app writes the list once in its own way, changing nothing but the
+    // shape of Studio's runtime, which has two: build box keeps its name.
     root.update(cx, |root, cx| {
         root.rename_workspace(&far(), "build box".into(), cx)
     })
     .unwrap();
     let before = fs::read_to_string(home.join(WORKSPACES_FILE)).unwrap();
     assert_eq!(before.matches(r#""name": "Studio""#).count(), 1);
-    assert_eq!(read_json(&home.join(WORKSPACES_FILE)), list);
+    let mut written_once = list.clone();
+    written_once["workspaces"][1]["runtime"]["shape"] = json!("circle");
+    assert_eq!(read_json(&home.join(WORKSPACES_FILE)), written_once);
     press(cx, window, "cmd-shift-o");
 
     rename(cx, window, &studio());
@@ -8349,16 +8351,18 @@ fn an_edit_saves_the_runtime_and_nothing_else(cx: &mut TestAppContext) {
     fs::write(home.join(WORKSPACES_FILE), list.to_string()).unwrap();
     let TwoOpened { window, root, .. } = open_listed(cx, &home);
     activate(cx, window);
-    // The app writes the list once in its own way, changing nothing: build
-    // box keeps its name.
+    // The app writes the list once in its own way, changing nothing but the
+    // shape of Studio's runtime, which has two: build box keeps its name.
     root.update(cx, |root, cx| {
         root.rename_workspace(&far(), "build box".into(), cx)
     })
     .unwrap();
     let before = fs::read_to_string(home.join(WORKSPACES_FILE)).unwrap();
-    let nice = "\"nice\": 1\n";
+    let nice = "\"nice\": 1,\n";
     assert_eq!(before.matches(nice).count(), 1);
-    assert_eq!(read_json(&home.join(WORKSPACES_FILE)), list);
+    let mut written_once = list.clone();
+    written_once["workspaces"][1]["runtime"]["shape"] = json!("circle");
+    assert_eq!(read_json(&home.join(WORKSPACES_FILE)), written_once);
     press(cx, window, "cmd-shift-o");
 
     edit(cx, window, &studio());
@@ -8366,12 +8370,12 @@ fn an_edit_saves_the_runtime_and_nothing_else(cx: &mut TestAppContext) {
     type_text(cx, window, " Laptop ");
     click(cx, window, SAVE_ID);
 
-    // The name, trimmed, after the runtime's own keys, and not one other
-    // byte: the key it does not know, its kept runtime and every other
-    // entry are as they were.
+    // The name, trimmed, after the runtime's own keys and before its shape,
+    // and not one other byte: the key it does not know, its kept runtime
+    // and every other entry are as they were.
     assert_eq!(
         fs::read_to_string(home.join(WORKSPACES_FILE)).unwrap(),
-        before.replace(nice, "\"nice\": 1,\n        \"name\": \"Laptop\"\n")
+        before.replace(nice, "\"nice\": 1,\n        \"name\": \"Laptop\",\n")
     );
     assert_eq!(
         row_texts(cx, window, &studio()),

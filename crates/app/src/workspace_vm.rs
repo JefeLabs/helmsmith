@@ -36,8 +36,8 @@ use crate::model::Connection;
 use crate::view_models::{agent_initial, connection_banner, BannerSeverity, BannerVm, DotStyle};
 use crate::workspaces::{
     workspace_folder, Kept, Place, PlaceRefused, RemoveRefused, Runtime, RuntimeEntry, RuntimeId,
-    RuntimeRef, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList, MAX_NAME_CHARS,
-    MAX_RUNTIMES,
+    RuntimeRef, RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
+    MAX_NAME_CHARS, MAX_RUNTIMES,
 };
 
 /// The page's heading.
@@ -617,6 +617,7 @@ pub fn shown_name_at(name: Option<String>, place: &Place) -> String {
         connect: true,
         place: place.clone(),
         isolation: None,
+        shape: RuntimeShape::Circle,
     })
 }
 

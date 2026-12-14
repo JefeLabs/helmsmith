@@ -681,9 +681,12 @@ fn a_workspace_whose_first_runtime_cannot_be_used_opens_at_the_next(cx: &mut Tes
         [("Main", false), ("Lab", true)]
     );
 
-    // The list's file after the switch holds Lab's runtimes exactly as read.
+    // The list's file after the switch holds Lab's runtimes exactly as read,
+    // build box with its shape, as Lab has two runtimes.
     let after = read_json(&home.join("app-workspaces.json"));
     assert_eq!(after["workspaces"][1]["runtime"], lab_runtime);
+    let mut lab_more = lab_more;
+    lab_more[0]["shape"] = json!("circle");
     assert_eq!(after["workspaces"][1]["more_runtimes"], lab_more);
     assert_eq!(after["last_opened"], LAB);
 }
@@ -2089,10 +2092,13 @@ fn a_runtime_is_added_to_the_open_workspace_and_nothing_else_changes(cx: &mut Te
     click(cx, window, ADD_RUNTIME_ID);
     assert!(!drawn(cx, window, FORM_ID), "saved: the form closed");
 
-    // Its first runtime is as it was; the new one follows it.
+    // Its first runtime is as it was, now with its shape; the new one
+    // follows it.
     let after = read_json(&list_file);
     let lab_listed = &after["workspaces"][1];
-    assert_eq!(lab_listed["runtime"], before["workspaces"][1]["runtime"]);
+    let mut first = before["workspaces"][1]["runtime"].clone();
+    first["shape"] = json!("circle");
+    assert_eq!(lab_listed["runtime"], first);
     assert_eq!(lab_listed["more_runtimes"].as_array().unwrap().len(), 1);
     let added = &lab_listed["more_runtimes"][0];
     assert_eq!(
