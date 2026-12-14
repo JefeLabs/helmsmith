@@ -1,0 +1,4 @@
+{"event":"init","conversation_id":"77777777-8888-4999-8aaa-bbbbbbbbbbbb","init":{"model":"gemini-3.8-flash-low","cwd":"/work","tools":["run_command","write_file","schedule"],"permission_mode":"always-proceed"}}
+{"event":"step_update","step_update":{"conversation_id":"77777777-8888-4999-8aaa-bbbbbbbbbbbb","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"77777777-8888-4999-8aaa-bbbbbbbbbbbb","step_index":1,"state":"DONE","step_type":"error_message"}}
+{"event":"result","result":{"conversation_id":"77777777-8888-4999-8aaa-bbbbbbbbbbbb","status":"ERROR","response":"","error":"authentication required","finished_reason":"error","duration_seconds":0,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}}

@@ -33,6 +33,7 @@ use smithagents_core::parts::PartKind;
 use smithagents_core::plugin::{PluginState, PluginStatus};
 use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use smithagents_core::sign_ins::SignInState;
 use smithagents_server::operations::STOPPED_BEFORE_START;
 use smithagents_server::paths::Paths;
 use smithagents_server::store::{NewMessage, RunKind, Store};
@@ -2486,7 +2487,9 @@ fn agy_stand_in(dir: &Path, fixture: &str, extra: &[(&str, &str)]) -> PathBuf {
 /// Codex and no git (files that do not exist), with `env`. As every start of
 /// [`Daemon::spawn_with_env`], it is given no `GEMINI_API_KEY` or
 /// `GOOGLE_API_KEY` unless `env` gives one, so a key in the shell that runs
-/// the tests never reaches it or its agy.
+/// the tests never reaches it or its agy; nor `AGY_ADC_AUTH` unless `env`
+/// gives it, so Google Cloud credentials in that shell never reach a daemon
+/// whose check of agy's sign-in would then run nothing.
 #[cfg(unix)]
 fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Daemon {
     let text = |path: &OsStr| {
@@ -2505,7 +2508,11 @@ fn spawn_with_agy(tmp: &Path, agy: &Path, env: &[(&str, Option<&OsStr>)]) -> Dae
         text(tmp.join("no-such-git").as_os_str()),
     ]);
     let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
-    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, env)
+    let env: Vec<(&str, Option<&OsStr>)> = [("AGY_ADC_AUTH", None)]
+        .into_iter()
+        .chain(env.iter().copied())
+        .collect();
+    Daemon::spawn_with_env(tmp, "daemon", &tmp.join("home"), &extra, None, &env)
 }
 
 /// The daemon's client, and a new agent of agy on the plain folder
@@ -2696,47 +2703,138 @@ async fn agys_refused_key_holds_agy_at_once() {
         "{last:?}"
     );
     // The refusal holds agy, and its status reads it signed out.
-    let deadline = Instant::now() + PATIENCE;
-    let agy_status = loop {
-        let status = client.programs().await.unwrap();
-        let agy = status.programs[1].clone();
-        if agy.hold.is_some() || Instant::now() >= deadline {
-            break agy;
-        }
-        tokio::time::sleep(POLL).await;
-    };
+    let agy_status = until_agys_hold(&client, &daemon, Some(HoldReason::Refused)).await;
     assert_eq!(
         (agy_status.state, agy_status.hold.map(|hold| hold.reason)),
         (ProgramState::SignedOut, Some(HoldReason::Refused)),
         "log:\n{}",
         daemon.log_text()
     );
-    // agy's row says the one way out that works for it: its row's Try again.
     assert_eq!(
-        agys_row_message(&client).await.as_deref(),
+        agy_status.message.as_deref(),
         Some(AGY_REFUSED_TEXT),
+        "log:\n{}",
+        daemon.log_text()
+    );
+    // Once checked, agy's row says the turn's refusal; the hold's sentence is the status's.
+    let row = agys_checked_row(&client, &daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::Refused, Some(AGY_REFUSED_ROW)),
         "log:\n{}",
         daemon.log_text()
     );
 }
 
-/// What agy's row and status say while a turn's refusal holds it.
+/// What agy's status says while a turn's refusal holds it.
 #[cfg(unix)]
 const AGY_REFUSED_TEXT: &str = "agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins.";
 
-/// The message of agy's row in the daemon's sign-ins overview.
+/// What agy's row says, once checked, while a turn's refusal holds it.
 #[cfg(unix)]
-async fn agys_row_message(client: &smithagents_client::Client) -> Option<String> {
-    let overview = client
-        .sign_ins()
-        .await
-        .unwrap_or_else(|e| panic!("the sign-ins could not be read: {e}"));
-    overview
-        .sign_ins
-        .into_iter()
-        .find(|row| row.id == "agents:agy")
-        .unwrap_or_else(|| panic!("no row of agy"))
-        .message
+const AGY_REFUSED_ROW: &str = "agy refused the agents' sign-in.";
+
+/// What agy's row says when its plan run reads and nothing is assigned.
+#[cfg(unix)]
+const AGY_NOT_ASSIGNED: &str = "Not assigned: the agents use the agy sign-in of the machine the daemon runs on, which every daemon there without a sign-in of its own shares.";
+
+/// agy's row once it has been checked and is not being checked (up to `PATIENCE`).
+#[cfg(unix)]
+async fn agys_checked_row(
+    client: &smithagents_client::Client,
+    daemon: &Daemon,
+) -> smithagents_core::sign_ins::SignIn {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let overview = client
+            .sign_ins()
+            .await
+            .unwrap_or_else(|e| panic!("the sign-ins could not be read: {e}"));
+        let row = overview
+            .sign_ins
+            .into_iter()
+            .find(|row| row.id == "agents:agy");
+        if let Some(row) = row.filter(|row| row.checked_at.is_some() && !row.checking) {
+            return row;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agy's row was never checked; log:\n{}",
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// agy's program status once its hold's reason is `want` (up to `PATIENCE`).
+#[cfg(unix)]
+async fn until_agys_hold(
+    client: &smithagents_client::Client,
+    daemon: &Daemon,
+    want: Option<smithagents_core::program::HoldReason>,
+) -> smithagents_core::program::ProgramStatus {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let agy = client
+            .programs()
+            .await
+            .unwrap_or_else(|e| panic!("reads the programs: {e}"))
+            .programs[1]
+            .clone();
+        if agy.hold.as_ref().map(|hold| hold.reason) == want {
+            return agy;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agy's hold: {:?}; log:\n{}",
+            agy.hold.map(|hold| hold.reason),
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Waits until a turn's refusal holds agy, then until agy's row, checked,
+/// says that refusal (each up to `PATIENCE`).
+#[cfg(unix)]
+async fn until_agys_row_reads_a_refused_turn(client: &smithagents_client::Client, daemon: &Daemon) {
+    use smithagents_core::program::HoldReason;
+    until_agys_hold(client, daemon, Some(HoldReason::Refused)).await;
+    let row = agys_checked_row(client, daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::Refused, Some(AGY_REFUSED_ROW)),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
+/// agy's row once it has been checked and shows that a turn ran (up to
+/// `PATIENCE`).
+#[cfg(unix)]
+async fn agys_row_once_a_turn_ran(
+    client: &smithagents_client::Client,
+    daemon: &Daemon,
+) -> smithagents_core::sign_ins::SignIn {
+    use smithagents_core::sign_ins::TurnFound;
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let row = agys_checked_row(client, daemon).await;
+        let ran = row
+            .agents
+            .as_ref()
+            .and_then(|agents| agents.last_turn.as_ref())
+            .is_some_and(|turn| turn.found == TurnFound::Ran);
+        if ran {
+            return row;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agy's row never showed the turn; log:\n{}",
+            daemon.log_text()
+        );
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 /// The way out of a refused agy, through the queue: agy is held by a
@@ -2784,11 +2882,7 @@ async fn try_again_on_a_refused_agy_starts_its_waiting_intent() {
         .await
         .unwrap_or_else(|e| panic!("no agent of agy: {e}; log:\n{}", daemon.log_text()));
     send_turn(&client, &daemon, agent.id, "hi").await;
-    let deadline = Instant::now() + PATIENCE;
-    while agys_row_message(&client).await.as_deref() != Some(AGY_REFUSED_TEXT) {
-        assert!(Instant::now() < deadline, "log:\n{}", daemon.log_text());
-        tokio::time::sleep(POLL).await;
-    }
+    until_agys_row_reads_a_refused_turn(&client, &daemon).await;
 
     // The intent sent now waits: queued, with no start error and no agent.
     let sent = client
@@ -2850,7 +2944,146 @@ async fn try_again_on_a_refused_agy_starts_its_waiting_intent() {
         );
         tokio::time::sleep(POLL).await;
     }
-    assert_eq!(agys_row_message(&client).await, None);
+    let row = agys_row_once_a_turn_ran(&client, &daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedIn, None),
+        "log:\n{}",
+        daemon.log_text()
+    );
+}
+
+/// The owner's question: agy shows as signed in with no turn.
+#[cfg(unix)]
+#[tokio::test]
+async fn agys_row_reads_signed_in_without_a_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    // `/usage` reads the table: the later export wins over the stand-in's exit 1.
+    let agy = agy_stand_in(
+        tmp.path(),
+        "agy_stream_hello.jsonl",
+        &[("FAKE_AGY_USAGE_EXIT", "0")],
+    );
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    // The agent puts agy in use: its row is checked two quiet seconds later,
+    // from the start's plan run, which it takes whatever its age.
+    let (client, _agent) = agy_agent(&mut daemon, tmp.path()).await;
+    let row = agys_checked_row(&client, &daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedIn, Some(AGY_NOT_ASSIGNED)),
+        "log:\n{}",
+        daemon.log_text()
+    );
+    assert_eq!(
+        row.agents.and_then(|agents| agents.last_turn),
+        None,
+        "no turn ran"
+    );
+}
+
+/// Under the guard, agy's sign-in check runs no agy from the daemon's `PATH`.
+#[cfg(unix)]
+#[tokio::test]
+async fn under_the_guard_agys_sign_in_check_runs_no_agy() {
+    use smithagents_server::plugins::NO_PROGRAM_LOOKUP;
+    assert_eq!(
+        std::env::var_os(NO_PROGRAM_LOOKUP).as_deref(),
+        Some(OsStr::new("1")),
+        "run the tests through cargo"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let marker = tmp.path().join("agy.ran");
+    let marker_text = marker.to_str().unwrap();
+    assert!(
+        !marker_text.contains('\''),
+        "a path with a quote: {marker_text}"
+    );
+    smithagents_test_support::shell_script(&bin.join("agy"), &format!(": > '{marker_text}'"));
+    let path =
+        std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+    let (no_codex, no_git) = (tmp.path().join("no-codex"), tmp.path().join("no-such-git"));
+    let mut daemon = Daemon::spawn_with_env(
+        tmp.path(),
+        "daemon",
+        &home,
+        &[
+            "--codex-bin",
+            no_codex.to_str().unwrap(),
+            "--git-bin",
+            no_git.to_str().unwrap(),
+        ],
+        None,
+        &[("PATH", Some(path.as_os_str()))],
+    );
+    let info = daemon.wait_for_lockfile(&home).await;
+    let client = smithagents_client::Client::new(&info);
+    // agy in use: the default program.
+    let mut defaults = client.agent_defaults().await.unwrap();
+    defaults.program = AgentProgram::Agy;
+    client.set_agent_defaults(defaults).await.unwrap();
+    client.check_sign_ins(Some("agents:agy")).await.unwrap();
+    let row = agys_checked_row(&client, &daemon).await;
+    assert!(
+        !marker.exists(),
+        "an agy ran under the guard; log:\n{}",
+        daemon.log_text()
+    );
+    let status = client.programs().await.unwrap();
+    let guard = status.programs[1].message.clone();
+    assert!(
+        guard
+            .as_deref()
+            .is_some_and(|text| text.starts_with("agy does not run here")),
+        "{guard:?}"
+    );
+    assert_eq!(
+        (row.state, row.message),
+        (SignInState::Unknown, guard),
+        "the program status's own sentence"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn check_now_ends_agys_refused_sign_in_once_usage_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let control = tmp.path().join("control");
+    std::fs::create_dir(&control).unwrap();
+    std::fs::write(control.join("usage_exit"), "1").unwrap();
+    std::fs::write(
+        control.join("usage_stderr"),
+        "error: authentication required",
+    )
+    .unwrap();
+    let extra = [
+        ("FAKE_AGY_EXIT", "1"),
+        ("FAKE_AGY_CONTROL_DIR", control.to_str().unwrap()),
+    ];
+    let agy = agy_stand_in(tmp.path(), "agy_stream_signed_out.jsonl", &extra);
+    let mut daemon = spawn_with_agy(tmp.path(), &agy, &[]);
+    let (client, agent) = agy_agent(&mut daemon, tmp.path()).await;
+    send_turn(&client, &daemon, agent.id, "hi").await;
+    // The turn's refusal holds agy (its `/usage` refusal held nothing), and
+    // agy's row, checked, says it through the hold (its `/usage` refusal
+    // reads unknown). Its next check nobody asked for waits out the row's
+    // minute of rest, so the press below begins a person's check.
+    until_agys_row_reads_a_refused_turn(&client, &daemon).await;
+    // Signed in again: /usage reads.
+    std::fs::write(control.join("usage_exit"), "0").unwrap();
+    std::fs::remove_file(control.join("usage_stderr")).unwrap();
+    client.check_sign_ins(Some("agents:agy")).await.unwrap();
+    until_agys_hold(&client, &daemon, None).await;
+    let row = agys_checked_row(&client, &daemon).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedIn, Some(AGY_NOT_ASSIGNED)),
+        "log:\n{}",
+        daemon.log_text()
+    );
 }
 
 /// A home whose database holds, before any daemon starts, the plan hold

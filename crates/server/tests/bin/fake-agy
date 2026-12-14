@@ -15,13 +15,15 @@
 #   FAKE_AGY_PID_FILE        receives this process's pid
 #   FAKE_AGY_TERM_FILE       written when this process is asked to stop (SIGTERM),
 #                            after which it exits on its own
-#   FAKE_AGY_STDERR          text written to stderr
+#   FAKE_AGY_STDERR          text a turn writes to stderr (never `-p /usage`)
 #   FAKE_AGY_CONTROL_DIR     if it holds `exit` / `sleep` / `fixture` / `structured` /
 #                            `usage` files, their trimmed content overrides the
 #                            values above (re-read per run); `fixture`, `structured`
 #                            and `usage` hold the path of a file that replaces
 #                            FAKE_AGY_FIXTURE, FAKE_AGY_STRUCTURED_FILE and
-#                            FAKE_AGY_USAGE
+#                            FAKE_AGY_USAGE. A `usage_exit` file's trimmed content
+#                            replaces FAKE_AGY_USAGE_EXIT, and a `usage_stderr`
+#                            file's content FAKE_AGY_USAGE_STDERR (re-read per run)
 #   FAKE_AGY_ENV_NAMES_FILE  overwritten each run with the NAMES of this process's
 #                            environment, sorted, one per line: never a value. They
 #                            are what /bin/sh hands to awk: the shell adds some of
@@ -41,6 +43,8 @@
 #   FAKE_AGY_USAGE           file printed by `-p /usage` (default: the usage text
 #                            beside the fixtures, agy_usage.txt)
 #   FAKE_AGY_USAGE_EXIT      the exit code of `-p /usage` (default 0)
+#   FAKE_AGY_USAGE_STDERR    text `-p /usage` writes to stderr, as one line, after its
+#                            output (and its sleep); nothing when empty
 #   FAKE_AGY_USAGE_SLEEP     seconds `-p /usage` sleeps after printing, in a child
 #                            it waits for (TERM ends it, FAKE_AGY_TERM_FILE and
 #                            FAKE_AGY_PID_FILE apply; the pid is written once the
@@ -48,6 +52,9 @@
 #   FAKE_AGY_USAGE_LOG       each `-p /usage` run appends "$*", one line
 #   FAKE_AGY_REFUSE_GEMINI_DIR  with --gemini_dir in argv: an agy that does not know
 #                            the flag (an error on stderr, exit 1)
+#   FAKE_AGY_LOG_LINE        a line every run given --log-file writes there before
+#                            its made-up one (the real agy's log has lines a reader
+#                            could mistake for a reading)
 # `-p /usage` is a run that spends nothing: it records no ARGS_FILE and reads no
 # stdin, only its folder and the names of its environment. Every run that is given
 # --log-file writes one made-up line there, as agy writes its log.
@@ -81,7 +88,12 @@ if [ -n "$FAKE_AGY_REFUSE_GEMINI_DIR" ] && [ -n "$has_gemini_dir" ]; then
   exit 1
 fi
 if [ -n "$log_file" ]; then
-  printf 'a made-up log line\n' > "$log_file"
+  {
+    if [ -n "$FAKE_AGY_LOG_LINE" ]; then
+      printf '%s\n' "$FAKE_AGY_LOG_LINE"
+    fi
+    printf 'a made-up log line\n'
+  } > "$log_file"
 fi
 # What the environment holds is written before any other branch: one that exits
 # early still has it recorded. awk reads the names and values from its own
@@ -119,7 +131,20 @@ if [ "$prompt" = "/usage" ]; then
     fi
     wait $!
   fi
-  exit "${FAKE_AGY_USAGE_EXIT:-0}"
+  usage_exit="${FAKE_AGY_USAGE_EXIT:-0}"
+  usage_stderr="${FAKE_AGY_USAGE_STDERR:-}"
+  if [ -n "$FAKE_AGY_CONTROL_DIR" ]; then
+    if [ -f "$FAKE_AGY_CONTROL_DIR/usage_exit" ]; then
+      usage_exit=$(tr -d '[:space:]' < "$FAKE_AGY_CONTROL_DIR/usage_exit")
+    fi
+    if [ -f "$FAKE_AGY_CONTROL_DIR/usage_stderr" ]; then
+      usage_stderr=$(cat "$FAKE_AGY_CONTROL_DIR/usage_stderr")
+    fi
+  fi
+  if [ -n "$usage_stderr" ]; then
+    printf '%s\n' "$usage_stderr" >&2
+  fi
+  exit "$usage_exit"
 fi
 write_env
 if [ -n "$FAKE_AGY_ENV_VALUES_FILE" ]; then

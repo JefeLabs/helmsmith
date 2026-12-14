@@ -6,6 +6,7 @@
 //! ([`record`]), under one key of the `settings` table. The rows themselves
 //! are derived from what the daemon already reads ([`rows`]).
 
+pub mod agy;
 pub mod assignment;
 pub mod claude;
 pub mod declared;
@@ -95,13 +96,14 @@ pub struct RowPlan {
 /// What a check of one row runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowCheck {
-    /// Nothing runs: the agents row of a program that has no check yet (agy,
-    /// which this daemon runs) or that this daemon cannot run (Codex). Check
-    /// now lifts no hold of such a program; a turn's refusal of it is ended
-    /// by Try again on its row.
+    /// Nothing runs: the agents row of a program this daemon cannot run
+    /// (Codex). Check now lifts no hold of such a program; a turn's refusal
+    /// of it is ended by Try again on its row.
     None,
     /// `claude auth status --json`.
     ClaudeCode,
+    /// agy's: its plan run (`agy -p /usage`), read as a sign-in.
+    Agy,
     /// A1's check of these plugins' secrets, then the declared check, if
     /// any.
     Plugin {
@@ -169,6 +171,19 @@ pub trait SignInSources: Send + Sync + 'static {
         record: &SignInsRecord,
         options: &SignInOptions,
     ) -> Option<Checked>;
+
+    /// A person's check of `row` (Check now, Check all, the check after an
+    /// assignment, or a check a person joined before it began): `check`,
+    /// unless a source reads a person's check otherwise. The daemon's runs
+    /// agy's plan run anew, unless its answer is pinned.
+    async fn check_asked(
+        &self,
+        row: &RowPlan,
+        record: &SignInsRecord,
+        options: &SignInOptions,
+    ) -> Option<Checked> {
+        self.check(row, record, options).await
+    }
 
     /// The environment an agent of `program` runs in under what `record`
     /// assigns it: the secrets service's answer for the program, the
@@ -989,16 +1004,16 @@ impl Inner {
         }
     }
 
-    /// The `gone` rule for every agents row, checked or not (agy and Codex
-    /// are never checked): the rows' own facts decide, with no reading.
-    /// Takes the hold lock.
+    /// The `gone` rule for every agents row, checked or not (Codex is never
+    /// checked): the rows' own facts decide, with no reading. Takes the hold
+    /// lock.
     ///
     /// `assigned` is the program an assignment was just kept for: its `gone`
     /// hold is not lifted here while the program is still assigned, for no
     /// check has read the new assignment (the check that follows does), so
     /// the queue is not woken to start under it unchecked. A program that no
-    /// check ever reads (agy, Codex) has nothing to wait for: it reads
-    /// `unknown` at once, which lifts the hold.
+    /// check ever reads (Codex) has nothing to wait for: it reads `unknown`
+    /// at once, which lifts the hold.
     async fn reconcile_every_row(&self, assigned: Option<AgentProgram>) {
         let _one_hold_at_a_time = self.holds.lock().await;
         let record = self.record().await;
@@ -1205,15 +1220,22 @@ impl Inner {
         flight
     }
 
-    /// One check, within one of the four places. `None` when none could be
-    /// had.
+    /// One check, within one of the four places: a person's
+    /// ([`SignInSources::check_asked`]) when a person asked for it or joined
+    /// it before it began, else [`SignInSources::check`]. `None` when none
+    /// could be had.
     async fn checked_once(&self, plan: &RowPlan) -> Option<Option<Checked>> {
         self.waiting.fetch_add(1, Ordering::SeqCst);
         let place = self.permits.acquire().await;
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         let _place = place.ok()?;
         let record = self.record().await;
-        Some(self.sources.check(plan, &record, &self.options).await)
+        let checked = if self.asked_by_person(&plan.row.id) {
+            self.sources.check_asked(plan, &record, &self.options).await
+        } else {
+            self.sources.check(plan, &record, &self.options).await
+        };
+        Some(checked)
     }
 }
 
@@ -1692,6 +1714,8 @@ mod tests {
         store_bus: Mutex<Option<EventBus>>,
         /// Each `held_git` asked: the host and the rows it was given.
         held_asked: Mutex<Vec<(String, Vec<SignIn>)>>,
+        /// The id of each row `check_asked` was given, in order.
+        asked: Mutex<Vec<String>>,
     }
 
     /// One `set_hold_if` the fake was asked.
@@ -1744,12 +1768,19 @@ mod tests {
                 providers: Mutex::default(),
                 store_bus: Mutex::new(None),
                 held_asked: Mutex::default(),
+                asked: Mutex::default(),
             })
         }
 
         fn calls(&self, id: &str) -> usize {
             let calls = self.calls.lock().unwrap();
             calls.get(id).copied().unwrap_or(0)
+        }
+
+        /// How many of the row's checks were a person's (`check_asked`).
+        fn asked(&self, id: &str) -> usize {
+            let asked = self.asked.lock().unwrap();
+            asked.iter().filter(|asked| *asked == id).count()
         }
 
         /// The row's check answers `state` from now on.
@@ -1906,6 +1937,16 @@ mod tests {
             answer
                 .or_else(|| self.fallback.lock().unwrap().clone())
                 .or_else(|| Some(signed_in(at())))
+        }
+
+        async fn check_asked(
+            &self,
+            row: &RowPlan,
+            record: &SignInsRecord,
+            options: &SignInOptions,
+        ) -> Option<Checked> {
+            self.asked.lock().unwrap().push(row.row.id.clone());
+            self.check(row, record, options).await
         }
 
         async fn agent_env(
@@ -2915,6 +2956,106 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn only_a_persons_check_is_asked_as_a_persons() {
+        // The start's, the interval's and a change's checks are nobody's, so
+        // agy's take its kept plan run.
+        let (fake, svc, bus) = service(vec![claude_row()]);
+        let t0 = Instant::now();
+        let handle = svc.start(&bus);
+        tokio::time::sleep_until(t0 + Duration::from_secs(15 * 60 + 1)).await;
+        assert_eq!(
+            fake.offsets(CLAUDE_ROW, t0),
+            [0, 900],
+            "the start's, then the interval's"
+        );
+        tokio::time::sleep_until(t0 + Duration::from_secs(1000)).await;
+        bus.publish(EventKind::SecretsUpdated {});
+        tokio::time::sleep_until(t0 + Duration::from_secs(1003)).await;
+        assert_eq!(
+            fake.offsets(CLAUDE_ROW, t0),
+            [0, 900, 1002],
+            "a change's, two quiet seconds later"
+        );
+        assert_eq!(fake.asked(CLAUDE_ROW), 0, "none of them is a person's");
+        svc.check_now(Some(CLAUDE_ROW)).await.unwrap();
+        assert_eq!((fake.asked(CLAUDE_ROW), fake.calls(CLAUDE_ROW)), (1, 4));
+        handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn check_all_and_the_check_after_an_assignment_are_asked_as_a_persons() {
+        let (fake, svc, _bus) = service(vec![claude_row(), plugin_row_with_check("p")]);
+        svc.check_now(None).await.unwrap();
+        assert_eq!(
+            (fake.asked(CLAUDE_ROW), fake.asked("plugin:p")),
+            (1, 1),
+            "Check all"
+        );
+        // What follows an assignment; its route does not wait for it.
+        svc.check_as_a_person(AgentProgram::ClaudeCode).await;
+        until(|| async { fake.answers(CLAUDE_ROW) == 2 }).await;
+        assert_eq!((fake.calls(CLAUDE_ROW), fake.asked(CLAUDE_ROW)), (2, 2));
+    }
+
+    #[tokio::test]
+    async fn an_assignment_during_a_check_nobody_asked_for_runs_it_once_more_as_a_persons() {
+        let (fake, svc, _bus) = gated(vec![claude_row()]);
+        // A change's check, its source called, held at the gate.
+        svc.inner
+            .begin(Some(CLAUDE_ROW), Trigger::Change)
+            .await
+            .map(drop)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), fake.running.until(1))
+            .await
+            .unwrap_or_else(|e| panic!("the change's check never called its source: {e}"));
+        svc.check_as_a_person(AgentProgram::ClaudeCode).await;
+        fake.open_gate();
+        until(|| async { fake.answers(CLAUDE_ROW) == 2 }).await;
+        assert_eq!(
+            (fake.calls(CLAUDE_ROW), fake.asked(CLAUDE_ROW)),
+            (2, 1),
+            "the check under way was nobody's when its source was called; the one more is a person's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_press_that_joins_a_queued_check_makes_it_a_persons_and_a_later_one_takes_its_answer()
+    {
+        let (fake, svc, _bus) = gated(seven_plugin_rows());
+        // A change's check of every row: four have their places and their
+        // sources called, three wait for a place.
+        svc.inner
+            .begin(None, Trigger::Change)
+            .await
+            .map(drop)
+            .unwrap();
+        four_run_and_three_wait(&fake, &svc).await;
+        let ids = || (0..7).map(|i| format!("plugin:p{i}"));
+        let late = ids().find(|id| fake.calls(id) == 1).unwrap();
+        let early = ids().find(|id| fake.calls(id) == 0).unwrap();
+        let presses = [late.clone(), early.clone()].map(|id| {
+            let svc = svc.clone();
+            tokio::spawn(async move { svc.check_now(Some(&id)).await })
+        });
+        until(|| async { svc.askers(&late) >= 2 && svc.askers(&early) >= 2 }).await;
+        fake.open_gate();
+        for press in presses {
+            press.await.unwrap().unwrap();
+        }
+        assert_eq!(
+            (fake.calls(&late), fake.asked(&late)),
+            (1, 0),
+            "joined after its source was called: the press takes that check's answer"
+        );
+        assert_eq!(
+            (fake.calls(&early), fake.asked(&early)),
+            (1, 1),
+            "joined before: a person's"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn only_when_asked_runs_no_interval_check() {
         let (fake, svc, bus) = service(vec![claude_row(), plugin_row_with_check("p")]);
         let t0 = Instant::now();
@@ -3403,7 +3544,7 @@ mod tests {
     }
 
     /// The agents row of `program` with `choice` assigned and `variables`
-    /// in `[agent_env]`; the rows of agy and Codex have no check.
+    /// in `[agent_env]`; the row of Codex has no check.
     fn assigned_row(program: AgentProgram, choice: SignInChoice, variables: &[&str]) -> RowPlan {
         let mut plan = agents_row(&AgentsFacts {
             program,
@@ -3417,7 +3558,7 @@ mod tests {
             gone: choice == SignInChoice::Secrets && variables.is_empty(),
             ..claude_facts()
         });
-        if program != AgentProgram::ClaudeCode {
+        if program == AgentProgram::Codex {
             plan.check = RowCheck::None;
         }
         plan
@@ -3567,7 +3708,7 @@ mod tests {
             let held = (program, None, HoldReason::Gone, under_check.clone());
             assert!(asked.contains(&held), "{program:?}: {asked:?}");
         }
-        assert_eq!(fake.calls("agents:codex") + fake.calls("agents:agy"), 0);
+        assert_eq!(fake.calls("agents:codex"), 0);
         // The pointers come back: every `gone` hold is lifted.
         for program in AgentProgram::ALL {
             hold_in(&fake, program, set_by(HoldReason::Gone, Origin::Check));
@@ -3589,6 +3730,68 @@ mod tests {
         bus.publish(EventKind::SecretsUpdated {});
         until_asked(&fake, 3, true).await;
         handle.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn agys_row_is_checked_at_the_start_and_codexs_is_not() {
+        let (fake, svc, bus) = service(vec![
+            assigned_row(AgentProgram::Agy, SignInChoice::Machine, &[]),
+            codex_row(),
+        ]);
+        let handle = svc.start(&bus);
+        tokio::time::timeout(Duration::from_secs(5), fake.until_started("agents:agy"))
+            .await
+            .unwrap_or_else(|e| panic!("agy's row's start check never started: {e}"));
+        assert_eq!(fake.calls("agents:codex"), 0);
+        handle.shutdown().await;
+    }
+
+    /// What every agents row's turn rule (`apply_turn`) makes of agy's
+    /// sentences: a turn newer than the check reads `signed_in`, with the
+    /// check's sentence only when that check read `signed_in` too, until a
+    /// later check.
+    #[test]
+    fn a_newer_turn_makes_agys_row_signed_in_keeping_only_a_signed_in_checks_sentence() {
+        let plan = assigned_row(AgentProgram::Agy, SignInChoice::Machine, &[]);
+        let check = Checked {
+            state: SignInState::Unknown,
+            message: Some(agy::KEY_ASSIGNED.into()),
+            at: at(),
+            readings: None,
+        };
+        let ran = TurnNote {
+            at: at() + chrono::TimeDelta::seconds(1),
+            found: Found::Ran,
+            login_ends_at: None,
+        };
+        let row = merged_with_turn(&plan, Some(&check), Some(&ran), false);
+        assert_eq!(
+            (row.state, row.message.as_deref()),
+            (SignInState::SignedIn, None)
+        );
+        let later = Checked {
+            at: at() + chrono::TimeDelta::seconds(2),
+            ..check.clone()
+        };
+        let row = merged_with_turn(&plan, Some(&later), Some(&ran), false);
+        assert_eq!(
+            (row.state, row.message.as_deref()),
+            (SignInState::Unknown, Some(agy::KEY_ASSIGNED))
+        );
+        let read = Checked {
+            state: SignInState::SignedIn,
+            message: Some(rows::not_assigned(AgentProgram::Agy)),
+            ..check.clone()
+        };
+        let row = merged_with_turn(&plan, Some(&read), Some(&ran), false);
+        assert_eq!(
+            (row.state, row.message),
+            (
+                SignInState::SignedIn,
+                Some(rows::not_assigned(AgentProgram::Agy))
+            ),
+            "the not-assigned sentence stays"
+        );
     }
 
     #[tokio::test]

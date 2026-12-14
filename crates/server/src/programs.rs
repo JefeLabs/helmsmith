@@ -33,8 +33,9 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::check::{BUILT_IMAGE, NOT_RUNNING};
 use crate::engine::ContainerEngine;
 use crate::events::{EventBus, WeakEventBus};
-use crate::harness::agy::{on_key_by_names, AgyFolders, AgyKeyUse};
+use crate::harness::agy::{credential_by_names, AgyCredential, AgyFolders, AgyKeyUse};
 use crate::harness::agy_usage::{run_plan, PLAN_RUN_TIMEOUT};
+use crate::harness::Refusal;
 use crate::limits::{LimitsMonitor, SystemClock, WallClock};
 use crate::plugins::{AgentProvider, CommandsChecked, PluginManager, NO_PROGRAM_LOOKUP};
 use crate::program_hold::{hold_sentence, Change, HoldRecord, HoldState, RunEnd};
@@ -218,6 +219,10 @@ pub enum PlanRunAnswer {
     /// A non-zero exit with `gemini_dir` in its standard error: agy refuses
     /// its own folder.
     RefusesOwnFolder,
+    /// A non-zero exit whose standard error, else its output, holds agy's
+    /// own refusal of its sign-in (`refusal_of`). Not pinned: a refusal is
+    /// no model turn. Its text is never kept.
+    Refused(Refusal),
     /// Anything else: nothing could be read. `pinned` when the run exited 0
     /// with output and no line of `/usage`'s shape, or was killed at its
     /// limit (either may have been a model turn): kept for that file and
@@ -408,6 +413,20 @@ impl PlanRuns {
     fn last(&self) -> MutexGuard<'_, HashMap<AgentProgram, LastPlanRun>> {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Which kept answers a plan run takes instead of checking or running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// [`ProgramService::plan_run`]'s: a commands' answer younger than
+    /// [`USABLE_FOR`]; a plan run younger than [`PLAN_RUN_EVERY`], or
+    /// pinned.
+    YoungOrPinned,
+    /// [`ProgramService::plan_run_kept`]'s: both at any age.
+    AnyAge,
+    /// [`ProgramService::plan_run_now`]'s: a commands' answer as
+    /// `YoungOrPinned` takes one; a pinned plan run only.
+    Pinned,
 }
 
 /// A probe claim's place in the program's slot: its own number, the agent
@@ -731,8 +750,8 @@ impl ProgramService {
         self
     }
 
-    /// agy's key use from the names alone ([`on_key_by_names`]): the names of
-    /// `[agent_env]` and the daemon's variables
+    /// agy's key use from the names alone ([`Self::credential_by_names_now`],
+    /// a key or not): the names of `[agent_env]` and the daemon's variables
     /// [`Self::with_agent_env_names`] gave, written to the service's key
     /// note. The answer publishes the limits and wakes the queue, as a hold
     /// may begin or end, when it differs from the names' answer last
@@ -744,22 +763,11 @@ impl ProgramService {
     /// without those names or agy's provider. Only the answer is logged,
     /// never a name or a value.
     async fn record_key_by_names(&self) {
-        let Some(names) = &self.agent_env_names else {
-            return;
-        };
-        let Some(provider) = self.provider(AgentProgram::Agy) else {
-            return;
-        };
         let mut published = self.key_names.lock().await;
-        let AgentEnvNames { secrets, inherited } = &**names;
-        let named: Vec<String> = secrets
-            .overview()
-            .await
-            .agent_env
-            .into_iter()
-            .map(|variable| variable.name)
-            .collect();
-        let on = on_key_by_names(inherited, &named, &self.rules, &provider.fixed_env());
+        let Some(credential) = self.credential_by_names_now().await else {
+            return;
+        };
+        let on = credential == AgyCredential::Key;
         tracing::debug!(on_key = on, "agy's key use read from its names");
         let note_moved = self.agy_key_use.record_for_holds(on);
         let names_moved = std::mem::replace(&mut *published, on) != on;
@@ -768,6 +776,38 @@ impl ProgramService {
                 limits.recheck_holds().await;
             }
         }
+    }
+
+    /// What agy's agents sign in with now, read from the names of
+    /// `[agent_env]` and the daemon's own variables (`credential_by_names`):
+    /// the reading the key note is written from, made afresh and written
+    /// nowhere. `None` without those names (`with_agent_env_names`) or agy's
+    /// provider.
+    pub async fn agy_credential(&self) -> Option<AgyCredential> {
+        self.credential_by_names_now().await
+    }
+
+    /// [`credential_by_names`] of the names of `[agent_env]` (through
+    /// `secrets.overview()`), the daemon's variables
+    /// [`Self::with_agent_env_names`] gave and agy's provider's fixed
+    /// variables; none without those names or agy's provider. Nothing is
+    /// resolved and nothing is written.
+    async fn credential_by_names_now(&self) -> Option<AgyCredential> {
+        let AgentEnvNames { secrets, inherited } = &**self.agent_env_names.as_ref()?;
+        let provider = self.provider(AgentProgram::Agy)?;
+        let named: Vec<String> = secrets
+            .overview()
+            .await
+            .agent_env
+            .into_iter()
+            .map(|variable| variable.name)
+            .collect();
+        Some(credential_by_names(
+            inherited,
+            &named,
+            &self.rules,
+            &provider.fixed_env(),
+        ))
     }
 
     /// agy's folders [`ProgramService::with_agy`] gave, if any.
@@ -805,6 +845,41 @@ impl ProgramService {
     /// folder and log), so another program's provider that declares a run of
     /// its own has none.
     pub async fn plan_run(&self, program: AgentProgram) -> Option<PlanRun> {
+        self.plan_run_with(program, Kept::YoungOrPinned).await
+    }
+
+    /// A sign-in check nobody asked for: agy's file and version from the held
+    /// answer of its commands' check, whatever its age (a check of them only
+    /// when none is held), then the last plan run of that file and version,
+    /// whatever its age, so the check adds no run of its own; with none kept
+    /// (the daemon's start, or the first check after agy is found at another
+    /// file or version, however it was found: an install through
+    /// SmithAgents, or any other check of its commands, such as a message's,
+    /// a new agy agent's, an intent's or an operation's start, or a read of
+    /// the plugin list), a new run, as `plan_run` makes one. `None` as
+    /// `plan_run`.
+    pub async fn plan_run_kept(&self, program: AgentProgram) -> Option<PlanRun> {
+        self.plan_run_with(program, Kept::AnyAge).await
+    }
+
+    /// A person's plan run of `program` (a person's check of its row in
+    /// Sign-ins: Check now, Check all, the check after an assignment):
+    /// as `plan_run`, but an answer kept because it is young is never used:
+    /// it runs anew (one at a time: a run in progress ends first, and its
+    /// answer is not used either). An answer kept because it may have cost a
+    /// model turn (pinned) is taken, as every plan run takes it, until Check
+    /// again, a new file or version, or a restart. Its answer is kept,
+    /// recorded and noted as `plan_run`'s are. `None` as `plan_run`.
+    pub async fn plan_run_now(&self, program: AgentProgram) -> Option<PlanRun> {
+        self.plan_run_with(program, Kept::Pinned).await
+    }
+
+    /// [`Self::plan_run`]'s body, taking what `kept` says is kept: for
+    /// `AnyAge`, the held answer of agy's commands whatever its age
+    /// ([`Self::held_or_checked`]) and its last plan run of the same file
+    /// and version whatever its age; for `Pinned`, a pinned plan run only
+    /// (the commands' answer as for `YoungOrPinned`).
+    async fn plan_run_with(&self, program: AgentProgram, kept: Kept) -> Option<PlanRun> {
         if program != AgentProgram::Agy {
             return None;
         }
@@ -818,11 +893,14 @@ impl ProgramService {
         if let Derived::Refused(_) = self.derive_found(program, None) {
             return None;
         }
-        let held = self
-            .plugins
-            .checked_commands(&provider.plugin_id, USABLE_FOR)
-            .await
-            .ok()?;
+        let held = match kept {
+            Kept::YoungOrPinned | Kept::Pinned => self
+                .plugins
+                .checked_commands(&provider.plugin_id, USABLE_FOR)
+                .await
+                .ok()?,
+            Kept::AnyAge => self.held_or_checked(&provider.plugin_id).await?,
+        };
         let Derived::Run(run) = self.derive_found(program, Some(&held)) else {
             // The check may have found a change (a program now missing or
             // too old) that every client is told of.
@@ -830,7 +908,7 @@ impl ProgramService {
             return None;
         };
         let _one = self.plans.run.lock().await;
-        if let Some(kept) = self.kept_plan_run(&run) {
+        if let Some(kept) = self.kept_plan_run(&run, kept) {
             return Some(kept);
         }
         let answer = run_plan(
@@ -870,9 +948,10 @@ impl ProgramService {
     }
 
     /// The last plan run of `run`'s program when it ran `run`'s file and
-    /// version and is pinned or younger than [`PLAN_RUN_EVERY`] by the
-    /// service's clock (one from a later time than now is not).
-    fn kept_plan_run(&self, run: &ProgramRun) -> Option<PlanRun> {
+    /// version and, as `rule` says, is pinned or younger than
+    /// [`PLAN_RUN_EVERY`] by the service's clock (one from a later time than
+    /// now is not), is of any age, or is pinned.
+    fn kept_plan_run(&self, run: &ProgramRun, rule: Kept) -> Option<PlanRun> {
         let now = self.clock.now();
         let last = self.plans.last();
         let (file, version, kept) = last.get(&run.program)?;
@@ -880,7 +959,21 @@ impl ProgramService {
             .to_std()
             .is_ok_and(|age| age < PLAN_RUN_EVERY);
         let pinned = matches!(kept.answer, PlanRunAnswer::Unknown { pinned: true });
-        (*file == run.file && *version == run.version && (pinned || young)).then(|| kept.clone())
+        let taken = match rule {
+            Kept::YoungOrPinned => pinned || young,
+            Kept::AnyAge => true,
+            Kept::Pinned => pinned,
+        };
+        (*file == run.file && *version == run.version && taken).then(|| kept.clone())
+    }
+
+    /// The held answer of plugin `id`'s commands' check, whatever its age;
+    /// a check of them (younger than [`USABLE_FOR`]) only when none is held.
+    async fn held_or_checked(&self, id: &str) -> Option<CommandsChecked> {
+        if let Ok(Some(held)) = self.plugins.held_commands(id) {
+            return Some(held);
+        }
+        self.plugins.checked_commands(id, USABLE_FOR).await.ok()
     }
 
     /// Records a plan run's readings, seen at `at`, through the limits
@@ -1302,6 +1395,33 @@ impl ProgramService {
             Derived::Refused(unusable) => Err(unusable),
             // Nothing is known of its command: this daemon cannot run it.
             Derived::Unchecked => Err(Unusable::Unsupported { program }),
+        }
+    }
+
+    /// `runnable` for a sign-in check nobody asked for: from the held answer
+    /// of `program`'s commands' check, whatever its age, so it runs no
+    /// version check of its own; `runnable` itself only when none is held
+    /// (the daemon's start, or after the program's plugin is installed,
+    /// turned on or given settings) or the held answer does not name the
+    /// program's command.
+    ///
+    /// # Errors
+    /// What `runnable` refuses: under the guard, turned off or not ready
+    /// before any answer is read; then what the held answer says.
+    pub async fn runnable_held(&self, program: AgentProgram) -> Result<ProgramRun, Unusable> {
+        let held = self.provider(program).and_then(|provider| {
+            self.plugins
+                .held_commands(&provider.plugin_id)
+                .ok()
+                .flatten()
+        });
+        let Some(held) = held else {
+            return self.runnable(program).await;
+        };
+        match self.derive(program, Some(&held)) {
+            Derived::Run(run) => Ok(run),
+            Derived::Refused(unusable) => Err(unusable),
+            Derived::Unchecked => self.runnable(program).await,
         }
     }
 
