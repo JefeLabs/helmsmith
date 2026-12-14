@@ -41,6 +41,10 @@
 //!   After a create's silence Save stays off for good, and the menus and
 //!   boxes go off with it, as in a saved sheet: an edit there would go
 //!   nowhere. An update may be sent again. Nothing is ever created twice.
+//! - **An update replaces the operation as the daemon has it,** also one
+//!   sent after a reconnect over a copy read before the drop: the draft is
+//!   what the person means to save, and the daemon's `PUT` replaces the
+//!   whole operation.
 //! - **A save that is out cannot be closed:** `Cancel` is off and Escape does
 //!   nothing until the answer or the timeout, so no answer is lost.
 //! - **Enter saves nothing and an outside click closes nothing:** what was

@@ -156,7 +156,8 @@ impl OperationsModel {
         self.reread
     }
 
-    /// The watch began read `number`: the marks are cleared, and the calls events change from now on are kept over the answer's.
+    /// The watch began read `number`: the marks are cleared, and the calls
+    /// events change from now on are kept over the answer's.
     pub fn read_started(&mut self, number: u64) {
         self.reread = false;
         self.touched.clear();

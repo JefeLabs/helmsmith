@@ -435,6 +435,12 @@ impl CallSheet {
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
                     if matches!(event, ConnectionEvent::Dropped) {
+                        // Given up, where the monitor sheet cancels its read:
+                        // a preview answer queued at the drop lands as one
+                        // answered just before it, which the sheet keeps by
+                        // design. Start is held by `operations_current` until
+                        // a read after the reconnect, and the daemon reads
+                        // everything again at Start.
                         this.previewing.give_up();
                     }
                     cx.notify();

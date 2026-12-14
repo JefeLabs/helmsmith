@@ -25,12 +25,13 @@
 //! The watch then reads the operations, the follow-ups and the caps (and the
 //! calls, while they have not answered) once more, but only while
 //! connected, never while a read is out, and no sooner than [`REREAD_GAP`]
-//! after the last read began, so a burst of events is read once. An event that arrives while a read is out leaves the mark set,
-//! so exactly one more read follows it. A follow-up's note follows the
-//! runtime's agent defaults, which the daemon publishes no event for: when
-//! the defaults read change from one record to a different one, the watch
-//! marks the follow-ups to be read again (`Action::FollowUpsStale`, which
-//! leaves the operations current). The defaults' first read marks nothing.
+//! after the last read began, so a burst of events is read once. An event
+//! that arrives while a read is out leaves the mark set, so exactly one more
+//! read follows it. A follow-up's note follows the runtime's agent defaults,
+//! which the daemon publishes no event for: when the defaults read change
+//! from one record to a different one, the watch marks the follow-ups to be
+//! read again (`Action::FollowUpsStale`, which leaves the operations
+//! current). The defaults' first read marks nothing.
 //!
 //! When the connection drops, the reads in flight are given up, the watch is
 //! idle and it marks the model stale (`Action::OperationsStale`): what the
