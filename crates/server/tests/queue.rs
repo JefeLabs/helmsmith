@@ -3389,8 +3389,12 @@ async fn a_start_that_meets_a_late_hold_leaves_the_intent_queued_with_no_error()
     programs.lift_hold(CLAUDE).await.unwrap();
     f.wait_sent(complete.id).await;
     let (base, intents) = f.queued_behind(&["queued"]).await;
-    f.mark_resolved(base.id).await;
+    // Armed before the base resolves: the first intent's agent wakes the
+    // scheduler at times the test does not control, and a pass that finds
+    // the queued intent ready must already meet the hold. Until then nothing
+    // can start: the only queued intent waits on the base.
     armed.store(true, Ordering::SeqCst);
+    f.mark_resolved(base.id).await;
     f.sched().run_pass().await;
     f.assert_waiting(&intents[0]).await;
     assert_eq!(f.all_agents().await.len(), 1, "only the first intent's");
