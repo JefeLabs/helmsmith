@@ -281,11 +281,12 @@ const INSTALLED_FROM_SETTINGS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
 const RUNS_AGENTS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
 
 /// None of the agent programs this build runs agents with is there
-/// ([`RUNS_AGENTS`]), whether or not Codex is.
+/// ([`RUNS_AGENTS`]), whether or not Codex is: the sentence names the two,
+/// so it stays true with Codex there.
 pub fn no_agent_program_text(name: &str) -> String {
     let installed = INSTALLED_FROM_SETTINGS.map(Tool::shown).join(" or ");
     format!(
-        "No agent program is installed on {name}, so agents cannot run there yet. Once the \
+        "Neither Claude Code nor agy is installed on {name}, so agents cannot run there yet. Once the \
          daemon runs, install {installed} from Settings, Agent defaults (with mise), or install \
          one by hand there, and sign in there. SmithAgents never signs in for you."
     )

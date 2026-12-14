@@ -73,7 +73,7 @@
 3. **"Reset time believed" is read from the limits status.** `ProgramHold` carries no flag: the daemon sets a `limit` hold's `until` to a believed reset, or to a back-off. A `limit` hold whose `until` equals the `resets_at` of a plan window of the same program in the limits status reads the "resets" form; any other reads the "tried again" form. *Cost if wrong:* a line says "Claude Code is tried again at 12:40 PM" where "It resets at 12:40 PM" was meant: the same time, still true.
 4. **A held program's lines, by reason.** Waiting and Queue held keep the built lines for every sign-in reason (`refused` included: the built words differ from the design's and stay). This plan adds `limit`, `failing` and probing (of those two), after the sign-in hold and before any limits hold. The program's block in Agent defaults and the runtime's info list every held program: the design's line for `limit`, `refused`, `failing` and probing; `sign_ins_vm::held_line` for the other sign-in reasons; `PROGRAM is held.` for a reason this build does not know. Try again shows where `HoldReason::lifted_by_try_again` is true and the hold is not probing. *Cost if wrong:* a sign-in reason's line in two wordings (Sign-ins' and Agent defaults').
 5. **Which programs a menu offers.** Usable is every state but `turned_off`, `unsupported`, `missing` and `too_old` (the daemon's own rule). A program that is not usable, or that the status does not list, is in the menu, disabled, with its status line under its name and at the end of its accessible label (`PROGRAM, LINE`). The Kit's menu item has no tooltip, so the design's tooltip becomes that line. **No status, no choice:** while the programs status is unknown, the Program menu, New agent's program menu and the intent's Program menu are disabled; New agent's own click still works. *Cost if wrong:* an older daemon without `GET /v1/programs` gets no program menus.
-6. **Codex: shown, never offered.** It reads `unsupported`, so it is disabled in every menu, and its block shows its status line alone (no Model, Effort or Install). The remote check's new install clause leaves it out. With no program found (the design's sentence and clause): `No agent program is installed on NAME, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you.` With some missing, E1's `Not found on NAME: …` sentence stays and gains a third sentence, this plan's own (the design gives the clause to the first sentence alone): it names only the missing ones among Claude Code and agy, and is left out when only Codex is missing. *Cost if wrong:* Codex's model cannot be set in the app until Codex runs (the API still can).
+6. **Codex: shown, never offered.** It reads `unsupported`, so it is disabled in every menu, and its block shows its status line alone (no Model, Effort or Install). The remote check's new install clause leaves it out. With no program found (the design's sentence and clause): `No agent program is installed on NAME, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you.` (Since built: the sentence starts `Neither Claude Code nor agy is installed on NAME`, and shows whenever both are missing, Codex there or not; Codex is never named as a program agents can use.) With some missing, E1's `Not found on NAME: …` sentence stays and gains a third sentence, this plan's own (the design gives the clause to the first sentence alone): it names only the missing ones among Claude Code and agy, and is left out when only Codex is missing. *Cost if wrong:* Codex's model cannot be set in the app until Codex runs (the API still can).
 7. **An `unsupported` line is always the daemon's `message`.** Every built-in program, Codex included, has an agent provider (`crates/server/src/plugins/embedded/codex.toml`, adapter `codex`), so the daemon sends its `plugin_id`, its `command` and its own sentence: `This daemon cannot run Codex yet.` (`crates/server/src/programs.rs:259`, set at `:1711` and `:1715`), or agy's refusal of `--gemini_dir` (`:292-294`, `:1730`). The app never matches a daemon sentence to choose its own words. With no `message` (a daemon that sends none), the line is the design's `This version of SmithAgents cannot run PROGRAM yet.`. *Cost if wrong:* the line reads "This daemon cannot run …" where the design writes "This version of SmithAgents cannot run …".
 8. **agy's default model is a constant**, `gemini-4-carbon-medium`, its manifest's `default_model` (the design names an older model). `ProgramStatus` carries no default model and the wire does not change, so the constant is the app's only source. The Model menu's first item names it (Decision 9), and so does agy's note `agy's model names carry their effort, as gemini-4-carbon-medium does.` A test reads `crates/server/src/plugins/embedded/agy.toml` and fails when its `default_model` changes, and reads `claude-code.toml` to hold that Claude Code's names none. *Cost if wrong:* none while the test holds.
 9. **Model and Effort are menus, built by D7 plan 2's `chat_vm::program_model_menu` and `program_effort_menu`**: the composer's own lists and rules. Model: the first item (`None`: the program's own model), then the status's `models` as the composer shows each, then a stored model the list lacks, by its id, checked. Effort: `Default thinking`, then the status's `efforts` (`Low thinking` … `Max thinking`), then a stored level the list lacks, checked. The first item names what clearing the setting runs. `program_model_menu` names in its parenthesis the model its `defaults` give the program, by that model's listed words (`model_item`: its label, and its note after ` · `), or by its id when the list lacks it, and reads `Default` alone with none. So it is never given the stored record (its first item would name the very model it clears); it is given `cleared_defaults(program)`: for agy a record whose agy model is `AGY_DEFAULT_MODEL`, which reads `Default (Gemini 4 Carbon (Medium))` with agy's manifest's list (`agy.toml:26`); `None` for Claude Code, whose manifest names no default model, which reads `Default`. Effort's defaults are `None` (no manifest names a default level): `Default thinking`. A program that lists no model and stores none has no Model menu, and one that lists no level has no Effort menu (agy has its note instead; Codex is Decision 6's). The daemon's refusal of a change shows under its menu. Both menus are disabled while the agent defaults are not read. *Cost if wrong:* a model the status does not list is set through the API only, as in the composer.
@@ -179,6 +179,7 @@ The Model and Effort menus' items are the composer's (`chat_vm`, Decision 9): bu
   pub fn by_hand_text(entry: &ProgramStatus) -> Option<String>;
   pub fn install_question(plan: &InstallPlan) -> String;
   pub fn installed_text(installed: &[InstallItem]) -> Option<String>;
+  // (`agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`. `uses_key` is `own_sign_in`.)
   pub fn agy_uses_key(overview: Option<&SignInsOverview>) -> Option<bool>;
   pub fn agy_shared_text(place: &Where, others_here: bool, uses_key: Option<bool>) -> Option<String>;
   /// What `program` runs with once its own model is cleared, as `program_model_menu`'s `defaults`: for agy a
@@ -188,6 +189,7 @@ The Model and Effort menus' items are the composer's (`chat_vm`, Decision 9): bu
   pub fn with_model(defaults: AgentDefaults, program: AgentProgram, model: Option<String>) -> AgentDefaults;
   pub fn with_effort(defaults: AgentDefaults, program: AgentProgram, effort: Option<Effort>) -> AgentDefaults;
   /// What a block needs besides its entry; `defaults` is the stored record, `None` while it is not read.
+  // (Its field `agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`.)
   #[derive(Clone, Copy)]
   pub struct BlockFacts<'a> { pub place: &'a Where, pub others_here: bool, pub agy_uses_key: Option<bool>, pub defaults: Option<&'a AgentDefaults>, pub limits: Option<&'a LimitsStatus>, pub now: DateTime<Utc>, pub zone: &'a dyn LocalZone }
   #[derive(Clone, PartialEq, Eq)]
@@ -300,7 +302,7 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
 | | SSH, no `@` | `Uses the Google sign-in stored for the user it signs in as on {HOST}, the same as every runtime that runs agy there as that user without an API key. To give this runtime a sign-in of its own, give it a Gemini API key (GEMINI_API_KEY in Secrets).` |
 | | `uses_key` is `Some(true)` or `None` | `None` |
 
-`install_offered` is `missing` or `too_old`, `installable`, and both `plugin_id` and `command` present. `try_again_shown` is a hold whose reason is `lifted_by_try_again()` and that is not probing. `agy_uses_key` is `None` without an overview or an agy agents row, else whether its `variables` hold `GEMINI_API_KEY`. `program_block`: `unsupported` gives the status line and agy's lines only; any other state gives every part. `status` is `None` when the state is `signed_out` and `held` is `Some` (the hold's line is drawn once). `agy_lines` are `AGY_FAQ_TEXT`, the shared sentence when `Some`, then `AGY_OWN_FOLDER_TEXT`. `model` is `program_model_menu(entry.program, stored, Some(entry), cleared_defaults(entry.program).as_ref())` and `effort` is `program_effort_menu(entry.program, stored, Some(entry), None)`, each `stored` being `facts.defaults`' for the program (`None` while not read): Decision 9. `model_note` is `AGY_MODEL_NOTE` for agy while `model` is `Some`. `install` is `Install` when `install_offered`, else `ByHand` when `by_hand_text` is `Some`.
+`install_offered` is `missing` or `too_old`, `installable`, and both `plugin_id` and `command` present. `try_again_shown` is a hold whose reason is `lifted_by_try_again()` and that is not probing. `agy_uses_key` is `None` without an overview or an agy agents row, else whether its `variables` hold `GEMINI_API_KEY` (renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`). `program_block`: `unsupported` gives the status line and agy's lines only; any other state gives every part. `status` is `None` when the state is `signed_out` and `held` is `Some` (the hold's line is drawn once). `agy_lines` are `AGY_FAQ_TEXT`, the shared sentence when `Some`, then `AGY_OWN_FOLDER_TEXT`. `model` is `program_model_menu(entry.program, stored, Some(entry), cleared_defaults(entry.program).as_ref())` and `effort` is `program_effort_menu(entry.program, stored, Some(entry), None)`, each `stored` being `facts.defaults`' for the program (`None` while not read): Decision 9. `model_note` is `AGY_MODEL_NOTE` for agy while `model` is `Some`. `install` is `Install` when `install_offered`, else `ByHand` when `by_hand_text` is `Some`.
 
 - [ ] **Step 1: Write the failing tests** (`crates/app/tests/programs_vm.rs`)
 
@@ -595,6 +597,7 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
       assert!(agy_shared_text(&alias, false, Some(false)).is_some_and(|t| t.contains("for the user it signs in as on build.example")));
       assert_eq!(agy_shared_text(&here(), true, Some(true)), None);
       assert_eq!(agy_shared_text(&here(), true, None), None);
+      // (`agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`.)
       assert_eq!(agy_uses_key(Some(&overview_with(&["GEMINI_API_KEY"]))), Some(true));
       assert_eq!(agy_uses_key(Some(&overview_with(&[]))), Some(false));
       assert_eq!(agy_uses_key(Some(&SignInsOverview { interval_mins: None, sign_ins: vec![] })), None);
@@ -604,6 +607,7 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
   #[test]
   fn a_block_has_the_parts_its_state_allows() {
       let place = here();
+      // (`agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`.)
       let facts = BlockFacts { place: &place, others_here: false, agy_uses_key: Some(false), defaults: None, limits: None, now: now(), zone: &zone() };
       let agy = program_block(&program_entry(AgentProgram::Agy, ProgramState::Ok), &facts);
       assert_eq!(agy.status.map(|l| l.text).as_deref(), Some("Version 1.5.18 · /path/to/agy"));
@@ -644,6 +648,7 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
       let mut stored = AgentDefaults::default();
       stored.programs.claude_code.model = Some("claude-next".into());
       stored.programs.claude_code.effort = Some(Effort::Max);
+      // (`agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`.)
       let facts = BlockFacts { place: &place, others_here: false, agy_uses_key: None, defaults: Some(&stored), limits: None, now: now(), zone: &zone() };
       let mut claude = program_entry(AgentProgram::ClaudeCode, ProgramState::Ok);
       claude.efforts = vec![Effort::Low, Effort::Medium, Effort::High];
@@ -681,6 +686,7 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
       let place = dev();
       let mut stored = AgentDefaults::default();
       stored.programs.agy.model = Some("model-5ecret".into());
+      // (`agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`.)
       let facts = BlockFacts { place: &place, others_here: false, agy_uses_key: Some(false), defaults: Some(&stored), limits: None, now: now(), zone: &zone() };
       let old = ProgramStatus {
           path: Some("/path/to/5ecret/agy".into()),
@@ -723,6 +729,8 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
   In `crates/app/tests/check_vm.rs`, the pins of the two sentences (lines 767 to 824 on `main`) move to Decision 6's words:
 
   ```rust
+  // (Since built: this one starts "Neither Claude Code nor agy is installed on build box", and "agy missing" below
+  // reads "can use Claude Code only": Codex is never named as a program agents can use.)
   // none found
   "No agent program is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you."
   // agy and Codex missing
@@ -1118,7 +1126,7 @@ The texts, as the functions give them (`NAME` is `entry.name`; the time function
 - Test: `crates/app/tests/agent_programs.rs`, `crates/app/tests/app_root.rs`, `crates/app/tests/runtimes_through_the_worker.rs`, `crates/app/tests/workspace_runtimes.rs`; every Settings test window (Global Constraints) grows by `AGENT_PROGRAMS_ROOM`
 
 **Interfaces:**
-- Consumes: Task 1's `program_block`, `program_choices`, `git_settings_line`, `agy_uses_key`, `with_program` and captions; `ProgramCommands::check_programs`; `DefaultsCoordinator::set_defaults`; `program_command::{failure_text, log_program_end}`; D7 plan 2's `OperationCapsGroup`.
+- Consumes: Task 1's `program_block`, `program_choices`, `git_settings_line`, `agy_uses_key` (renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`), `with_program` and captions; `ProgramCommands::check_programs`; `DefaultsCoordinator::set_defaults`; `program_command::{failure_text, log_program_end}`; D7 plan 2's `OperationCapsGroup`.
 - Produces:
   ```rust
   // views/settings/agent_defaults.rs
@@ -1406,7 +1414,7 @@ With no programs status, the group draws the Program caption, the disabled menu 
 
 - [ ] **Step 3: Implement** as the list above the tests says.
   - A choice in the menu runs `coordinator.set_defaults(DefaultsControl::Program, with_program(stored, program), …)`; `DefaultsControl::Program`'s `error_id` is `PROGRAM_ERROR_ID`.
-  - The group observes `intents`, `connection`, `meta`, `sign_ins` and `appearance`. Its `BlockFacts` come from `where_of(meta.shown_runtime())`, `meta.others_here()`, `agy_uses_key(sign_ins.sign_ins())`, `intents.agent_defaults()`, `intents.limits()`, `conn.now().with_timezone(&Utc)` and `&*conn.zone()` (`ConnectionState::now` is a `DateTime<FixedOffset>`, `zone` a `Box<dyn LocalZone>`).
+  - The group observes `intents`, `connection`, `meta`, `sign_ins` and `appearance`. Its `BlockFacts` come from `where_of(meta.shown_runtime())`, `meta.others_here()`, `agy_uses_key(sign_ins.sign_ins())` (renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`), `intents.agent_defaults()`, `intents.limits()`, `conn.now().with_timezone(&Utc)` and `&*conn.zone()` (`ConnectionState::now` is a `DateTime<FixedOffset>`, `zone` a `Box<dyn LocalZone>`).
   - `SettingsPane::new` builds the group beside `IsolationGroup`, and hands the four groups to `AgentDefaultsSection::new` as one `DefaultsGroups`: five arguments, where a fourth group on its own would make eight (clippy's `too_many_arguments` stops at seven and is not a counted warning, so `-D warnings` fails). The section observes each group as it observes them today, and draws the programs group first, above `QUEUE_LIMIT_LABEL` ("Agents working at once", the design's place); the caps group stays right after the queue limit's help line.
   - The root holds one shell. A private `AppRoot::tell_others_here(&self, cx)` sets `meta.set_others_here(self.list.local_runtime_elsewhere(&self.open_id), cx)` on it. It is called at the end of `AppRoot::new`, after the `build_shell` that replaces the shell (the caller, once `build_shell` returns), and in the `Ok` arm of `save_change`, `save_change_async` and `add_runtime_async` (`app_root.rs:2009-2051` on `main`: an Add through the page with the worker saves the list itself and calls neither of the others), whatever the change. `build_shell` itself does not change.
   - Every Settings test window (Global Constraints) grows by `AGENT_PROGRAMS_ROOM`, 1600 px, and its comment names this group's room too.
@@ -2205,10 +2213,10 @@ While the intent is Complete (before Send) or Queued (before why it waits), the 
 - Test: `crates/app/tests/sign_ins_pane.rs`; every Settings test window (Global Constraints) grows by `AGY_SHARED_ROOM`
 
 **Interfaces:**
-- Consumes: Task 1's `agy_shared_text`, `agy_uses_key`; Task 4's `WorkspaceMeta::others_here`.
+- Consumes: Task 1's `agy_shared_text`, `agy_uses_key` (renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`); Task 4's `WorkspaceMeta::others_here`.
 - Produces: `pub fn sign_in_shared_id(place: SignInPlace, id: &str) -> ElementId` (`row_part(place, id, "shared")`).
 
-No test on `main` pins the whole text of agy's row (`git grep` for `agents:agy`, `sign_in_faq_id` and `AGY_FAQ_TEXT` in `crates/app/tests`: the assign form's FAQ alone, at `sign_ins_pane.rs:2369`), and `sign_ins_overview()` has no agy row. On agy's agents row (popover and Settings), under the FAQ sentence: `agy_shared_text(&where_of(meta.shown_runtime()), meta.others_here(), agy_uses_key(Some(overview)))` when it is `Some`. `SignInRows` already observes `meta`. The Settings pane draws every section in one scroll, so the sentence makes Settings taller: it gets a room of its own.
+No test on `main` pins the whole text of agy's row (`git grep` for `agents:agy`, `sign_in_faq_id` and `AGY_FAQ_TEXT` in `crates/app/tests`: the assign form's FAQ alone, at `sign_ins_pane.rs:2369`), and `sign_ins_overview()` has no agy row. On agy's agents row (popover and Settings), under the FAQ sentence: `agy_shared_text(&where_of(meta.shown_runtime()), meta.others_here(), agy_uses_key(Some(overview)))` when it is `Some` (`agy_uses_key` was renamed `agy_on_own_sign_in`; it also reads `AGY_ADC_AUTH`). `SignInRows` already observes `meta`. The Settings pane draws every section in one scroll, so the sentence makes Settings taller: it gets a room of its own.
 
 - [ ] **Step 1: Write the failing tests** (`crates/app/tests/sign_ins_pane.rs`, with its `open_with`, `label_of`, `is_shown` and `with_window`)
 
