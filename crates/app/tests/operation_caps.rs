@@ -807,15 +807,28 @@ fn caps_read_before_a_change_answers_leave_the_change_s_caps_offered(cx: &mut Te
     fake.answer_follow_ups(Ok(Vec::new()));
     fake.answer_caps(Ok(caps(Some(2000), Some(5))));
     fake.answer_caps(Ok(caps(Some(2000), Some(10))));
+    let read_state = |cx: &mut TestAppContext| {
+        opened.plugins.read_with(cx, |plugins, _| {
+            let operations = plugins.operations();
+            (operations.reading(), operations.reread_wanted())
+        })
+    };
+    assert_eq!(read_state(cx), (true, false), "the read is out");
     for _ in 0..3 {
         fake.release_last();
     }
     frame(cx, window);
     assert_eq!(
+        read_state(cx),
+        (false, false),
+        "the read's answer has not landed alone"
+    );
+    assert_eq!(
         text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(),
         Some("5"),
-        "the read's answer has not landed"
+        "the read's caps are not shown"
     );
+    // Off only because the change is still out.
     assert_eq!(
         disabled(cx, window, RUN_CAP_DEFAULT_ID),
         Some(true),
