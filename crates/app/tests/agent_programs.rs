@@ -1174,9 +1174,9 @@ fn an_installed_line_waits_for_a_status_whose_entry_of_its_program_changed(
         installed,
         "agy's entry showing the install is the status the line stands against"
     );
-    let mut checked_again = ready;
-    checked_again.programs[1].checked_at = Some(utc("2026-11-28T15:10:00Z"));
-    dispatch(cx, &opened, Action::ProgramsLoaded(checked_again));
+    let mut newer = ready;
+    newer.programs[1].version = Some("1.6.0".into());
+    dispatch(cx, &opened, Action::ProgramsLoaded(newer));
     assert_eq!(
         agy_install_result(cx, &opened),
         None,
@@ -1215,6 +1215,71 @@ fn a_status_published_during_the_install_keeps_the_installed_line(cx: &mut TestA
     let mut later = read_again;
     later.git = git_missing();
     dispatch(cx, &opened, Action::ProgramsLoaded(later));
+    assert_eq!(
+        agy_install_result(cx, &opened),
+        None,
+        "a later status ends it"
+    );
+}
+
+/// [`three_programs`] once agy's commands were checked again, agy still
+/// missing: its entry differs only by when it was checked.
+fn agy_checked_again() -> ProgramsStatus {
+    let mut status = three_programs();
+    status.programs[1].checked_at = Some(utc("2026-11-28T15:05:00Z"));
+    status
+}
+
+#[gpui_kit::test]
+fn a_due_installed_line_sets_aside_a_change_of_when_agy_was_checked(cx: &mut TestAppContext) {
+    let opened = open(cx, AgentDefaults::default(), Some(three_programs()), None);
+    opened.programs.queue_install(Ok(agy_installed()));
+    install_agy(cx, &opened);
+    let installed = Some("Installed: mise 2026.11.9, agy.");
+    // agy's commands were checked again while it was installed; the status
+    // read again after the install has not come yet.
+    dispatch(cx, &opened, Action::ProgramsLoaded(agy_checked_again()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "a status that changes only when agy was checked keeps the line"
+    );
+    dispatch(cx, &opened, Action::ProgramsLoaded(agy_ready()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "the status that shows the install is the one the line stands against"
+    );
+    let mut newer = agy_ready();
+    newer.programs[1].version = Some("1.6.0".into());
+    dispatch(cx, &opened, Action::ProgramsLoaded(newer));
+    assert_eq!(
+        agy_install_result(cx, &opened),
+        None,
+        "a later change of another field of agy's entry ends it"
+    );
+}
+
+#[gpui_kit::test]
+fn a_change_of_when_agy_was_checked_before_the_answer_is_not_the_status_read_again(
+    cx: &mut TestAppContext,
+) {
+    let opened = open(cx, AgentDefaults::default(), Some(three_programs()), None);
+    install_agy(cx, &opened);
+    // agy's commands were checked again while it was installed, and that
+    // status reaches the view before the answer.
+    dispatch(cx, &opened, Action::ProgramsLoaded(agy_checked_again()));
+    opened.programs.answer_install(Ok(agy_installed()));
+    frame(cx, opened.window);
+    let installed = Some("Installed: mise 2026.11.9, agy.");
+    assert_eq!(agy_install_result(cx, &opened).as_deref(), installed);
+    dispatch(cx, &opened, Action::ProgramsLoaded(agy_ready()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "the status read again after the install is the one the line stands against"
+    );
+    dispatch(cx, &opened, Action::ProgramsLoaded(later_status()));
     assert_eq!(
         agy_install_result(cx, &opened),
         None,

@@ -203,6 +203,21 @@ fn entry_of(status: Option<&ProgramsStatus>, program: AgentProgram) -> Option<&P
     status.and_then(|status| program_status(status, program))
 }
 
+/// Whether `a` and `b` are the same entry, or both none, but for when the
+/// program was checked: `checked_at` is set aside, as the daemon sets it
+/// aside when it judges whether its status changed. Every other field
+/// counts, a hold's `since` and `until` too: they say when a hold began and
+/// when it ends.
+fn same_but_for_times(a: Option<&ProgramStatus>, b: Option<&ProgramStatus>) -> bool {
+    let without_times = |entry: Option<&ProgramStatus>| {
+        entry.map(|entry| ProgramStatus {
+            checked_at: None,
+            ..entry.clone()
+        })
+    };
+    without_times(a) == without_times(b)
+}
+
 /// What an item of a block's Model or Effort menu sets: a program's model,
 /// or its effort (`None`: cleared).
 #[derive(Clone)]
@@ -307,8 +322,9 @@ struct ProgramsLine {
     status: Option<ProgramsStatus>,
     /// An answered install's line, left before its program's entry showed
     /// the install: it stands against the first status whose entry of the
-    /// program differs from `status`'s (the one read again after the
-    /// install), not against `status`.
+    /// program differs from `status`'s other than in when it was checked
+    /// (the one read again after the install, [`same_but_for_times`]), not
+    /// against `status`.
     reread_due: bool,
 }
 
@@ -327,7 +343,8 @@ impl ProgramsLine {
     /// The line once `status` is shown: kept while it is the status the
     /// line stands against, else gone; a line whose install's status is due
     /// stands against `status` when its entry of the program shows the
-    /// install, and is kept as it is when it does not.
+    /// install, and is kept as it is when it does not (a change of when the
+    /// program was checked alone shows nothing).
     fn seen(mut self, status: &ProgramsStatus) -> Option<Self> {
         if self.status.as_ref() == Some(status) {
             return Some(self);
@@ -336,7 +353,10 @@ impl ProgramsLine {
             return None;
         }
         let program = self.control.installs()?;
-        if entry_of(self.status.as_ref(), program) != program_status(status, program) {
+        if !same_but_for_times(
+            entry_of(self.status.as_ref(), program),
+            program_status(status, program),
+        ) {
             self.status = Some(status.clone());
             self.reread_due = false;
         }
@@ -619,8 +639,8 @@ impl AgentProgramsGroup {
     /// block; nothing when the answer names nothing (an older daemon's). It
     /// stands against the status read again after the install: the one shown
     /// now when `program`'s entry in it differs from `before` (its entry
-    /// when the install was sent), else the first that brings such an
-    /// entry.
+    /// when the install was sent) other than in when it was checked
+    /// ([`same_but_for_times`]), else the first that brings such an entry.
     fn keep_installed(
         &mut self,
         program: AgentProgram,
@@ -632,7 +652,7 @@ impl AgentProgramsGroup {
             return;
         };
         let status = self.services.intents.read(cx).programs().cloned();
-        let reread_due = entry_of(status.as_ref(), program) == before;
+        let reread_due = same_but_for_times(entry_of(status.as_ref(), program), before);
         self.install = Some(ProgramsLine {
             control: ProgramsControl::Install(program),
             text,
