@@ -1259,6 +1259,38 @@ fn a_read_whose_answer_came_as_the_link_dropped_stays_unread(cx: &mut TestAppCon
     assert!(drawn(cx, window, ON_ALERT_TRY_AGAIN_ID));
 }
 
+#[gpui_kit::test]
+fn a_read_after_a_drop_says_no_earlier_refusal(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    open_sheet(cx, &opened, "m1", None);
+    choose(cx, window, ON_ALERT_OPERATION_ID, 1);
+    opened
+        .fake
+        .answer_set_on_alert(Err(FakeOperations::api_error(
+            400,
+            "invalid_on_alert",
+            "an each monitor runs an operation on one record",
+        )));
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID).as_deref(),
+        Some("an each monitor runs an operation on one record")
+    );
+    drop_link(cx, &opened);
+    reconnect(cx, &opened);
+    assert_eq!(text(cx, window, ON_ALERT_SAID_ID), Some(unanswered()));
+    // Read again: what it read is all the sheet says.
+    opened.fake.answer_on_alert(Ok(None));
+    click(cx, window, ON_ALERT_TRY_AGAIN_ID);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID),
+        None,
+        "the refusal of a save before the drop is still said"
+    );
+    assert!(!enabled(cx, window, ON_ALERT_SAVE_ID), "nothing changed");
+}
+
 /// Where `id` is drawn, while it is.
 fn drawn_at(
     cx: &mut TestAppContext,
