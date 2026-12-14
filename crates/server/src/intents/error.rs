@@ -42,7 +42,7 @@ pub enum IntentError {
     /// each named once, at most [`MAX_MORE_REPOS`] (HTTP 400). The sentence
     /// names none of them.
     #[error(
-        "The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most 30."
+        "The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most {MAX_MORE_REPOS}."
     )]
     InvalidRepositories,
     #[error("dependency would create a cycle")]

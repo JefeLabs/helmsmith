@@ -10,6 +10,7 @@ use crate::hosts::{CloneRefusal, HostRefusal};
 use crate::program_hold::hold_sentence;
 use crate::programs::NotAdmitted;
 use crate::secrets::PUSH_CREDENTIAL_COULD_NOT;
+use crate::working_copies::SetRefusal;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -105,6 +106,11 @@ pub enum ServiceError {
     /// ([`ServiceError::logged`]) since it may name a host or a repository.
     #[error("{}", .0.sentence)]
     Clone(CloneRefusal),
+    /// A set of working copies is refused: the sentence of the design,
+    /// logged by its code only ([`ServiceError::logged`]) since it names a
+    /// repository's folder, a branch or a place under the daemon's home.
+    #[error("{}", .0.sentence)]
+    Set(SetRefusal),
     /// `[container_git]`'s token does not resolve: nothing is made, nothing
     /// pushed. Its sentence is the resolver's (it can name a command), so it
     /// is never logged: its class is [`PUSH_CREDENTIAL_COULD_NOT`]. The code
@@ -181,6 +187,7 @@ impl ServiceError {
             Self::Sandbox(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::Host(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::Clone(r) => Cow::Owned(format!("refused: {}", r.code.code())),
+            Self::Set(r) => Cow::Owned(format!("refused: {}", r.code.code())),
             Self::AgentFiles(r) => Cow::Owned(format!("refused: {}", r.code())),
             Self::ModeUnsupported
             | Self::ModeUnavailable
@@ -237,6 +244,7 @@ impl ServiceError {
             Self::Sandbox(r) => (r.code.status(), r.code.code()),
             Self::Host(r) => (r.code.status(), r.code.code()),
             Self::Clone(r) => (r.code.status(), r.code.code()),
+            Self::Set(r) => (r.code.status(), r.code.code()),
             Self::AgentFiles(r) => {
                 let status = match r {
                     FilesRefusal::InvalidPath => S::BAD_REQUEST,

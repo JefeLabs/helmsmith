@@ -3728,6 +3728,48 @@ fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
     }
 }
 
+// And a set's, answered with its code's status: its sentence names a
+// repository's folder, a branch or a place.
+#[test]
+fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
+    use crate::working_copies::{
+        branch_taken, copy_failed, in_the_way, unusable, UnitKey, Unusable,
+    };
+    let unit = UnitKey::Intent(IntentId::new());
+    for (refusal, status, code) in [
+        (
+            unusable(Some("shop-api"), Unusable::FolderGone),
+            StatusCode::CONFLICT,
+            "repository_unusable",
+        ),
+        (
+            in_the_way("shop-api", &unit, "shop-api"),
+            StatusCode::CONFLICT,
+            "worktree_exists",
+        ),
+        (
+            branch_taken("shop-api", "intent/fix-login"),
+            StatusCode::CONFLICT,
+            "branch_exists",
+        ),
+        (
+            copy_failed("shop-api"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "git_error",
+        ),
+    ] {
+        let sentence = refusal.sentence.clone();
+        let refused = ServiceError::Set(refusal);
+        assert_eq!(refused.status_and_code(), (status, code));
+        assert_eq!(refused.logged(), format!("refused: {code}"));
+        assert_eq!(refused.to_string(), sentence);
+        assert!(
+            !refused.logged().contains("shop-api"),
+            "{code} is logged with its sentence"
+        );
+    }
+}
+
 #[test]
 fn a_program_that_cannot_run_is_logged_by_class() {
     use crate::intents::IntentError;

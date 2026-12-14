@@ -35,3 +35,4 @@ pub mod tasks;
 mod test_log;
 pub mod tls;
 pub mod ui_stream;
+pub mod working_copies;
