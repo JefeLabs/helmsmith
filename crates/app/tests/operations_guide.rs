@@ -19,7 +19,7 @@ use smithagents_app::actions_vm::{
 use smithagents_app::agent_card_vm;
 use smithagents_app::call_vm::{MAX_RUN_NOTICES, START_LABEL};
 use smithagents_app::on_alert_vm::{
-    NO_INTENT_TEXT, PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, WHEN_IT_ALERTS_LABEL,
+    PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, WHEN_IT_ALERTS_LABEL,
 };
 use smithagents_app::operation_form_vm::{
     caps_unread_text, form_fields, APPLIES_TO_LABEL, CHOOSE_PROGRAM_TEXT, INSERT_LABEL,
@@ -40,7 +40,7 @@ const PART: &str = "### Prompt-based operations in the app";
 const NEXT: &str = "### Going back";
 
 /// What the guides used to say, now false.
-const OLD_SENTENCES: [&str; 7] = [
+const OLD_SENTENCES: [&str; 8] = [
     "The daemon's side is built; the app's is not.",
     "An action takes at most 50 records.",
     "the most one action takes",
@@ -48,16 +48,18 @@ const OLD_SENTENCES: [&str; 7] = [
     "In the app: the editor of a prompt-based operation, its buttons on a table and an alert's row, the call sheet, a monitor's operation in its sheet, and the caps in Settings",
     "They are not in the app yet.",
     "Each run is told once in the window",
+    "An operation that makes an intent is not listed: a monitor never makes an intent by itself.",
 ];
 
 /// What `docs/plugins.md` says in their place.
-const NEW_SENTENCES: [&str; 6] = [
+const NEW_SENTENCES: [&str; 7] = [
     "In the app they are made, listed, called and set on monitors (in the app). Everything below can also be done through the API.",
     "In the app: a row operation on a table's row (it is on the Record panel), a monitor's operation in the monitor's own sheet (it is set from the monitor's row), a call per record over a selection, and an operation that proposes a plugin action.",
     "While the view's resource has an action or a prompt-based operation of scope selection, the first cell of each record row of a tool's table (not of a child row) has a checkbox.",
     "At most 50 records are marked: a 51st says",
     "offers the plugin's actions and the prompt-based operations of scope selection for the records marked, in the table's order, and has Clear.",
     "They are cleared once an action's runs exist, or once an operation's Start makes its call, unless they were changed while Start waited; a question or a call sheet that was cancelled keeps them.",
+    "Every operation that applies is listed, those that make an intent too.",
 ];
 
 /// What `docs/limits.md` says in its place.
@@ -153,7 +155,6 @@ fn the_part_quotes_the_app_s_own_words() {
         INSERT_LABEL,
         START_LABEL,
         WHEN_IT_ALERTS_LABEL,
-        NO_INTENT_TEXT,
         PLUGINS_UNREAD_TEXT,
         agent_card_vm::OPERATION_LABEL,
         RECORD_CAP_LABEL,
