@@ -852,9 +852,12 @@ impl ProgramService {
     /// answer of its commands' check, whatever its age (a check of them only
     /// when none is held), then the last plan run of that file and version,
     /// whatever its age, so the check adds no run of its own; with none kept
-    /// (the daemon's start, or the first check after an install through
-    /// SmithAgents finds a new file or version), a new run, as `plan_run`
-    /// makes one. `None` as `plan_run`.
+    /// (the daemon's start, or the first check after agy is found at another
+    /// file or version, however it was found: an install through
+    /// SmithAgents, or any other check of its commands, such as a message's,
+    /// a new agy agent's, an intent's or an operation's start, or a read of
+    /// the plugin list), a new run, as `plan_run` makes one. `None` as
+    /// `plan_run`.
     pub async fn plan_run_kept(&self, program: AgentProgram) -> Option<PlanRun> {
         self.plan_run_with(program, Kept::AnyAge).await
     }

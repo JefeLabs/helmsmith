@@ -146,11 +146,11 @@ const KEY_KEY: u8 = 2;
 
 /// Whether agy runs on a Gemini API key: the latest of the names' answer
 /// ([`credential_by_names`] is [`AgyCredential::Key`], at the daemon's
-/// start, at Check again and when the secrets change) and an agy run's ([`runs_on_key`], written when the run
-/// builds its environment, never at its end). One cell, the latest writer
-/// wins; shared by the program service, each [`AgyHarness`] it makes and the
-/// limits monitor (a clone is the same cell). Not known until one of them
-/// wrote it.
+/// start, at Check again and when the secrets change) and an agy run's
+/// ([`runs_on_key`], written when the run builds its environment, never at
+/// its end). One cell, the latest writer wins; shared by the program
+/// service, each [`AgyHarness`] it makes and the limits monitor (a clone is
+/// the same cell). Not known until one of them wrote it.
 #[derive(Clone, Default, Debug)]
 pub struct AgyKeyUse {
     cell: Arc<AtomicU8>,
