@@ -2,6 +2,12 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Changed after Task 1 (decision 361):** the version floor below was removed. Automatic intents run under every
+> Claude Code the runtime runs (the Claude Code plugin's own minimum is 2.1.331), and a monitor's "When it alerts…"
+> sheet lists intent operations, with the editor's line "When a monitor runs it, the intent is made and polished at
+> once; no agent starts until you accept it." Task 1's fix round (`.superpowers/sdd/2026-12-14-automatic-intents/task-1-fixes.md`)
+> says what changed; the text below is the plan as first written.
+
 **Goal:** An alert's automatic run of an `intent` operation makes its intent, as a run by hand does, when the runtime's Claude Code is 2.1.346 or later.
 
 **Architecture:** `AUTOMATIC_INTENTS` (`crates/server/src/operations/rules.rs`) becomes `true`.
