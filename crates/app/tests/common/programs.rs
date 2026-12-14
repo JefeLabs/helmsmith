@@ -1,5 +1,6 @@
 //! The daemon's programs status for the tests of the app's isolation
-//! screens and of the chat's modes, models and thinking levels, and
+//! screens, of the chat's modes, models and thinking levels and of the agent
+//! programs' texts (each entry as the daemon sends it), and
 //! [`FakePrograms`], which stands in
 //! for the link's program commands: it records each call and answers it with
 //! the next queued answer, else never. As a fake, it leaves the status's
@@ -8,10 +9,15 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+use chrono::{DateTime, Utc};
 use futures::FutureExt as _;
 use smithagents_app::link::{LinkError, ProgramAnswer, ProgramCommands};
 use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
-use smithagents_core::program::{EngineState, ModelOption, ProgramStatus, ProgramsStatus};
+use smithagents_core::limits::LimitsStatus;
+use smithagents_core::program::{
+    EngineState, GitState, GitStatus, HoldReason, ModelOption, ProgramHold, ProgramState,
+    ProgramStatus, ProgramsStatus,
+};
 
 /// One call of the program commands, as the fake records it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,4 +140,274 @@ pub fn programs_status(state: EngineState) -> ProgramsStatus {
     .unwrap_or_else(|e| panic!("a programs status: {e}"));
     status.container_engine.state = state;
     status
+}
+
+/// Two of agy's models as its manifest lists them
+/// (`crates/server/src/plugins/embedded/agy.toml:26-27`), the first its
+/// `default_model`.
+pub const AGY_MODELS: [(&str, &str); 2] = [
+    ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+    ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+];
+
+/// The daemon's sentence for a missing git (`GIT_MISSING` in
+/// `crates/server/src/programs.rs`).
+pub const GIT_MISSING: &str = "git is not installed on this runtime: no git on the daemon's PATH. Agents need it for every repository that is not a plain folder. Install it there with the system's own installer, then Check again in Settings, Agent defaults.";
+
+/// When [`held`] holds a program: 2026-11-28T14:00:00Z.
+fn held_since() -> DateTime<Utc> {
+    "2026-11-28T14:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("the hold's time is not a time: {e}"))
+}
+
+/// `program`'s entry in `state` as the daemon's `program_status` sends it
+/// (`crates/server/src/programs.rs`): [`unchecked_entry`], then what `state`
+/// adds, each sentence the daemon's own. The daemon sends `signed_out` only
+/// with a sign-in hold: `SignedOut` is
+/// `held(program_entry(program, Ok), HoldReason::SignedOut, None)`.
+pub fn program_entry(program: AgentProgram, state: ProgramState) -> ProgramStatus {
+    let mut entry = unchecked_entry(program);
+    let name = program.name();
+    let command = entry.command.clone().unwrap_or_default();
+    let found = Some(format!("/path/to/{command}"));
+    match state {
+        ProgramState::Ok => {
+            entry.path = found;
+            entry.version = entry.minimum.clone();
+        }
+        ProgramState::UnknownVersion => {
+            entry.path = found;
+            entry.message = Some(format!(
+                "{name} did not say its version; SmithAgents runs it anyway."
+            ));
+        }
+        ProgramState::TurnedOff => {
+            let plugin = entry.plugin_id.clone().unwrap_or_default();
+            entry.message = Some(format!(
+                "{name} is turned off on this runtime (its plugin, {plugin}, is disabled), so this agent cannot run until it is turned on again. Turn the plugin on, then send again."
+            ));
+        }
+        ProgramState::Unsupported => {
+            entry.message = Some(format!("This daemon cannot run {name} yet."));
+        }
+        ProgramState::Missing => {
+            entry.message = Some(format!(
+                "{name} is not installed on this runtime: no {command} where the daemon looks for it. Install it in Settings, Agent defaults, then Check again there."
+            ));
+        }
+        ProgramState::TooOld => {
+            let minimum = entry.minimum.clone().unwrap_or_default();
+            entry.version = Some("0.1.0".into());
+            entry.message = Some(format!(
+                "{name} 0.1.0 is older than {minimum}, the oldest version SmithAgents works with. Update it on this runtime, then Check again in Settings, Agent defaults."
+            ));
+        }
+        ProgramState::SignedOut => {
+            return held(
+                program_entry(program, ProgramState::Ok),
+                HoldReason::SignedOut,
+                None,
+            )
+        }
+        ProgramState::Unchecked => {}
+    }
+    entry.state = state;
+    entry
+}
+
+/// `program`'s entry before any check, as the daemon sends it: its
+/// provider's plugin and command, its manifest's minimum, install link,
+/// modes, models and thinking levels, installable, no check time and no
+/// hold.
+fn unchecked_entry(program: AgentProgram) -> ProgramStatus {
+    let (plugin_id, command, minimum, install_url) = match program {
+        AgentProgram::ClaudeCode => (
+            "claude-code",
+            "claude",
+            "2.1.331",
+            "https://code.claude.com/docs/en/setup",
+        ),
+        AgentProgram::Agy => (
+            "agy",
+            "agy",
+            "1.5.18",
+            "https://antigravity.google/docs/cli/install",
+        ),
+        AgentProgram::Codex => (
+            "codex",
+            "codex",
+            "0.151.0",
+            "https://github.com/openai/codex",
+        ),
+    };
+    let (modes, models, efforts) = match program {
+        AgentProgram::ClaudeCode => (
+            TurnMode::ALL.to_vec(),
+            CLAUDE_CODE_MODELS
+                .iter()
+                .map(|(id, label, note)| model(id, label, *note))
+                .collect(),
+            Effort::ALL.to_vec(),
+        ),
+        AgentProgram::Agy => (
+            vec![TurnMode::Agent],
+            AGY_MODELS
+                .iter()
+                .map(|(id, label)| model(id, label, None))
+                .collect(),
+            vec![],
+        ),
+        AgentProgram::Codex => (vec![TurnMode::Agent], vec![], vec![]),
+    };
+    ProgramStatus {
+        program,
+        plugin_id: Some(plugin_id.into()),
+        name: program.name().into(),
+        command: Some(command.into()),
+        state: ProgramState::Unchecked,
+        path: None,
+        version: None,
+        minimum: Some(minimum.into()),
+        installable: true,
+        install_url: Some(install_url.into()),
+        message: None,
+        checked_at: None,
+        hold: None,
+        modes,
+        models,
+        efforts,
+        sign_in_variables: vec![],
+        sign_in_folder: None,
+    }
+}
+
+/// `entry` held for `reason` since 2026-11-28T14:00:00Z until `until`, not
+/// probing, as the daemon's `with_hold` sends it
+/// (`crates/server/src/programs.rs`): a sign-in reason
+/// (`HoldReason::is_sign_in`) turns `ok` and `unknown_version` into
+/// `signed_out`, its `message` the hold's sentence ([`hold_sentence`]).
+pub fn held(
+    mut entry: ProgramStatus,
+    reason: HoldReason,
+    until: Option<DateTime<Utc>>,
+) -> ProgramStatus {
+    entry.hold = Some(ProgramHold {
+        reason,
+        since: held_since(),
+        until,
+        probing: false,
+    });
+    let runs = matches!(entry.state, ProgramState::Ok | ProgramState::UnknownVersion);
+    if reason.is_sign_in() && runs {
+        entry.state = ProgramState::SignedOut;
+        entry.message = Some(hold_sentence(entry.program, reason));
+    }
+    entry
+}
+
+/// `entry`'s hold probing, as `with_hold` sends a probing hold: a
+/// `signed_out` entry goes back to `ok`, with no `message`.
+pub fn probing(mut entry: ProgramStatus) -> ProgramStatus {
+    let hold = entry
+        .hold
+        .as_mut()
+        .unwrap_or_else(|| panic!("only a held entry can be probing"));
+    hold.probing = true;
+    if entry.state == ProgramState::SignedOut {
+        entry.state = ProgramState::Ok;
+        entry.message = None;
+    }
+    entry
+}
+
+/// The sentence of a hold of a sign-in's reason that the sign-in service did
+/// not set, as the daemon's `hold_sentence` writes it
+/// (`crates/server/src/program_hold.rs`), for the six sign-in reasons.
+fn hold_sentence(program: AgentProgram, reason: HoldReason) -> String {
+    let name = program.name();
+    match reason {
+        HoldReason::Refused => format!(
+            "{name} refused its sign-in, so its agents wait. Sign it in again on this runtime, then press Try again in Settings, Agent defaults."
+        ),
+        HoldReason::AccountOnHold => format!(
+            "the agents' {name} account is on hold, so its agents wait. When it is restored, press Try again on its row in Sign-ins."
+        ),
+        HoldReason::Organization => format!(
+            "the agents' {name} sign-in is not allowed by its organization, so its agents wait. Assign another, then press Try again on its row in Sign-ins."
+        ),
+        HoldReason::SignedOut => format!(
+            "{name} is signed out, so its agents wait. Sign in (Sign-ins shows how), then Check now."
+        ),
+        HoldReason::OtherSignIn => format!(
+            "{name} runs with another sign-in than the one assigned to its agents, so they wait. Sign-ins says which; fix it, then Check now."
+        ),
+        HoldReason::Gone => format!(
+            "the sign-in assigned to {name} cannot be found in Secrets, so its agents wait. Check that the secrets file can be read, assign one again in Sign-ins, or choose the machine's own sign-in there."
+        ),
+        HoldReason::Limit | HoldReason::Failing | HoldReason::Unrecognised => {
+            panic!("{} is not a sign-in's reason", reason.word())
+        }
+    }
+}
+
+/// These entries, git `ok` at `/path/to/git`, version 2.47.1; built on
+/// [`programs_status`]`(EngineState::Unknown)`.
+pub fn status_of(entries: Vec<ProgramStatus>) -> ProgramsStatus {
+    let mut status = programs_status(EngineState::Unknown);
+    status.programs = entries;
+    status.git.path = Some("/path/to/git".into());
+    status.git.version = Some("2.47.1".into());
+    status
+}
+
+/// git missing as the daemon sends it (`ProgramService::check_git`): no
+/// path, no version, [`GIT_MISSING`]; no check time.
+pub fn git_missing() -> GitStatus {
+    GitStatus {
+        state: GitState::Missing,
+        path: None,
+        version: None,
+        message: Some(GIT_MISSING.into()),
+        checked_at: None,
+    }
+}
+
+/// The design's `GET /v1/limits` example (`tests/limits_vm.rs`' `EXAMPLE`,
+/// copied), with one plan window of `program` named `window` resetting at
+/// `resets_at` (RFC 3339), and no hold.
+pub fn limits_with_window(
+    program: AgentProgram,
+    window: &str,
+    resets_at: Option<&str>,
+) -> LimitsStatus {
+    serde_json::from_value(serde_json::json!({
+        "at": "2026-11-28T15:04:05Z",
+        "machine": {
+            "cpu_percent": 91.3,
+            "memory": {"available_bytes": 6549825126_u64, "total_bytes": 17179869184_u64},
+            "disks": [
+                {"repo_id": null, "available_bytes": 128849018880_u64,
+                 "total_bytes": 494384795648_u64},
+                {"repo_id": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35",
+                 "available_bytes": 85899345920_u64, "total_bytes": 1000204886016_u64}
+            ]
+        },
+        "usage": {
+            "day": {"from": "2026-11-28T05:00:00Z", "to": "2026-11-29T05:00:00Z",
+                    "counted_tokens": 3200000, "input_tokens": 41000,
+                    "output_tokens": 310000, "cache_creation_tokens": 2849000,
+                    "cache_read_tokens": 61200000, "cost_usd": 41.2, "runs": 57},
+            "week": {"from": "2026-11-23T05:00:00Z", "to": "2026-11-30T05:00:00Z",
+                     "counted_tokens": 18900000, "input_tokens": 230000,
+                     "output_tokens": 1870000, "cache_creation_tokens": 16800000,
+                     "cache_read_tokens": 402000000_u64, "cost_usd": 212.0, "runs": 301}
+        },
+        "plan": [
+            {"program": program, "window": window, "status": "allowed_warning",
+             "utilization": 0.82, "resets_at": resets_at, "seen_at": "2026-11-28T14:52:00Z"}
+        ],
+        "holds": []
+    }))
+    .unwrap_or_else(|e| panic!("a limits status: {e}"))
 }

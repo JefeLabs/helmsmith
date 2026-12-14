@@ -272,18 +272,23 @@ pub fn git_missing_text(name: &str) -> String {
     )
 }
 
+/// The agent programs the sentences below name as installed from Settings,
+/// Agent defaults, with mise once the daemon runs: Codex is never offered.
+const INSTALLED_FROM_SETTINGS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
+
 /// None of the three agent programs is there.
 pub fn no_agent_program_text(name: &str) -> String {
     format!(
-        "No agent program is installed on {name}, so agents cannot run there yet. Install Claude \
-         Code, agy or Codex on that machine, and sign in there. SmithAgents never signs in for \
-         you."
+        "No agent program is installed on {name}, so agents cannot run there yet. Once the \
+         daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or \
+         install one by hand there, and sign in there. SmithAgents never signs in for you."
     )
 }
 
 /// What is missing of the agent programs, and what agents there can use
-/// meanwhile; None when none is missing, or all three are (that is
-/// [`no_agent_program_text`]'s).
+/// meanwhile, then which of the missing Settings, Agent defaults, can install
+/// (left out when only Codex is missing); None when none is missing, or all
+/// three are (that is [`no_agent_program_text`]'s).
 pub fn missing_programs_text(name: &str, missing: &[Tool]) -> Option<String> {
     let (gone, there): (Vec<Tool>, Vec<Tool>) = Tool::AGENT_PROGRAMS
         .into_iter()
@@ -298,11 +303,22 @@ pub fn missing_programs_text(name: &str, missing: &[Tool]) -> Option<String> {
             .collect::<Vec<_>>()
             .join(joiner)
     };
-    Some(format!(
+    let mut text = format!(
         "Not found on {name}: {}. Agents there can use {} only until they are installed.",
         shown(&gone, ", "),
         shown(&there, " and ")
-    ))
+    );
+    let installable: Vec<Tool> = INSTALLED_FROM_SETTINGS
+        .into_iter()
+        .filter(|tool| gone.contains(tool))
+        .collect();
+    if !installable.is_empty() {
+        text.push_str(&format!(
+            " Once the daemon runs there, Settings, Agent defaults, can install {} with mise.",
+            shown(&installable, " and ")
+        ));
+    }
+    Some(text)
 }
 
 fn line(severity: Severity, text: String) -> CheckLineVm {
