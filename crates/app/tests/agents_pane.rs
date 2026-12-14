@@ -3132,6 +3132,46 @@ fn with_several_repositories_each_program_lists_them(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_program_menu_ticks_no_entry_and_the_picker_ticks_its_preselected_one(
+    cx: &mut TestAppContext,
+) {
+    let fake = Rc::new(FakeCommands::default());
+    // Entry 0 is the preselected one, here the newest, as none was used yet.
+    let (alpha, beta) = (repo("/path/to/alpha", 0), repo("/path/to/beta", 1));
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![alpha, beta])),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(
+        (
+            menu_entry(cx, window, repo_choice_id(0)),
+            menu_entry(cx, window, repo_choice_id(1)),
+        ),
+        (
+            Some(("beta, /path/to/beta".to_owned(), true)),
+            Some(("alpha, /path/to/alpha".to_owned(), false)),
+        ),
+        "the picker ticks its preselected entry alone"
+    );
+    with_window(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(!menu_open(cx, window), "the picker closed");
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    for program in [AgentProgram::ClaudeCode, AgentProgram::Agy] {
+        for ix in 0..2 {
+            assert_eq!(
+                menu_entry(cx, window, program_repo_choice_id(program, ix)).map(|e| e.1),
+                Some(false),
+                "{program:?}'s entry {ix} is not ticked"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn one_repository_with_a_sandbox_offered_lists_its_entries_under_each_program(
     cx: &mut TestAppContext,
 ) {

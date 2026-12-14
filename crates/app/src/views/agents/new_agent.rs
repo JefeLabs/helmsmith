@@ -337,13 +337,15 @@ fn picker_menu(
     for (ix, choice) in entries.iter().enumerate() {
         let (repo, isolation, sandbox) = (choice.repo, choice.isolation, choice.sandbox);
         let pane = pane.clone();
-        menu = menu.item(repo_entry(repo_choice_id(ix), choice, muted).on_click(
-            move |_, window, cx| {
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.pick_repo(repo, isolation, sandbox, None, window, cx)
-                });
-            },
-        ));
+        menu = menu.item(
+            repo_entry(repo_choice_id(ix), choice, muted, choice.preselected).on_click(
+                move |_, window, cx| {
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.pick_repo(repo, isolation, sandbox, None, window, cx)
+                    });
+                },
+            ),
+        );
     }
     menu
 }
@@ -351,8 +353,9 @@ fn picker_menu(
 /// New agent's program menu: an entry per program of `choices`, each
 /// reading [`new_agent_item_text`]. A program that can run agents creates as
 /// New agent does, under it: one item, or, when New agent is a picker
-/// (`picker`), a heading followed by the picker's entries. One that cannot is
-/// one disabled item, with its line, and is never sent.
+/// (`picker`), a heading followed by the picker's entries, none of them
+/// checked. One that cannot is one disabled item, with its line, and is never
+/// sent.
 fn program_menu(
     mut menu: PopupMenu,
     choices: &[ProgramChoiceVm],
@@ -377,8 +380,8 @@ fn program_menu(
                     let (repo, isolation, sandbox) = (entry.repo, entry.isolation, entry.sandbox);
                     let pane = pane.clone();
                     listed = listed.item(
-                        repo_entry(program_repo_choice_id(program, ix), entry, muted).on_click(
-                            move |_, window, cx| {
+                        repo_entry(program_repo_choice_id(program, ix), entry, muted, false)
+                            .on_click(move |_, window, cx| {
                                 let _ = pane.update(cx, |pane, cx| {
                                     pane.pick_repo(
                                         repo,
@@ -389,8 +392,7 @@ fn program_menu(
                                         cx,
                                     )
                                 });
-                            },
-                        ),
+                            }),
                     );
                 }
                 listed
@@ -417,8 +419,8 @@ fn menu_muted(cx: &App) -> Hsla {
 }
 
 /// A picker entry: the folder's name (and the isolation or sandbox) over its
-/// full path; checked when it is the preselected one.
-fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla) -> PopupMenuItem {
+/// full path; checked when `ticked` (the plain picker's preselected entry).
+fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla, ticked: bool) -> PopupMenuItem {
     let (title, path) = (entry.title.clone(), entry.path.clone());
     // gpui-component gives an element item's menu-item node no name
     // (`PopupMenuItem::a11y_label` is `None` for it), so the entry carries
@@ -441,5 +443,5 @@ fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla) -> PopupMenuI
                     .child(path.clone()),
             )
     })
-    .checked(entry.preselected)
+    .checked(ticked)
 }
