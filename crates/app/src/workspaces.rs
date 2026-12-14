@@ -55,7 +55,10 @@
 //!   counted first, so that the same file always reads the same shapes. A
 //!   usable runtime alone in its Workspace is the circle, whatever its
 //!   object says, also when a removal leaves it alone. Otherwise a removal
-//!   changes no other runtime's shape: the key goes with its object.
+//!   changes no other runtime's shape: the key goes with its object. But a
+//!   runtime whose `shape` is not one of the five texts is given one again
+//!   at each read, from the shapes held then, so after a removal it may read
+//!   another shape at the next launch (its value is still kept as it came).
 //! - A runtime that is added ([`WorkspaceList::add_runtime`]) is appended to
 //!   `more_runtimes` with an id of its own, a UUID that no Workspace and no
 //!   runtime of the list has; a `more_runtimes` that was not a list of
@@ -1874,23 +1877,28 @@ impl RuntimeReader<'_> {
         } else {
             Slot::First
         };
-        // The file's rules found a `kind` in it, so it is there.
-        let first = self.read(entry, slot, &entry.fields["runtime"]);
-        let first_holds_unknown = first.id().is_some_and(|id| self.layouts.contains_key(id));
-        let first_kept = first.known().is_none();
         let more = match entry.fields.get(MORE_RUNTIMES) {
             Some(Value::Array(items)) if !items.is_empty() => items.as_slice(),
             _ => &[],
         };
-        let mut runtimes = Vec::with_capacity(1 + more.len());
-        runtimes.push(first);
-        for (n, item) in more.iter().enumerate() {
-            runtimes.push(self.read(entry, Slot::Item(n), item));
-        }
-        give_shapes(
-            &mut runtimes,
-            std::iter::once(&entry.fields["runtime"]).chain(more),
-        );
+        // Its runtime objects in its order, taken once: each is read, then
+        // given its shape, from this list. The file's rules found a `kind`
+        // in `runtime`, so it is there.
+        let objects: Vec<&Value> = std::iter::once(&entry.fields["runtime"])
+            .chain(more)
+            .collect();
+        let slots = std::iter::once(slot).chain((0..more.len()).map(Slot::Item));
+        let mut runtimes: Vec<RuntimeEntry> = objects
+            .iter()
+            .zip(slots)
+            .map(|(object, slot)| self.read(entry, slot, object))
+            .collect();
+        give_shapes(&mut runtimes, &objects);
+        let first = runtimes.first();
+        let first_holds_unknown = first
+            .and_then(RuntimeEntry::id)
+            .is_some_and(|id| self.layouts.contains_key(id));
+        let first_kept = first.is_some_and(|first| first.known().is_none());
         let mut own = ENTRY_KEYS.to_vec();
         if !more.is_empty() {
             own.push(MORE_RUNTIMES);
@@ -2074,11 +2082,11 @@ fn stored_shape(object: &Value) -> Option<RuntimeShape> {
 /// holds none of the five texts: in order, the next of those held so far,
 /// every readable one, kept runtimes' included, held first. A usable runtime
 /// alone is the circle instead, whatever its object says.
-fn give_shapes<'a>(runtimes: &mut [RuntimeEntry], objects: impl Iterator<Item = &'a Value>) {
+fn give_shapes(runtimes: &mut [RuntimeEntry], objects: &[&Value]) {
     if lone_runtime_is_the_circle(runtimes) {
         return;
     }
-    let stored: Vec<Option<RuntimeShape>> = objects.map(stored_shape).collect();
+    let stored: Vec<Option<RuntimeShape>> = objects.iter().copied().map(stored_shape).collect();
     let mut held: Vec<RuntimeShape> = stored.iter().flatten().copied().collect();
     for (entry, stored) in runtimes.iter_mut().zip(stored) {
         if let (RuntimeEntry::Known(runtime), None) = (entry, stored) {

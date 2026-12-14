@@ -1495,8 +1495,29 @@ fn an_unreadable_shape_is_kept_as_it_came_and_counted() {
             "{unreadable}"
         );
         assert_eq!(
-            shapes_of(&load(written), A),
+            shapes_of(&load(written.clone()), A),
             [Circle, Square, Triangle],
+            "{unreadable}"
+        );
+        // Its shape is given again at each read, from the shapes held then:
+        // once the first runtime is removed, the next read gives it the
+        // circle, while its value stays as it came.
+        let mut removed = load(written);
+        assert_eq!(
+            removed.remove_runtime(&id(A), &studios_first()),
+            Ok(()),
+            "{unreadable}"
+        );
+        assert_eq!(shapes_of(&removed, A), [Square, Triangle], "{unreadable}");
+        let written = saved(&removed);
+        assert_eq!(
+            shape_of(objects_of(&written, A)[0]),
+            Some(&unreadable),
+            "{unreadable}"
+        );
+        assert_eq!(
+            shapes_of(&load(written), A),
+            [Circle, Triangle],
             "{unreadable}"
         );
         let added = list
