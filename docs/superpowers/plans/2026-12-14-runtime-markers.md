@@ -79,7 +79,7 @@
 
 ## Review Focus
 
-1. **A runtime removed from the open Workspace.** With the second of two shown, its first is removed. The survivor becomes the circle and its file object loses `shape`. The open shell's dots and labels change with no switch. Pinned in Task 1 (`a_removal_that_leaves_one_runtime_makes_it_the_circle`), Task 4 (`the_open_shell_s_dots_follow_the_workspace_s_runtimes`) and Task 6 (`the_label_follows_the_workspace_s_runtimes`).
+1. **A runtime removed from the open Workspace.** With the second of two shown, its first is removed. The survivor becomes the circle and its file object loses `shape`. The open shell's dots and labels change with no switch: the panes observe `WorkspaceMeta` (Decision 2). Pinned in Task 1 (`a_removal_that_leaves_one_runtime_makes_it_the_circle`), Task 4 (`the_open_shell_s_dots_follow_the_workspace_s_runtimes`) and Task 6 (`the_label_follows_the_workspace_s_runtimes`).
 2. **A hand-edited or older file.** Cases: `"shape": "hexagon"` or `3`, two runtimes with one shape, a runtime an older app added without `shape`.
    - Nothing is set aside.
    - An unreadable value is kept as it came and never written over.
@@ -96,10 +96,11 @@ Each says what is built and what it costs if wrong.
 1. **`status_dot` moves out of `views/agents/mod.rs`** into a new `views/status_dot.rs`, with `DIMMED` and the new `dot_look_id`. All callers import it from there.
    - Why: it is drawn by five views; it grows a canvas and two quad layouts; and `agents/mod.rs` is also edited by agent programs in the app.
    - If wrong: one import path.
-2. **Live redraw needs no `observe`.** GPUI marks a window dirty when an entity read during its last render notifies (`App::notify`, `window_invalidators_by_entity`). The agents pane, the Intents list and the chat header read `WorkspaceMeta` in their render (Task 4).
-   - The design's "none observes it today" is met this way. Task 4's test pins the outcome.
-   - If wrong: three `cx.observe(&services.meta, |_, _, cx| cx.notify())` lines.
-3. **How the tests read a fill.** A circle's ring is painted as quads masked to their edges, so its band is read by its border colour, as `agents_pane.rs`'s `dot_quads` does. Task 2 adds `paint_at` (a quad's border colour where it has a border, else its background) and reads five points of each 8 px dot.
+2. **The agents pane, the Intents pane and the chat view observe `WorkspaceMeta`** (`cx.observe(&services.meta, |_, _, cx| cx.notify())`), as each already observes every other service it reads in render.
+   - GPUI may also redraw a window when an entity it read notifies, but the panes sit inside the Kit's dock and tab panels, which this plan did not read. So the observes are built rather than relied on.
+   - Task 4's test pins the outcome only: the tests force each frame with `render_frame`.
+   - If wrong: three lines that cost one notify each.
+3. **How the tests read a fill.** gpui's `Window::insert_quad` splits a rounded quad into its largest interior rectangle and four strips around it, each strip the whole quad masked to the strip. So a ring's band is read by its border colour and its hole reads the surface, as `agents_pane.rs`'s `dot_quads` does. Task 2 adds `paint_at` (a quad's border colour where it has a border, else its background) and reads five points of each 8 px dot. Each point lies clearly inside a strip or inside the interior.
    - A path's colour is not readable headlessly. The four other shapes are tested by their hook id (`dot_look_id`) and by no quad being painted where the circle's would be.
    - If wrong: a painted-path reader in the Kit's test support, not available in 0.11.0.
 4. **`outline(Circle, _)` is empty**: the circle is quads. If wrong: none.
@@ -166,6 +167,8 @@ impl RuntimeEntry {
   - `a_one_runtime_workspace_is_written_without_a_shape`:
     - `saved(&load(f))` equals `f` for a file of `studio()` alone.
     - `WorkspaceList::add` gives its runtime `Circle`, and the saved entry has no `shape`.
+    - A lone runtime whose object says `"shape": "star"` reads `Circle` and is saved without `shape`. One saying `"hexagon"` reads `Circle` and keeps `"hexagon"`.
+    - Then `add_runtime` gives `Triangle`, so an Add never changes the look of the runtime already there.
   - `removing_the_first_runtime_keeps_every_other_shape`: three runtimes read as circle, triangle and square. After `remove_runtime` of the first, the runtime now in `runtime` keeps `"triangle"` and the next keeps `"square"`.
   - `a_removal_that_leaves_one_runtime_makes_it_the_circle`:
     - Two runtimes (circle, triangle); remove the first. The survivor's `shape` is `Circle`, and its saved object has no `shape`.
@@ -183,7 +186,9 @@ impl RuntimeEntry {
   - `two_runtimes_may_share_a_shape`: two runtimes both `"star"` read `[Star, Star]` and are saved as they came.
 
   In `workspaces_older_app.rs`:
-  - `an_older_app_keeps_each_runtime_s_shape_key`: this version saves Studio with two runtimes (with shapes). `older_app` reads it, edits a name, removes the first and writes. The survivor's object still holds its `shape` value, at its place.
+  - `an_older_app_keeps_each_runtime_s_shape_key`: this version saves Studio with two runtimes (with shapes). `older_app` reads it, edits a name, removes the first and writes.
+    - The survivor's object still holds its `"triangle"`, at its place.
+    - This version reads that lone survivor as `Circle`, and an `add_runtime` then gives `Triangle`.
   - A runtime the older app adds has no `shape`; this version reads it as `next_shape` of the others.
 - [ ] **Step 2: Run them:** `nice -n 10 cargo test -p smithagents-app --test workspace_runtimes --test workspaces_older_app`. Expected: the new tests fail on their assertions.
 - [ ] **Step 3: Implement.**
@@ -197,7 +202,8 @@ impl RuntimeEntry {
     - An absent or other value is not own, so `kept_layout` keeps another value in place.
     - Mark the runtime as needing a shape.
   - **`RuntimeReader::workspace`**, after all runtimes are read:
-    - `held` = every readable shape of the Workspace, Known and Kept (`RuntimeEntry::shape`).
+    - When the Workspace's runtimes are exactly one usable runtime (the condition of `remove_runtime`'s rule), its shape is `Circle`, whatever its object says.
+    - Else `held` = every readable shape of the Workspace, Known and Kept (`RuntimeEntry::shape`).
     - Then, for each usable runtime that needs one, in order: give it `next_shape(held)` and push that to `held`.
   - **`list_file`** passes `several = workspace.runtimes().len() >= 2` to `runtime_value`.
   - **`runtime_value`** appends `(RUNTIME_SHAPE, value)` last in both orders. Its value is `Some(shape.as_str())` only when `several` is true and the runtime's kept layout does not hold `shape` as a key it does not own; else `None`.
@@ -348,9 +354,9 @@ The vertices, with `c = size / 2`:
 - Modify `crates/app/src/view_models.rs`: `AgentRowVm.shape`; `agent_rows_from` (~484); `agent_rows` (~476) passes `Circle`.
 - Modify `crates/app/src/intent_vm.rs`: `IntentCardVm.shape`; `intent_cards_for` (~398); `intent_cards` passes `Circle`.
 - Modify the views:
-  - `views/agents/mod.rs`: rows ~649 and markers ~757 pass `row.shape`; `agent_rows_from`'s call ~813 passes `services.meta.read(cx).shown_shape()`.
-  - `views/intents/list.rs` (~55, ~206).
-  - `views/chat/header.rs` (`header` gains `shape`) and `views/chat/mod.rs` (its caller passes `shown_shape()`).
+  - `views/agents/mod.rs`: rows ~649 and markers ~757 pass `row.shape`; `agent_rows_from`'s call ~813 passes `services.meta.read(cx).shown_shape()`; its constructor (~307) observes `services.meta`.
+  - `views/intents/list.rs` (~55, ~206); `views/intents/mod.rs` (~236-248) observes `services.meta`.
+  - `views/chat/header.rs` (`header` gains `shape`) and `views/chat/mod.rs` (its caller passes `shown_shape()`; ~340-367 observes `services.meta`).
   - `views/workspaces/card.rs`: its three `status_dot` calls pass `RuntimeShape::Circle` until Task 5.
 - Test:
   - `crates/app/tests/common/ui.rs`: `studio_of_two`.
@@ -412,7 +418,7 @@ pub fn studio_of_two() -> (WorkspaceList, WorkspaceId, RuntimeId, RuntimeId);
     - A path that fails to `build()` paints nothing; there is no `unwrap`.
     - The colour is `color`. The outer div's `opacity(DIMMED)` reaches `paint_path`.
   - **`agent_rows_from` and `intent_cards_for`** put `shape` on every row and card.
-  - **The views** read `WorkspaceMeta` in render (Decision 2).
+  - **The views** read `WorkspaceMeta` in render, and each of the three observes it: `cx.observe(&services.meta, |_, _, cx| cx.notify())` beside its other observes (Decision 2).
 - [ ] **Step 4: Run** Step 2's binaries, then `nice -n 10 cargo test -p smithagents-app`.
 - [ ] **Step 5: Check and commit.** Run the check. Commit: `feat(app): an agent's and an intent's dot takes its runtime's shape`.
 
