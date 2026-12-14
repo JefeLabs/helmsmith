@@ -13,9 +13,12 @@
 //!   It is offered only while connected and while no read is out or wanted
 //!   (the watch's, or the group's own on coming into view), so caps read
 //!   before a drop are read again before a change is sent over them, and a
-//!   change never goes out over caps the group has asked to read again. One change at a time; its answer becomes the model's caps; a
-//!   refusal says the daemon's sentence; no answer says so and marks the
-//!   lists to be read again.
+//!   change never goes out over caps the group has asked to read again. One
+//!   change at a time; its answer becomes the model's caps (and when a read
+//!   of the lists began while it was out, the lists are read once more, as
+//!   that read may bring the caps from before the change); a refusal says
+//!   the daemon's sentence; no answer says so and marks the lists to be read
+//!   again.
 //! - The daemon tells no one when the caps change: each time Agent defaults
 //!   comes into view while connected, the group reads them once more (not
 //!   while a change is out). A refusal or no answer changes nothing shown.
@@ -319,14 +322,7 @@ impl OperationCapsGroup {
 
     fn changed(&mut self, outcome: CommandOutcome<OperationCaps>, cx: &mut Context<Self>) {
         match outcome {
-            CommandOutcome::Answered(caps) => {
-                tracing::debug!(
-                    record_cap = caps.record_cap,
-                    run_cap = caps.run_cap,
-                    "the caps' defaults set"
-                );
-                ShellDispatcher::dispatch(&self.services, Action::OperationCapsSet(caps), cx);
-            }
+            CommandOutcome::Answered(caps) => self.set(caps, cx),
             CommandOutcome::Error(error) => {
                 tracing::warn!(error = %error.logged(), "a change of the caps' defaults was refused");
                 self.error = Some(shown_text(
@@ -345,6 +341,23 @@ impl OperationCapsGroup {
             }
         }
         cx.notify();
+    }
+
+    /// A change's answer: the model's caps. A read begun while the change
+    /// was out may bring the caps from before it, so then the lists are read
+    /// once more (the operations stay current), and no change is offered
+    /// until that read answers.
+    fn set(&self, caps: OperationCaps, cx: &mut Context<Self>) {
+        tracing::debug!(
+            record_cap = caps.record_cap,
+            run_cap = caps.run_cap,
+            "the caps' defaults set"
+        );
+        ShellDispatcher::dispatch(&self.services, Action::OperationCapsSet(caps), cx);
+        if self.services.plugins.read(cx).operations().reading() {
+            tracing::debug!("a read is out over the caps just set; they are read again");
+            ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
+        }
     }
 
     /// The line in the caps' place, with `Try again` when `retry`.

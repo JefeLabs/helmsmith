@@ -34,7 +34,7 @@ use smithagents_app::operation_form_vm::{
     ceiling_text, RECORD_CAP_DEFAULT_HELP, RUN_CAP_DEFAULT_HELP,
 };
 use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{ChromeState, ShellState};
+use smithagents_app::shell_state::{ChromeState, PluginsState, ShellState};
 use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::alerts_watch::REREAD_GAP;
 use smithagents_app::views::rail::RailEntry;
@@ -150,6 +150,7 @@ struct Opened {
     window: WindowHandle<Root>,
     state: Entity<ShellState>,
     chrome: Entity<ChromeState>,
+    plugins: Entity<PluginsState>,
 }
 
 /// An offline shell, connected when `connected`, whose operation commands
@@ -178,6 +179,7 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
     let (window, shell) = open_shell_options(cx, options, (1200., 5250.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let chrome = shell.read_with(cx, |shell, _| shell.services().chrome.clone());
+    let plugins = shell.read_with(cx, |shell, _| shell.services().plugins.clone());
     frame(cx, window);
     state.update(cx, |state, cx| state.reveal(RailEntry::Settings, cx));
     frame(cx, window);
@@ -185,6 +187,7 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
         window,
         state,
         chrome,
+        plugins,
     };
     expand_agent_defaults(cx, &opened, true);
     opened
@@ -669,4 +672,55 @@ fn a_drop_during_a_change_says_it_got_no_answer(cx: &mut TestAppContext) {
         Some(DAEMON_SILENT_TEXT)
     );
     assert_eq!(text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(), Some("5"));
+}
+
+#[gpui_kit::test]
+fn caps_read_during_a_change_are_read_again_before_the_next(cx: &mut TestAppContext) {
+    let fake = answering();
+    let opened = open(cx, Some(&fake), true);
+    let window = opened.window;
+    fake.hold_answers();
+    choose(cx, window, RUN_CAP_DEFAULT_ID, Some(10));
+    // A mark while the change is out: the watch reads the lists during it.
+    let reads = count(&fake, &OpCommand::Caps);
+    dispatch(cx, &opened, Action::FollowUpsStale);
+    cx.executor().advance_clock(REREAD_GAP);
+    frame(cx, window);
+    assert_eq!(count(&fake, &OpCommand::Caps), reads + 1);
+    // The change's answer, and the read's with the caps from before it.
+    fake.answer_caps(Ok(caps(Some(2000), Some(10))));
+    fake.answer_operations(Ok(Vec::new()));
+    fake.answer_follow_ups(Ok(Vec::new()));
+    fake.answer_caps(Ok(caps(Some(2000), Some(5))));
+    fake.release();
+    frame(cx, window);
+    // The test executor lands the change's answer first and the read's
+    // last; this pins that order, the one the older caps come back in.
+    assert_eq!(
+        text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(),
+        Some("5"),
+        "the read's answer landed before the change's"
+    );
+    assert_eq!(
+        disabled(cx, window, RUN_CAP_DEFAULT_ID),
+        Some(true),
+        "a change is offered over caps read while the last was out"
+    );
+    // Only the caps wait: the operations stay current, so nothing else
+    // (a call sheet's Start) is held off.
+    assert!(
+        opened
+            .plugins
+            .read_with(cx, |plugins, _| plugins.operations().operations_current()),
+        "the operations are no longer current"
+    );
+    // Read once more: what the daemon holds now is offered.
+    fake.answer_operations(Ok(Vec::new()));
+    fake.answer_follow_ups(Ok(Vec::new()));
+    fake.answer_caps(Ok(caps(Some(2000), Some(10))));
+    cx.executor().advance_clock(REREAD_GAP);
+    frame(cx, window);
+    assert_eq!(count(&fake, &OpCommand::Caps), reads + 2);
+    assert_eq!(text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(), Some("10"));
+    assert_eq!(disabled(cx, window, RUN_CAP_DEFAULT_ID), Some(false));
 }
