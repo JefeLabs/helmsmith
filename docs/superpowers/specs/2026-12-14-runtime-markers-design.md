@@ -100,7 +100,9 @@ impl WorkspaceMeta { pub fn shown_shape(&self) -> RuntimeShape } // Circle befor
 
 Shapes and the legend appear together, exactly when the selector is a menu. `AgentRowVm` and
 `IntentCardVm` gain `shape: RuntimeShape`, today `shown_shape()` for every row; B3 plan 4 fills
-each row from its own runtime with `runtime_shape` and changes nothing else.
+each row from its own runtime with `runtime_shape` and changes nothing else. The agents pane, the
+Intents pane and the chat redraw when `WorkspaceMeta` changes (none observes it today), so a
+runtime added to or removed from the open Workspace changes their dots and labels at once.
 
 ### 3. Drawing [my call]
 
@@ -182,19 +184,22 @@ pub enum DotFill { Solid, Ring, Half, Split } // as_str: "solid" | "ring" | "hal
 | idle | `muted-foreground` | Ring | no | hollow: the outline with a half-size hole (today) |
 | working | `status-info` | Solid | no | filled (today) |
 | quiet | `status-info` | Solid | yes | filled, at half opacity (today) |
-| done | `status-ok` | Half | no | filled below the middle of its height; above it, the ring |
+| done | `status-ok` | Half | no | filled below the box's centre; above it, the ring with its hole |
 | stopped unexpectedly | `status-error` | Split | no | filled, cut across by an unpainted band 0.25 d tall (2 px) centred on the middle of its height |
 
-**The middle of its height** is halfway between the outline's top and bottom: the centre for the
-circle, square and star, 0.175 d above it for the triangle, 0.055 d for the pentagon. So no part is
-thin at 8 px: Split's two pieces are each at least 2.5 px tall (the square's), Half's filled part
-at least 3.5 px, and Ring's edges at least 1.35 px. Any two states differ in fill or dimming,
-never in color alone. Both themes: an unpainted part shows the surface under the dot (the row, a
+**Half is cut at the box's centre**, where the ring's half-size hole is centred, so the hole's
+upper half always shows (cut at the middle of the triangle's height, about 1 px² of hole would be
+left and a done triangle would read as filled). **Split's band is centred on the middle of the
+height**, halfway between the outline's top and bottom: the centre for the circle, square and
+star, 0.175 d above it for the triangle, 0.055 d for the pentagon. So no part is thin at 8 px:
+Split's two pieces are each at least 2.5 px tall (the square's), Half's filled part at least
+2.8 px (0.35 d, the triangle's base), and Ring's edges at least 1.35 px. Any two states differ in
+fill or dimming, never in color alone. Both themes: an unpainted part shows the surface under the dot (the row, a
 selected row, the compact disc), and a painted one is the state's token, as today, so the
 contrast is today's. `intent_dot` maps its `filled` to Solid or Ring; a Sent intent's dot is still
 its agent's; `card_dot` is Solid.
 
-**Drawing.** Paths: Half paints the ring's outlines with a content mask above the middle line and
+**Drawing.** Paths: Half paints the ring's outlines with a content mask above the box's centre and
 the solid outline with one below it (`window.with_content_mask`); Split paints the solid outline
 twice, masked to above and below the band. The circle stays quads: Half is the ring div and the
 disc div, each inside a box with `overflow_hidden` that keeps its half; Split is the disc in two
@@ -219,7 +224,7 @@ of our own (the repo embeds no SVG copy; two files per shape).
 - `tests/dot_shapes.rs`: per shape, the vertex count (3, 4, 5, 12), every vertex within 0.7 d,
   the shoelace area within 80% to 101% of the circle's, the hole the outline halved, the
   square's top edge horizontal; the middle of each height; Split's band 0.25 d with two pieces at
-  least 0.3 d tall, and Half's filled part at least 0.4 d.
+  least 0.3 d tall, and Half's filled part at least 0.35 d with the hole's upper half above the cut.
 - `tests/view_models.rs`: each state's fill (the table in section 6), and any two states differ in
   fill or dimming; `tests/intent_vm.rs`: an intent's own dots are Solid or Ring.
 - `tests/workspace_runtimes.rs`, `tests/workspaces_older_app.rs`: `next_shape`; Add gives the
@@ -232,8 +237,11 @@ of our own (the repo embeds no SVG copy; two files per shape).
 - UI (`agents_pane.rs`, `intents_pane.rs`, `chat_ui.rs`, `several_runtimes.rs` and its two-runtime
   fixture): `dot-triangle-solid` in the row, marker, header, card and selector with the second
   runtime shown; with one, `dot-circle-<fill>` per state, a done and a stopped dot painted in
-  their tokens a quarter of the box below the centre (the two tests that read the centre today,
-  `agents_pane.rs` ~740 and `intents_pane.rs` ~363, move there). `text_scale.rs`, smallest and
+  their tokens a quarter of the box below the centre (the three tests that read a done or stopped
+  dot's centre today move there: `agents_pane.rs`'s `a_row_paints_its_agent_color_and_its_status_token`
+  and `the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it`, `intents_pane.rs`'s
+  `a_card_shows_slug_title_meta_and_preview`). An Add or a removal on the open Workspace redraws
+  the open shell's dots and labels. `text_scale.rs`, smallest and
   largest text: a shape's extent (centre ± 0.7 d) lies inside its row, left of the name.
 - A path's color is not read headlessly: it is the `color` argument the circle's quad gets.
 
@@ -255,7 +263,7 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   other runtime of its Workspace has, and after five the one fewest have; it keeps it when others
   are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and
   fill say the agent's state: filled while it works, faded while its turn is quiet, hollow while
-  idle, filled in its lower half when done, and cut across the middle when it stopped
+  idle, filled below its centre and hollow above when done, and cut across the middle when it stopped
   unexpectedly. The Runtime selector's menu, the runtime's popover and the runtime's row on the
   start page show each runtime's shape before its name, and a screen reader hears the runtime
   with each agent and intent: "Mercury, working, on build box"."
@@ -301,7 +309,7 @@ builder: names past those above, and the legend's gap after the shape (the menu'
    shapes; the Workspace's own dot stays a circle.
 6. Sizes match the circle's area (the triangle 81%, capped to fit); hollow is a half-size hole.
 7. Spoken: "<name>, <state>, on <runtime>", and the same for intents.
-8. Decision 313 keeps its aim, not its shapes: done is filled in its lower half and stopped is
-   cut across the middle, on every shape (accepted and built here, decision 367).
+8. Decision 313 keeps its aim, not its shapes: done is filled below its centre and hollow above,
+   and stopped is cut across the middle, on every shape (accepted and built here, decision 367).
 9. D26's text mark at the row's end is replaced by the shape; its accessible words stay
    (accepted, decision 367).
