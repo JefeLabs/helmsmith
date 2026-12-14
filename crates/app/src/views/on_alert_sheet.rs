@@ -373,26 +373,8 @@ impl OnAlertSheet {
         outcome: CommandOutcome<Option<MonitorFollowUp>>,
         cx: &mut Context<Self>,
     ) {
-        let monitor = self.monitor.id.clone();
         self.read = match outcome {
-            CommandOutcome::Answered(follow_up) => {
-                tracing::debug!(%monitor, set = follow_up.is_some(), "a monitor's operation read");
-                // What was said of an earlier save is answered by this read.
-                if !matches!(self.note, Some(Note::Saved(_))) {
-                    self.note = None;
-                }
-                let on_alert = follow_up.as_ref().map(|f| f.on_alert.clone());
-                self.chosen = on_alert.as_ref().map(|read| read.operation_id.clone());
-                self.run_cap = on_alert
-                    .as_ref()
-                    .map_or(CapSetting::Default, |read| read.run_cap.clone());
-                let action = match follow_up {
-                    Some(follow_up) => Action::FollowUpSet(follow_up),
-                    None => Action::FollowUpRemoved(monitor),
-                };
-                ShellDispatcher::dispatch(&self.services, action, cx);
-                Read::Answered(on_alert)
-            }
+            CommandOutcome::Answered(follow_up) => self.answered_read(follow_up, cx),
             CommandOutcome::Error(error) => {
                 tracing::warn!(error = %error.logged(), "a monitor's operation could not be read");
                 Read::Failed(shown_text(
@@ -408,6 +390,31 @@ impl OnAlertSheet {
             }
         };
         cx.notify();
+    }
+
+    /// What a read answered: it is chosen and goes to the model, and what was
+    /// said of an earlier save's silence or refusal goes.
+    fn answered_read(
+        &mut self,
+        follow_up: Option<MonitorFollowUp>,
+        cx: &mut Context<Self>,
+    ) -> Read {
+        let monitor = self.monitor.id.clone();
+        tracing::debug!(%monitor, set = follow_up.is_some(), "a monitor's operation read");
+        if !matches!(self.note, Some(Note::Saved(_))) {
+            self.note = None;
+        }
+        let on_alert = follow_up.as_ref().map(|f| f.on_alert.clone());
+        self.chosen = on_alert.as_ref().map(|read| read.operation_id.clone());
+        self.run_cap = on_alert
+            .as_ref()
+            .map_or(CapSetting::Default, |read| read.run_cap.clone());
+        let action = match follow_up {
+            Some(follow_up) => Action::FollowUpSet(follow_up),
+            None => Action::FollowUpRemoved(monitor),
+        };
+        ShellDispatcher::dispatch(&self.services, action, cx);
+        Read::Answered(on_alert)
     }
 
     /// What Save would send now.
