@@ -3006,7 +3006,9 @@ mod tests {
             .await
             .map(drop)
             .unwrap();
-        fake.running.until(1).await;
+        tokio::time::timeout(Duration::from_secs(5), fake.running.until(1))
+            .await
+            .unwrap_or_else(|e| panic!("the change's check never called its source: {e}"));
         svc.check_as_a_person(AgentProgram::ClaudeCode).await;
         fake.open_gate();
         until(|| async { fake.answers(CLAUDE_ROW) == 2 }).await;
@@ -3744,8 +3746,12 @@ mod tests {
         handle.shutdown().await;
     }
 
+    /// What every agents row's turn rule (`apply_turn`) makes of agy's
+    /// sentences: a turn newer than the check reads `signed_in`, with the
+    /// check's sentence only when that check read `signed_in` too, until a
+    /// later check.
     #[test]
-    fn a_turn_newer_than_agys_check_reads_signed_in_until_a_later_check() {
+    fn a_newer_turn_makes_agys_row_signed_in_keeping_only_a_signed_in_checks_sentence() {
         let plan = assigned_row(AgentProgram::Agy, SignInChoice::Machine, &[]);
         let check = Checked {
             state: SignInState::Unknown,
@@ -3771,6 +3777,20 @@ mod tests {
         assert_eq!(
             (row.state, row.message.as_deref()),
             (SignInState::Unknown, Some(agy::KEY_ASSIGNED))
+        );
+        let read = Checked {
+            state: SignInState::SignedIn,
+            message: Some(rows::not_assigned(AgentProgram::Agy)),
+            ..check.clone()
+        };
+        let row = merged_with_turn(&plan, Some(&read), Some(&ran), false);
+        assert_eq!(
+            (row.state, row.message),
+            (
+                SignInState::SignedIn,
+                Some(rows::not_assigned(AgentProgram::Agy))
+            ),
+            "the not-assigned sentence stays"
         );
     }
 
