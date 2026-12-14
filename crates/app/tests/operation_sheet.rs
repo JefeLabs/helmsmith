@@ -61,6 +61,7 @@ use smithagents_app::views::operation_sheet::{
     OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
 };
 use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::prompt_operation::{
     CapSetting, NewPromptOperation, OperationAppliesTo, OperationOutcome, OperationScope,
     OperationTarget,
@@ -851,6 +852,50 @@ fn a_level_picked_or_stored_then_its_list_empties_is_still_named(cx: &mut TestAp
     choose(cx, window, OP_THINKING_ID, 0);
     assert_eq!(text(cx, window, OP_THINKING_ID), Some(default));
     assert_eq!(entries(cx, window, OP_THINKING_ID), both);
+}
+
+/// The runtime's own level for a program is named in the default entry as
+/// the composer names it, while the program lists levels and after.
+#[gpui_kit::test]
+fn the_runtime_s_level_is_named_as_the_composer_names_it(cx: &mut TestAppContext) {
+    let mut defaults = AgentDefaults::default();
+    defaults.programs.claude_code.effort = Some(Effort::Medium);
+    let loaded = defaults.clone();
+    let opened = open_with(cx, move |model| {
+        model.apply(Action::AgentDefaultsLoaded(loaded));
+    });
+    open_sheet(cx, &opened, issue_draft());
+    let window = opened.window;
+    choose(cx, window, OP_PROGRAM_ID, 1);
+    // The composer's first entry of Claude Code, under the same status and defaults.
+    let status = entry_of(&programs_with_models(), AgentProgram::ClaudeCode);
+    let composer = program_effort_menu(
+        AgentProgram::ClaudeCode,
+        None,
+        Some(&status),
+        Some(&defaults),
+    )
+    .unwrap_or_else(|| panic!("Claude Code lists thinking levels"));
+    let default = composer.items[0].1.clone();
+    assert_ne!(
+        default, "Default thinking",
+        "the runtime's level is not named"
+    );
+    assert_eq!(entries(cx, window, OP_THINKING_ID)[0], default);
+    // A level picked, then the list empties: the sheet's own entry.
+    choose(cx, window, OP_THINKING_ID, 3);
+    let mut none = programs_with_models();
+    for entry in &mut none.programs {
+        if entry.program == AgentProgram::ClaudeCode {
+            entry.efforts.clear();
+        }
+    }
+    dispatch(cx, &opened, Action::ProgramsLoaded(none));
+    assert_eq!(
+        entries(cx, window, OP_THINKING_ID),
+        [default, "High thinking".to_owned()],
+        "the default entry is not the composer's"
+    );
 }
 
 /// The sheet's content is a group named by its title: the keyboard lands on
