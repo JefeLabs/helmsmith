@@ -164,7 +164,7 @@ the state's token (section 6).
 | Intent cards, every card | the shown runtime's shape: intents belong to their runtime as agents do |
 | Runtime selector's dot, compact runtime marker's dot | the shown runtime's shape, in the connection's color |
 | Runtime selector's menu | each usable row starts with its shape, filled, in `muted-foreground`, not dimmed; a kept row starts with an empty 8 px gap (`SelectorRowVm.shape: Option<RuntimeShape>`) |
-| The runtime's popover (its info area) | its first line starts with the shown runtime's shape, as the menu draws it (`CardVm.shape: Option<RuntimeShape>`, `None` with one usable runtime) |
+| The runtime's popover (its info area) | its runtime line ("Runtime: \<shown name\>", after the Workspace's name in the compact pane) starts with the shown runtime's shape, as the menu draws it (`CardVm.shape: Option<RuntimeShape>`, `None` with one usable runtime) |
 | Start page, a runtime's row | starts with its shape while its Workspace has two or more usable runtimes (`RuntimeRowVm.shape`) |
 | The Workspace's own dot, alert chips, sign-in marks, rail and status bar dots, the held-queue mark | stay circles: none is a runtime's or an agent's status |
 
@@ -345,11 +345,12 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
 - After "The Runtime selector", `<a id="a-runtimes-shape"></a>`: "**A runtime's shape.** While
   the Workspace has two or more runtimes this version can use, each runtime has a shape, and its
   status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot
-  in a chat's header, the intents' dots, and the Runtime selector's dot. The shapes are a circle,
-  a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no
-  other runtime of its Workspace has, and after five the one fewest have; it keeps it when others
-  are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and
-  fill say the agent's state: green while it works, faded while its turn is quiet, yellow and
+  in a chat's header, the intents' dots, and the Runtime selector's dot (in the compact pane, the
+  runtime's marker). The shapes are a circle, a triangle, a square, a pentagon and a six-point
+  star. A runtime added takes the first that no other runtime of its Workspace has, and after five
+  the one fewest have; it keeps it when others are removed while two or more are left; the one
+  left alone is a circle again. With one runtime every dot is a circle. Whatever its shape, the
+  dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and
   half filled while it waits for your next message, red and cut across the middle when it stopped
   unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays
   green while its program is held or cannot run. The Runtime selector's menu, the runtime's
@@ -368,7 +369,7 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   faded, half-filled and cut (the pentagon from the circle too), a hollow triangle and star
   still show their hole, and a yellow half-filled dot reads on a row and on a selected row."
 
-`docs/limits.md` ~131: the popover's first line is "drawn after the runtime's shape while the
+`docs/limits.md` ~131: the popover's runtime line is "drawn after the runtime's shape while the
 Workspace has two or more runtimes".
 
 `docs/agent-programs.md`, the app's part (written with agent programs in the app): the row's

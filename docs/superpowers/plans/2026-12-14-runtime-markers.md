@@ -2,10 +2,10 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Status, 2026-12-14.** Written against `main` at `7b08f28d`; revised for decision 371 (the owner's fill colours) against `feat/agent-programs-in-the-app` at `c104d04e`, then for the coordinator's rulings on that revision (line 1 words a warned program; an intent's own dots take the four meanings; the chat's observer compares its dot); not built.
-> - **Building waits for `feat/agent-programs-in-the-app` to merge.** Both plans edit `crates/app/src/view_models.rs` and `crates/app/src/views/agents/mod.rs`, and Task 3 reads that branch's `RowPrograms`. Its tasks also change `views/workspaces/card.rs` (`vm.held` becomes `vm.marked()`, and `Marker`), `workspace_vm.rs`, `intent_vm.rs` and `workspaces.rs`.
-> - The builder starts from `main` after that merge and finds code by the names given here. Line numbers are `7b08f28d`'s, except where a line says `c104d04e`.
-> - What that branch built and this plan changes is named as it has it: `agent_rows_with` (the pane's; `agent_rows_from` is its wrapper with no programs), `agent_label(name, program, warning, kind, marks, title)`, `intent_cards_for(…, default_program)`, `RowPrograms`, `ProgramWarning`, `row_programs`, `agent_program_warning_id`.
+> **Status, 2026-12-14.** Written against `main` at `7b08f28d`; revised for decision 371 (the owner's fill colours) against `feat/agent-programs-in-the-app` at `c104d04e`, then for the coordinator's rulings on that revision (line 1 words a warned program; an intent's own dots take the four meanings; the chat's observer compares its dot). Then checked against `main` at `ce7d055f`, after agent programs in the app merged, and revised to the coordinator's rulings on that pre-flight (the older app's round trips, Studio built in `workspace_vm.rs`, the guides' sentences found by their words, `row_programs` moved into `programs_vm.rs`, imports, literals and lines); not built.
+> - Agent programs in the app is merged: its `RowPrograms`, `ProgramWarning` and `row_programs` are on `main`. Its last tasks also changed `views/workspaces/card.rs` (`vm.held` became `vm.marked()`, and `Marker`), which this plan edits.
+> - A builder starts from `main` and finds code by the names given here. Line numbers are `ce7d055f`'s where the pre-flight gave them, and were checked there; any other is within a few lines of its place on `ce7d055f`.
+> - What agent programs in the app built and this plan changes is named as `main` has it: `agent_rows_with` (the pane's; `agent_rows_from` is its wrapper with no programs), `agent_label(name, program, warning, kind, marks, title)`, `intent_cards_for(…, default_program)`, `RowPrograms`, `ProgramWarning`, `program_warnings`, `row_programs` and `warning_kind` (private in `views/agents/mod.rs`), `agent_program_warning_id`.
 > - The builder reads the clippy count on its starting commit.
 > - This is the one plan of the runtime markers design (decisions 358, 367 and 371). It builds decision 313's cue and the owner's four fill colours, and removes decision 368's warning triangle.
 
@@ -88,11 +88,11 @@
 ## Review Focus
 
 1. **A runtime removed from the open Workspace.** With the second of two shown, its first is removed. The survivor becomes the circle and its file object loses `shape`. The open shell's dots and labels change with no switch: the panes observe `WorkspaceMeta` (Decision 2). Pinned in Task 1 (`a_removal_that_leaves_one_runtime_makes_it_the_circle`), Task 5 (`the_open_shell_s_dots_follow_the_workspace_s_runtimes`) and Task 7 (`the_label_follows_the_workspace_s_runtimes`).
-2. **A hand-edited or older file.** Cases: `"shape": "hexagon"` or `3`, two runtimes with one shape, a runtime an older app added without `shape`.
+2. **A hand-edited or older file.** Cases: `"shape": "hexagon"` or `3`, two runtimes with one shape, runtimes an app that does not know shapes added without `shape`, a lone runtime that app left holding a shape after removing the first of two, and the frozen older app's rename and edit of a list that holds shapes.
    - Nothing is set aside.
    - An unreadable value is kept as it came and never written over.
    - Its runtime is drawn with the shape given at read, and a later Add counts that shape as held.
-   - Pinned in Task 1 (`an_unreadable_shape_is_kept_as_it_came_and_counted`, `two_runtimes_may_share_a_shape`, `an_older_app_keeps_each_runtime_s_shape_key`).
+   - Pinned in Task 1 (`an_unreadable_shape_is_kept_as_it_came_and_counted`, `two_runtimes_may_share_a_shape`, `a_file_without_shapes_reads_them_in_order_and_writes_them_at_the_next_save`, `a_lone_runtime_left_holding_a_shape_reads_the_circle`, and the older app's round trips `an_older_app_reads_what_this_one_writes_and_keeps_every_runtime` and `an_older_app_reads_a_list_whose_runtimes_were_added_and_removed`).
 3. **No two states differ by colour alone** (green, yellow and red included), an intent's own dots too: on every shape, in the compact marker's disc and in the light theme. Pinned in Task 2 (`no_two_states_share_a_fill_and_dimming`, `dots_by_state`, `each_state_draws_its_own_fill_on_a_circle`) and Task 4 (`no_part_of_a_fill_is_too_thin`).
 4. **The largest text and the compact pane.** A shape overhangs its box by up to 1.6 px. It never reaches the name, never leaves its row, and fits the compact marker's 12 px disc and the chat header's 12 px ring opening. Pinned in Task 4 (`every_vertex_is_within_seven_tenths_of_the_box_from_its_centre`) and Task 5 (`a_shape_lies_inside_its_row_at_every_text_size`).
 5. **A runtime's name in labels.** It never reaches a log or a `Debug` line. It is spoken only with two or more usable runtimes, and a kept runtime does not count toward the two. Pinned in Task 7 (`a_row_s_debug_line_holds_no_runtime_name`, `a_runtime_is_spoken_only_with_two_usable_runtimes`).
@@ -123,7 +123,7 @@ Each says what is built and what it costs if wrong.
 7. **A removal that leaves one runtime** makes it `Circle` when that runtime is usable. When the one left is kept, nothing changes, since its object is kept as read. If wrong: none, since a kept runtime draws no dot.
 8. **The legend's hooks.**
    - A selector menu row's shape is a `status_dot` with id `runtime_choice_dot_id(key)` (`"runtime-choice-dot-<key>"`), before its label.
-   - The page's runtime row and the popover's first line hold theirs inside their own ids.
+   - The page's runtime row and the popover's runtime line ("Runtime: \<shown name\>", under the Workspace's name in the compact pane's popover) hold theirs inside their own ids.
    - A kept row in the menu starts with an empty 8 px box, so the names line up. A kept row on the page has no box.
 9. **The manual check goes in a new `## Manual check before release (for testers)`** at the end of `docs/workspaces.md`, listed in its Contents, as `docs/limits.md` has one. The design named the check, not its place.
 10. **The blocked rule lives in the dot's input, not in a `StateKind` of its own** (decision 371 left the choice to the plan): `agent_dot(kind: StateKind, warning: Option<ProgramWarning>) -> DotStyle` in `view_models.rs`, beside `state_dot`.
@@ -133,7 +133,7 @@ Each says what is built and what it costs if wrong.
     - **One dot, shared on purpose.** Blocked's style is `state_dot(StateKind::Dead)`'s by construction, so the two cannot drift apart, and `no_two_states_share_a_fill_and_dimming` stays a rule over the five kinds with no exception.
     - If wrong: the rule moves into a kind, and the four callers of `agent_dot` change.
 11. **Blocked shows wherever an agent's dot does:** the row and the compact marker (`AgentRowVm.dot`, read by `Paint::dot`), the chat header (its module says it draws "the agent's state as the agents pane draws it") and a Sent intent's card (its dot is its agent's).
-    - `row_programs` (`views/agents/mod.rs`, private at `c104d04e`) becomes `pub(crate)`, and the chat view and the Intents pane call it with their own `services`.
+    - `row_programs` (private in `views/agents/mod.rs` on `main`) moves into `programs_vm.rs` as `pub fn` (Decision 16), and the agents pane, the chat view and the Intents pane call it with their own `services`.
     - The Intents pane's observer of `intents` (the programs status) notifies on every change. The chat's notifies only when its header detail, offered modes or menus change, so a hold alone would not redraw the header. The chat view therefore keeps its header dot as it keeps its detail, and that observer compares the dot too (Task 3).
     - If wrong: the agents pane alone draws blocked, and the other two keep `state_dot`.
 12. **`intent_cards_for` takes `programs: &RowPrograms` in place of `default_program: AgentProgram`**.
@@ -141,7 +141,7 @@ Each says what is built and what it costs if wrong.
     - `programs.default.unwrap_or_default()` is `IntentsState::default_program()` (both read the agent defaults' program, else the default `AgentProgram`).
     - `intent_cards(model, ..)` builds `RowPrograms { default: model.agent_defaults().map(|defaults| defaults.program), ..RowPrograms::default() }`.
     - If wrong: a small struct for the shown runtime's shape and words instead.
-13. **`agent_rows_with` takes `shape` (Task 5) and `runtime` (Task 7), and `agent_rows_from` keeps its four arguments**, passing `RuntimeShape::Circle` and `None`, as it passes `RowPrograms::default()`. So the eight `agent_rows_from` calls in `tests/view_models.rs` stay as they are, and the nine `agent_rows_with` calls gain the two. The agents pane calls `agent_rows_with` (`rows`, ~630 at `c104d04e`). If wrong: seventeen call sites instead of nine.
+13. **`agent_rows_with` takes `shape` (Task 5) and `runtime` (Task 7), and `agent_rows_from` keeps its four arguments**, passing `RuntimeShape::Circle` and `None`, as it passes `RowPrograms::default()`. So the eight `agent_rows_from` calls in `tests/view_models.rs` stay as they are, and the nine `agent_rows_with` calls gain the two. The agents pane calls `agent_rows_with` (`rows` ~628-645, the call ~639). If wrong: seventeen call sites instead of nine.
 14. **An intent's own dots take the owner's four meanings** (the coordinator's ruling on decision 371): green while something runs for it, yellow while it waits on the person, red when it failed, clear while nothing happens. Each uses the fill its colour has among the agents' (green Solid, yellow Half, red Split, clear Ring), so the two tables never differ by colour alone, and the same look means the same thing in the agents pane and the Intents pane.
 
     | Intent | Meaning | Token | Fill | Dimmed | Why |
@@ -163,6 +163,11 @@ Each says what is built and what it costs if wrong.
     - `warned()` reads `warning.is_some()`.
     - The program's `div` on line 1 loses `flex_none` for `min_w_0`, and its `Label` truncates as the name's does. So on a narrow row the name and the program's text are cut, and the dot and the marks (`flex_none`) stay inside it.
     - If wrong: the words move into the view, and one test's literal changes.
+16. **Where a warning's kind is decided, and where `row_programs` lives** (Task 3).
+    - **`program_warnings` gives the kind with the line:** `(AgentProgram, ProgramWarning, String)`, `Held` where `held_text` gave the line, else `CannotRun` (the status line). On `main`, `warning_kind` (`views/agents/mod.rs` ~1044-1055) reads `program_status(..).hold` again to guess what `program_warnings` already knew. It goes, with the `program_status` import it alone used.
+    - **`row_programs` moves into `programs_vm.rs`**, beside `program_warnings` and `program_notes`, which it calls. After Task 3 three views call it, and by Decision 1's reasoning a helper several views call does not live in `views/agents/mod.rs`.
+    - **Why `programs_vm.rs`, not `view_models.rs`:** on `ce7d055f` neither imports `WorkspaceMeta`, `IntentsState` or `ConnectionState` (no module outside `views/`, `shell_state/`, `shell.rs` and `app_root` does), so either takes a new dependency. `programs_vm.rs` takes the fewer. It already imports `sign_ins_vm` (`where_of` joins that line) and `chrono::Utc`. `program_warnings`' new return type makes it import `view_models` (`ProgramWarning`, and `RowPrograms` with it) whatever the place. So its one dependency beyond that is `shell_state`, which does not import `programs_vm`. In `view_models.rs` it would add `programs_vm`, `sign_ins_vm` and `shell_state`, and `shell_state` already imports `view_models`.
+    - If wrong: one function's place and its imports.
 
 ---
 
@@ -173,11 +178,14 @@ Each says what is built and what it costs if wrong.
   - the module doc (~36-50: a runtime's keys of every kind);
   - the key constants (~160-190): `RUNTIME_SHAPE: &str = "shape"`;
   - the new `RuntimeShape`, `next_shape`, `Runtime.shape` and `RuntimeEntry::shape`, and `Runtime::first_of`;
-  - `WorkspaceList::add`, `add_runtime`, `remove_runtime`;
-  - `RuntimeReader::read` (~1827) and `RuntimeReader::workspace`;
-  - `list_file` and `runtime_value` (~2091-2172).
+  - `WorkspaceList::add` (~834, its `Runtime` literal ~842), `add_runtime` (~1011, its literal ~1065), `remove_runtime` (~1109);
+  - `RuntimeReader::read` (~1836-1918, its literal ~1910) and `RuntimeReader::workspace` (~1787-1834);
+  - `list_file` (~2100) and `runtime_value` (~2146-2200).
 - Modify `crates/app/src/workspace_vm.rs`: the `Runtime` literal in `shown_name_at` (~614) takes `shape: RuntimeShape::Circle`.
-- Test: `crates/app/tests/workspace_runtimes.rs` (its `load`, `saved`, `studio_with`, `build_box` and `ssh_json` helpers) and `crates/app/tests/workspaces_older_app.rs` (its frozen `older_app`).
+- Test:
+  - `crates/app/tests/workspace_runtimes.rs` (its `load`, `saved`, `studio_with`, `build_box` and `ssh_json` helpers).
+  - `crates/app/tests/workspaces_older_app.rs`: `an_older_app_reads_what_this_one_writes_and_keeps_every_runtime` (~165), `older_app_edits_and_removes` (~476) and `an_older_app_reads_a_list_whose_runtimes_were_added_and_removed` (~525).
+  - The frozen `older_app` module (`tests/older_app/mod.rs`) is never edited. It renames a Workspace, `update`s a Workspace's first runtime and removes a whole Workspace; it cannot add or remove a runtime.
 - Modify: `crates/app/tests/sign_ins_vm.rs` (the `Runtime` literal ~972), and existing expectations as Decision 6 says.
 
 **Interfaces:**
@@ -236,12 +244,21 @@ impl RuntimeEntry {
     - `add_runtime` then gives `Square`. The kept object is saved exactly as read.
   - `two_runtimes_may_share_a_shape`: two runtimes both `"star"` read `[Star, Star]` and are saved as they came.
 
-  In `workspaces_older_app.rs`:
-  - `an_older_app_keeps_each_runtime_s_shape_key`: this version saves Studio with two runtimes (with shapes). `older_app` reads it, edits a name, removes the first and writes.
-    - The survivor's object still holds its `"triangle"`, at its place.
-    - This version reads that lone survivor as `Circle`, and an `add_runtime` then gives `Triangle`.
-  - A runtime the older app adds has no `shape`; this version reads it as `next_shape` of the others.
-- [ ] **Step 2: Run them:** `nice -n 10 cargo test -p smithagents-app --test workspace_runtimes --test workspaces_older_app`. Expected: the new tests fail on their assertions.
+  - `a_lone_runtime_left_holding_a_shape_reads_the_circle`, a file written by hand as an app that does not know shapes leaves it after removing the first of two runtimes this version saved: Studio's lone `runtime` holds `"shape": "triangle"`.
+    - It reads `Circle` and is saved without `shape`.
+    - `add_runtime` then gives `Triangle`.
+  - (A second runtime written without `shape` by such an app is `a_file_without_shapes_reads_them_in_order_and_writes_them_at_the_next_save`'s case.)
+
+  In `workspaces_older_app.rs`, the two round trips that already save Studio with several runtimes and run the older app on it gain the shapes:
+  - **`an_older_app_reads_what_this_one_writes_and_keeps_every_runtime` (~165).** In every case Studio has two or three runtimes, at least two usable.
+    - In `written`, Studio's `runtime` and each usable item of its `more_runtimes` hold `"shape"`; a kept item holds none.
+    - After the older app's rename and `update`, Studio's `runtime` and each item of its `more_runtimes`, written out as text (`serde_json::to_string`, keys in their order), are what they were in `written`: every `shape` is byte for byte at its place.
+    - Its `runtimes_of(&again.list) == runtimes_of(&before_with_edits)` now compares each `Runtime.shape` too, so this version reads the same shapes back.
+  - **`an_older_app_reads_a_list_whose_runtimes_were_added_and_removed` (~525).**
+    - After the two adds, `written`'s Studio holds `"circle"` in `runtime` and `"triangle"`, `"square"` in `more_runtimes`. After its first is removed, `"triangle"` in `runtime` and `"square"` in `more_runtimes`.
+    - `older_app_edits_and_removes` (~476), which both cases call, asserts after the older app's write that Studio's entry (found by its id) holds `runtime` and `more_runtimes` as text as they were in `written`. Its `runtimes_of` equality compares the shapes read back.
+    - The case's third part (a kept runtime left alone after its first is removed) is unchanged: that runtime is saved exactly as read.
+- [ ] **Step 2: Run them:** `nice -n 10 cargo test -p smithagents-app --test workspace_runtimes --test workspaces_older_app`. Expected: the new tests, and the round trips' new assertions on `written`, fail on their assertions.
 - [ ] **Step 3: Implement.**
   - **`next_shape`:** count each shape of `held`; return the first of `ORDER` with the least count.
   - **`Runtime::first_of`** gives `Circle`.
@@ -267,20 +284,21 @@ impl RuntimeEntry {
 ### Task 2: The state's fill and colour, on the circle
 
 **Files:**
-- Create `crates/app/src/views/status_dot.rs`: `status_dot` moved from `views/agents/mod.rs` (~905-921), with `DIMMED`; `dot_look_id`.
+- Create `crates/app/src/views/status_dot.rs`: `status_dot` moved from `views/agents/mod.rs` (its doc ~980-982, the function ~983-997), with `DIMMED` (~222); `dot_look_id`. Its doc's links (`[`state_dot`]`) resolve from the new module.
 - Modify `crates/app/src/views/mod.rs`: add `pub mod status_dot;`.
-- Modify `crates/app/src/view_models.rs` (~337-380):
+- Modify `crates/app/src/view_models.rs` (`DotStyle` ~337-348, `state_dot` ~350-373):
   - add `DotFill` and `SPLIT_BAND`; `DotStyle.fill` replaces `filled`;
   - `state_dot` follows the fills table's five states (blocked is Task 3's), and its doc lists their colours;
   - `DotStyle`'s doc says "fill", not "shape".
-- Modify `crates/app/src/intent_vm.rs` (`intent_dot` ~319: Decision 14's table, and its doc) and `crates/app/src/workspace_vm.rs` (`card_dot` ~1115).
+- Modify `crates/app/src/intent_vm.rs` (`intent_dot` ~319-341: Decision 14's table, and its doc) and `crates/app/src/workspace_vm.rs` (`card_dot` ~1115-1126).
 - Modify the importers of `status_dot`:
-  - `views/agents/mod.rs`, whose module doc (~24) says "The status dot's fill is a second cue next to its color", and lists the five fills with their colours;
-  - `views/chat/header.rs`, `views/intents/list.rs`, `views/workspaces/card.rs`.
+  - `views/agents/mod.rs`, whose module doc (~30-33: "The status dot's shape is a second cue next to its color") says "The status dot's fill is a second cue next to its color", and lists the five fills with their colours;
+  - `views/chat/header.rs` (~15), `views/intents/list.rs` (~32);
+  - `views/workspaces/card.rs` (~152), whose module doc (~117: "the dot is the agents pane's [`status_dot`]") says the dot is [`status_dot`], with no pane named.
 - Test:
   - `crates/app/tests/common/ui.rs`: `paint_at`, `below_centre`.
-  - `crates/app/tests/view_models.rs` (~550-584), `crates/app/tests/intent_vm.rs` (`dot` helper ~24), `crates/app/tests/workspace_vm.rs` (~1284).
-  - `crates/app/tests/agents_pane.rs`, `crates/app/tests/intents_pane.rs`, `crates/app/tests/chat_ui.rs`.
+  - `crates/app/tests/view_models.rs` (`each_state_uses_its_status_token` ~537, `each_state_has_a_dot_shape_so_color_is_not_the_only_cue` ~550-585), `crates/app/tests/intent_vm.rs` (`dot` helper ~27), `crates/app/tests/workspace_vm.rs` (`dot.filled` ~1320-1321).
+  - `crates/app/tests/agents_pane.rs`, `crates/app/tests/intents_pane.rs`, `crates/app/tests/chat_ui.rs` (`CHAT_RING_ID` joins its `smithagents_app::views::chat` import, ~43).
 
 **Interfaces:**
 - Consumes: `RuntimeShape` (Task 1).
@@ -310,7 +328,7 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
     - `each_state_has_its_fill` replaces today's table test (`each_state_has_a_dot_shape_so_color_is_not_the_only_cue`): the fills table's five states exactly, e.g. `state_dot(StateKind::Done) == DotStyle { token: "status-warn", fill: DotFill::Half, dimmed: false }`.
     - `each_state_uses_its_status_token` takes the owner's colours: Working and Quiet `status-ok`, Done `status-warn`, Dead `status-error`, Idle `muted-foreground`.
     - `no_two_states_share_a_fill_and_dimming` replaces the `hollow` check: over all pairs of the five kinds, `(fill, dimmed)` differ.
-  - **In `intent_vm.rs`:** the `dot` helper takes a `DotFill`. `dots_by_state` (~425 at `c104d04e`) expects Decision 14's table in `one_of_each`'s order:
+  - **In `intent_vm.rs`:** the `dot` helper takes a `DotFill`. `dots_by_state` (~425) expects Decision 14's table in `one_of_each`'s order:
     - Polishing `("status-ok", Solid)`;
     - Questions and Review `("status-warn", Half)`;
     - Polish failed `("status-error", Split)`;
@@ -320,7 +338,7 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
     - Sent with a Done agent is `state_dot(Done)` (`status-warn`, Half), and with a Working agent `state_dot(Working)` (`status-ok`, Solid).
     - It adds that no two of these, the five states' dots among them, share a fill with a different token.
     - `cards_are_filtered_and_ordered`'s two Ring dots (~485-490) keep their expectation in the new shape.
-  - **In `workspace_vm.rs` ~1284:** `dot.fill == DotFill::Solid && !dot.dimmed`.
+  - **In `workspace_vm.rs` ~1320-1321** (`the_card_says_each_state_of_the_connection`): `dot.fill == DotFill::Solid && !dot.dimmed`.
   - **In `agents_pane.rs`, `each_state_draws_its_own_fill_on_a_circle`:**
     - Set up one runtime, five unselected agents (Idle, Working, Quiet, Done, Dead).
     - Each row's dot holds `dot_look_id(RuntimeShape::Circle, fill)`.
@@ -341,7 +359,7 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
   - **Read `below_centre(dot)`, not `dot.center()`,** in the four tests that read a done or stopped dot's centre:
     - `agents_pane.rs`'s `a_row_paints_its_agent_color_and_its_status_token`;
     - `agents_pane.rs`'s `the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it`;
-    - `agents_pane.rs`'s `a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state` (it reads the centre through `dot_quads`; ~1069 at `c104d04e`);
+    - `agents_pane.rs`'s `a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state` (~1070; it reads the centre through `dot_quads`, ~1804);
     - `intents_pane.rs`'s `a_card_shows_slug_title_meta_and_preview`.
   - **The tests whose expected token changes** to the owner's colours (the drawing is unchanged for working and quiet):
     - `agents_pane.rs`'s `a_row_paints_its_agent_color_and_its_status_token`: Working, Done, Dead, Quiet read `status-ok`, `status-warn`, `status-error`, `status-ok` (`status-info`, `status-ok`, `status-error`, `status-info` today).
@@ -369,25 +387,34 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
 
 ### Task 3: Blocked, and line 1 says why in words
 
-**Files** (line numbers at `c104d04e`):
+**Files:**
 - Modify `crates/app/src/view_models.rs`:
   - `agent_dot` beside `state_dot` (~360), whose doc names it;
-  - `AgentRowVm.dot` (~382-410), with its doc and its `Debug` field, set in `agent_rows_with` (~625-665);
-  - `RowProgramVm` (~412-424) gains `warning` and `text()`, and `warned()` reads `warning.is_some()`; their docs drop "after the warning mark"; `ProgramWarning::word` (~436) beside `words` (Decision 15);
-  - `row_program` (~513) sets `warning` from `programs.warning_kind_of(program)`.
+  - `AgentRowVm.dot` (~382-408), with its doc and its `Debug` field (~529-549), set in `agent_rows_with` (~622-667);
+  - `RowProgramVm` (~410-416) gains `warning` and `text()`, and `warned()` (~418-424) reads `warning.is_some()`; their docs drop "after the warning mark"; `ProgramWarning::word` beside `words` (~436-445) (Decision 15);
+  - `row_program` (~509-525) sets `warning` from `programs.warning_kind_of(program)`.
+- Modify `crates/app/src/programs_vm.rs` (Decision 16):
+  - `program_warnings` (~337) gives each warning's kind with its line, and its doc says so;
+  - `row_programs` moves here from `views/agents/mod.rs` (~1014-1042, doc included), as `pub fn`, its `warnings` being `program_warnings`' triples as given;
+  - imports: `where_of` joins the `crate::sign_ins_vm` line (~25); `crate::shell_state::{ConnectionState, IntentsState, WorkspaceMeta}` and `crate::view_models::{ProgramWarning, RowPrograms}` are new (`chrono::Utc` is already imported).
 - Modify `crates/app/src/views/agents/mod.rs`:
-  - `Paint::dot` (~1282) returns `row.dot` and its token's colour;
-  - `row_programs` (~1020) becomes `pub(crate)`;
-  - `row_first_line` (~1175-1215) draws no `TriangleAlert`, and draws `program.text()` in a `min_w_0` `div` whose `Label` truncates (Decision 15); its doc says so;
-  - `agent_program_warning_id` (~272) goes;
-  - the module doc: line 1's program is "in `status-warn`, followed by "(held)" or "(cannot run)", while the program is held or cannot run" (no mark), and the dot's paragraph (~29-32: "It tells the agent's state alone: a held program is told by its name, never by the dot") says an idle or done agent whose program is held or cannot run is blocked, red and cut across as a stopped one, while a working one stays green.
-- Modify `crates/app/src/views/chat/mod.rs` (`ChatView`'s fields ~150-170, its observers ~340-368, `Paint::new` ~205-225, `render` ~685-711) and `views/chat/header.rs` (`header` ~23).
-- Modify `crates/app/src/intent_vm.rs`: `intent_dot` (~321: the agent's dot, and a Queued intent's program's warning), `card` (~360-400), `intent_cards` (~404), `intent_cards_for` (~417).
-- Modify `crates/app/src/views/intents/list.rs` (~52-62): passes `row_programs`.
-- Test: `crates/app/tests/view_models.rs` (`a_rows_program_name_is_warned_muted_or_left_out`'s `RowProgramVm` literals, ~747-772, gain `warning`), `crates/app/tests/intent_vm.rs` (its two `intent_cards_for` calls and three `intent_dot` calls), `crates/app/tests/agents_pane.rs` (the import of `agent_program_warning_id` goes), `crates/app/tests/intents_pane.rs`, `crates/app/tests/chat_ui.rs`.
+  - `row_programs` (~1014-1042) and `warning_kind` (~1044-1055) go; `rows` (~628-645) and `card_of` (~1075-1093) call `crate::programs_vm::row_programs`;
+  - the imports they and `row_first_line`'s mark alone used go, or the full check fails on unused imports (`-D warnings`): `chrono::Utc` (~87), `Icon, IconName, Sizable as _` (~93), `ProgramsStatus` (~105), `where_of` (~116), and `ProgramWarning, RowPrograms` of the `view_models` import (~122). The `crate::programs_vm` import (~111) becomes `row_programs` alone (`program_status`, `program_warnings` and `program_notes` go);
+  - `Paint::dot` (~1279-1285) returns `row.dot` and its token's colour, and its doc ("its shape ([`state_dot`])") says its fill is `agent_dot`'s. It is `state_dot`'s one use in code, so `state_dot` leaves the `view_models` import (~121), and the docs that link it (~30, ~1170, ~1279) link `crate::view_models::state_dot` or `agent_dot` by path;
+  - `row_first_line` (~1170-1225; the mark ~1196-1203) draws no `TriangleAlert`, and draws `program.text()` in a `min_w_0` `div` whose `Label` truncates (Decision 15); its doc (~1170-1173: "its status dot ([`state_dot`]: the agent's state alone)", "after the warning mark") says the dot is `agent_dot`'s and the program's words follow its name;
+  - `agent_program_warning_id` (~270-274) goes;
+  - the module doc: line 1's program (~6-8) is "in `status-warn`, followed by "(held)" or "(cannot run)", while the program is held or cannot run" (no mark), and the dot's paragraph (~30-33: "It tells the agent's state alone: a held program is told by its name, never by the dot") says an idle or done agent whose program is held or cannot run is blocked, red and cut across as a stopped one, while a working one stays green.
+- Modify `crates/app/src/views/chat/mod.rs` (`ChatView`'s fields ~150-170, its observers ~340-367, `Paint::new` ~206-222, `render` ~685-711) and `views/chat/header.rs` (`header` ~23, its dot from `state_dot` ~24).
+- Modify `crates/app/src/intent_vm.rs`: `intent_dot` (~319-341: the agent's dot, and a Queued intent's program's warning), `card` (~357-401), `intent_cards` (~404-413), `intent_cards_for` (~414-431).
+- Modify `crates/app/src/views/intents/list.rs` (the `intent_cards_for` call ~51-62): passes `row_programs`.
+- Test:
+  - `crates/app/tests/programs_vm.rs`: the held status's `program_warnings` (~389) expects triples and imports `ProgramWarning`; the `is_empty()` call (~410) is unchanged.
+  - `crates/app/tests/view_models.rs` (`a_rows_program_name_is_warned_muted_or_left_out` ~747: its `RowProgramVm` literals ~756 and ~780 gain `warning`).
+  - `crates/app/tests/intent_vm.rs` (its two `intent_cards_for` calls ~210 and ~237, and three `intent_dot` calls ~428, ~445, ~449).
+  - `crates/app/tests/agents_pane.rs` (the import of `agent_program_warning_id` ~51 goes, with its reads ~1149-1178), `crates/app/tests/intents_pane.rs`, `crates/app/tests/chat_ui.rs`.
 
 **Interfaces:**
-- Consumes: Task 2 (`DotFill`, `dot_look_id`, `paint_at`, `below_centre`); agent programs' `RowPrograms`, `ProgramWarning` and `row_programs`.
+- Consumes: Task 2 (`DotFill`, `dot_look_id`, `paint_at`, `below_centre`); `RowPrograms` and `ProgramWarning` (`view_models.rs`), `program_warnings` and `program_notes` (`programs_vm.rs`), and `row_programs` (`views/agents/mod.rs`, moved by this task).
 - Produces:
 
 ```rust
@@ -405,8 +432,15 @@ impl ProgramWarning {
     /// The word line 1 puts in brackets after the program's name: "held" or "cannot run".
     pub fn word(self) -> &'static str;
 }
-// crates/app/src/views/agents/mod.rs
-pub(crate) fn row_programs(meta: &WorkspaceMeta, intents: &IntentsState, connection: &ConnectionState) -> RowPrograms;
+// crates/app/src/programs_vm.rs
+/// Each listed program that is held (`Held`, its `held_text`) or not usable (`CannotRun`, its
+/// status line), in `AgentProgram::ALL`'s order.
+pub fn program_warnings(status: Option<&ProgramsStatus>, place: &Where, limits: Option<&LimitsStatus>,
+    now: DateTime<Utc>, zone: &dyn LocalZone) -> Vec<(AgentProgram, ProgramWarning, String)>;
+/// What the rows and the cards know of the programs now: the runtime's default program once its
+/// agent defaults are read, and each program's warning (`program_warnings`, a hold's time read
+/// against the connection's clock) and note (`program_notes`).
+pub fn row_programs(meta: &WorkspaceMeta, intents: &IntentsState, connection: &ConnectionState) -> RowPrograms;
 // crates/app/src/views/chat/mod.rs
 impl ChatView {
     /// The header's dot as last stored by the view's observers: what the next frame draws.
@@ -423,6 +457,7 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
 ```
 
 - [ ] **Step 1: Write the failing tests.**
+  - **In `programs_vm.rs` (~389):** the held status's warnings are `[(ClaudeCode, Held, "Claude Code is held: it refused its sign-in."), (Agy, CannotRun, "Not installed on this computer."), (Codex, CannotRun, "This daemon cannot run Codex yet.")]`. Stub `program_warnings` to give `CannotRun` for each, so it fails on Claude Code's `Held`.
   - **In `view_models.rs`, `a_blocked_agent_is_red_and_split_while_not_working`:**
     - For each of the five kinds and each of `None`, `Some(ProgramWarning::Held)` and `Some(ProgramWarning::CannotRun)`:
       - Idle and Done with a warning give `DotStyle { token: "status-error", fill: DotFill::Split, dimmed: false }`, which equals `state_dot(StateKind::Dead)`.
@@ -462,8 +497,10 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
     - Then a frame: inside `CHAT_RING_ID`, `dot_look_id(Circle, Half)`. After the hold again and a frame: `dot_look_id(Circle, Split)`.
   - **In `intents_pane.rs`, `a_sent_card_of_a_blocked_agent_is_split`:** a Sent intent's card, whose agent is done and its program held, holds `dot_look_id(Circle, Split)`.
   - (`held`, `program_entry` and `status_of` are `tests/common/programs.rs`', as the agent programs' tests use them.)
-- [ ] **Step 2: Run:** `nice -n 10 cargo test -p smithagents-app --test view_models --test intent_vm --test agents_pane --test intents_pane --test chat_ui`. Expected: the new tests fail on their assertions.
+- [ ] **Step 2: Run:** `nice -n 10 cargo test -p smithagents-app --test programs_vm --test view_models --test intent_vm --test agents_pane --test intents_pane --test chat_ui`. Expected: the new tests fail on their assertions.
 - [ ] **Step 3: Implement.**
+  - **`program_warnings`** gives `Held` with `held_text`'s line, else `CannotRun` with the status line.
+  - **`row_programs`** moves into `programs_vm.rs` (Decision 16): `warnings` is `program_warnings(..)` collected as given, and `warning_kind` goes.
   - **`agent_dot`:** `Idle` or `Done` with `Some(_)` gives `state_dot(StateKind::Dead)`; anything else gives `state_dot(kind)`.
   - **`agent_rows_with`** sets `dot: agent_dot(kind, programs.warning_kind_of(agent.program))`. `Paint::dot(row)` is `(row.dot, self.token(row.dot.token, cx))`.
   - **`row_program`** sets `warning: programs.warning_kind_of(program)`. `text()` is `format!("{} ({})", name, warning.word())` with a warning, else the name.
@@ -481,7 +518,7 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
     - It gives `intent_dot(intent, agent.map(|a| agent_dot(state_kind(a.state), programs.warning_kind_of(a.program))), programs.warning_kind_of(intent.program.unwrap_or(default_program)))`.
     - **`intent_dot`:** a Queued intent with `Some(_)` gives `state_dot(StateKind::Dead)`; with `None`, Decision 14's clear Ring. Every other state ignores the warning.
     - `intent_cards` builds its `RowPrograms` from the model's agent defaults (Decision 12).
-    - The list passes `row_programs(meta, intents_state, conn)` from its `services`.
+    - The list passes `row_programs(meta, intents_state, conn)` (`crate::programs_vm::row_programs`) from its `services`.
 - [ ] **Step 4: Run** Step 2's binaries, then `nice -n 10 cargo test -p smithagents-app`.
 - [ ] **Step 5: Check and commit.** Run the check. Commit: `feat(app): an idle or done agent whose program is held or cannot run is drawn blocked, and line 1 says why in words`.
 
@@ -537,14 +574,14 @@ The vertices, with `c = size / 2`:
 **Files:**
 - Modify `crates/app/src/views/status_dot.rs`: `status_dot` takes `shape`; the four shapes on a canvas.
 - Modify `crates/app/src/workspace_vm.rs`: `runtime_shape`.
-- Modify `crates/app/src/shell_state/domains.rs`: `WorkspaceMeta::shown_shape` (~186-262).
+- Modify `crates/app/src/shell_state/domains.rs`: `WorkspaceMeta::shown_shape` (`WorkspaceMeta` ~188-363, `set_workspace` ~231).
 - Modify `crates/app/src/view_models.rs`: `AgentRowVm.shape`; `agent_rows_with` takes `shape`; `agent_rows_from` (and so `agent_rows`) passes `Circle` (Decision 13).
 - Modify `crates/app/src/intent_vm.rs`: `IntentCardVm.shape`; `intent_cards_for` takes `shape` after `programs`; `intent_cards` passes `Circle`.
 - Modify the views:
-  - `views/agents/mod.rs`: rows ~649 and markers ~757 pass `row.shape`; `rows`' `agent_rows_with` call (~639 at `c104d04e`) passes `services.meta.read(cx).shown_shape()`; its constructor (~307) observes `services.meta`.
-  - `views/intents/list.rs` (~55, ~206); `views/intents/mod.rs` (~236-248) observes `services.meta`.
-  - `views/chat/header.rs` (`header` gains `shape` after `dot`) and `views/chat/mod.rs` (its caller passes `shown_shape()`; ~340-367 observes `services.meta`).
-  - `views/workspaces/card.rs`: its three `status_dot` calls pass `RuntimeShape::Circle` until Task 6.
+  - `views/agents/mod.rs`: the row's dot in `row_first_line` (~1182) and the marker's in `compact_marker` (~814) pass `row.shape`; `rows`' `agent_rows_with` call (~639) passes `services.meta.read(cx).shown_shape()`; `AgentsPane::new` (~360, its observes ~361-375) observes `services.meta`.
+  - `views/intents/list.rs` (the `intent_cards_for` call ~51-62, the card's dot ~214); `views/intents/mod.rs` (`IntentsPane::new` ~237, its observes ~244-260) observes `services.meta`.
+  - `views/chat/header.rs` (`header` gains `shape` after `dot`) and `views/chat/mod.rs` (its caller ~711 passes `shown_shape()`; its observes ~340-367 gain `services.meta`).
+  - `views/workspaces/card.rs`: its three `status_dot` calls (~919, ~1159, ~1220) pass `RuntimeShape::Circle` until Task 6.
 - Test:
   - `crates/app/tests/common/ui.rs`: `studio_of_two`.
   - `crates/app/tests/workspace_vm.rs`; `crates/app/tests/view_models.rs` (the nine `agent_rows_with` calls gain `RuntimeShape::Circle`; the eight `agent_rows_from` calls stay); `crates/app/tests/intent_vm.rs` (the two `intent_cards_for` calls gain `RuntimeShape::Circle`).
@@ -616,17 +653,19 @@ pub fn studio_of_two() -> (WorkspaceList, WorkspaceId, RuntimeId, RuntimeId);
 
 **Files:**
 - Modify `crates/app/src/workspace_vm.rs`:
-  - `CardVm.shape` (~1133), filled by `card_vm` (~1310);
-  - `SelectorRowVm.shape` (~1198), filled by `selector_vm` (~1220);
-  - `RuntimeRowVm.shape` (~772), filled by `runtime_row` (~982) from its caller.
+  - `CardVm.shape` (~1133), filled by `card_vm` (~1317, its literal ~1365);
+  - `SelectorRowVm.shape` (~1206), filled by `selector_vm` (~1230, its literals ~1237 and ~1243);
+  - `RuntimeRowVm.shape` (~772), filled by `runtime_row` (~982, its literals ~999 and ~1035) from its caller.
 - Modify `crates/app/src/views/workspaces/card.rs`:
-  - `runtime_selector`'s dot takes `vm.shape`;
-  - `Marker` gains `shape` (its `runtime` constructor `vm.shape`, the other two `Circle`), used for its dot;
-  - `build_selector_menu` takes the muted colour and draws each row's shape;
-  - `InfoLine` gains `shape`, set by `info_lines` and drawn by `info_popover`;
-  - the new `runtime_choice_dot_id`.
+  - `runtime_selector`'s dot (~1220) takes `vm.shape`;
+  - `Marker` (~1014-1030) gains `shape: RuntimeShape`, used for its dot (~1159): its `runtime` constructor (~1065) gives `vm.shape`, else `Circle`; `workspace_and_runtime` (~1035) and `workspace` (~1050) give `Circle`; `marker_button`'s full destructure (~1101) takes `shape`;
+  - `build_selector_menu` (~1401) takes the muted colour and draws each row's shape;
+  - `InfoLine` (~1250) gains `shape: Option<RuntimeShape>`: its one literal, in `InfoLine::plain` (~1260), gives `None` (`title`, `warn` and git's line in `info_lines` ~1315 spread it); `info_lines` (~1290) gives the runtime line (`vm.plain_runtime_line`) `vm.shape`; `info_popover` (~1344) draws it;
+  - the new `runtime_choice_dot_id`, beside `runtime_choice_id` (~238).
 - Modify `crates/app/src/views/workspaces/mod.rs`: `runtime_row` (~1123) draws `runtime.shape` before the line.
-- Test: `crates/app/tests/workspace_vm.rs`, `crates/app/tests/several_runtimes.rs` (its `two_runtimes()` fixture: Laptop on this computer, build box, a kept `orbital` runtime).
+- Test:
+  - `crates/app/tests/workspace_vm.rs`: the `RuntimeRowVm` literals of its `in_use` (~185, literal ~192) and `kept` (~216, literal ~217) helpers take `shape: None` (each is a Workspace's one runtime).
+  - `crates/app/tests/several_runtimes.rs`, with its `two_runtimes()` fixture (~124: Laptop on this computer, build box, a kept `orbital` runtime). That fixture is `several_runtimes.rs`' own, for its tests only: each test file is a crate of its own, and `workspace_vm.rs` has no `mod common`.
 
 **Interfaces:**
 - Consumes: Task 5 (`status_dot` with a shape, `runtime_shape`); Task 2 (`DotStyle`, `DotFill`, `dot_look_id`).
@@ -646,7 +685,8 @@ The legend's dot is 8 px, `DotStyle { token: "muted-foreground", fill: DotFill::
 - [ ] **Step 1: Write the failing tests.**
   - **In `workspace_vm.rs`, `the_legend_carries_shapes_only_with_two_usable_runtimes`:**
     - With one runtime: `card_vm(..).shape == None`, `selector_vm` is `None`, and every page row's `shape` is `None`.
-    - With `two_runtimes()`'s Studio showing build box: the card's shape is `Some(Triangle)`, the selector rows' shapes are `[Some(Circle), Some(Triangle), None]`, and the page rows' are `[Some(Circle), Some(Triangle), None]`.
+    - Studio is built in the test with `list_of`, in this order: `{"kind": "local", "name": "Laptop"}` in `runtime`, then `build_box_runtime()` and `{"id": ORBITAL_RUNTIME, "kind": "orbital"}` in `more_runtimes` (the file's own `BUILD_BOX_RUNTIME`, `ORBITAL_RUNTIME` and `build_box_runtime()`, ~770-784). The file's `four_workspaces` (~2766) puts the kept runtime second, so it is not used.
+    - Showing build box, through `card_vm_at`, `selector_vm` and `workspace_rows_at` given `BUILD_BOX_RUNTIME`'s id (the file's `card_vm` and `workspace_rows` helpers show the first usable runtime): the card's shape is `Some(Triangle)`, the selector rows' shapes are `[Some(Circle), Some(Triangle), None]`, and Studio's page rows' are `[Some(Circle), Some(Triangle), None]`.
     - One usable runtime beside a kept one gives `None` everywhere.
   - **In `several_runtimes.rs`, `the_selector_its_menu_and_the_popover_show_the_runtime_s_shape`.** With build box shown:
     - Inside `CARD_RUNTIME_ID`, `dot_look_id(Triangle, Solid)`.
@@ -658,7 +698,7 @@ The legend's dot is 8 px, `DotStyle { token: "muted-foreground", fill: DotFill::
 - [ ] **Step 2: Run:** `nice -n 10 cargo test -p smithagents-app --test workspace_vm --test several_runtimes`. Expected: fail.
 - [ ] **Step 3: Implement** as the Files list says.
   - A menu row's element is an `h_flex` holding the shape (`status_dot(..).id(runtime_choice_dot_id(key)).test_support()`) or, for a kept row, an empty `div().flex_none().size(px(8.))`, then today's `Label` with `runtime_choice_id(key)`.
-  - The popover's first line is the shape then its text, when `vm.shape` is `Some`.
+  - The popover's runtime line ("Runtime: \<shown name\>"; in the compact pane it comes after the Workspace's name) is the shape then its text, when `vm.shape` is `Some`.
   - `info_description` is unchanged: the shape has no words.
 - [ ] **Step 4: Run** Step 2's binaries, then `nice -n 10 cargo test -p smithagents-app`.
 - [ ] **Step 5: Check and commit.** Run the check. Commit: `feat(app): the runtime selector, its menu, the popover and the start page show each runtime's shape`.
@@ -670,7 +710,7 @@ The label is the one agent programs built (decision 368): `agent_label(name, pro
 **Files:**
 - Modify `crates/app/src/workspace_vm.rs`: `runtime_spoken`.
 - Modify `crates/app/src/shell_state/domains.rs`: `WorkspaceMeta::shown_in_sentence`.
-- Modify `crates/app/src/view_models.rs`: `agent_rows_with` takes `runtime`, `agent_rows_from` passes `None` (Decision 13), and `agent_label` (~677 at `c104d04e`) takes it; the docs of `AgentRowVm::a11y_label` and `agent_label` add `", on <runtime>"`.
+- Modify `crates/app/src/view_models.rs`: `agent_rows_with` takes `runtime`, `agent_rows_from` passes `None` (Decision 13), and `agent_label` (~672-705) takes it; the docs of `AgentRowVm::a11y_label` and `agent_label` add `", on <runtime>"`.
 - Modify `crates/app/src/intent_vm.rs`: `intent_cards_for` and `card` (the label).
 - Modify `views/agents/mod.rs` and `views/intents/list.rs`: they pass `meta.shown_in_sentence().as_deref()`.
 - Test: `crates/app/tests/workspace_vm.rs`, `crates/app/tests/view_models.rs` (the nine `agent_rows_with` calls gain `None`), `crates/app/tests/intent_vm.rs` (the two `intent_cards_for` calls gain `None`), `crates/app/tests/agents_pane.rs`, `crates/app/tests/intents_pane.rs`.
@@ -721,28 +761,30 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
 
 **Files:**
 - Modify `docs/workspaces.md`:
-  - a new paragraph after "The Runtime selector" (~38-44);
-  - the selector menu's first bullet;
-  - "The list's file", after the `isolation` bullet (~484);
+  - a new paragraph after "The Runtime selector" (~38) and the menu's paragraph (~44);
+  - the selector menu's first bullet (~40);
+  - "The list's file": "four keys of every kind" (~480), and a bullet after the `isolation` bullet (~484). The older-app bullet (~492) is left as it is: it names no `isolation` either;
   - "Not built / known gaps" (~512);
-  - a new last section and its Contents entry.
+  - a new last section and its Contents entry (~9).
 - Modify `docs/limits.md` (~131).
-- Modify `docs/agent-programs.md`: the app's part, the agent row's sentence. Agent programs in the app writes it in its last task, after this plan was revised, so find it by its words ("warning mark", "the dot keeps the agent's state").
+- Modify `docs/agent-programs.md`: under "### An agent's row" (~448), its one paragraph (~450). Find it by the sentence "The status dot keeps telling the agent's state alone". "warning mark" has four other hits (~281, ~410, ~414, ~442: the chat's notice row, the Settings status table and git's line); their mark is not the row's, and they stay.
 
 **Interfaces:**
-- Consumes: what Tasks 1 to 7 built. The texts below are the design's.
+- Consumes: what Tasks 1 to 7 built. The texts below are the design's, with two additions of this plan's: `docs/agent-programs.md`'s new sentence links the new paragraph, and "five keys of every kind" keeps the list's count true.
 
 - [ ] **Step 1: Write the texts.**
-  - **In `docs/workspaces.md`, after the menu's paragraph** ("The menu is made as it opens…"), add `<a id="a-runtimes-shape"></a>**A runtime's shape.**` followed by: "While the Workspace has two or more runtimes this version can use, each runtime has a shape, and its status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot in a chat's header, the intents' dots, and the Runtime selector's dot. The shapes are a circle, a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no other runtime of its Workspace has, and after five the one fewest have; it keeps it when others are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and half filled while it waits for your next message, red and cut across the middle when it stopped unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays green while its program is held or cannot run. An intent's dot means the same: green while it is polished, yellow while it waits for your answers, your review or your Send, red when its polish failed or, queued, its program is held or cannot run, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is its agent's. The Runtime selector's menu, the runtime's popover and the runtime's row on the start page show each runtime's shape before its name, and a screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on build box"."
+  - **In `docs/workspaces.md`, after the menu's paragraph** ("The menu is made as it opens…"), add `<a id="a-runtimes-shape"></a>**A runtime's shape.**` followed by: "While the Workspace has two or more runtimes this version can use, each runtime has a shape, and its status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot in a chat's header, the intents' dots, and the Runtime selector's dot (in the compact pane, the runtime's marker). The shapes are a circle, a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no other runtime of its Workspace has, and after five the one fewest have; it keeps it when others are removed while two or more are left; the one left alone is a circle again. With one runtime every dot is a circle. Whatever its shape, the dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and half filled while it waits for your next message, red and cut across the middle when it stopped unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays green while its program is held or cannot run. An intent's dot means the same: green while it is polished, yellow while it waits for your answers, your review or your Send, red when its polish failed or, queued, its program is held or cannot run, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is its agent's. The Runtime selector's menu, the runtime's popover and the runtime's row on the start page show each runtime's shape before its name, and a screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on build box"."
   - **The menu's first bullet** keeps its first sentence. The sentence "A row has a name and nothing more: no dot, count or word, since only the runtime shown has a connection, and the dot, the mark and the popover are its alone." becomes: "Each row starts with the runtime's shape, then its name, and has nothing more: no count or word, since only the runtime shown has a connection."
+  - **In "The list's file"**, "and four keys of every kind:" becomes "and five keys of every kind:".
   - **After the `isolation` bullet:** "`shape`: `"circle"`, `"triangle"`, `"square"`, `"pentagon"` or `"star"`, written only while its Workspace has two or more runtimes. A runtime without one is given one when the list is read, in the Workspace's order, written at the next save. Any other value is kept as it came, and the runtime is drawn with the shape it would be given. To change a shape, edit it while SmithAgents is closed."
   - **In "Not built / known gaps":** "**A runtime's shape is changed only in the list's file.**"
   - **The new last section** is `## Manual check before release (for testers)`, added to the Contents line. It says: "No automated test sees a drawn shape: the tests check which shape and fill each dot is given, and the circle's paint. After a build, with a Workspace of two runtimes or more, check:" and then "1. At 100% and 200% scale, in both themes, the five shapes read apart filled, hollow, faded, half-filled and cut (the pentagon from the circle too), a hollow triangle and star still show their hole, and a yellow half-filled dot reads on a row and on a selected row."
   - **In `docs/limits.md`**, the popover's sentence "It says, top to bottom: "Runtime: \<shown name\>"," becomes "It says, top to bottom: "Runtime: \<shown name\>" (drawn after the runtime's shape while the Workspace has two or more runtimes this version can use),".
-  - **In `docs/agent-programs.md`, the agent row's sentence:**
-    - Its warning mark goes: while the program cannot run or is held, the program's name is in the warning tone with nothing before it, and is followed in the same tone by "(held)" or "(cannot run)", as in "Claude Code (held)".
-    - Where it says the dot keeps the agent's state, it says: "An idle or done agent's dot is red and cut across the middle while its program is held or cannot run; an agent at work stays green ([a runtime's shape](workspaces.md#a-runtimes-shape))."
+  - **In `docs/agent-programs.md`, the agent row's paragraph** (~450, the one holding "The status dot keeps telling the agent's state alone"):
+    - Its first sentence loses the warning mark: "in the warning colour, after a warning mark, while the program is held or cannot run" becomes "in the warning colour, followed in it by "(held)" or "(cannot run)", as in `Claude Code (held)`, while the program is held or cannot run".
+    - The whole sentence "The status dot keeps telling the agent's state alone, so a held program never hides that its agent is done or dead." becomes: "An idle or done agent's dot is red and cut across the middle while its program is held or cannot run; an agent at work stays green ([a runtime's shape](workspaces.md#a-runtimes-shape))." Its clause "so a held program never hides that its agent is done or dead" goes with it: a held program's done agent is now red.
     - What a screen reader hears ("is held", "cannot run") is unchanged.
+    - The four other "warning mark" lines of the file (~281, ~410, ~414, ~442) are not touched.
 - [ ] **Step 2: Run** `nice -n 10 cargo test -p smithagents-app --test vocabulary` and every app test that reads the guides. Expected: pass.
 - [ ] **Step 3: Check and commit.** Run the check. Commit: `docs: a runtime's shape and the state's colours in the guides`.
 
@@ -750,4 +792,5 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
 
 - No daemon, client, core or wire file changed, and no migration was added (`git diff --stat main...HEAD`).
 - No warning mark is left on an agent's row: `agent_program_warning_id` is gone, and `git grep -n TriangleAlert crates/app/src/views/agents` finds nothing.
+- `git grep -n "fn row_programs\|fn warning_kind" crates/app/src/views` finds nothing: `row_programs` is `programs_vm.rs`' (Decision 16).
 - The coordinator runs the guide's manual check on the first bundle: at 8 px, the pentagon against the circle and the hollow star are the risks the design names.
