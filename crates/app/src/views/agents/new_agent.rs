@@ -297,14 +297,22 @@ impl AgentsPane {
                 intents.default_program(),
             )
         };
+        // The choices are empty only while the status is unknown.
+        let disabled = self.creating() || choices.is_empty();
+        // The kit draws the caller's colours over its disabled style: a
+        // disabled caret is muted here.
+        let tone = if disabled {
+            paint.muted_foreground
+        } else {
+            paint.foreground
+        };
         let button = Button::new(NEW_AGENT_PROGRAM_ID)
-            .icon(Icon::new(IconName::ChevronDown).text_color(paint.foreground))
+            .icon(Icon::new(IconName::ChevronDown).text_color(tone))
             .ghost()
             .small()
-            .text_color(paint.foreground)
+            .text_color(tone)
             .accessibility_label(NEW_AGENT_PROGRAM_LABEL)
-            // The choices are empty only while the status is unknown.
-            .disabled(self.creating() || choices.is_empty());
+            .disabled(disabled);
         let pane = cx.entity().downgrade();
         crate::views::overlay::dropdown_menu(button, move |menu, _, cx| {
             program_menu(menu, &choices, default, picker.as_deref(), &pane, cx)

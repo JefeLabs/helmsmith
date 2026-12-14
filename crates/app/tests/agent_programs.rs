@@ -21,12 +21,12 @@ use common::programs::{
     ProgramCall,
 };
 use common::sign_ins::{agy_row, FakeSignIns, SignInCall, SignInReply};
-use common::steps::{click, disabled, frame, label_of, with_window};
+use common::steps::{click, disabled, frame, label_of, menu_entry, menu_open, with_window};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle};
+use gpui_kit::{ElementId, Entity, Pixels, TestAppContext, WindowHandle};
 use smithagents_app::app_state::AppStateStore;
 use smithagents_app::model::Action;
 use smithagents_app::programs_vm::{
@@ -175,34 +175,6 @@ fn dispatch(cx: &mut TestAppContext, opened: &Opened, action: Action) {
         .state
         .update(cx, |state, cx| state.dispatch(action, cx));
     frame(cx, opened.window);
-}
-
-/// The open menu's entry `id`: its accessible label, and whether its menu item is checked. The Kit's menu item
-/// does not tell assistive technology that it is disabled: a disabled one is known by a click that leaves the menu
-/// open ([`menu_open`]), as an item that can be chosen closes it.
-fn menu_entry(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    id: impl Into<ElementId>,
-) -> Option<(String, bool)> {
-    let id = id.into();
-    with_window(cx, window, |window, _| {
-        let menu = window.within("popup-menu");
-        let entry = menu.try_find(id)?;
-        let item = menu
-            .find_all_by_role(Role::MenuItem)
-            .into_iter()
-            .find(|item| entry.path().starts_with(item.path()))?;
-        Some((
-            entry.label().unwrap_or_default().to_owned(),
-            item.checked() == Some(true),
-        ))
-    })
-}
-
-/// Whether a menu is open.
-fn menu_open(cx: &mut TestAppContext, window: WindowHandle<Root>) -> bool {
-    is_shown(cx, window, "popup-menu")
 }
 
 fn three_programs() -> ProgramsStatus {

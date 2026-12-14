@@ -17,7 +17,7 @@ use common::intents::{intent, model_with};
 use common::operations::{call, loaded};
 use common::programs::{program_entry, programs_status, status_of};
 use common::sandboxes::{tool_status, with_tools};
-use common::steps::{click, with_window};
+use common::steps::{click, disabled, menu_entry, menu_open, with_window};
 use common::tools::github_status;
 use common::ui::{
     agent, dark_native, fake_connection, open_shell, open_shell_options, painted_at, quad_at,
@@ -39,6 +39,7 @@ use smithagents_app::layout_store::COMPACT_LEFT_PANE_WIDTH;
 use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operations::OperationsRead;
+use smithagents_app::programs_vm::new_agent_item_text;
 use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla, Region};
@@ -2853,26 +2854,15 @@ fn a_discarding_close_refused_for_undelivered_work_shows_the_refusal_and_asks_no
     );
 }
 
-/// The open menu's entry `id`: its accessible label, and whether its menu item is checked. The Kit's menu item
-/// does not tell assistive technology that it is disabled: a disabled one is known by a click that leaves the menu
-/// open, as an item that can be chosen closes it.
-fn menu_entry(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    id: impl Into<ElementId>,
-) -> Option<(String, bool)> {
-    let id = id.into();
+/// The accessible labels in the open menu, in reading order.
+fn menu_labels(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Vec<String> {
     with_window(cx, window, |window, _| {
-        let menu = window.within("popup-menu");
-        let entry = menu.try_find(id)?;
-        let item = menu
-            .find_all_by_role(Role::MenuItem)
+        window
+            .within("popup-menu")
+            .elements()
             .into_iter()
-            .find(|item| entry.path().starts_with(item.path()))?;
-        Some((
-            entry.label().unwrap_or_default().to_owned(),
-            item.checked() == Some(true),
-        ))
+            .filter_map(|element| element.label().map(str::to_owned))
+            .collect()
     })
 }
 
@@ -2927,7 +2917,8 @@ fn new_agents_own_click_leaves_the_program_to_the_daemon(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn with_several_repositories_each_program_lists_them(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeCommands::default());
-    // As `several_repositories_open_a_picker_with_the_last_used_first`: entry 0 is the last used.
+    // As `several_repositories_open_a_picker_with_the_last_used_first`: entry 0 is the
+    // preselected one, here the newest, as none was used yet.
     let (alpha, beta) = (repo("/path/to/alpha", 0), repo("/path/to/beta", 1));
     let (window, _) = open_with_commands(
         cx,
@@ -2942,8 +2933,22 @@ fn with_several_repositories_each_program_lists_them(cx: &mut TestAppContext) {
         program_repo_choice_id(AgentProgram::ClaudeCode, 1)
     )
     .is_some());
+    let (beta_entry, alpha_entry) = ("beta, /path/to/beta", "alpha, /path/to/alpha");
+    assert_eq!(
+        menu_labels(cx, window),
+        [
+            new_agent_item_text(AgentProgram::ClaudeCode, AgentProgram::ClaudeCode).as_str(),
+            beta_entry,
+            alpha_entry,
+            new_agent_item_text(AgentProgram::Agy, AgentProgram::ClaudeCode).as_str(),
+            beta_entry,
+            alpha_entry,
+            "New agent with Codex, This daemon cannot run Codex yet.",
+        ],
+        "each program heads its own entries"
+    );
     click(cx, window, program_repo_choice_id(AgentProgram::Agy, 0));
-    assert_eq!(fake.creates.borrow().len(), 1);
+    assert_eq!(*fake.creates.borrow(), [beta.id]);
     assert_eq!(*fake.programs.borrow(), [Some(AgentProgram::Agy)]);
 }
 
@@ -3000,10 +3005,7 @@ fn codex_is_shown_disabled_and_never_created(cx: &mut TestAppContext) {
         ))
     );
     click(cx, window, new_agent_program_item_id(AgentProgram::Codex));
-    assert!(
-        menu_entry(cx, window, new_agent_program_item_id(AgentProgram::Codex)).is_some(),
-        "the menu stays open"
-    );
+    assert!(menu_open(cx, window), "the menu stays open");
     assert!(fake.creates.borrow().is_empty());
 }
 
@@ -3025,4 +3027,37 @@ fn no_status_no_program_menu(cx: &mut TestAppContext) {
     assert!(disabled);
     click(cx, window, NEW_AGENT_ID);
     assert_eq!(*fake.programs.borrow(), [None]);
+}
+
+#[gpui_kit::test]
+fn without_a_status_a_press_on_the_program_menu_opens_nothing(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(
+        cx,
+        connected(vec![], vec![repo("/path/to/alpha", 0)]),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert!(!menu_open(cx, window), "a press on it opens no menu");
+    assert!(fake.creates.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn while_a_create_runs_a_press_on_the_program_menu_opens_nothing(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let one = repo("/path/to/alpha", 0);
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![one.clone()])),
+        &fake,
+        None,
+    );
+    // The fake leaves the create unanswered.
+    click(cx, window, NEW_AGENT_ID);
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert!(!menu_open(cx, window), "a press on it opens no menu");
+    assert_eq!(*fake.creates.borrow(), [one.id], "nothing more is created");
+    assert_eq!(*fake.programs.borrow(), [None]);
+    assert!(disabled(cx, window, NEW_AGENT_PROGRAM_ID));
 }

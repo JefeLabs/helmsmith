@@ -4,7 +4,7 @@
 use gpui_kit::base::Root;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AppContext as _, ElementId, MouseButton, TestAppContext, WindowHandle};
+use gpui_kit::{AppContext as _, ElementId, MouseButton, Role, TestAppContext, WindowHandle};
 use smithagents_app::views::agents::CLOSE_AGENT_LABEL;
 
 /// Lets every task run, draws a frame, and lets what it started run.
@@ -141,6 +141,34 @@ pub fn drawn(
 ) -> bool {
     let id = id.into();
     with_window(cx, window, |window, _| window.try_find(id).is_some())
+}
+
+/// Whether a menu is open.
+pub fn menu_open(cx: &mut TestAppContext, window: WindowHandle<Root>) -> bool {
+    drawn(cx, window, "popup-menu")
+}
+
+/// The open menu's entry `id`: its accessible label, and whether its menu item is checked. The Kit's menu item
+/// does not tell assistive technology that it is disabled: a disabled one is known by a click that leaves the menu
+/// open ([`menu_open`]), as an item that can be chosen closes it.
+pub fn menu_entry(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<(String, bool)> {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        let menu = window.within("popup-menu");
+        let entry = menu.try_find(id)?;
+        let item = menu
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|item| entry.path().starts_with(item.path()))?;
+        Some((
+            entry.label().unwrap_or_default().to_owned(),
+            item.checked() == Some(true),
+        ))
+    })
 }
 
 /// Right-clicks the agents pane's item `id`, chooses `Close agent`, and lets the question open.
