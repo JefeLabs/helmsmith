@@ -3,12 +3,12 @@
 //! Settings.
 //!
 //! The sheet shows `Applies to` and `Scope`, the `Label` and `Prompt` boxes
-//! (an [`InputForm`]) with `Insert a field` under them, `Outcome` with the
-//! line that a monitor's run of an intent makes and polishes it at once and
-//! starts no agent until it is accepted (and, for an intent given a model or
-//! a thinking level, that the intent keeps the program only), `Repository`,
-//! `Program` (with `Model` and `Thinking` once a program is chosen, as the
-//! composer offers them) and `Record cap`.
+//! (an [`InputForm`]) with `Insert a field` under them, `Outcome` (while
+//! `Make an intent` is chosen, with the line that a monitor's run of it makes
+//! and polishes the intent at once and starts no agent until it is accepted,
+//! and, given a model or a thinking level, that the intent keeps the program
+//! only), `Repository`, `Program` (with `Model` and `Thinking` once a program
+//! is chosen, as the composer offers them) and `Record cap`.
 //! `Insert a field` puts a placeholder at the prompt's caret. A change of a
 //! menu keeps what was typed; a change of program clears the model and the
 //! thinking level. Each menu keeps offering what the operation stored (a
@@ -642,6 +642,8 @@ impl OperationSheet {
     /// `Model` and `Thinking` while a program is chosen.
     fn how_it_runs(&self, muted: Hsla, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (off, sheet) = (self.menus_off(), cx.entity().downgrade());
+        let monitor = (self.draft.outcome == OperationOutcome::Intent)
+            .then(|| help(OP_INTENT_MONITOR_ID, INTENT_MONITOR_TEXT, muted));
         let note = intent_note(&self.draft).map(|note| help(OP_INTENT_NOTE_ID, note, muted));
         let choose = self
             .draft
@@ -654,7 +656,7 @@ impl OperationSheet {
                 self.outcome_menu().button(off, sheet.clone()),
                 muted,
             )
-            .child(help(OP_INTENT_MONITOR_ID, INTENT_MONITOR_TEXT, muted))
+            .children(monitor)
             .children(note)
             .into_any_element(),
             captioned(

@@ -6,12 +6,12 @@
 //! look in Settings, never creates again, and has the operations read once
 //! more; an update that got no answer may be sent again; an edit keeps
 //! offering the program it stored; `Insert a field` puts a placeholder at the
-//! prompt's caret, the count for a scope over many records; the outcome says
-//! what a monitor's run of an intent does, and nothing offers to turn
-//! automatic intents on or off; the model and
-//! thinking menus wait for a program; Enter saves nothing, and a save that is
-//! out cannot be closed; a save answered under another dialog closes neither;
-//! a menu's button never reads empty; Save names a new operation or its
+//! prompt's caret, the count for a scope over many records; while `Make an
+//! intent` is chosen the outcome says what a monitor's run of it does, and
+//! nothing offers to turn automatic intents on or off; the model and thinking
+//! menus wait for a program; Enter saves nothing, and a save that is out
+//! cannot be closed; a save answered under another dialog closes neither; a
+//! menu's button never reads empty; Save names a new operation or its
 //! changes; a plugin the model does not hold is named by its id; an outside
 //! click closes nothing; a Save after a drop says the daemon is not connected.
 //!
@@ -979,10 +979,12 @@ fn the_outcome_says_what_a_monitor_s_run_of_an_intent_does(cx: &mut TestAppConte
         INTENT_MONITOR_TEXT,
         "When a monitor runs it, the intent is made and polished at once; no agent starts until you accept it."
     );
+    // A new draft opens a chat, which a monitor's run starts at once: no line.
     assert_eq!(
-        text(cx, window, OP_INTENT_MONITOR_ID).as_deref(),
-        Some(INTENT_MONITOR_TEXT)
+        text(cx, window, OP_OUTCOME_ID).as_deref(),
+        Some("Open a chat")
     );
+    assert!(!drawn(cx, window, OP_INTENT_MONITOR_ID));
     assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
     // Two outcomes, and nothing in the sheet offers automatic runs or
     // intents: no checkbox, and no other element that names them.
@@ -1006,6 +1008,7 @@ fn the_outcome_says_what_a_monitor_s_run_of_an_intent_does(cx: &mut TestAppConte
             .count()
     });
     assert_eq!(offers, 0, "an element offers automatic intents");
+    // `Make an intent`: the line says what a monitor's run of it does.
     choose(cx, window, OP_OUTCOME_ID, 1);
     assert_eq!(
         text(cx, window, OP_INTENT_MONITOR_ID).as_deref(),
@@ -1030,9 +1033,10 @@ fn the_outcome_says_what_a_monitor_s_run_of_an_intent_does(cx: &mut TestAppConte
         text(cx, window, OP_INTENT_MONITOR_ID).as_deref(),
         Some(INTENT_MONITOR_TEXT)
     );
-    // Back to a chat: the note goes.
+    // Back to a chat: both lines go.
     choose(cx, window, OP_OUTCOME_ID, 0);
     assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
+    assert!(!drawn(cx, window, OP_INTENT_MONITOR_ID));
 }
 
 #[gpui_kit::test]

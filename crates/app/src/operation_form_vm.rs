@@ -42,7 +42,7 @@ pub const INSERT_LABEL: &str = "Insert a field";
 pub const SAVE_NEW_LABEL: &str = "Save operation";
 pub const SAVE_EDIT_LABEL: &str = "Save changes";
 pub const CANCEL_LABEL: &str = "Cancel";
-/// Under `Outcome`, always.
+/// Under `Outcome`, while `Make an intent` is chosen.
 pub const INTENT_MONITOR_TEXT: &str =
     "When a monitor runs it, the intent is made and polished at once; no agent starts until you accept it.";
 /// Under `Outcome`, while `Make an intent` is chosen with a model or a
