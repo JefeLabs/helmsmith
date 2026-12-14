@@ -63,6 +63,8 @@ const VERSION_UNREAD: &str = "Its version could not be read; it runs anyway.";
 const GEMINI_API_KEY: &str = "GEMINI_API_KEY";
 /// The end of agy's shared sign-in sentence.
 const OWN_SIGN_IN: &str = "To give this runtime a sign-in of its own, give it a Gemini API key (GEMINI_API_KEY in Secrets).";
+/// The name the install route gives Node.js (`InstallItem::node`).
+const NODE_JS: &str = "Node.js";
 
 /// Whether a program in `state` can run agents, as the daemon rules: every
 /// state but `turned_off`, `unsupported`, `missing` and `too_old`.
@@ -450,8 +452,9 @@ impl fmt::Debug for GitLineVm {
     }
 }
 
-/// A missing git's line: the daemon's sentence, marked; `git` when it sent
-/// none.
+/// A missing git's line: the daemon's sentence, marked. `git`, marked, is a
+/// fallback for a missing git without a sentence, which the daemon does not
+/// send: it always gives its own.
 fn git_missing_line(git: &GitStatus) -> GitLineVm {
     GitLineVm {
         text: git.message.clone().unwrap_or_else(|| "git".to_owned()),
@@ -530,8 +533,9 @@ pub fn by_hand_text(entry: &ProgramStatus) -> Option<String> {
 }
 
 /// An item as the install's question names it: mise with its version and
-/// its folder (`mise 2026.11.9 (in ~/.local/bin)`), Node.js by its name, a
-/// command by its label and the spec mise is given (`Claude Code (claude)`).
+/// its folder (`mise 2026.11.9 (in ~/.local/bin)`), Node.js by its name
+/// alone, whatever else its item holds, a command by its label and the spec
+/// mise is given (`Claude Code (claude)`).
 fn asked(item: &InstallItem) -> String {
     if let Some(place) = &item.place {
         let folder = place
@@ -539,9 +543,12 @@ fn asked(item: &InstallItem) -> String {
             .map_or(place.as_str(), |(folder, _)| folder);
         return format!("{} (in {folder})", item.said());
     }
+    if item.name == NODE_JS {
+        return item.name.clone();
+    }
     match &item.spec {
-        Some(spec) if *item != InstallItem::node(spec) => format!("{} ({spec})", item.name),
-        _ => item.said(),
+        Some(spec) => format!("{} ({spec})", item.name),
+        None => item.said(),
     }
 }
 

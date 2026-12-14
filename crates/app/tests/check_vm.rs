@@ -839,6 +839,14 @@ fn codex_alone_missing_offers_no_install() {
 }
 
 #[test]
+fn claude_code_and_agy_missing_are_both_offered() {
+    assert_eq!(
+        missing_programs_text("build box", &[Tool::Agy, Tool::ClaudeCode]).as_deref(),
+        Some("Not found on build box: Claude Code, agy. Agents there can use Codex only until they are installed. Once the daemon runs there, Settings, Agent defaults, can install Claude Code and agy with mise.")
+    );
+}
+
+#[test]
 fn a_tool_that_said_no_version_is_a_warning() {
     let with = bundles(true);
     let mut check = machine_check(DaemonFound::Missing, None);

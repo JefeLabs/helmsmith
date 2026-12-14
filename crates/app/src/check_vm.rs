@@ -278,10 +278,11 @@ const INSTALLED_FROM_SETTINGS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
 
 /// None of the three agent programs is there.
 pub fn no_agent_program_text(name: &str) -> String {
+    let installed = INSTALLED_FROM_SETTINGS.map(Tool::shown).join(" or ");
     format!(
         "No agent program is installed on {name}, so agents cannot run there yet. Once the \
-         daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or \
-         install one by hand there, and sign in there. SmithAgents never signs in for you."
+         daemon runs, install {installed} from Settings, Agent defaults (with mise), or install \
+         one by hand there, and sign in there. SmithAgents never signs in for you."
     )
 }
 

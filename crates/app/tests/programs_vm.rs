@@ -281,8 +281,23 @@ fn refused_failing_and_probing_have_their_lines() {
         try_again_where_text(Some(&status_of(vec![agy]))),
         Some(TRY_AGAIN_IN_SETTINGS_TEXT)
     );
+    // Not while each held program's hold is one Try again does not lift, or
+    // one being tried again: both programs are read.
+    let agys_probe = probing(held_entry(
+        AgentProgram::Agy,
+        HoldReason::Failing,
+        Some("2026-11-28T19:40:00Z"),
+    ));
     assert_eq!(
-        try_again_where_text(Some(&status_of(vec![gone, probe]))),
+        try_again_where_text(Some(&status_of(vec![gone.clone()]))),
+        None
+    );
+    assert_eq!(
+        try_again_where_text(Some(&status_of(vec![agys_probe.clone()]))),
+        None
+    );
+    assert_eq!(
+        try_again_where_text(Some(&status_of(vec![gone, agys_probe]))),
         None
     );
     assert_eq!(try_again_where_text(None), None);
@@ -499,6 +514,34 @@ fn git_has_its_lines() {
 }
 
 #[test]
+fn a_missing_git_without_the_daemons_sentence_reads_git() {
+    let silent = GitStatus {
+        message: None,
+        ..git_missing()
+    };
+    let marked = GitLineVm {
+        text: "git".into(),
+        warning: true,
+    };
+    assert_eq!(git_settings_line(&silent), marked);
+    assert_eq!(git_info_line(&silent), Some(marked));
+}
+
+#[test]
+fn nodejs_is_asked_for_by_its_name_alone() {
+    let node = InstallItem {
+        version: Some("22.11.0".into()),
+        ..InstallItem::node("node@lts")
+    };
+    assert_eq!(
+        install_question(&InstallPlan {
+            will_install: vec![node]
+        }),
+        "Install on this runtime, with mise: Node.js? It can take a few minutes."
+    );
+}
+
+#[test]
 fn agys_shared_sign_in_sentence_follows_where_it_runs() {
     assert!(agy_shared_text(&here(), true, Some(false)).is_some_and(|t| t.starts_with(
         "Uses the Google sign-in stored for your user on this computer, the same as every runtime of yours here"
@@ -694,15 +737,21 @@ fn nothing_private_is_printed() {
         now: now(),
         zone: &zone(),
     };
+    // No minimum: its status line is the daemon's sentence.
     let old = ProgramStatus {
         path: Some("/path/to/5ecret/agy".into()),
+        minimum: None,
         message: Some("older 5ecret".into()),
         install_url: Some("https://example.com/5ecret".into()),
         installable: false,
         ..program_entry(AgentProgram::Agy, ProgramState::TooOld)
     };
     let block = program_block(&old, &facts);
-    let status = status_of(vec![old.clone()]);
+    // A missing program's line names the machine.
+    let status = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Missing),
+        old.clone(),
+    ]);
     let choices = program_choices(Some(&status), &place);
     let missing_git = GitStatus {
         message: Some("git 5ecret".into()),
