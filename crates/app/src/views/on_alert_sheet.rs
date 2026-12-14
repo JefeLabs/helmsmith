@@ -39,8 +39,10 @@
 //!   is said in the status bar and closes the sheet. A refusal stays in the
 //!   sheet as the daemon gave it, the choices as they were. No answer says to
 //!   look at the monitor's row, has the follow-ups read again (the operations
-//!   stay current) and leaves Save on: either command may be sent again, and
-//!   a second changes nothing more.
+//!   stay current) and leaves Save on while the link stays up: either command
+//!   may be sent again, and a second changes nothing more. After a drop the
+//!   read is unread: `Try again` sits beside the silence and reads it, and
+//!   from its start the read says what it finds in place of the silence.
 //! - **A save closes only this sheet.** The kit closes only the newest
 //!   dialog, so while another dialog is over the sheet the answer closes
 //!   nothing: the sheet stays, says it was saved, offers no Save, and

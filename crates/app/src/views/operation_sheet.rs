@@ -38,8 +38,9 @@
 //!   nothing. A create that got no answer, or whose connection dropped, may
 //!   or may not have been made: the sheet says to look in Settings, stays
 //!   open, and marks the operations stale so the watch reads them again.
-//!   After a create's silence Save stays off for good; an update may be sent
-//!   again. Nothing is ever created twice.
+//!   After a create's silence Save stays off for good, and the menus and
+//!   boxes go off with it, as in a saved sheet: an edit there would go
+//!   nowhere. An update may be sent again. Nothing is ever created twice.
 //! - **A save that is out cannot be closed:** `Cancel` is off and Escape does
 //!   nothing until the answer or the timeout, so no answer is lost.
 //! - **Enter saves nothing and an outside click closes nothing:** what was
