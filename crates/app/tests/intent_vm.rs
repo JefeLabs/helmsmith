@@ -183,7 +183,10 @@ fn meta_line_for_a_sent_intent() {
 
     let model = model_with(vec![sent.clone()], vec![a], vec![]);
     let cards = intent_cards(&model, IntentFilterChoice::All, now);
-    assert_eq!(cards[0].meta, "Nov 26, 2026, 6:15 AM | Sent | done | 4h");
+    assert_eq!(
+        cards[0].meta,
+        "Nov 26, 2026, 6:15 AM | Sent | Claude Code | done | 4h"
+    );
 
     let model = model_with(vec![sent], vec![], vec![]);
     let cards = intent_cards(&model, IntentFilterChoice::All, now);
@@ -195,6 +198,44 @@ fn meta_line_for_a_sent_intent() {
     let model = model_with(vec![review], vec![], vec![]);
     let cards = intent_cards(&model, IntentFilterChoice::All, now);
     assert_eq!(cards[0].meta, "Nov 26, 2026, 6:15 AM | Review | 5m");
+}
+
+#[test]
+fn a_card_names_a_program_that_is_not_the_default() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    queued.program = Some(AgentProgram::Agy);
+    let parts = |default| -> Vec<String> {
+        intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, default)[0]
+            .meta
+            .split(" | ")
+            .map(str::to_owned)
+            .collect()
+    };
+    assert!(parts(AgentProgram::ClaudeCode)
+        .iter()
+        .any(|part| part == "agy"));
+    assert!(!parts(AgentProgram::Agy).iter().any(|part| part == "agy"));
+}
+
+#[test]
+fn a_sent_card_always_names_its_agents_program() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let sent = sent_by("Fix zoom", 5, &mercury);
+    for default in [AgentProgram::ClaudeCode, AgentProgram::Agy] {
+        let meta = intent_cards_for(&[&sent], &[&mercury], IntentFilterChoice::All, now, default)
+            [0]
+        .meta
+        .clone();
+        assert!(
+            meta.split(" | ").any(|part| part == "Claude Code"),
+            "{default:?}: {meta}"
+        );
+    }
 }
 
 #[test]

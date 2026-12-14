@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 use common::feedback_submit::idea_intent;
 use common::intents::{fixed_clock, intent, item, model_with, FakeIntents, IntentCall};
+use common::programs::{program_entry, status_of};
+use common::steps::{menu_entry, menu_open};
 use common::ui::{agent, fake_connection, open_shell_options};
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -22,23 +24,24 @@ use gpui_kit::{
     px, AppContext as _, ElementId, Entity, Focusable as _, Role, TestAppContext, WindowHandle,
 };
 use smithagents_app::intent_vm::start_error_text;
-use smithagents_app::model::Action;
+use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
 use smithagents_app::shell::{Shell, ShellOptions, INTENTS_PANEL, SETTINGS_PANEL};
 use smithagents_app::shell_state::{RightView, ShellState};
 use smithagents_app::view_models::SettingsSection;
 use smithagents_app::views::intents::{
-    intent_card_id, item_confirm_id, Busy, IntentsPane, Screen, DETAIL_BACK_ID, DETAIL_STATE_ID,
-    DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, IMPLEMENT_ID, INTENT_ERROR_ID, OPEN_CHAT_ID,
-    OPEN_PR_ID, PR_URL_ID, QUEUED_REASON_ID, RESOLVE_CANCEL_ID, RESOLVE_CONFIRM_ID,
-    RESOLVE_DESCRIPTION, RESOLVE_DESCRIPTION_ID, RESOLVE_ID, RESOLVE_TITLE_ID, SEND_ID,
-    START_ERROR_ID, START_ERROR_SECRETS_ID,
+    intent_card_id, intent_program_item_id, item_confirm_id, Busy, IntentsPane, Screen,
+    DETAIL_BACK_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, IMPLEMENT_ID,
+    INTENT_ERROR_ID, INTENT_PROGRAM_ID, OPEN_CHAT_ID, OPEN_PR_ID, PR_URL_ID, QUEUED_REASON_ID,
+    RESOLVE_CANCEL_ID, RESOLVE_CONFIRM_ID, RESOLVE_DESCRIPTION, RESOLVE_DESCRIPTION_ID, RESOLVE_ID,
+    RESOLVE_TITLE_ID, SEND_ID, START_ERROR_ID, START_ERROR_SECRETS_ID,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentProgram, Repo, SourceControl};
 use smithagents_core::ids::IntentId;
 use smithagents_core::intent::{Intent, IntentState, Item, ItemStatus, Phase};
 use smithagents_core::limits::LimitsStatus;
+use smithagents_core::program::{ProgramState, ProgramsStatus};
 
 /// The shell with the Intents pane on screen.
 struct Opened {
@@ -63,11 +66,30 @@ fn open_detail_in(
     repos: Vec<Repo>,
 ) -> Opened {
     let first = intents[0].id;
+    open_model(cx, model_with(intents, agents, repos), first)
+}
+
+/// [`open_detail`] with the daemon's programs status read.
+fn open_with_programs(
+    cx: &mut TestAppContext,
+    intents: Vec<Intent>,
+    agents: Vec<Agent>,
+    status: ProgramsStatus,
+) -> Opened {
+    let first = intents[0].id;
+    let mut model = model_with(intents, agents, vec![]);
+    model.apply(Action::ProgramsLoaded(status));
+    open_model(cx, model, first)
+}
+
+/// Opens the shell on `model`, as [`open_detail`] does, and opens intent
+/// `first`'s detail.
+fn open_model(cx: &mut TestAppContext, model: ShellModel, first: IntentId) -> Opened {
     let fake = Rc::new(FakeIntents::default());
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
-            model: model_with(intents, agents, repos),
+            model,
             intent_commands: Some(fake.clone()),
             clock: Some(fixed_clock("2026-11-26T10:15:00-08:00")),
             connection_info: Some(fake_connection()),
@@ -1009,4 +1031,185 @@ fn a_long_start_error_stays_inside_the_pane(cx: &mut TestAppContext) {
             line.bounds()
         );
     });
+}
+
+// ---- Program -----------------------------------------------------------------
+
+fn three_programs() -> ProgramsStatus {
+    status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+    ])
+}
+
+/// How many times the intent's program was sent.
+fn program_calls(opened: &Opened) -> usize {
+    calls(opened)
+        .iter()
+        .filter(|call| matches!(call, IntentCall::SetProgram(..)))
+        .count()
+}
+
+#[gpui_kit::test]
+fn a_complete_intents_program_is_chosen_beside_send(cx: &mut TestAppContext) {
+    let complete = intent("fix-zoom", IntentState::Complete, Phase::Review);
+    let opened = open_with_programs(cx, vec![complete.clone()], vec![], three_programs());
+    show(cx, &opened, complete.id);
+    let window = opened.window;
+    assert_eq!(
+        label_of(cx, window, INTENT_PROGRAM_ID).as_deref(),
+        Some("Default (Claude Code)")
+    );
+    click(cx, window, INTENT_PROGRAM_ID);
+    click(cx, window, intent_program_item_id(Some(AgentProgram::Agy)));
+    assert_eq!(
+        calls(&opened).last(),
+        Some(&IntentCall::SetProgram(
+            complete.id,
+            Some(AgentProgram::Agy)
+        ))
+    );
+    assert_eq!(
+        label_of(cx, window, INTENT_PROGRAM_ID).as_deref(),
+        Some("Default (Claude Code)"),
+        "the daemon's copy decides"
+    );
+}
+
+#[gpui_kit::test]
+fn the_intent_menu_offers_no_codex(cx: &mut TestAppContext) {
+    let queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    let opened = open_with_programs(cx, vec![queued.clone()], vec![], three_programs());
+    show(cx, &opened, queued.id);
+    click(cx, opened.window, INTENT_PROGRAM_ID);
+    assert!(menu_entry(
+        cx,
+        opened.window,
+        intent_program_item_id(Some(AgentProgram::Codex))
+    )
+    .is_some());
+    click(
+        cx,
+        opened.window,
+        intent_program_item_id(Some(AgentProgram::Codex)),
+    );
+    assert!(menu_open(cx, opened.window), "the menu stays open");
+    assert!(!calls(&opened)
+        .iter()
+        .any(|call| matches!(call, IntentCall::SetProgram(..))));
+}
+
+#[gpui_kit::test]
+fn a_draft_and_a_sent_intent_have_no_program_menu(cx: &mut TestAppContext) {
+    let draft = intent("fix-zoom", IntentState::Draft, Phase::Review);
+    let mercury = agent("Mercury");
+    let sent = sent(&mercury);
+    let opened = open_with_programs(
+        cx,
+        vec![draft.clone(), sent.clone()],
+        vec![mercury],
+        three_programs(),
+    );
+    show(cx, &opened, draft.id);
+    assert!(no_bar(cx, opened.window));
+    assert!(!is_drawn(cx, opened.window, INTENT_PROGRAM_ID));
+    show(cx, &opened, sent.id);
+    assert!(
+        is_drawn(cx, opened.window, OPEN_CHAT_ID),
+        "the Sent bar is there"
+    );
+    assert!(!is_drawn(cx, opened.window, INTENT_PROGRAM_ID));
+}
+
+#[gpui_kit::test]
+fn the_program_menu_lists_each_program_and_waits_for_the_daemon(cx: &mut TestAppContext) {
+    let complete = complete();
+    let opened = open_detail(cx, vec![complete.clone()], vec![]);
+    let window = opened.window;
+    // No status, no choice: the button is there, and a press opens nothing.
+    assert!(disabled_button(cx, window, INTENT_PROGRAM_ID));
+    click(cx, window, INTENT_PROGRAM_ID);
+    assert!(!menu_open(cx, window), "no menu before the programs status");
+
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(three_programs()), cx)
+    });
+    frame(cx, window);
+    assert!(enabled_button(cx, window, INTENT_PROGRAM_ID));
+    click(cx, window, INTENT_PROGRAM_ID);
+    let codex_line = program_entry(AgentProgram::Codex, ProgramState::Unsupported)
+        .message
+        .unwrap();
+    for (choice, read) in [
+        (None, ("Default (Claude Code)".to_owned(), true)),
+        (
+            Some(AgentProgram::ClaudeCode),
+            ("Claude Code".to_owned(), false),
+        ),
+        (Some(AgentProgram::Agy), ("agy".to_owned(), false)),
+        (
+            Some(AgentProgram::Codex),
+            (format!("Codex, {codex_line}"), false),
+        ),
+    ] {
+        assert_eq!(
+            menu_entry(cx, window, intent_program_item_id(choice)),
+            Some(read),
+            "{choice:?}"
+        );
+    }
+
+    click(cx, window, intent_program_item_id(Some(AgentProgram::Agy)));
+    assert!(!menu_open(cx, window), "a choice closes the menu");
+    assert_eq!(busy(cx, &opened), Some(Busy::Program));
+    // While the daemon has not answered, the button opens nothing.
+    assert!(disabled_button(cx, window, INTENT_PROGRAM_ID));
+    click(cx, window, INTENT_PROGRAM_ID);
+    assert!(!menu_open(cx, window), "no menu while a command runs");
+    assert_eq!(program_calls(&opened), 1);
+
+    // The daemon's copy names agy: the button reads it, and the menu ticks it.
+    let chosen = changed(&complete, |i| i.program = Some(AgentProgram::Agy));
+    opened.fake.answer(Ok(chosen.clone()));
+    upsert(cx, &opened, &chosen);
+    assert_eq!(busy(cx, &opened), None);
+    assert_eq!(
+        label_of(cx, window, INTENT_PROGRAM_ID).as_deref(),
+        Some("agy")
+    );
+    click(cx, window, INTENT_PROGRAM_ID);
+    assert_eq!(
+        menu_entry(cx, window, intent_program_item_id(Some(AgentProgram::Agy))),
+        Some(("agy".to_owned(), true))
+    );
+    assert_eq!(
+        menu_entry(cx, window, intent_program_item_id(None)),
+        Some(("Default (Claude Code)".to_owned(), false))
+    );
+    assert_eq!(program_calls(&opened), 1);
+}
+
+#[gpui_kit::test]
+fn a_refused_program_choice_is_explained(cx: &mut TestAppContext) {
+    let queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    let opened = open_with_programs(cx, vec![queued.clone()], vec![], three_programs());
+    let window = opened.window;
+    opened.fake.queue(Err(FakeIntents::api_error(
+        409,
+        "invalid_state",
+        "intent is sent",
+    )));
+    click(cx, window, INTENT_PROGRAM_ID);
+    click(cx, window, intent_program_item_id(Some(AgentProgram::Agy)));
+    assert_eq!(program_calls(&opened), 1);
+    assert_eq!(
+        error_line(cx, window).as_deref(),
+        Some("The intent changed, so this is no longer possible.")
+    );
+    assert_eq!(
+        label_of(cx, window, INTENT_PROGRAM_ID).as_deref(),
+        Some("Default (Claude Code)")
+    );
+    assert!(enabled_button(cx, window, INTENT_PROGRAM_ID));
 }

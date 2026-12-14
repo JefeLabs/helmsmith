@@ -354,7 +354,15 @@ pub struct IntentCardVm {
     pub a11y_label: String,
 }
 
-fn card(agents: &[&Agent], intent: &Intent, now: DateTime<FixedOffset>) -> IntentCardVm {
+/// A card. Its meta names a program after the intent's state word: a Sent
+/// intent's agent's, before the agent's state, and a Queued intent's own
+/// when it is not `default_program`.
+fn card(
+    agents: &[&Agent],
+    intent: &Intent,
+    now: DateTime<FixedOffset>,
+    default_program: AgentProgram,
+) -> IntentCardVm {
     let agent = intent
         .agent_id
         .filter(|_| intent.state == IntentState::Sent)
@@ -365,7 +373,13 @@ fn card(agents: &[&Agent], intent: &Intent, now: DateTime<FixedOffset>) -> Inten
         state.to_owned(),
     ];
     if let Some(agent) = agent {
+        meta.push(agent.program.name().to_owned());
         meta.push(state_label(state_kind(agent.state)).to_owned());
+    } else if let Some(program) = intent
+        .program
+        .filter(|program| intent.state == IntentState::Queued && *program != default_program)
+    {
+        meta.push(program.name().to_owned());
     }
     let since = match intent.state {
         IntentState::Sent => intent.sent_at.unwrap_or(intent.updated_at),
@@ -385,7 +399,8 @@ fn card(agents: &[&Agent], intent: &Intent, now: DateTime<FixedOffset>) -> Inten
     }
 }
 
-/// The cards the list draws, in the model's order, for `filter`.
+/// The cards the list draws, in the model's order, for `filter`, against
+/// the model's default program.
 pub fn intent_cards(
     model: &ShellModel,
     filter: IntentFilterChoice,
@@ -393,21 +408,24 @@ pub fn intent_cards(
 ) -> Vec<IntentCardVm> {
     let intents = model.intents();
     let agents = model.agents();
-    intent_cards_for(&intents, &agents, filter, now)
+    intent_cards_for(&intents, &agents, filter, now, model.default_program())
 }
 
-/// The cards the list draws from pre-fetched `intents` and `agents`.
+/// The cards the list draws from pre-fetched `intents` and `agents`; a
+/// Queued intent's card names its own program when it is not
+/// `default_program`, the runtime's.
 pub fn intent_cards_for(
     intents: &[&Intent],
     agents: &[&Agent],
     filter: IntentFilterChoice,
     now: DateTime<FixedOffset>,
+    default_program: AgentProgram,
 ) -> Vec<IntentCardVm> {
     intents
         .iter()
         .copied()
         .filter(|intent| filter.matches(intent))
-        .map(|intent| card(agents, intent, now))
+        .map(|intent| card(agents, intent, now, default_program))
         .collect()
 }
 

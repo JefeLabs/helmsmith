@@ -2,11 +2,18 @@
 //! agent could not start, if it could not, then a bar with what the intent's
 //! state lets the user do next.
 //!
-//! - Complete: "Send", which asks the daemon to queue the intent (it starts
-//!   an agent when a slot is free).
-//! - Queued: why it has not started yet ([`queued_reason`]: a dependency, an
-//!   intent or agent that holds its plain folder, its program's sign-in, a
-//!   limit that holds it, or the slot limit).
+//! - Complete: "Program:" and its menu, then "Send", which asks the daemon to
+//!   queue the intent (it starts an agent when a slot is free).
+//! - Queued: "Program:" and its menu, then why it has not started yet
+//!   ([`queued_reason`]: a dependency, an intent or agent that holds its
+//!   plain folder, its program's sign-in, a limit that holds it, or the slot
+//!   limit).
+//! - The Program menu: `Default (…)`, naming the runtime's default program,
+//!   then every program, the intent's choice checked; one that cannot run
+//!   agents is disabled, with its line, and never sent. A choice asks the daemon to set the intent's
+//!   program, and the button reads the daemon's copy once it arrives. The
+//!   button is disabled while a command runs and while the programs status
+//!   is unknown.
 //! - Sent: "Open chat", which selects the intent's agent and opens its tab
 //!   (disabled, with the tooltip "The agent was closed", once the model no
 //!   longer has the agent), and "Mark resolved…", which asks first (in the
@@ -49,17 +56,19 @@ use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, WeakEntity, Window,
+    div, AnyElement, App, ClipboardItem, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::{AgentId, IntentId};
 use smithagents_core::intent::{Intent, IntentState};
 
-use super::{Busy, IntentsPane, Paint, Screen};
+use super::{intent_program_item_id, Busy, IntentsPane, Paint, Screen, INTENT_PROGRAM_ID};
 use crate::feedback::text::{
     COPY_LINK_LABEL, IMPLEMENT_CONFIRM_LABEL, IMPLEMENT_DESCRIPTION, IMPLEMENT_LABEL,
     IMPLEMENT_TITLE, OPEN_PR_CONFIRM_LABEL, OPEN_PR_LABEL, PR_DESCRIPTION, PR_TITLE,
@@ -70,8 +79,12 @@ use crate::intent_vm::{
 };
 use crate::link::{FeedbackCommands, IntentAnswer};
 use crate::model::Action;
+use crate::programs_vm::{
+    intent_choice_text, program_choices, ProgramChoiceVm, INTENT_PROGRAM_CAPTION,
+};
 use crate::secrets_vm::sends_to_secrets;
 use crate::shell_state::{ChromeState, ShellDispatcher};
+use crate::sign_ins_vm::where_of;
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::model_text::opens_a_link;
 use crate::views::question::{self, Question};
@@ -238,9 +251,48 @@ impl IntentsPane {
         parts
     }
 
+    /// A Complete or Queued intent's "Program:" and the menu that chooses
+    /// its program ([`program_menu`]), labelled with the program it names or
+    /// `Default (…)`. Disabled while a command runs and while the programs
+    /// status is unknown: no status, no choice.
+    fn program_parts(&self, intent: &Intent, paint: &Paint, cx: &Context<Self>) -> Vec<AnyElement> {
+        let (choices, default) = {
+            let intents = self.services.intents.read(cx);
+            let place = where_of(self.services.meta.read(cx).shown_runtime());
+            (
+                program_choices(intents.programs(), &place),
+                intents.default_program(),
+            )
+        };
+        let (id, current) = (intent.id, intent.program);
+        // The choices are empty only while the status is unknown.
+        let disabled = self.busy().is_some() || choices.is_empty();
+        let muted = paint.muted_foreground;
+        let pane = cx.entity().downgrade();
+        let button = Button::new(INTENT_PROGRAM_ID)
+            .label(intent_choice_text(current, default))
+            .outline()
+            .small()
+            .dropdown_caret(true)
+            .loading(self.busy() == Some(Busy::Program))
+            .disabled(disabled);
+        vec![
+            Label::new(INTENT_PROGRAM_CAPTION)
+                .text_sm()
+                .text_color(muted)
+                .into_any_element(),
+            crate::views::overlay::dropdown_menu(button, move |menu, _, _| {
+                program_menu(menu, &choices, id, current, default, muted, &pane)
+            })
+            .into_any_element(),
+        ]
+    }
+
     /// What the intent's state offers, and an idea intent's actions; `None`
-    /// for a draft or a resolved intent that is no idea. The bar's parts sit
-    /// in one row that wraps, so more of them fit a narrow pane.
+    /// for a draft or a resolved intent that is no idea. A Complete or Queued
+    /// intent's bar starts with its Program menu ([`Self::program_parts`]).
+    /// The bar's parts sit in one row that wraps, so more of them fit a
+    /// narrow pane.
     fn action_bar(&self, intent: &Intent, paint: &Paint, cx: &Context<Self>) -> Option<AnyElement> {
         let id = intent.id;
         let busy = self.busy().is_some();
@@ -250,14 +302,20 @@ impl IntentsPane {
             // Nothing to offer, but an idea's actions.
             IntentState::Resolved if idea.is_empty() => return None,
             IntentState::Resolved => Vec::new(),
-            IntentState::Complete => vec![Button::new(SEND_ID)
-                .label(SEND_LABEL)
-                .primary()
-                .small()
-                .disabled(busy)
-                .loading(self.busy() == Some(Busy::Send))
-                .on_click(cx.listener(move |this, _, window, cx| this.send(id, window, cx)))
-                .into_any_element()],
+            IntentState::Complete => {
+                let mut parts = self.program_parts(intent, paint, cx);
+                parts.push(
+                    Button::new(SEND_ID)
+                        .label(SEND_LABEL)
+                        .primary()
+                        .small()
+                        .disabled(busy)
+                        .loading(self.busy() == Some(Busy::Send))
+                        .on_click(cx.listener(move |this, _, window, cx| this.send(id, window, cx)))
+                        .into_any_element(),
+                );
+                parts
+            }
             IntentState::Queued => {
                 let intents_state = self.services.intents.read(cx);
                 let agents_state = self.services.agents.read(cx);
@@ -277,13 +335,17 @@ impl IntentsPane {
                     conn.now().with_timezone(&Utc),
                     &*conn.zone(),
                 );
-                vec![Label::new(reason)
-                    .id(QUEUED_REASON_ID)
-                    .w_full()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(paint.muted_foreground)
-                    .into_any_element()]
+                let mut parts = self.program_parts(intent, paint, cx);
+                parts.push(
+                    Label::new(reason)
+                        .id(QUEUED_REASON_ID)
+                        .w_full()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(paint.muted_foreground)
+                        .into_any_element(),
+                );
+                parts
             }
             IntentState::Sent => {
                 let agent = intent
@@ -346,6 +408,31 @@ impl IntentsPane {
         self.command(
             Busy::Send,
             move |commands| commands.send_intent(id),
+            |_, _, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// Asks the daemon to set the intent's program (`None`: the runtime's
+    /// default); nothing while another command is in flight. The menu shows
+    /// the daemon's copy once it reaches the model; a refusal shows on the
+    /// error line.
+    fn choose_program(
+        &mut self,
+        id: IntentId,
+        program: Option<AgentProgram>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        tracing::debug!(
+            %id,
+            program = program.map(AgentProgram::adapter),
+            "choosing an intent's program"
+        );
+        self.command(
+            Busy::Program,
+            move |commands| commands.set_intent_program(id, program),
             |_, _, _, _| {},
             window,
             cx,
@@ -566,6 +653,73 @@ fn open_chat_button(agent: Option<AgentId>, cx: &Context<IntentsPane>) -> Button
             }
             None => button.disabled(true).tooltip(AGENT_CLOSED_TEXT),
         })
+}
+
+/// Intent `id`'s Program menu: `Default (…)` naming `default`, then each
+/// program of `choices`, `current` (the intent's choice) checked. A program
+/// that cannot run agents is disabled, with its line, and never sent.
+fn program_menu(
+    mut menu: PopupMenu,
+    choices: &[ProgramChoiceVm],
+    id: IntentId,
+    current: Option<AgentProgram>,
+    default: AgentProgram,
+    muted: Hsla,
+    pane: &WeakEntity<IntentsPane>,
+) -> PopupMenu {
+    // The default first: it can always be chosen, and has no line.
+    let entries = std::iter::once((None, true, None)).chain(
+        choices
+            .iter()
+            .map(|choice| (Some(choice.program), choice.usable, choice.line.clone())),
+    );
+    for (program, usable, line) in entries {
+        let item = program_entry(program, intent_choice_text(program, default), line, muted)
+            .checked(current == program)
+            .disabled(!usable);
+        menu = menu.item(if usable {
+            let pane = pane.clone();
+            item.on_click(move |_, window, cx| {
+                let _ = pane.update(cx, |pane, cx| pane.choose_program(id, program, window, cx));
+            })
+        } else {
+            item
+        });
+    }
+    menu
+}
+
+/// An entry of the Program menu: `text`, and for a program that cannot run
+/// agents its line under the text, muted, and at the end of its accessible
+/// label.
+fn program_entry(
+    choice: Option<AgentProgram>,
+    text: String,
+    line: Option<String>,
+    muted: Hsla,
+) -> PopupMenuItem {
+    let id = intent_program_item_id(choice);
+    let label = match &line {
+        Some(line) => format!("{text}, {line}"),
+        None => text.clone(),
+    };
+    // gpui-component gives an element item's menu-item node no name
+    // (`PopupMenuItem::a11y_label` is `None` for it), so the entry carries
+    // its own named node; its lines are plain text, so a screen reader does
+    // not read them a second time.
+    PopupMenuItem::element(move |_, _| {
+        v_flex()
+            .id(id.clone())
+            .role(Role::Group)
+            .test_support()
+            .aria_label(label.clone())
+            .text_sm()
+            .child(text.clone())
+            .children(
+                line.clone()
+                    .map(|line| div().text_xs().text_color(muted).child(line)),
+            )
+    })
 }
 
 /// "Not done: …" ([`not_done_text`]), a status in `muted-foreground`.

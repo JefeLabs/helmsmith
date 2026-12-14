@@ -5,8 +5,10 @@
 //! A card is a button: a click, or Enter or Space on the focused card, opens
 //! its detail. It shows a bar in the agent's color (a Sent intent whose agent
 //! is open; else the card's border color), the status dot, the slug, the
-//! title, the meta line and the body's first heading and line. Every word
-//! comes from [`intent_cards`]; the views derive no text.
+//! title, the meta line (which names a Sent intent's agent's program, and a
+//! Queued intent's own when it is not the runtime's default) and the body's
+//! first heading and line. Every word comes from [`intent_cards`]; the views
+//! derive no text.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -52,7 +54,13 @@ impl IntentsPane {
             let agents = self.services.agents.read(cx).agents();
             let conn = self.services.connection.read(cx);
             (
-                intent_cards_for(&intents, &agents, self.filter, conn.now()),
+                intent_cards_for(
+                    &intents,
+                    &agents,
+                    self.filter,
+                    conn.now(),
+                    intents_state.default_program(),
+                ),
                 list_empty_text_for(
                     &intents,
                     intents_state.intents_loaded(),
