@@ -990,7 +990,8 @@ impl ToolView {
     /// The call of the selection bar's operation `id` on the records marked,
     /// in the table's order; `None` unless exactly the records `drawn` are
     /// still marked and the operation is still offered there. A call made
-    /// clears the marks.
+    /// clears the marks while they are still the records it was made on:
+    /// marks changed while its Start waited, the sheet closed, stay.
     fn selection_request(&self, id: &str, drawn: &[String], cx: &App) -> Option<CallRequest> {
         let resource = self.operations_resource(cx)?;
         let table = self.table.read(cx).delegate();
@@ -1000,6 +1001,7 @@ impl ToolView {
         }
         let operation = still_offered(self.view_operations(OperationScope::Selection, cx), id)?;
         let marks = self.table.downgrade();
+        let called = sorted(ids.clone());
         Some(CallRequest {
             operation: operation.clone(),
             on: CalledOn::Selection {
@@ -1008,7 +1010,15 @@ impl ToolView {
             },
             target: records_target(table.plugin(), &table.view().resource, ids),
             on_started: Some(Rc::new(move |cx: &mut App| {
-                let _ = marks.update(cx, |table, cx| table.delegate_mut().clear_marks(cx));
+                let _ = marks.update(cx, |table, cx| {
+                    let table = table.delegate_mut();
+                    let marked = table.marked().into_iter().map(|target| target.id);
+                    if sorted(marked.collect()) == called {
+                        table.clear_marks(cx);
+                    } else {
+                        tracing::debug!("the marks changed while a call's Start waited; they stay");
+                    }
+                });
             })),
         })
     }
@@ -1096,6 +1106,12 @@ impl ToolView {
             waits_for_a_secret: waits_for_a_secret(&tool.state),
         })
     }
+}
+
+/// `ids` in order, so two sets of marks compare whatever the table's order.
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort_unstable();
+    ids
 }
 
 /// The most lines a status line takes in the right pane, so a long message

@@ -150,7 +150,7 @@ pub struct CallRequest {
     pub target: CallTarget,
     pub on: CalledOn,
     /// Called once when a Start answers with a call, the sheet open or closed (the selection
-    /// bar clears its marks).
+    /// bar clears its marks, while they are still the records the call was made on).
     pub on_started: Option<OnStarted>,
 }
 

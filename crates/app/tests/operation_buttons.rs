@@ -7,8 +7,9 @@
 //! the rest in a menu. A press opens the call sheet with the target of what
 //! is there at the press, or nothing when the marks or the operations
 //! changed since the button was drawn; a call on a selection clears its
-//! marks; the keyboard comes back to the button. No button is offered while
-//! the operations are not known or the link is down.
+//! marks, but not marks changed while its Start waited; the keyboard comes
+//! back to the button. No button is offered while the operations are not
+//! known or the link is down.
 //!
 //! Every shell here is offline and connected: its tool, operation and
 //! monitor commands are fakes, and its daemon lists GitHub.
@@ -752,6 +753,40 @@ fn a_call_on_a_selection_clears_the_marks(cx: &mut TestAppContext) {
     click(cx, window, CALL_START_ID);
     assert!(marked(cx, &view).is_empty(), "the call kept the marks");
     assert!(!drawn(cx, window, TOOL_SELECTION_ID));
+}
+
+#[gpui_kit::test]
+fn marks_changed_while_start_waits_stay(cx: &mut TestAppContext) {
+    let (opened, view) = shown(
+        cx,
+        vec![own("own-selection", OperationScope::Selection)],
+        github_status(),
+    );
+    let window = opened.window;
+    click(cx, window, mark_id(0));
+    click(cx, window, mark_id(1));
+    opened.fake.answer_preview(Ok(preview(2, 0, false)));
+    click(
+        cx,
+        window,
+        operation_button_id(Place::Selection, "own-selection"),
+    );
+    // Start waits, the sheet is closed, and another record is marked.
+    opened.fake.hold_answers();
+    opened.fake.answer_start(Ok(started("own-selection")));
+    click(cx, window, CALL_START_ID);
+    click(cx, window, CALL_CANCEL_ID);
+    assert!(!drawn(cx, window, CALL_SHEET_ID));
+    click(cx, window, mark_id(2));
+    assert_eq!(marked(cx, &view), ["i-1", "i-2", "i-3"]);
+    // The call is made on the two: the three marked now stay.
+    opened.fake.release();
+    frame(cx, window);
+    assert_eq!(
+        marked(cx, &view),
+        ["i-1", "i-2", "i-3"],
+        "the call cleared marks it was not made on"
+    );
 }
 
 #[gpui_kit::test]
