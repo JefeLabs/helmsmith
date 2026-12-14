@@ -1226,3 +1226,43 @@ fn a_second_remove_while_the_first_waits_is_dropped_without_an_error(cx: &mut Te
     assert!(!drawn(cx, window, REMOVE_ERROR_ID), "no error is shown");
     the_file_is_the_list(cx, &root, &home);
 }
+
+/// Whether the root's shell knows of a runtime on this computer in another
+/// Workspace of the list.
+fn others_here(cx: &mut TestAppContext, root: &Entity<AppRoot>) -> bool {
+    root.read_with(cx, |root, cx| {
+        root.shell().read(cx).services().meta.read(cx).others_here()
+    })
+}
+
+#[gpui_kit::test]
+fn an_add_on_this_computer_to_another_workspace_tells_the_open_shell(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let home = dir.path().to_owned();
+    let scripted = ScriptedRemote::new(scripted_config(None, None));
+    // Main open, on this computer; Studio on build box alone.
+    let list = json!({"version": 1, "last_opened": "local", "workspaces": [
+        {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
+        {"id": STUDIO, "name": "Studio", "runtime": build_box_runtime()},
+    ]});
+    let (window, root, worker) = open_root(cx, &home, list, &scripted, false);
+    assert!(
+        !others_here(cx, &root),
+        "no other runtime on this computer yet"
+    );
+    emit(
+        cx,
+        &root,
+        PageEvent::AddRuntime {
+            workspace: studio(),
+            name: Some("Laptop".to_owned()),
+            place: Place::ThisComputer,
+            isolation: None,
+        },
+    );
+    settle(cx, window, &worker);
+    assert!(
+        others_here(cx, &root),
+        "told once the worker saved the list"
+    );
+}

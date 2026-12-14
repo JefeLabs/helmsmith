@@ -192,6 +192,9 @@ pub struct WorkspaceMeta {
     runtime_name: String,
     /// The runtime `set_workspace` was given; `None` before it is called.
     shown: Option<RuntimeId>,
+    /// Another Workspace of the app's list has a usable runtime on this
+    /// computer, as the root last told it.
+    others_here: bool,
     hooks: Rc<SharedHooks>,
     compat: Option<WeakEntity<ShellState>>,
 }
@@ -204,6 +207,7 @@ impl WorkspaceMeta {
             workspace_is_remote: false,
             runtime_name: THIS_COMPUTER_IN_SENTENCE.to_owned(),
             shown: None,
+            others_here: false,
             hooks,
             compat,
         }
@@ -258,6 +262,21 @@ impl WorkspaceMeta {
         if changed {
             cx.notify();
         }
+    }
+
+    /// Whether another Workspace of the app's list has a usable runtime on
+    /// this computer; `false` until the root says so.
+    pub fn others_here(&self) -> bool {
+        self.others_here
+    }
+
+    /// Notifies on a change only.
+    pub fn set_others_here(&mut self, others: bool, cx: &mut Context<Self>) {
+        if self.others_here == others {
+            return;
+        }
+        self.others_here = others;
+        cx.notify();
     }
 
     pub fn workspace_name(&self) -> &str {

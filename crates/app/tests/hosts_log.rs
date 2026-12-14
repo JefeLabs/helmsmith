@@ -268,10 +268,10 @@ fn the_hosts_paths_log_no_identity_no_address_and_no_sentence(cx: &mut TestAppCo
             runtime_name: Some("build box".to_owned()),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups of Agent defaults and the Prompt-based
-        // operations section take.
-        (1200., 5250.),
+        // Tall enough for every section, with the room the Program menu and
+        // the Agent programs, caps, Isolation and Sandbox groups of Agent
+        // defaults and the Prompt-based operations section take.
+        (1200., 6850.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

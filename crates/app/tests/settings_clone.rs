@@ -63,10 +63,10 @@ fn open(cx: &mut TestAppContext) -> Opened {
             command_timeout: Some(TIMEOUT),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups of Agent defaults and the Prompt-based
-        // operations section take.
-        (1200., 5250.),
+        // Tall enough for every section, with the room the Program menu and
+        // the Agent programs, caps, Isolation and Sandbox groups of Agent
+        // defaults and the Prompt-based operations section take.
+        (1200., 6850.),
     );
     frame(cx, window);
     Opened { window, fake }

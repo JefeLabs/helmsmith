@@ -131,10 +131,10 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
             clock: Some(fixed_clock("2026-11-28T10:04:05-05:00")),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups of Agent defaults and the Prompt-based
-        // operations section take.
-        (1200., 5250.),
+        // Tall enough for every section, with the room the Program menu and
+        // the Agent programs, caps, Isolation and Sandbox groups of Agent
+        // defaults and the Prompt-based operations section take.
+        (1200., 6850.),
     );
     frame(cx, window);
 

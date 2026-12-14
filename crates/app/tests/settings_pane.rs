@@ -182,9 +182,10 @@ struct Setup {
     commands: Rc<FakeRepos>,
     command_timeout: Option<Duration>,
     /// The window's size; by default tall enough for every section,
-    /// Prompt-based operations, the last, included, with the room the caps,
-    /// Isolation and Sandbox groups of Agent defaults and the Prompt-based
-    /// operations section take.
+    /// Prompt-based operations, the last, included, with the room the
+    /// Program menu and the Agent programs, caps, Isolation and Sandbox
+    /// groups of Agent defaults and the Prompt-based operations section
+    /// take.
     size: (f32, f32),
     /// The open Workspace, named `build box`, has its runtime on another
     /// machine.
@@ -199,7 +200,7 @@ impl Setup {
             system: FakeAppearance::new(Appearance::Dark),
             commands: Rc::new(FakeRepos::default()),
             command_timeout: None,
-            size: (1200., 5250.),
+            size: (1200., 6850.),
             remote: false,
         }
     }
@@ -805,10 +806,11 @@ fn reopening_with_the_same_home_restores_every_choice(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     // Tall enough that, at the larger monospace text, where the theme cards
     // take two rows, the pane still has empty card below its sections where
-    // `painted` looks, with the room the caps, Isolation and Sandbox groups
-    // of Agent defaults and the Prompt-based operations section take.
+    // `painted` looks, with the room the Program menu and the Agent
+    // programs, caps, Isolation and Sandbox groups of Agent defaults and the
+    // Prompt-based operations section take.
     let setup = Setup {
-        size: (1200., 5450.),
+        size: (1200., 7050.),
         ..Setup::new().home(home.path())
     };
     let (window, _, state) = setup.open(cx);
@@ -1629,10 +1631,11 @@ fn an_offline_shell_says_it_is_not_connected(cx: &mut TestAppContext) {
             ..Default::default()
         },
         // Tall enough for Source repositories' path field below the theme
-        // gallery, the Agent defaults (with the room their caps, Isolation
-        // and Sandbox groups take), Sign-ins and Secrets, with the room the
-        // Prompt-based operations section takes.
-        (1200., 4950.),
+        // gallery, the Agent defaults (with the room their Program menu and
+        // their Agent programs, caps, Isolation and Sandbox groups take),
+        // Sign-ins and Secrets, with the room the Prompt-based operations
+        // section takes.
+        (1200., 6550.),
     );
     frame(cx, window);
     type_path(cx, window, "/src/app");

@@ -237,8 +237,9 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
     a_burst_told(cx, window, &shell, &captured);
 
     // The window grows to hold the whole sheet, and then Settings to its last
-    // section, with the room the caps group of Agent defaults takes.
-    cx.simulate_window_resize(window.into(), size(px(1200.), px(5250.)));
+    // section, with the room the Program menu and the Agent programs and caps
+    // groups of Agent defaults take.
+    cx.simulate_window_resize(window.into(), size(px(1200.), px(6850.)));
     frame(cx, window);
     an_editor_s_refusal(cx, window, &shell, &fake, &captured);
     an_editor_s_save(cx, window, &shell, &fake, &captured);

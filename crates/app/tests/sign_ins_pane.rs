@@ -74,9 +74,10 @@ use smithagents_core::sign_ins::{
 /// How long a command may go unanswered in these tests.
 const TIMEOUT: Duration = Duration::from_millis(200);
 /// Tall enough for every section, so each row of Sign-ins is painted, with
-/// the room the caps, Isolation and Sandbox groups of Agent defaults and the
-/// Prompt-based operations section take.
-const TALL: f32 = 5850.;
+/// the room the Program menu and the Agent programs, caps, Isolation and
+/// Sandbox groups of Agent defaults and the Prompt-based operations section
+/// take.
+const TALL: f32 = 7450.;
 
 const CLAUDE: &str = "agents:claude_code";
 const VAULT: &str = "provider:fake-vault";

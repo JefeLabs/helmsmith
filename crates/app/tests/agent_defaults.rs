@@ -162,10 +162,10 @@ fn open_given(
             ..Default::default()
         },
         // Tall enough for every section, so each limit can be clicked (the
-        // theme gallery and the caps, Isolation and Sandbox groups above them
-        // need the room they take, and the Prompt-based operations section
-        // below them its own).
-        (1200., 5350.),
+        // theme gallery, the Program menu and the Agent programs, caps,
+        // Isolation and Sandbox groups above them need the room they take,
+        // and the Prompt-based operations section below them its own).
+        (1200., 6950.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -1234,9 +1234,10 @@ fn open_isolation_with(
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups and the Prompt-based operations section take.
-        (1200., 5250.),
+        // Tall enough for every section, with the room the Program menu, the
+        // Agent programs, caps, Isolation and Sandbox groups and the
+        // Prompt-based operations section take.
+        (1200., 6850.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

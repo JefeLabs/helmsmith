@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use smithagents_core::intent::AgentDefaults;
 
+use super::agent_programs::{AgentProgramsGroup, PROGRAM_ERROR_ID};
 use super::isolation::{
     IsolationGroup, CPUS_ERROR_ID, ISOLATION_ERROR_ID, MEMORY_ERROR_ID, OWN_IMAGE_ERROR_ID,
 };
@@ -56,6 +57,8 @@ pub fn queue_limit_item_id(limit: Option<u32>) -> ElementId {
 /// one a change was sent from, under which its failure shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DefaultsControl {
+    /// The default program's menu.
+    Program,
     QueueLimit,
     Limit(LimitField),
     /// The Isolation radio.
@@ -79,6 +82,7 @@ pub(super) enum DefaultsControl {
 impl DefaultsControl {
     fn error_id(self) -> ElementId {
         match self {
+            DefaultsControl::Program => PROGRAM_ERROR_ID.into(),
             DefaultsControl::QueueLimit => QUEUE_LIMIT_ERROR_ID.into(),
             DefaultsControl::Limit(field) => limit_error_id(field),
             DefaultsControl::Isolation => ISOLATION_ERROR_ID.into(),
@@ -255,13 +259,19 @@ impl DefaultsCoordinator {
     }
 }
 
+/// The groups Agent defaults draws, each made in `SettingsPane::new` and observed by the section.
+pub(super) struct DefaultsGroups {
+    pub isolation: Entity<IsolationGroup>,
+    pub sandbox: Entity<SandboxGroup>,
+    pub caps: Entity<OperationCapsGroup>,
+    pub programs: Entity<AgentProgramsGroup>,
+}
+
 pub(super) struct AgentDefaultsSection {
     appearance: Entity<AppearanceState>,
     intents: Entity<IntentsState>,
     coordinator: Entity<DefaultsCoordinator>,
-    caps: Entity<OperationCapsGroup>,
-    isolation: Entity<IsolationGroup>,
-    sandbox: Entity<SandboxGroup>,
+    groups: DefaultsGroups,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -270,26 +280,23 @@ impl AgentDefaultsSection {
         appearance: Entity<AppearanceState>,
         intents: Entity<IntentsState>,
         coordinator: Entity<DefaultsCoordinator>,
-        caps: Entity<OperationCapsGroup>,
-        isolation: Entity<IsolationGroup>,
-        sandbox: Entity<SandboxGroup>,
+        groups: DefaultsGroups,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&intents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
-            cx.observe(&caps, |_, _, cx| cx.notify()),
-            cx.observe(&isolation, |_, _, cx| cx.notify()),
-            cx.observe(&sandbox, |_, _, cx| cx.notify()),
+            cx.observe(&groups.caps, |_, _, cx| cx.notify()),
+            cx.observe(&groups.isolation, |_, _, cx| cx.notify()),
+            cx.observe(&groups.sandbox, |_, _, cx| cx.notify()),
+            cx.observe(&groups.programs, |_, _, cx| cx.notify()),
         ];
         Self {
             appearance,
             intents,
             coordinator,
-            caps,
-            isolation,
-            sandbox,
+            groups,
             _subscriptions: subscriptions,
         }
     }
@@ -311,6 +318,7 @@ impl Render for AgentDefaultsSection {
         v_flex()
             .w_full()
             .gap_1p5()
+            .child(self.groups.programs.clone())
             .child(
                 Label::new(QUEUE_LIMIT_LABEL)
                     .id(QUEUE_LIMIT_LABEL_ID)
@@ -341,9 +349,9 @@ impl Render for AgentDefaultsSection {
                 .text_xs()
                 .text_color(paint.muted_foreground),
             )
-            .child(self.caps.clone())
-            .child(self.isolation.clone())
-            .child(self.sandbox.clone())
+            .child(self.groups.caps.clone())
+            .child(self.groups.isolation.clone())
+            .child(self.groups.sandbox.clone())
     }
 }
 

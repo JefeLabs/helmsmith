@@ -1294,6 +1294,16 @@ fn near_bottom_left(bounds: Bounds<Pixels>, inset: f32) -> Point<Pixels> {
     )
 }
 
+/// A point `inset` inside the top-right corner of `bounds`. In a pane it is
+/// on the heading's row, right of its short title: the pane's own surface,
+/// whatever its scrolled sections place along the bottom.
+fn near_top_right(bounds: Bounds<Pixels>, inset: f32) -> Point<Pixels> {
+    point(
+        bounds.origin.x + bounds.size.width - px(inset),
+        bounds.origin.y + px(inset),
+    )
+}
+
 struct Painted {
     title_bar: Background,
     left_pane: Background,
@@ -1319,7 +1329,9 @@ fn painted_regions(cx: &mut TestAppContext, window: WindowHandle<Root>, agent: &
         painted = Some(Painted {
             title_bar: painted_at(window, near_bottom_left(title, 3.)),
             left_pane: painted_at(window, near_bottom_left(left, 20.)),
-            right_pane: painted_at(window, near_bottom_left(right, 20.)),
+            // Settings' sections reach its bottom edge in this window: a
+            // control can sit at its bottom-left corner.
+            right_pane: painted_at(window, near_top_right(right, 20.)),
             rail: painted_at(window, near_bottom_left(rail, 10.)),
             // Halfway down its left edge: an open tab's chat draws its
             // composer card along the bottom.

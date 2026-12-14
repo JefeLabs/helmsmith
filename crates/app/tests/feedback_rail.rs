@@ -51,12 +51,12 @@ fn with_window<R>(
 }
 
 /// Opens the shell from `options` (a [`FeedbackSetup`]'s, at least) in a
-/// 1200x4950 window, tall enough for Source repositories' path field below
-/// the theme gallery, Agent defaults (with the room their caps, Isolation
-/// and Sandbox groups take), Sign-ins and Secrets, with the room the
-/// Prompt-based operations section takes.
+/// 1200x6550 window, tall enough for Source repositories' path field below
+/// the theme gallery, Agent defaults (with the room their Program menu and
+/// their Agent programs, caps, Isolation and Sandbox groups take), Sign-ins
+/// and Secrets, with the room the Prompt-based operations section takes.
 fn open(cx: &mut TestAppContext, options: ShellOptions) -> (WindowHandle<Root>, Entity<Shell>) {
-    let (window, shell) = open_shell_options(cx, options, (1200., 4950.));
+    let (window, shell) = open_shell_options(cx, options, (1200., 6550.));
     frame(cx, window);
     (window, shell)
 }
