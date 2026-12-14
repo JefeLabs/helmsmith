@@ -321,6 +321,31 @@ fn default_text(default: Option<Option<u32>>) -> String {
     }
 }
 
+/// Under the default record cap in Settings.
+pub const RECORD_CAP_DEFAULT_HELP: &str = "How many records a prompt-based operation hands its agent in one call, unless the operation says otherwise.";
+/// Under the default run cap in Settings.
+pub const RUN_CAP_DEFAULT_HELP: &str = "How many times a monitor's operation runs by itself in 24 hours, unless the monitor says otherwise.";
+
+/// `The caps could not be read: <reason>`.
+pub fn caps_unread_text(reason: &str) -> String {
+    format!("The caps could not be read: {reason}")
+}
+
+/// `No limit`, the choices, and `chosen` when it is none of them.
+pub fn default_cap_items(chosen: Option<u32>, choices: &[u32]) -> Vec<(Option<u32>, String)> {
+    let mut items = vec![(None, NO_LIMIT_LABEL.to_owned())];
+    items.extend(choices.iter().map(|n| (Some(*n), n.to_string())));
+    if let Some(n) = chosen.filter(|n| !choices.contains(n)) {
+        items.push((Some(n), n.to_string()));
+    }
+    items
+}
+
+/// `<n>` or `No limit`.
+pub fn default_cap_text(cap: Option<u32>) -> String {
+    cap.map_or_else(|| NO_LIMIT_LABEL.to_owned(), |n| n.to_string())
+}
+
 /// `Whatever the run cap, No limit included, the daemon on <runtime> starts
 /// at most 50 automatic runs in 24 hours, and 3 at once.`, where `runtime`
 /// is already a name in a sentence.

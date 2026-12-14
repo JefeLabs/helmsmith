@@ -1547,6 +1547,7 @@ fn only_the_call_sheet_starts_a_call() {
         "views/operation_sheet.rs",
         "views/operations_watch.rs",
         "views/record_pane/operations.rs",
+        "views/settings/operation_caps.rs",
         "views/settings/operations.rs",
         "views/sheet_menu.rs",
         "views/tool_view.rs",

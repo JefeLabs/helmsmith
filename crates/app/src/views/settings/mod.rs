@@ -5,6 +5,7 @@ mod agent_defaults;
 mod appearance;
 mod isolation;
 mod limits;
+mod operation_caps;
 mod operations;
 mod program_command;
 mod radio_group;
@@ -38,6 +39,7 @@ use crate::views::rail::RailEntry;
 use agent_defaults::{AgentDefaultsSection, DefaultsCoordinator};
 use appearance::AppearanceSection;
 use limits::LimitsSection;
+use operation_caps::OperationCapsGroup;
 use operations::OperationsSection;
 use radio_group::Paint;
 use repositories::RepositoriesSection;
@@ -62,6 +64,11 @@ pub use isolation::{
 pub use limits::{
     limit_error_id, limit_item_id, BUDGETS_HELP_ID, LIMITS_CAPTION_ID, LIMITS_HELP_ID,
     LIMITS_NOW_ID,
+};
+pub use operation_caps::{
+    cap_default_item_id, CAPS_CEILING_ID, CAPS_ERROR_ID, CAPS_NOTE_ID, CAPS_TRY_AGAIN_ID,
+    OPERATION_CAPS_GROUP_ID, RECORD_CAP_DEFAULT_HELP_ID, RECORD_CAP_DEFAULT_ID,
+    RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
 pub use operations::{
     operation_delete_id, operation_edit_id, operation_failure_id, operation_row_id,
@@ -164,11 +171,14 @@ impl SettingsPane {
         let isolation =
             cx.new(|cx| IsolationGroup::new(&services, coordinator.clone(), window, cx));
         let sandbox = cx.new(|cx| SandboxGroup::new(&services, coordinator.clone(), window, cx));
+        let caps =
+            cx.new(|cx| OperationCapsGroup::new(&services, operations_watch.clone(), window, cx));
         let agent_defaults = cx.new(|cx| {
             AgentDefaultsSection::new(
                 services.appearance.clone(),
                 services.intents.clone(),
                 coordinator.clone(),
+                caps,
                 isolation,
                 sandbox,
                 cx,

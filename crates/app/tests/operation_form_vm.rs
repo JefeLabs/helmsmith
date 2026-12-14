@@ -14,10 +14,11 @@ use common::tools::{field, github_status, role};
 use serde_json::json;
 use smithagents_app::form_vm::{Entry, FieldKind, FormField, Problem};
 use smithagents_app::operation_form_vm::{
-    blank_problems, cap_items, cap_text, ceiling_text, checked_values, draft_from_operation,
-    draft_from_table, form_fields, intent_note, new_operation, placeholders, program_items,
-    repository_items, saved_text, set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL,
-    KEY_PROMPT, RECORD_CAP_CHOICES, RUN_CAP_CHOICES,
+    blank_problems, cap_items, cap_text, caps_unread_text, ceiling_text, checked_values,
+    default_cap_items, default_cap_text, draft_from_operation, draft_from_table, form_fields,
+    intent_note, new_operation, placeholders, program_items, repository_items, saved_text,
+    set_program, OperationDraft, INTENT_MODEL_TEXT, KEY_LABEL, KEY_PROMPT, RECORD_CAP_CHOICES,
+    RUN_CAP_CHOICES,
 };
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_core::agent::{AgentProgram, Effort};
@@ -577,5 +578,26 @@ fn the_two_boxes_are_required_and_saved_names_the_label() {
     assert!(
         !said.contains('\n') && !said.contains('\u{200b}'),
         "{said:?}"
+    );
+}
+
+#[test]
+fn the_defaults_menus_start_with_no_limit_and_keep_a_number_off_the_list() {
+    let texts =
+        |items: Vec<(Option<u32>, String)>| items.into_iter().map(|(_, t)| t).collect::<Vec<_>>();
+    assert_eq!(
+        texts(default_cap_items(Some(2000), &RECORD_CAP_CHOICES))[..3],
+        ["No limit", "100", "500"]
+    );
+    assert_eq!(
+        texts(default_cap_items(Some(7), &RUN_CAP_CHOICES))
+            .last()
+            .map(String::as_str),
+        Some("7")
+    );
+    assert_eq!(default_cap_text(None), "No limit");
+    assert_eq!(
+        caps_unread_text("internal error"),
+        "The caps could not be read: internal error"
     );
 }
