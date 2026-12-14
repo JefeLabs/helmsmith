@@ -38,13 +38,14 @@ const PART: &str = "### Prompt-based operations in the app";
 const NEXT: &str = "### Going back";
 
 /// What the guides used to say, now false.
-const OLD_SENTENCES: [&str; 6] = [
+const OLD_SENTENCES: [&str; 7] = [
     "The daemon's side is built; the app's is not.",
     "An action takes at most 50 records.",
     "the most one action takes",
     "They are cleared once the runs exist;",
     "In the app: the editor of a prompt-based operation, its buttons on a table and an alert's row, the call sheet, a monitor's operation in its sheet, and the caps in Settings",
     "They are not in the app yet.",
+    "Each run is told once in the window",
 ];
 
 /// What `docs/plugins.md` says in their place.
@@ -260,6 +261,8 @@ fn the_part_says_what_the_app_does_beyond_the_labels() {
         "The records are read again at Start",
         "Start waits until the app has read it again",
         "A call made on a selection clears the marks",
+        "unless the runtime was switched meanwhile (the agent is then in that runtime's Agents list",
+        "Each run that ends while the app is connected is told once in the window",
         "after a drop",
         "Save is off until Try again answers",
         "stays shown",

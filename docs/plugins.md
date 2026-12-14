@@ -2470,8 +2470,10 @@ connected to. Another runtime's daemon keeps its own.
 - **After `Start`.** The new agent's chat opens (an intent's outcome opens
   the intent). A sheet closed while `Start` waits opens nothing: a notice in
   the window says where the agent or the intent is, or why it was not
-  started. An agent an operation made says so in its info: `Operation`, the
-  operation's label and the records it was given.
+  started, unless the runtime was switched meanwhile (the agent is then in
+  that runtime's Agents list, the intent in its Intents pane). An agent an
+  operation made says so in its info: `Operation`, the operation's label and
+  the records it was given.
 - **A monitor's operation.** `When it alerts…` on a monitor's row in Alerts
   sets the operation the daemon runs, with no call sheet, for each alert
   that monitor raises, and its `Run cap`. The sheet reads what the monitor
@@ -2484,8 +2486,9 @@ connected to. Another runtime's daemon keeps its own.
   could not be read, nothing is offered and the sheet says "The plugins
   could not be read, so the operations this monitor can run are not known."
   The row then says what the monitor runs and how many times it ran in the
-  last 24 hours, and an alert's row says what its operation did. Each run is
-  told once in the window; a burst tells three and counts the rest.
+  last 24 hours, and an alert's row says what its operation did. Each run
+  that ends while the app is connected is told once in the window; a burst
+  tells three and counts the rest.
 - **The caps.** Settings, `Agent defaults`, has `Record cap` and `Run cap`
   under "Agents working at once" ([the
   caps](limits.md#the-caps-of-prompt-based-operations)). A cap the app could
