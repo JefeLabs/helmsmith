@@ -702,8 +702,9 @@ fn caps_read_during_a_change_are_read_again_before_the_next(cx: &mut TestAppCont
     fake.answer_caps(Ok(caps(Some(2000), Some(5))));
     fake.release();
     frame(cx, window);
-    // The test executor lands the change's answer first and the read's
-    // last; this pins that order, the one the older caps come back in.
+    // The fake answers in the order the commands were sent, and the app's
+    // foreground tasks run in that order: the change's answer lands first
+    // and the read's last, the order the older caps come back in.
     assert_eq!(
         text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(),
         Some("5"),
@@ -731,4 +732,52 @@ fn caps_read_during_a_change_are_read_again_before_the_next(cx: &mut TestAppCont
     assert_eq!(count(&fake, &OpCommand::Caps), reads + 2);
     assert_eq!(text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(), Some("10"));
     assert_eq!(disabled(cx, window, RUN_CAP_DEFAULT_ID), Some(false));
+}
+
+#[gpui_kit::test]
+fn caps_read_before_a_change_answers_leave_the_change_s_caps_offered(cx: &mut TestAppContext) {
+    let fake = answering();
+    let opened = open(cx, Some(&fake), true);
+    let window = opened.window;
+    fake.hold_answers();
+    choose(cx, window, RUN_CAP_DEFAULT_ID, Some(10));
+    // A read during the change, as in the test above.
+    let reads = count(&fake, &OpCommand::Caps);
+    dispatch(cx, &opened, Action::FollowUpsStale);
+    cx.executor().advance_clock(REREAD_GAP);
+    frame(cx, window);
+    assert_eq!(count(&fake, &OpCommand::Caps), reads + 1);
+    // The daemon answers the read first, with the caps from before the
+    // change: the read's three commands, the last ones sent, answer alone.
+    fake.answer_operations(Ok(Vec::new()));
+    fake.answer_follow_ups(Ok(Vec::new()));
+    fake.answer_caps(Ok(caps(Some(2000), Some(5))));
+    fake.answer_caps(Ok(caps(Some(2000), Some(10))));
+    for _ in 0..3 {
+        fake.release_last();
+    }
+    frame(cx, window);
+    assert_eq!(
+        text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(),
+        Some("5"),
+        "the read's answer has not landed"
+    );
+    assert_eq!(
+        disabled(cx, window, RUN_CAP_DEFAULT_ID),
+        Some(true),
+        "a change is offered while one is out"
+    );
+    // Then the change's: the caps it set are shown and offered, and nothing
+    // is read again, as no read was out when it answered.
+    fake.release();
+    frame(cx, window);
+    assert_eq!(text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(), Some("10"));
+    assert_eq!(disabled(cx, window, RUN_CAP_DEFAULT_ID), Some(false));
+    cx.executor().advance_clock(REREAD_GAP);
+    frame(cx, window);
+    assert_eq!(
+        count(&fake, &OpCommand::Caps),
+        reads + 1,
+        "the caps were read again after a read that came before the change's answer"
+    );
 }

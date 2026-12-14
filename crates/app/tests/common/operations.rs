@@ -402,8 +402,9 @@ fn next_answer<T>(inner: &Inner, queue: Queue<T>) -> Result<T, LinkError> {
 
 /// Records each call and answers it from a queue of answers per command, in
 /// order. While the fake holds answers, a call waits; [`release`](Self::release)
-/// lets every waiting call take its queued answer. A clone shares the queues
-/// and the record.
+/// lets every waiting call take its queued answer, and
+/// [`release_last`](Self::release_last) the last one alone. A clone shares the
+/// queues and the record.
 #[derive(Clone, Default)]
 pub struct FakeOperations {
     inner: Rc<Inner>,
@@ -500,6 +501,16 @@ impl FakeOperations {
         self.inner.held.set(false);
         let waiting = std::mem::take(&mut *self.inner.pending.borrow_mut());
         for answer in waiting {
+            answer();
+        }
+    }
+
+    /// Answers the call held last from its queue and keeps the hold, so held
+    /// calls can answer in another order than they were made; nothing when
+    /// no call waits.
+    pub fn release_last(&self) {
+        let last = self.inner.pending.borrow_mut().pop();
+        if let Some(answer) = last {
             answer();
         }
     }
