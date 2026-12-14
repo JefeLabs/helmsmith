@@ -1025,13 +1025,9 @@ fn a_program_without_mise_shows_how_to_install_it_by_hand(cx: &mut TestAppContex
     };
     let opened = open(cx, AgentDefaults::default(), Some(status), None);
     let window = opened.window;
+    let by_hand = program_part_id(AgentProgram::ClaudeCode, ProgramPart::ByHand);
     assert_eq!(
-        label_of(
-            cx,
-            window,
-            program_part_id(AgentProgram::ClaudeCode, ProgramPart::ByHand)
-        )
-        .as_deref(),
+        label_of(cx, window, by_hand.clone()).as_deref(),
         Some("Install Claude Code by hand on this runtime: https://code.claude.com/docs/en/setup")
     );
     assert!(!is_shown(
@@ -1039,6 +1035,32 @@ fn a_program_without_mise_shows_how_to_install_it_by_hand(cx: &mut TestAppContex
         window,
         program_part_id(AgentProgram::ClaudeCode, ProgramPart::Install)
     ));
+    click(cx, window, by_hand);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://code.claude.com/docs/en/setup")
+    );
+}
+
+#[gpui_kit::test]
+fn a_by_hand_address_that_is_not_a_web_page_opens_nothing(cx: &mut TestAppContext) {
+    // The address is the daemon's, a machine's of its own for a remote
+    // runtime: only an http or https one opens.
+    let mut status = three_programs();
+    status.programs[0] = ProgramStatus {
+        installable: false,
+        install_url: Some("file:///path/to/setup".into()),
+        ..program_entry(AgentProgram::ClaudeCode, ProgramState::Missing)
+    };
+    let opened = open(cx, AgentDefaults::default(), Some(status), None);
+    let window = opened.window;
+    let by_hand = program_part_id(AgentProgram::ClaudeCode, ProgramPart::ByHand);
+    assert_eq!(
+        label_of(cx, window, by_hand.clone()).as_deref(),
+        Some("Install Claude Code by hand on this runtime: file:///path/to/setup")
+    );
+    click(cx, window, by_hand);
+    assert_eq!(cx.opened_url(), None, "a file address opens nothing");
 }
 
 /// [`agy_ready`] with git missing: a status after the one the install's
@@ -1119,6 +1141,80 @@ fn when_the_status_is_not_read_again_the_next_one_keeps_the_installed_line(
         "the first status to show the install is the one the line stands against"
     );
     dispatch(cx, &opened, Action::ProgramsLoaded(later_status()));
+    assert_eq!(
+        agy_install_result(cx, &opened),
+        None,
+        "a later status ends it"
+    );
+}
+
+#[gpui_kit::test]
+fn an_installed_line_waits_for_a_status_whose_entry_of_its_program_changed(
+    cx: &mut TestAppContext,
+) {
+    let opened = open(cx, AgentDefaults::default(), Some(three_programs()), None);
+    opened.programs.queue_install(Ok(agy_installed()));
+    install_agy(cx, &opened);
+    let installed = Some("Installed: mise 2026.11.9, agy.");
+    // The status read again after the install has not come yet: a status
+    // that changes only git's line leaves agy's entry as it was.
+    let mut git_gone = three_programs();
+    git_gone.git = git_missing();
+    dispatch(cx, &opened, Action::ProgramsLoaded(git_gone.clone()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "a status that leaves agy's entry as it was keeps the line"
+    );
+    let mut ready = git_gone;
+    ready.programs[1] = program_entry(AgentProgram::Agy, ProgramState::Ok);
+    dispatch(cx, &opened, Action::ProgramsLoaded(ready.clone()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "agy's entry showing the install is the status the line stands against"
+    );
+    let mut checked_again = ready;
+    checked_again.programs[1].checked_at = Some(utc("2026-11-28T15:10:00Z"));
+    dispatch(cx, &opened, Action::ProgramsLoaded(checked_again));
+    assert_eq!(
+        agy_install_result(cx, &opened),
+        None,
+        "a later change of agy's own entry ends it"
+    );
+}
+
+#[gpui_kit::test]
+fn a_status_published_during_the_install_keeps_the_installed_line(cx: &mut TestAppContext) {
+    let opened = open(cx, AgentDefaults::default(), Some(three_programs()), None);
+    opened.programs.queue_install(Ok(agy_installed()));
+    install_agy(cx, &opened);
+    let installed = Some("Installed: mise 2026.11.9, agy.");
+    // Published while agy was installed (Claude Code's hold began), it
+    // reaches the view after the answer, agy's entry as it was before.
+    let mut during = three_programs();
+    during.programs[0] = held(
+        during.programs[0].clone(),
+        HoldReason::Failing,
+        Some(utc("2026-11-28T19:40:00Z")),
+    );
+    dispatch(cx, &opened, Action::ProgramsLoaded(during.clone()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "a status from during the install keeps the line"
+    );
+    let mut read_again = during;
+    read_again.programs[1] = program_entry(AgentProgram::Agy, ProgramState::Ok);
+    dispatch(cx, &opened, Action::ProgramsLoaded(read_again.clone()));
+    assert_eq!(
+        agy_install_result(cx, &opened).as_deref(),
+        installed,
+        "the status read again after the install is the one the line stands against"
+    );
+    let mut later = read_again;
+    later.git = git_missing();
+    dispatch(cx, &opened, Action::ProgramsLoaded(later));
     assert_eq!(
         agy_install_result(cx, &opened),
         None,
