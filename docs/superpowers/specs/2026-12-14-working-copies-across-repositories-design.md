@@ -1,7 +1,7 @@
 # Working copies across repositories: design (project 1 of 4)
 
 Status: written 2026-12-14 against `main` `a336d024`, for the owner's approval. Inputs: the owner's words in the
-roadmap ledger (2026-12-13 20:21 to 2026-12-14 00:07), decisions 349, 350, 355 and 358
+roadmap ledger (2026-12-13 20:21 to 2026-12-14 00:07), decisions 349, 350, 355, 358, 360, 362, 363 and 364
 (`.superpowers/roadmap/decisions.md`), and the designs named where they are used.
 
 Marks: **[owner]** is the owner's decision, as they made it. "(coordinator's call)" is a call the owner has not
@@ -58,7 +58,7 @@ Each line was read on `main` `a336d024`.
     runtime (D37 of the Workspace runtimes design).
   - No route removes a repository (`crates/server/src/api/mod.rs:153-156`: add, list, match, hosts, source control).
     A repository can still lose its folder on disk, or its source control (`PATCH`, refused with `repo_in_use`
-    while an agent of it is open, `crates/server/src/service/repos.rs:63`).
+    while an agent of it is open, `crates/server/src/repo_coord.rs` ~218-219).
 - **An agent** holds one `repo_id`, one `worktree_path` and one `branch` (`0001_init.sql`;
   `crates/core/src/agent.rs:90-140`). Its turns run in `worktree_path` (`crates/server/src/service/turn.rs:709`).
 - **Its worktree folder** is `<home>/worktrees/<repository folder name>-<first 8 hex of RepoId>/<branch with / as ->`
@@ -76,7 +76,7 @@ Each line was read on `main` `a336d024`.
   - `intents.repo_id` with `UNIQUE (repo_id, slug)` (`0002_intents.sql`), and `base_branch` (`0004`).
   - The repository may change until Send (`Patch.repo_id`, `crates/core/src/intent.rs:498-507`), except for an intent
     made from feedback or one with a fixed dependency.
-  - A dependency must be in the same repository (`crates/server/src/intents/lifecycle.rs:283`).
+  - A dependency must be in the same repository (`crates/server/src/intents/lifecycle.rs` ~147-148 and ~469).
   - A queued intent cannot be edited (`lifecycle.rs`, `update`: draft or complete only).
   - A failed start closes its agent and keeps its worktree (`discard_agent`, `execution.rs:657`). The next start
     makes a new worktree, on the suffixed branch.
@@ -129,6 +129,8 @@ Each line was read on `main` `a336d024`.
 - An intent holds one or more repositories, with META always in the set [owner]; it chooses them from its runtime's
   (coordinator's call).
 - An agent with no intent gets a working copy of every repository available to it [owner].
+- A container agent gets the same whole set, META included [owner, decision 362], by mounting the working copies
+  [owner, decision 363].
 - The top folder is the unit of work: `worktrees/intent-<intentId>/worktree/<repo>/` and
   `worktrees/session-<sessionId>/worktree/<repo>/`, with the bare repository name [owner].
 - The Files panel's root lists the repositories [owner]. The Changed files panel shows changes per repository.
@@ -136,7 +138,7 @@ Each line was read on `main` `a336d024`.
 
 **Non-goals (later projects or later parts)**
 - Starting the stack (project 2), flows and their `node-<nodeId>/` folders (project 3), `teamd` (project 4).
-- Sets for container, sandbox and folder agents (section 8.12).
+- Sets for folder agents (section 8.12).
 - A polish pass that reads every repository of the set (section 8.6).
 - A base branch chosen per repository by a person.
 - A pull request per working copy from the app; the agent program opens them itself.
@@ -196,7 +198,7 @@ The ledger's order, 2026-12-13:
 | The copies' standing | all alike | the primary first |
 | Programs | only the working folder changes | each program needs its own flag, and its hold to those folders shown |
 | Files root | the copies | the primary's files |
-| Container and sandbox mounts (a later part, section 8.12) | a container's `/work/<repo>/`; a sandbox would need every copy's git folder (Strands Box) or a clone of each (Docker Sandboxes refuses a mounted linked worktree) | one clone or mount, as today, plus one per added folder |
+| Containers and sandboxes (section 8.12) | a container mounts `worktree/` at `/work`, so each copy is `/work/<repo>/`; Strands Box's project is `worktree/`; each copy's git folder is granted narrowly; Docker Sandboxes clones the primary and the others from read-only mounts, and runs in the primary's clone | one mount or project for the primary, plus one per added folder |
 
 W1 is chosen because it treats every copy alike, needs nothing new from any program, and matches the owner's
 layout, whose `worktree/` folder holds exactly the copies. Its weak point, instruction files loaded late or not at
@@ -253,7 +255,9 @@ A recording settles what each program loads (section 9).
 - Old and new folders sit side by side in `worktrees/`. A unit folder that is already there and is not the unit's own
   is refused, as a taken folder is today (`GitError::WorktreeExists`).
 - git names each copy's entry under the repository's git folder (`.git/worktrees/shop-web`, `shop-web1`, …). That
-  name is git's. Code that needs it asks git in the copy (`git rev-parse --git-dir`), never the folder's name.
+  name is git's. It is read once, when the copy is made and before any agent has worked in it, and kept on its row,
+  never read again from the copy, whose `.git` file the agent can rewrite (section 8.12). An adopted copy's
+  (section 8.5) is found from the repository's side: the entry whose `gitdir` names that path (coordinator's call).
 
 ### 8.2 Which repositories
 
@@ -265,8 +269,10 @@ A recording settles what each program loads (section 9).
    (coordinator's call: a META chosen later still joins);
 4. each repository once.
 
-The chosen repositories change until Send, as the primary does. An intent made from feedback may add repositories:
-its evidence stays in the primary (coordinator's call).
+The chosen repositories may be edited whenever the intent may be, between starts too, unlike the primary, which is
+fixed at Send: such an edit is not refused. A start then makes the copies the set lacks and removes none
+(section 8.5) (coordinator's call). An intent made from feedback may add repositories: its evidence stays in the
+primary (coordinator's call).
 
 **A session's set** [owner: "every repo available to agent"]:
 1. the primary: the repository chosen at New agent (that choice still chooses the runtime, D37);
@@ -278,7 +284,9 @@ one machine, so a repository of another runtime of the Workspace is never in the
 project (D15).
 
 **Every new worktree agent gets a set,** even a set of one copy (a runtime with one repository). It is made in this
-layout all the same, so there is one way of doing it (coordinator's call).
+layout all the same, so there is one way of doing it (coordinator's call). So does every new container agent
+[owner, decision 362] and every new Docker Sandboxes worktree agent [owner, 2026-12-14], and every new Strands Box
+agent (section 8.12) (coordinator's call).
 
 **At most 32 copies in a set** (coordinator's call).
 - An intent naming more is refused (section 8.9).
@@ -326,16 +334,38 @@ is refused (coordinator's call).
 
 **Branches:**
 - **An intent's copies** are on `intent/<slug>`, one name in every repository (coordinator's call).
-  - Before anything is made, every repository of the set without a live copy of this intent is asked whether
-    `refs/heads/intent/<slug>` exists. A reused copy keeps its own branch (section 8.5).
-  - If any has it, every copy gets `intent/<slug>-<first 6 hex of the IntentId>`.
+  - **The unit's branch name is fixed at its first start** and stored on the intent's row (a new column, section
+    8.7). Every later copy takes the stored name, and a later change of the slug renames nothing
+    (coordinator's call).
+  - At the first start, before anything is made, every repository of the set is asked whether
+    `refs/heads/intent/<slug>` exists. If any has it, the stored name is `intent/<slug>-<first 6 hex of the
+    IntentId>`, for every copy.
+  - The same check also reads the agents' rows, each one's `repo_id` and `branch`, as `container_intent_branch`'s
+    held list does (`execution.rs` ~481-491). That list reads closed agents too (`list_agents(true)`), since a closed
+    container agent's delivered branch is still on the remote. A name a container agent of one of the set's
+    repositories holds counts as taken, so a set never picks a branch that agent pushes to that repository's remote.
+    Required, with a test (coordinator's call).
   - If any has that too, the start fails with `BranchExists`, as today's second try does.
   - `UNIQUE (repo_id, slug)` still holds for the primary. Two intents with different primaries may share a slug and
     meet in META; this check keeps them apart.
 - **A session's copies** are on the agent's branch, `agent/<name-slug>-<first 8 hex of AgentId>`, in every
   repository (coordinator's call). It holds the agent's id, so it is free everywhere, and people already know it.
-- **A copy added later to a unit** (section 8.5) takes the unit's branch name when it is free in that repository,
-  else the suffixed one. Each row records its own branch.
+- **A set a container or Strands Box agent works in** needs a branch in a folder of its own. Its git grant names the
+  branch's ref folder, never a ref file, so a shared folder would let it move other branches (R-B1; `grant_folder`,
+  `crates/server/src/sandbox/strands_box/grant.rs:32`) (coordinator's call):
+  - an intent's unit is on `intent/<first 8 hex of the IntentId>/<slug>`, keyed on the unit and not the agent
+    (`boxed_branch` keys on the agent, `agents.rs:727`), because the copies outlive the agent;
+  - a session's is the agent's boxed branch, `agent/<8 hex>/<name>`;
+  - the first start stores this form when its agent is a container or Strands Box one. A later start of such an agent
+    on a unit whose stored name has no folder of its own is refused: `This intent's working copies are on
+    {branch}, a branch a container or sandboxed agent cannot be limited to. Start it as a worktree agent, or make a
+    new intent.`
+- **A copy added later to a unit** (section 8.5) takes the stored name. Each row records its own branch.
+  - When a removed copy of this unit left that branch in the repository (a copy found gone, or retired with
+    `--keep-branch`), the copy is made again on it, as it is (coordinator's call).
+  - When the repository holds that branch for anything else (a worktree at the copy's place is adopted instead,
+    section 8.5), the start fails with `BranchExists` and a sentence naming the repository and the branch
+    (coordinator's call).
 - No branch made here contains `--`. `slugify` never makes it (`crates/core/src/intent.rs:386-412`), so a flow's
   `intent/<slug>--<node>` can never be read two ways (section 8.13).
 
@@ -353,9 +383,11 @@ is refused (coordinator's call).
 
 **In order:**
 1. **Decide and check the whole set before anything is made.** Every repository exists here, has source control and
-   has its folder, and passes today's checks of a new agent's repository (one under an open folder agent's folder is
-   refused). The branch name is free in all of them but those with a live copy of this unit (section 8.4). The
-   primary's base branch exists (`checked_base_branch`).
+   has its folder, and passes today's checks of a new agent's repository. Of those, the one about folder agents
+   refuses only a repository under the folder of an open sandboxed folder agent (`refuse_repo_under_folder_agents`
+   and `open_sandboxed_folder_agents`, `crates/server/src/repo_coord.rs` ~782-834); no new refusal is added for
+   folder agents without a sandbox (coordinator's call). The branch name is decided at the first start, or read
+   from the intent's row at a later one (section 8.4). The primary's base branch exists (`checked_base_branch`).
 2. **Choose and hold the agent's name and colour.** They are held as "being made" in the list container and
    sandboxed agents already use (`Making`, `crates/server/src/service/containers.rs:411-431`). So the checkouts run
    outside the creation lock, and other agents can be made meanwhile (coordinator's call).
@@ -374,13 +406,27 @@ is refused (coordinator's call).
 **An intent's second start reuses its copies** (coordinator's call).
 - Today a failed start keeps its agent's worktree, and the next start makes another one on a suffixed branch. With
   one folder per intent, that next start finds the folder taken.
-- So a start that finds live copies of its intent uses them as they are, and makes only the copies of the set that
-  are missing.
-- A live copy is one whose row has no `removed_at`, whose folder is there, and that git lists as a worktree of its
-  repository on the row's branch.
-- A row whose folder is gone is marked removed, and the copy is made again. Nothing is deleted.
-- A folder that is there but holds something else refuses the start (`WorktreeExists`), as today.
-- Copies that were reused are never taken back by a failure.
+- So a start that finds live copies of its intent uses them as they are, and makes only the copies of the current
+  set that are missing. It never removes one (coordinator's call).
+- A live copy is one whose row has no `removed_at` and whose folder is there. A row with no path (a copy inside a
+  Docker Sandboxes sandbox, section 8.12) is live until its sandbox is removed (coordinator's call).
+- At each copy's place, `<unit>/worktree/<name>`, a start meets one of four things (coordinator's call):
+  - **A row whose folder is there:** used as it is, whatever its HEAD (detached, or on another branch). An agent may
+    switch branches itself, and the daemon never moves a checkout it did not just make.
+  - **A row whose folder is gone:** marked removed, and the copy is made again (section 8.4). Nothing is deleted.
+  - **A worktree with no row:** adopted, and given its row, when git lists it as a worktree of that repository, at
+    exactly that path, on the unit's branch. This covers a start cut short by a quit, and a take-back whose remove
+    failed.
+  - **Anything else:** a folder that is not a worktree of that repository, or a worktree of it on another branch with
+    no row. The start is refused with `GitError::WorktreeExists` and a sentence that names the repository and the
+    folder (by its place under the daemon's home, so no full path goes on the wire, section 8.9) and says to move
+    or delete that folder and start again (section 8.10).
+  - No other folder name is ever tried: a copy's folder stays `<unit>/worktree/<name>` (section 8.4). Tests pin each
+    case.
+- **A copy left outside the set** by a later change of the set (an edited intent, another META) stays part of its
+  unit while it exists (coordinator's call). It is listed in `working_copies`, named in the brief, shown in Changed
+  files, counted by `repo_in_use`, touched by `last_used_at`, and judged by the cleanup with the rest of its unit.
+- Copies that were reused or adopted are never taken back by a failure.
 - The guard of today stays: a start is refused while an open agent is attached to the intent.
 
 **Time.** A set takes longer to make than one worktree. The create must not leave a half-made agent in any list. The
@@ -394,22 +440,26 @@ app waits for it as it waits for a container's (section 11).
   coordinator's call, and so are one pull request per changed repository and META changed only when the intent asks:
   - **An intent's agent,** in place of today's worktree text (`crates/server/src/brief.rs:74-77`):
     > You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on
-    > a branch of its own: {list}. {meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md):
+    > a branch of its own: {list}. {meta_sentence} Each repository may have its own instructions (CLAUDE.md, AGENTS.md):
     > read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance
     > criterion in the intent you are given. In each repository you change, commit your work on its branch, and
     > open its pull request when you are done; leave the repositories you did not change as they are. Check
     > `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on
     > its branch, skip its pull request, and say so.
-  - **`{list}`:** one entry per copy: `shop-web (branch intent/fix-login, from main)`.
-  - **`{meta}`:** when the set has META: "shop-meta is this runtime's META repository: it holds intents and
-    feedback. Change it only when the intent asks you to." With no META, nothing.
+  - **`{list}`:** one entry per live copy of the unit (section 8.5): `shop-web (branch intent/fix-login, from main)`.
+  - **`{meta_sentence}`:** when META is in the set and is not the primary: "`{meta}` is this Workspace's META
+    repository: it holds intents and feedback. Change it only when the intent asks you to.", with `{meta}` its
+    folder's name (`shop-meta`). When META is the primary or the only repository, or the set has none: nothing, so
+    the brief does not hold the agent back from its own repository (coordinator's call).
   - **The dependencies' sentence** (`brief.rs:79`) becomes "in each repository that has a remote, fetch it and
     rebase its branch onto the remote's default branch".
   - **An idea package's agent** keeps its own text (`IDEA_SYSTEM_APPEND`), with the list added: its issue folder is
     in the primary.
+  - **A container agent's** brief names each copy as `/work/<repo>`, and keeps the container's own sentence on
+    delivery in place of the pull-request sentences: it commits, and the person's Deliver pushes (coordinator's call).
   - **A session's agent** gets a short append for the first time (coordinator's call): the first sentence, the list,
-    `{meta}`, the instructions sentence and the git sentence above. Without it, the agent starts in a folder that is
-    not a repository and is not told why.
+    `{meta_sentence}` (ending "only when the person asks you to"), the instructions sentence and the git sentence
+    above. Without it, the agent starts in a folder that is not a repository and is not told why.
 - **The polish pass is unchanged.** It runs before any copy exists, in the primary's own folder, and reads only
   there (coordinator's call).
   - Its prompt names the set's other repositories, so it does not judge criteria about them impossible.
@@ -438,6 +488,8 @@ CREATE TABLE intent_repos (
     ord       INTEGER NOT NULL,
     PRIMARY KEY (intent_id, repo_id)
 );
+-- The unit's branch name, fixed at the intent's first start (section 8.4); the column's name is the builder's.
+ALTER TABLE intents ADD COLUMN work_branch TEXT;
 
 -- Each working copy of a unit of work: an intent's or a session's.
 CREATE TABLE working_copies (
@@ -446,11 +498,12 @@ CREATE TABLE working_copies (
     work_session_id TEXT REFERENCES work_sessions(id),
     repo_id         TEXT NOT NULL REFERENCES repos(id),
     name            TEXT NOT NULL,   -- its folder's name in worktree/
-    path            TEXT NOT NULL,   -- as made
+    path            TEXT,            -- as made; null for a copy inside a Docker Sandboxes sandbox
     branch          TEXT NOT NULL,
     base            TEXT NOT NULL,   -- the branch Changed files counts against
     created_at      TEXT NOT NULL,
     last_used_at    TEXT NOT NULL,   -- the end of the last turn run in its unit
+    git_entry       TEXT,            -- its entry in the repository's git folder, read when made; null as path
     kept_json       TEXT,            -- the last refusal of its removal: code and sentence
     removed_at      TEXT,            -- when its folder was removed, or found gone
     CHECK ((intent_id IS NULL) <> (work_session_id IS NULL))
@@ -465,29 +518,35 @@ CREATE INDEX working_copies_repo ON working_copies (repo_id);
 
 - `last_used_at`, `kept_json` and `removed_at` are for decision 355's removal and cleanup. They are here so that plan
   needs no migration of its own (coordinator's call). Project 1 writes `last_used_at` at each turn's end, for every
-  copy of the agent's unit, and `removed_at` only for a copy found gone (section 8.5).
+  live copy of the agent's unit (those left outside the set too), and `removed_at` only for a copy found gone
+  (section 8.5).
 - **Agents made before this change** keep their rows as they are. They get no session and no `working_copies` rows,
   and their folders are never moved. Closed or open, they work as today until they are closed and their folders
   removed.
-- **Agents that get no set** (folder, container and sandbox agents, section 8.12) are made as today, in today's
-  folders, with a session when they have no intent.
+- **Agents that get no set** (folder agents, section 8.12) are made as today, in today's folders, with a session
+  when they have no intent.
 
 ### 8.8 Every reader of an agent's one repository, folder or branch
 
 | Reader on `main` | Reads today | For an agent with a set |
 |---|---|---|
 | A turn's working folder (`service/turn.rs:709`) | `worktree_path` | the `worktree/` folder; no code change |
-| Files (`agent_files.rs`, `list_folder_of`) | `worktree_path`; git's ignores there | the root lists the folder's entries and runs no git; below it, the path's first part names a copy, and git runs in that copy |
+| Files (`agent_files.rs`, `list_folder_of`) | `worktree_path`; git's ignores there | the root lists the folder's entries and runs no git; below it, the path's first part names a copy, and git runs in that copy. A container or sandboxed agent's stays 409 `agent_files_unavailable` (`folder_is_readable`, section 8.12) (coordinator's call) |
 | Changed files (`api/agent_files.rs`, `agent_changes`) | `repo_id`, `worktree_path`, the intent's base | one listing per copy, against its row's `base` |
-| Record links (`record_links.rs:186-195`) | `worktree_path`, `repo_id`, `branch` | a match on any copy's folder, or on any copy's repository and branch |
+| Record links (`record_links.rs:186-195`) | `worktree_path`, `repo_id`, `branch` | a match on any copy's folder, or on any copy's repository and branch. A container agent with a set works on this computer (`works_on_host` true for it; one made before stays false) (coordinator's call) |
 | The pull request route (`/v1/agents/{id}/pull-request`, hosts through plugins) | `repo_id`, `branch` | the primary copy only (coordinator's call) |
-| Deliver | container agents only | unchanged: no container has a set |
+| Deliver (`service/containers.rs:1046`) | container agents only: one clone in `/work` | a container agent with a set: one push per copy whose branch has commits past its base (section 8.12) |
+| The other container forks (`is_container`): the turn's place (`service/containers.rs` ~916), its program (`turn.rs` ~159, ~1052), the start's place and brief (`execution.rs` ~386, ~405, ~480), close's question (`agents.rs` ~456-458), the pull request's delivered check (`hosts.rs:486`), the engine's sweeps (`engine/service.rs:261`, `:596`, `:625`) | `isolation` alone | the agent's container form too: a `mounts` agent has no work volume, clone or setup one-shot, its turn mounts the set, and the sweeps keep its home volume as today (coordinator's call) |
 | Taking back an unsaved agent (`service/repos.rs:10`) | `worktree_path`, `branch` | each copy the creation made (section 8.5) |
-| `repo_in_use` (`service/repos.rs:63`) | open agents whose `repo_id` is it | also open agents with a live copy, and intents naming it (section 8.2) |
+| `repo_in_use` (`repo_coord.rs` ~218-219) | open agents whose `repo_id` is it | also open agents with a live copy, and intents naming it (section 8.2) |
 | Folder claims (`repo_coord.rs`) | folder agents | unchanged: a plain repository is never in a set |
-| The limits' disk floor (`intents/mod.rs:55-63`) | the intent's repository's disk | every repository of the set; one under the floor holds the intent (coordinator's call) |
+| The limits' disk floor (`intents/execution.rs` ~119-123) | the intent's repository's disk | every repository of the set; one under the floor holds the intent (coordinator's call) |
 | Prompt-based operations (decision 333) | the records' one repository | it is the primary; the rest of the set as for any intent or session |
-| Dependencies (`intents/lifecycle.rs:283`) | the same repository | the same primary repository, as today (coordinator's call) |
+| A container intent's branch choice (`intents/execution.rs` ~481-491) | the rows' `repo_id` and `branch` | also every live copy's repository and branch in `working_copies`, so no container intent of a repository takes a name a set's copy of it holds; else both push one branch to its remote. A required change, with a test (coordinator's call). Only container agents made before this change choose this way; a new one's branches are this computer's (section 8.4) |
+| A Docker Sandboxes agent's one repository: the start's place (`Place::SandboxCopy`, `execution.rs` ~402; its brief, `brief.rs` ~337-367), the create (`docker_sandboxes/create.rs`), the bring-back (`docker_sandboxes/back.rs:427`) and its file (`state.rs`), the close's undelivered check (`service/sandboxes.rs` ~952) | the agent's `repo_id`, `branch` and the adapter's file | every repository of the set: the extra workspaces, a clone and a bring-back each, and the brief's list (section 8.12) (coordinator's call) |
+| A unit's first-start branch check (section 8.4) | (new) | the other direction of the row above: it also reads the agents' rows (`repo_id`, `branch`), closed ones included as the held list reads them, so a set never takes a name a container agent of its repository holds. A required change, with a test (coordinator's call) |
+| The idea flow (`feedback/idea.rs` ~457, ~596, ~713) | `agent.branch` | unchanged: the row's branch is the primary's (coordinator's call) |
+| Dependencies (`intents/lifecycle.rs` ~147-148, ~469) | the same repository | the same primary repository, as today (coordinator's call) |
 | The intent's brief (`brief.rs:74-81`) | "this worktree" | section 8.6 |
 | The polish pass (`polish.rs:214`) | the repository's own folder | unchanged |
 | The app's link basis (`record_actions_vm.rs:571`) | `worktree_path`, as an identity | unchanged |
@@ -499,7 +558,7 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 - **`Agent`** gains:
   - `work_session_id`: null for an intent's agent and for agents made before this change;
   - `working_copies`: `[{ "repo_id", "name", "branch", "base" }]`, in the set's order, live copies only. An agent
-    with no rows (made before, or a folder, container or sandbox agent) answers one entry built from its row: its
+    with no rows (made before, or one that gets no set, section 8.7) answers one entry built from its row: its
     repository's folder name, its branch, and the base Changed files uses, null for a plain folder
     (coordinator's call). So the app reads every agent the same way.
   - No copy's path goes on the wire: the app never reads a folder (coordinator's call).
@@ -524,13 +583,12 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 
 - **New agent:** the flow does not change. The person picks the repository, and so the runtime (D37).
   - The picker says once, under its list: `New agents get a working copy of every repository with source control on
-    this runtime.` It says so only while the runtime's new agents get a set: worktree, no sandbox
-    (coordinator's call).
+    this runtime.` It says so only while the runtime's new agents get a set (section 8.7) (coordinator's call).
 - **The intent editor:**
   - Under `Repository`, a list `Also works in` shows the intent's runtime's other repositories with source control,
     each with a box.
   - META's row is ticked and cannot be changed: `shop-meta (META, always included)`.
-  - It changes until Send, as `Repository` does.
+  - It can be edited whenever the intent can, between starts too (section 8.2).
 - **Files:** no change but one. A root folder that names one of the agent's `working_copies` is drawn with a
   repository icon (coordinator's call).
 - **Changed files:**
@@ -552,6 +610,7 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 | A copy read past its time | `Took too long to read. Press ↻ to try again.` |
 | A copy whose folder is gone | `This working copy is no longer on disk.` |
 | A start refused (daemon) | `{name} cannot be used for this intent: its folder is gone.` (or `it has no source control`, `it is not on this runtime`) |
+| A start refused at a copy's place (daemon) | `{name} cannot be set up: worktrees/{unit}/worktree/{folder} is in the way. Move or delete that folder, then start again.` |
 | Settings, META's row | `Every agent's folder holds a working copy of it.` |
 | Close question, an agent with a set | `Its chat tab closes and it leaves the list. Its working copies stay on disk.` |
 
@@ -567,6 +626,7 @@ decision 355 must treat a set this way.
 (coordinator's call: one box, not one per copy):
 - The daemon runs `work retire --worktree <copy> --keep-branch --json` once per live copy of the agent's unit, in
   that copy's repository, after the row is closed, in a task of its own. `--keep-branch` is decision 350's (2).
+  Close and the cleanup skip a row with no path: the sandbox's removal ends it (coordinator's call).
 - **Each copy is judged on its own** (coordinator's call):
   - a copy workbrokr retires is removed, and its row gets `removed_at`;
   - a copy workbrokr refuses stays as it is: its row gets `kept_json` (the code and workbrokr's sentence), and it is
@@ -601,17 +661,133 @@ decision 355 must treat a set this way.
   - Putting such a folder in every set would let every agent change it in place, and hold it from every other agent.
   - An agent or intent whose primary is plain stays a folder agent, as today, with no set and no META.
   - A session leaves plain repositories out, and an intent cannot choose one.
-- **Container agents keep one repository** in project 1 (coordinator's call; question 1).
-  - A container clones one remote into `/work` with a token for that host, and delivers one branch.
-  - A set would need a clone per repository (each with its credential), a push per branch, and a new brief.
-  - The layout leaves room for `/work/<repo>/` later.
-- **Sandboxed agents keep one repository** in project 1 (coordinator's call; question 1).
-  - Strands Box's profile grants one repository's git folder.
-  - Docker Sandboxes refuses a mounted linked worktree, and keeps its own clone of one repository.
-  - Each needs its own runs before it holds a set.
-- **An intent whose agent gets no set** (the runtime's default isolation is a container or a sandbox, or the primary
-  is plain) starts with its primary alone, as today. Its brief names the repositories left out, so the agent can say
-  what they would need; nothing is refused (coordinator's call; question 1).
+- **Container agents get the whole set** [owner, decision 362]. Today a container agent has no folder of this
+  computer: its turn mounts two volumes, the work at `/work` and its home at `/home/agent` (`turn_args`,
+  `crates/server/src/engine/container.rs:350-390`). The isolation design chose that clone over mounting the agent's
+  worktree (its approach A, rejected because a writable `hooks` or `config` runs code as the owner; decision 74).
+  Decision 363 reverses that rejection for the container agents of a set: a new container agent gets its folder by
+  mounts of the working copies [owner, decision 363: "Mount the worktrees"]. The details below are the coordinator's
+  calls.
+  - **Its copies** are made on this computer as a worktree agent's are (section 8.5), with no clone and no work
+    volume. `agents.worktree_path` is the unit's `worktree/`.
+  - **Its turn mounts** the unit's `worktree/` at `/work`, read-write, so each copy is `/work/<repo>/`. Per
+    repository, its git folder (`git::common_dir`) is mounted read-only at its own path on this computer, the path
+    every copy's `.git` file names, and over it, read-write, the four folders of the box grant (`git_grant`,
+    `grant.rs:65`): `objects`, the branch's folder under `refs/heads` and under `logs/refs/heads`, and the copy's own
+    entry. The home volume and `/tmp` stay as today. Nothing else of this computer is mounted.
+  - **What it may write:** the copies and anything beside them in `worktree/`, as a worktree agent may, and those
+    four folders. `config`, `hooks`, `packed-refs`, every other branch, tag and entry, and the repository's own
+    checkout stay out of reach. R-B1 showed this grant committing (a `packed-refs.lock` refusal printed, harmless).
+  - **Every mount comes from the rows** (`git_entry`, `repo_id`, `branch`) and from `git::common_dir` of the
+    repository's own folder, never from a copy's `.git` file or its entry's `commondir`, which the agent can rewrite.
+  - **Refused**, for a container or Strands Box set, with a sentence naming the repository: one whose configuration
+    turns on `extensions.worktreeConfig` (git would read the agent-writable `config.worktree`), or whose refs are not
+    files (`extensions.refStorage`), since the grant names ref folders.
+  - **The user** stays `1000:1000` with every capability dropped (`container.rs:33`). Docker Desktop on macOS is
+    expected to let it write the person's mounted folders, the files staying the person's (not tried). An engine
+    that checks the numbers (Linux) allows it only when the daemon's user id is 1000. Otherwise the container agent
+    is refused with a sentence until a run there shows a way; it never falls back to the clone silently.
+  - **Telling the two kinds apart:** the agent's row records its container form, `clone` for one made before this
+    change and `mounts` for a new one (a column the builder names). Every reader that forks on `is_container`
+    (`service/containers.rs:236`) reads it (section 8.8) (coordinator's call).
+  - **Afterwards, only a container or Strands Box agent works in that unit.** A later start of a worktree agent
+    without a sandbox there is refused (coordinator's call): its program would run git on this computer, unguarded,
+    in folders the container could have rewritten (a `.git` file, files beside the copies). `This intent's working
+    copies were worked on in a container, so only a container or sandboxed agent can take them up. Make a new
+    intent to work without one.`
+  - **git inside:** the mounts keep the paths the `.git` files and entries name; an entry's `gitdir` still names the
+    copy's path on this computer. Commits take the primary's identity (`git::commit_identity`,
+    `service/containers.rs:543-544`) through `GIT_AUTHOR_*` and `GIT_COMMITTER_*`, as the repository's configuration
+    is read-only. If git refuses the mounts as another user's, the turn gives it `safe.directory` for them through its
+    environment. R-M6 settles all of this before the build.
+  - **Delivery:** the daemon pushes, as today; the agent holds no push credential. Deliver runs today's push
+    one-shot (`PUSH_SCRIPT`) once per copy whose branch has commits past its row's base, META included, with that
+    copy at `/work` and its git folder read-only; the status one-shot (`STATUS_SCRIPT`) likewise, counting against
+    the row's base. The https-remote check at creation stays for the primary; a copy with no https remote, or on a
+    host the token is not for, is skipped and named in Deliver's answer.
+  - **The daemon's git afterwards:** in a copy of a unit any container or Strands Box agent has worked in (read from
+    its agents' rows), git on this computer runs with `GIT_DIR` (the row's entry), `GIT_COMMON_DIR` and
+    `GIT_WORK_TREE` set from the rows, so nothing the agent wrote is read as configuration. `work retire` runs git in
+    the copy without this guard, so decision 355's removal keeps such copies, and reports them, until workbrokr runs
+    its git the same way.
+  - **Files and Changed files stay unavailable** for these agents in project 1, as for a Strands Box agent today
+    (coordinator's call). The Files design left out sandboxed agents whose folder is on this computer because git's
+    filters and diff drivers "would need turning off first" (`2026-12-11-agent-tools-files-and-changes-design.md`
+    ~206), and an agent can choose them through a `.gitattributes` in its copy, which the guard above does not stop.
+    Decision 363 told the owner the Files panel can show a mounted agent's edits, so this was question 8, ruled for
+    now as closed in project 1 (decision 364).
+  - **Container agents made before this change** keep their volumes, clone, Deliver and status, as today.
+  - **The plan's container part waits on R-M6;** every other part of project 1 goes ahead (coordinator's call).
+  - **If R-M6 fails,** the fallback is not a clone of each remote. It is a read-only mount of each repository's main
+    checkout, a clone of each inside the volume at `/work/<repo>/`, and the agent's commits fetched back after each
+    turn, as a Docker Sandboxes agent's are: a bundle a one-shot writes to stdout, fetched into the repository on this
+    computer (the bundle is the coordinator's call). The design then comes back to the owner (decision 363).
+- **Strands Box agents get the set the same way** (coordinator's call). The box's project is the unit's `worktree/`
+  (under the daemon's home, which box accepts); its profile's two grant tables get `git_grant` once per copy, from
+  the rows; the branch has a folder of its own (section 8.4); the daemon's git afterwards is guarded as above. The
+  code allows it: `git_grant` is made from one repository's git folder, entry and branch (`grant.rs:65`), and the
+  grant tables are `read` and `write` arrays (R-B1, `recordings/box/R-B-FINDINGS-2026-12-08.md`). R-B1 showed the
+  grant for one worktree; R-M5 runs two.
+- **Docker Sandboxes worktree agents get the whole set** [owner, 2026-12-14; question 7]. Docker's own pages say how
+  a sandbox holds several repositories: the blog post "Where should your code live in a Docker Sandbox?"
+  (2026-11-02), and `docs.docker.com/ai/sandboxes/workflows/git/` and `docs.docker.com/ai/sandboxes/usage/`
+  ("Multiple workspaces"), read on 2026-12-14. Clone mode covers the primary workspace only; an extra workspace is
+  always mounted directly, written `PATH[:TARGET][:ro]`.
+  - **The primary** stays as built: clone mode (`create_args`, `crates/server/src/sandbox/docker_sandboxes/create.rs`
+    ~72-90), the repository read-only at `/run/sandbox/source`, the agent in its private clone at the repository's
+    own path, and the work brought back through the `sandbox-<name>` remote.
+  - **Each other repository** is an extra workspace: its main checkout's folder, read-only (`:ro`), at the target
+    `/sources/<name>`, written `PATH:/sources/<name>:ro` after the primary in `sbx create … --clone`. The pages
+    require an absolute target that is not the primary's path, not inside the clone's folder and not
+    `/run/sandbox/source` (coordinator's call on the place). R-M4 showed this form accepted beside `--clone`, the
+    extra read-only inside, its `hooks` included, and `--clone` not cloning it.
+  - **Inside the sandbox,** the daemon clones each from that read-only path, at
+    `<the sandbox user's home>/repos/<name>` (`/home/agent/repos/<name>` in R-M4, user `agent`, uid 1000), and
+    switches it to the unit's branch, made here first at its base as today's agent branch is. It is a normal clone,
+    not a worktree, so git works in it (coordinator's call on the place). R-M4's clone took 2 s and needed no
+    `safe.directory`.
+  - **A lost clone is made again** (coordinator's call). Whether `~/repos/<name>` survives an `sbx stop` and start
+    was not tried. Before each turn the daemon checks each clone through `sbx exec`; one that is gone is cloned
+    again from `/sources/<name>`, and its branch taken from there: from `refs/sandboxes/<name>/<branch>` when the
+    last bring-back left the commits waiting there, else from `refs/heads/<branch>`. Both are in the repository's
+    own git folder, which the read-only mount shows as it is now, so each turn's fetched commits are there. What a
+    lost clone held past its last bring-back (a turn cut short, uncommitted files) is lost, and the turn's answer
+    names the repository.
+  - **The agent's working folder** stays the primary's clone, whose path clone mode fixes; the brief names each other
+    clone's folder (coordinator's call). This is section 6.2's W2 shape, forced here.
+  - **After each turn** the daemon brings each other clone's branch back: `sbx exec … git bundle create -
+    <last fetch>..<branch>` writes a thin bundle to stdout, which the daemon checks with `git bundle verify` and
+    fetches into the repository on this computer, because only the primary gets a `sandbox-<name>` remote. The
+    first bring-back starts from the copy's base (coordinator's call on the thin form). R-M4 showed stdout
+    binary-clean (a 21,684,013-byte bundle had the same sha256 inside and out), a thin bundle of 369 bytes made in
+    1 s, and the verify and the fetch putting the sandbox's commit on the branch. The branch then moves under the
+    primary's rules (`docs/sandboxes.md` ~32-36): not when it has moved here or is checked out here; the commits
+    then wait under `refs/sandboxes/NAME/BRANCH`. Those rules need each repository's last fetch and pending move,
+    which the adapter's own file keeps for the primary alone today (`last_fetch`, `moving_to`,
+    `crates/server/src/sandbox/docker_sandboxes/state.rs` ~15-30); the file keeps them per repository
+    (coordinator's call).
+  - **Why read-only and cloned, never a copy mounted read-write:** a copy is a linked worktree, and its `.git` file
+    points into the repository's own git folder. Docker's pages say a linked worktree mounted alone breaks git in the
+    sandbox, and mounting that git folder read-write would let the sandbox leave a hook that git on this computer
+    later runs. That is why a folder agent's linked worktree is refused today (`docs/sandboxes.md` ~38). Read-only
+    plus a private clone keeps today's guarantee for every repository: no copy and no git folder of this computer is
+    ever writable from the sandbox.
+  - **No copies on this computer:** `worktree_path` stays `<home>/sandboxes/<agent id>/`, as built. Each repository
+    still gets a `working_copies` row with no path and no entry (section 8.7), so the wire, `repo_in_use`, the branch
+    checks and the brief read it as any copy. The rows get `removed_at` when the sandbox is removed
+    (coordinator's call).
+  - **Removing the sandbox** deletes `refs/sandboxes/<name>/` in every repository of the set, as the built removal
+    does in the primary today (`delete_fetched_refs`, `crates/server/src/sandbox/docker_sandboxes/create.rs`
+    ~555-570) (coordinator's call). R-M4 showed `sbx rm` leaving `refs/sandboxes/<name>/<branch>` in the primary
+    even with nothing fetched, which that deletion already clears; it put the primary's configuration back byte for
+    byte, and left the extra repository unchanged.
+  - **A unit with live copies on this computer** is refused to a Docker Sandboxes agent, since those copies hold its
+    branches and the sandbox's commits could not be put on them: `This intent has working copies on this computer
+    that hold its branches, so a sandbox's commits could not be put on them. Start it without Docker Sandboxes, or
+    make a new intent.` (coordinator's call).
+  - **R-M4 is recorded** (`recordings/sbx/R-M4-FINDINGS-2026-12-14.md`, section 9), so this part waits on nothing.
+- **An intent whose agent gets no set** (the primary is plain) starts with its primary alone, as today. Its brief
+  names the repositories left out; nothing is refused (coordinator's call).
 - **Remote runtimes:** each daemon makes its sets from its own repositories, under its own home, with its own git
   and, later, its own workbrokr (6d of `.superpowers/roadmap/workbrokr/agent-efforts-design-draft.md`, which
   decision 350 follows). Files and Changed files are read by that daemon, as today. Nothing crosses machines.
@@ -651,24 +827,98 @@ never by a test.
   reads.
 - **R-M3, before the polish pass reads a whole set:** a structured run with `--add-dir` for a second folder. Reads
   inside both are allowed, and a read of a third folder is refused, as R7-outside showed for one folder.
+- **R-M4, Docker Sandboxes with two repositories: recorded** (`recordings/sbx/R-M4-FINDINGS-2026-12-14.md`, sbx
+  0.55.0, 2026-12-14), by the coordinator with the owner's word: one sandbox, a primary and an extra repository
+  (called `shop-web` and `shop-api` here), git run inside only through `sbx exec`, no program turn and no push.
+  - **Settled:**
+    - `sbx create --clone … <primary> <extra>:/sources/<name>:ro` exits 0: an extra with a target and `:ro` is
+      accepted beside `--clone`, and `--clone` does not clone it;
+    - the extra appears at `/sources/<name>`, read-only, its `hooks` included (writes refused with `Read-only file
+      system`, a write to `/tmp` working as the control); `rev-parse` and `status` there need no `safe.directory`;
+    - the user inside is `agent`, uid 1000, home `/home/agent`;
+    - the daemon's clone at `~/repos/<name>` takes 2 s with no `safe.directory`, and a branch and a commit in it
+      exit 0;
+    - a bundle through `sbx exec` stdout is binary-clean; a thin one is 369 bytes in 1 s; `git bundle verify`
+      against the repository on this computer passes, and a fetch puts the sandbox's commit on the branch;
+    - the extra repository is unchanged afterwards (HEAD, refs, config, status, hooks);
+    - `sbx rm` puts the primary's configuration back byte for byte, but leaves `refs/sandboxes/<name>/<branch>`
+      there even with nothing fetched; the built removal already deletes that namespace (section 8.12).
+  - **Not tried:** whether `~/repos/<name>` survives an `sbx stop` and start (section 8.12 makes a lost clone
+    again); `additionalWorkspaces` in `sbxenv.yaml`; a real program turn with two repositories.
+- **R-M5, R-B1 with two repositories** in one box project, each granted as R-B1 found.
+- **R-M6, gating container sets** (as R-B1 gated the box grant), on Docker Desktop on macOS, with git as the
+  container's command, so no model runs. Two scratch repositories, a unit's `worktree/` at `/work`, each git folder
+  mounted as section 8.12 says. `git status`, `add` and `commit` in `/work/<repo>` exit 0, and the commit shows on
+  this computer on its branch. `git config`, a file in `hooks`, a move of `main` and a write to another entry are
+  refused. It also records who owns a file the container wrote, whether `safe.directory` is needed, and whether the
+  push one-shot's fetch from `/work` works with read-only mounts. If it fails, the fallback of section 8.12 is built:
+  each repository's main checkout mounted read-only, a clone of each inside, and the agent's commits fetched back
+  after each turn; never a clone of each remote. The design then comes back to the owner (decision 363).
 
 ## 10. Questions only the owner can answer
 
-Most important first; each has the coordinator's recommendation.
+Most important first; each has the coordinator's recommendation. The coordinator ruled 1 to 5 for now as
+recommended (decision 360), so the build can go ahead; the owner may overturn any of them. The owner then answered
+question 1 (decision 362), question 6 (decision 363) and question 7 (2026-12-14, from Docker's own table, which the
+owner sent). The coordinator ruled question 8 for now as recommended (decision 364). None is open.
 
 1. **Container and sandboxed agents keep one repository, with no META, until a later part.** Each needs its own runs
    (a clone per repository with its credential; Strands Box's grants; Docker Sandboxes' clone). An intent with
    several repositories on a runtime whose default is a container or a sandbox then starts with its primary alone,
    and its brief names the rest. *Recommended: yes; the other way is to refuse such a start with a sentence.*
+   Answered by the owner: container agents get the whole set (decision 362). Strands Box agents follow it, and
+   Docker Sandboxes worktree agents too (question 7, section 8.12).
 2. **A session's set is every repository with source control on the runtime,** for every chat agent. Disk and the
    time to make an agent grow with that number (at most 32). *Recommended: yes, as said; a per-repository switch
    "give new chat agents a copy" only if making agents becomes slow.*
+   Ruled for now: yes; every repository with source control on the runtime, at most 32.
 3. **META's copy is on the unit's branch, like the others.** So META information an agent writes reaches META's
    default branch through a pull request, as code does. Nothing merges it automatically. *Recommended: yes; an
    automatic merge of META's branch is a later choice.*
+   Ruled for now: yes; its changes reach META's default branch only through a pull request, never merged
+   automatically.
 4. **The program runs in the `worktree/` folder** (section 6.2), not in one repository with the others added.
-   *Recommended: `worktree/`.*
-5. **Plain repositories are never in a set.** *Recommended: yes.*
+   *Recommended: `worktree/`.* Ruled for now: the unit's `worktree/` folder; a Docker Sandboxes agent runs in the
+   primary's clone, whose path clone mode fixes (section 8.12).
+5. **Plain repositories are never in a set.** *Recommended: yes.* Ruled for now: yes; plain (non-git) repositories
+   are never in a set.
+6. **A container agent reaches the copies through mounts of this computer's folders** (section 8.12). That reverses
+   the isolation design's choice for containers: it rejected mounting the agent's worktree (a writable `hooks` or
+   `config` runs code as the owner) and chose a clone that shares nothing (decision 74). Here `hooks` and `config`
+   stay read-only, the daemon never reads what the container could rewrite, and no worktree agent without a sandbox
+   takes up such a unit later. What it costs:
+   - the container can write the copies, its own branches and each repository's `objects`, as Strands Box can.
+     Writing `objects` includes deleting them, so a container could destroy a repository's stored history,
+     unpushed commits included;
+   - a person who runs git in such a copy runs what the container left there, as in any folder an untrusted program
+     wrote;
+   - an engine on Linux works only when the daemon's user id is 1000, so some remote runtimes could not make
+     container agents until a run there shows a way.
+   **Answered by the owner: mount the working copies (decision 363).** The owner chose with these costs in view.
+   - **The alternative the owner did not choose** was the coordinator's recommendation: Docker Sandboxes' way
+     (question 7). Each repository's main checkout is mounted read-only, cloned inside the volume at `/work/<repo>/`,
+     and the commits are brought back after each turn through a bundle, as a sandbox's are. Its reasons: question
+     7's reason (no git folder of this computer writable from inside) holds for a container too; it needs no remote
+     or token to start; it starts from this computer's commits; and it needs none of the mounts' refusals. Its cost:
+     the container works in clones, not in the unit's copies.
+   - **A third way, never recommended:** a clone of each repository's remote in the volume, today's way once per
+     repository: an https remote and a token for each host, starting from what the remote has.
+   - **If R-M6 fails,** the fallback is that alternative: each repository's main checkout mounted read-only, a clone
+     of each inside, the agent's commits fetched back after each turn; never a clone of each remote. The design then
+     comes back to the owner (section 8.12).
+7. **How does a Docker Sandboxes worktree agent hold the whole set?** Answered by the owner (2026-12-14), from
+   Docker's own table, which the owner sent: the primary in clone mode, as built, and each other repository an extra
+   workspace, read-only, cloned inside by the daemon and brought back after each turn by a bundle (section 8.12).
+   R-M4 recorded it (section 9).
+8. **Do Files and Changed files open for a mounted container agent in project 1?** Decision 363 told the owner the
+   Files panel can show its edits; section 8.12 keeps both closed, as for a Strands Box agent today, because the
+   agent can choose git's filters and diff drivers through a `.gitattributes` in its copy. Opening them means the
+   daemon's git reads no attributes from the copy and runs no driver, for a mounted container agent and a Strands
+   Box agent alike, with a test that a planted driver never runs. *Recommended: keep them closed in project 1 and
+   open them in the Files design's own later part, for both kinds at once; the other way adds that work to project
+   1's container part.*
+   Ruled for now (decision 364): closed in project 1; they open in the Files design's own later part, for mounted
+   container agents and Strands Box agents at once.
 
 ## 11. Left to the builder
 
@@ -682,7 +932,14 @@ Most important first; each has the coordinator's recommendation.
 - How "no copy changed" is measured for the cleanup (its plan's call). A copy with uncommitted work is never removed
   whatever the measure says: retire refuses it.
 - The repository icon, and where the picker's sentence sits.
-- The tests: a set made, refused part-way and taken back; the second start reusing copies; the branch-name check
-  across repositories; the name clash; Files at the root and below; Changed files per copy with one timed out and one
-  gone; `repo_in_use` through a copy; agents made before the change answering one copy. Each test runs git in
-  temporary repositories only.
+- The tests: a set made, refused part-way and taken back; the second start and each case at a copy's place
+  (section 8.5); a copy left outside the set; the branch name stored at the first start and kept after a slug
+  change; the branch-name check across repositories, past a container agent's branch too, a closed one's
+  included; the container intent's branch choice past a set's copy; the name clash; Files at the root and below;
+  Changed files per copy with one timed out and one gone; `repo_in_use` through a copy; agents made before the
+  change answering one copy; a container set's turn and one-shot arguments (every mount from the rows, nothing from
+  a `.git` file); the folder-form branch and its refusal; the guarded git in a copy whose `.git` file and entry an
+  agent rewrote; a Docker Sandboxes set's create words (each other repository `:ro` at its target), the thin
+  bundle's verify, fetch and branch move, a lost inside clone made again from its waiting ref or its branch, and the
+  removal deleting `refs/sandboxes/<name>/` in every repository of the set. Each test runs git in
+  temporary repositories only, and no test runs docker, box or sbx.
