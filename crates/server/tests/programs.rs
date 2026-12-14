@@ -60,6 +60,7 @@ use smithagents_server::sign_ins::agy::{
 };
 use smithagents_server::sign_ins::assignment::{under, Assignment, Origin as HoldOrigin};
 use smithagents_server::sign_ins::record::SignInsRecord;
+use smithagents_server::sign_ins::schedule::RECENT;
 use smithagents_server::sign_ins::sources::DaemonSources;
 use smithagents_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
 use smithagents_server::store::Store;
@@ -1995,15 +1996,17 @@ fn plan_start() -> DateTime<Utc> {
 /// line in `records/runs` for each run but `--version` (counted here, since a
 /// run agy refuses for its folder exits before fake-agy logs it), and one in
 /// `records/versions` for each `--version`; `control/`
-/// read at each run (`version`, exported as `FAKE_AGY_VERSION`; `refuse`,
-/// which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1` while it is there; `sleep`,
-/// exported as `FAKE_AGY_USAGE_SLEEP`; `usage`, the file `/usage` prints); a
-/// run's pid in `records/pid`; then `extra`.
+/// read at each run (`hold`, while it is there a run but `--version` waits,
+/// 10 seconds at the most, before it goes on; `version`, exported as
+/// `FAKE_AGY_VERSION`; `refuse`, which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1`
+/// while it is there; `sleep`, exported as `FAKE_AGY_USAGE_SLEEP`; `usage`,
+/// the file `/usage` prints); a run's pid in `records/pid`; then `extra`.
 fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
     let at = |path: &str| sh_quoted(&tmp.join(path).to_string_lossy());
     let control = at("control");
     let mut lines = format!(
         "if [ \"$#\" -ne 1 ] || [ \"$1\" != --version ]; then echo run >> {runs}; fi\n\
+         if [ \"$#\" -ne 1 ] || [ \"$1\" != --version ]; then n=0; while [ -f {control}/hold ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; fi\n\
          if [ \"$#\" -eq 1 ] && [ \"$1\" = --version ]; then echo version >> {versions}; fi\n\
          if [ -f {control}/version ]; then FAKE_AGY_VERSION=$(cat {control}/version); export FAKE_AGY_VERSION; fi\n\
          if [ -f {control}/refuse ]; then export FAKE_AGY_REFUSE_GEMINI_DIR=1; fi\n\
@@ -3117,6 +3120,25 @@ async fn until_agy_checked(svc: &SignInService) -> SignIn {
     }
 }
 
+/// Waits, at most 10 s, for a `sign_ins_updated` (a check marks its row
+/// `checking`, then ends: each is one), other events skipped.
+async fn sign_ins_updated(live: &mut tokio::sync::broadcast::Receiver<Event>, what: &str) {
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match live.recv().await {
+                Ok(Event {
+                    kind: EventKind::SignInsUpdated {},
+                    ..
+                }) => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(e) => panic!("the bus: {e}"),
+            }
+        }
+    })
+    .await;
+    heard.unwrap_or_else(|e| panic!("{what} said nothing: {e}"));
+}
+
 #[tokio::test]
 async fn agys_row_reads_signed_in_once_its_plan_run_reads() {
     let fx = PlanFx::new(&[]).await;
@@ -3170,17 +3192,35 @@ async fn the_checks_nobody_asked_for_run_no_usage_while_an_answer_is_kept() {
         seen,
         "the plan windows, and so the plan hold, do not move"
     );
-    // A pinned answer, likewise.
+}
+
+#[tokio::test]
+async fn the_checks_nobody_asked_for_take_a_pinned_answer_whatever_the_age_of_agys_version() {
+    // Review Focus 5. A pinned answer, then its version answer past the
+    // minute a message would use it for (the manager's clock) and the run
+    // past its own minute: a plan run takes the pin at any age, but checks
+    // agy's version again first; the start's check takes both as they are.
     let fx = Pin::NoWindow.fixture().await;
     fx.check().await;
+    let (versions, runs) = (fx.versions(), fx.runs());
+    assert_eq!(runs, 1);
+    tokio::time::pause();
+    tokio::time::advance(USABLE_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    fx.later(61);
     let svc = fx.sign_ins().await;
     let handle = svc.start(&fx.bus);
     let row = until_agy_checked(&svc).await;
-    assert_eq!(
-        (row.state, row.message.as_deref(), fx.runs()),
-        (SignInState::Unknown, Some(PLAN_PINNED), 1)
-    );
     handle.shutdown().await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::Unknown, Some(PLAN_PINNED))
+    );
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions, runs),
+        "neither --version nor /usage"
+    );
 }
 
 #[tokio::test]
@@ -3195,10 +3235,26 @@ async fn the_checks_nobody_asked_for_check_no_version_while_one_is_held() {
     tokio::time::advance(USABLE_FOR + Duration::from_secs(1)).await;
     tokio::time::resume();
     fx.later(15 * 60);
-    for _ in 0..2 {
-        // the interval's, then a change's
-        assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
-    }
+    // An interval's check: the schedule calls the sources' `check`, as this does.
+    assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
+    // The start's check, then a change's: the service hears
+    // `programs_updated` and checks the row once its last check is a minute
+    // old (the service's clock moved on) and the change two seconds old.
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    until_agy_checked(&svc).await;
+    let mut live = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("a subscription: {e}"))
+        .live;
+    tokio::time::pause();
+    tokio::time::advance(RECENT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    fx.bus.publish(EventKind::ProgramsUpdated {});
+    sign_ins_updated(&mut live, "the change's check").await;
+    assert_eq!(until_agy_checked(&svc).await.state, SignInState::SignedIn);
+    handle.shutdown().await;
     assert_eq!(
         (fx.versions(), fx.runs()),
         (versions, runs),
@@ -3446,6 +3502,14 @@ async fn with_a_key_only_try_again_ends_a_turns_refusal() {
         fx.hold().is_some_and(|hold| hold.probing),
         "Try again: probing"
     );
+    // The intent it lets start answers: the refusal ends, and the row says
+    // the key's sentence again.
+    fx.turn_ended().await;
+    assert_eq!(fx.hold(), None, "the probe's answer ends it");
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(KEY_ASSIGNED.into()))
+    );
 }
 
 #[tokio::test]
@@ -3552,8 +3616,10 @@ async fn a_pinned_answer_waits_for_check_again_then_check_now_reads() {
 
 #[tokio::test]
 async fn check_now_during_the_start_check_joins_it() {
-    // Review Focus 5. Nothing kept: the start's check runs `/usage`, which prints, then takes 2 s to end.
-    let fx = PlanFx::new(&[("FAKE_AGY_USAGE_SLEEP", "2")]).await;
+    // Review Focus 5. Nothing kept: the start's check runs `/usage`, which
+    // waits while `control/hold` is there, so the press lands while it runs.
+    let fx = PlanFx::new(&[]).await;
+    fx.control("hold", "");
     let svc = fx.sign_ins().await;
     let handle = svc.start(&fx.bus);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -3564,9 +3630,15 @@ async fn check_now_during_the_start_check_joins_it() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // Check now as the app sends it: it returns once the press has joined.
+    svc.request_check(Some(AGY_ROW))
+        .await
+        .unwrap_or_else(|e| panic!("Check now: {e}"));
+    fx.uncontrol("hold");
+    let row = until_agy_checked(&svc).await;
     assert_eq!(
-        checked_now(&svc).await,
-        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedIn, Some(NOT_ASSIGNED))
     );
     assert_eq!(fx.runs(), 1, "the press joined the running check");
     handle.shutdown().await;
