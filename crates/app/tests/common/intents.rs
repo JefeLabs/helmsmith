@@ -14,7 +14,7 @@ use smithagents_app::link::{IntentAnswer, IntentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell_state::Clock;
 use smithagents_client::ClientError;
-use smithagents_core::agent::{Agent, Repo};
+use smithagents_core::agent::{Agent, AgentProgram, Repo};
 use smithagents_core::ids::{IntentId, ItemId, QuestionId, RepoId};
 use smithagents_core::intent::{
     AgentDefaults, Answer, AnswerInput, Content, CreateIntentRequest, Intent, IntentKind,
@@ -39,6 +39,7 @@ pub enum IntentCall {
     Send(IntentId),
     Resolve(IntentId),
     SetDefaults(AgentDefaults),
+    SetProgram(IntentId, Option<AgentProgram>),
 }
 
 type Reply = Result<Intent, LinkError>;
@@ -131,6 +132,10 @@ impl IntentCommands for FakeIntents {
     ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>> {
         let reply = self.reply(IntentCall::SetDefaults(defaults.clone()));
         async move { reply.await.map(|_| defaults) }.boxed_local()
+    }
+
+    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer {
+        self.reply(IntentCall::SetProgram(id, program))
     }
 }
 

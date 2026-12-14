@@ -5,6 +5,8 @@ mod common;
 
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use common::intents::{intent, item, model_with, question, FakeIntents};
+use common::programs::{probing, program_entry, status_of};
+use common::sign_ins::{agy_row, held as sign_in_held};
 use common::ui::agent;
 use smithagents_app::intent_vm::*;
 use smithagents_app::link::LinkError;
@@ -15,7 +17,8 @@ use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase};
 use smithagents_core::limits::{Hold, LimitsStatus, MachineStatus, PeriodUsage, UsageStatus};
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason};
+use smithagents_core::program::{HoldReason, ProgramState};
+use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
 fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -180,7 +183,10 @@ fn meta_line_for_a_sent_intent() {
 
     let model = model_with(vec![sent.clone()], vec![a], vec![]);
     let cards = intent_cards(&model, IntentFilterChoice::All, now);
-    assert_eq!(cards[0].meta, "Nov 26, 2026, 6:15 AM | Sent | done | 4h");
+    assert_eq!(
+        cards[0].meta,
+        "Nov 26, 2026, 6:15 AM | Sent | Claude Code | done | 4h"
+    );
 
     let model = model_with(vec![sent], vec![], vec![]);
     let cards = intent_cards(&model, IntentFilterChoice::All, now);
@@ -192,6 +198,67 @@ fn meta_line_for_a_sent_intent() {
     let model = model_with(vec![review], vec![], vec![]);
     let cards = intent_cards(&model, IntentFilterChoice::All, now);
     assert_eq!(cards[0].meta, "Nov 26, 2026, 6:15 AM | Review | 5m");
+}
+
+#[test]
+fn a_card_names_a_program_that_is_not_the_default() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    queued.program = Some(AgentProgram::Agy);
+    let parts = |default| -> Vec<String> {
+        intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, default)[0]
+            .meta
+            .split(" | ")
+            .map(str::to_owned)
+            .collect()
+    };
+    // Right after the intent's state word.
+    assert_eq!(&parts(AgentProgram::ClaudeCode)[1..3], ["Queued", "agy"]);
+    assert!(parts(AgentProgram::ClaudeCode)
+        .iter()
+        .any(|part| part == "agy"));
+    assert!(!parts(AgentProgram::Agy).iter().any(|part| part == "agy"));
+}
+
+#[test]
+fn a_sent_card_always_names_its_agents_program() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let sent = sent_by("Fix zoom", 5, &mercury);
+    let venus = smithagents_core::agent::Agent {
+        program: AgentProgram::Agy,
+        ..agent_of(&me, "Venus", AgentState::Working, false)
+    };
+    let sent_by_venus = sent_by("Fix pan", 6, &venus);
+    for default in [AgentProgram::ClaudeCode, AgentProgram::Agy] {
+        let cards = intent_cards_for(
+            &[&sent, &sent_by_venus],
+            &[&mercury, &venus],
+            IntentFilterChoice::All,
+            now,
+            default,
+        );
+        assert_eq!(cards.len(), 2);
+        // Each agent's own program, after the state word and before the
+        // agent's state.
+        for (card, program) in cards.iter().zip(["Claude Code", "agy"]) {
+            let parts: Vec<&str> = card.meta.split(" | ").collect();
+            assert_eq!(
+                parts[1..4],
+                ["Sent", program, "working"],
+                "{default:?}: {}",
+                card.meta
+            );
+        }
+        let meta = &cards[0].meta;
+        assert!(
+            meta.split(" | ").any(|part| part == "Claude Code"),
+            "{default:?}: {meta}"
+        );
+    }
 }
 
 #[test]
@@ -1004,6 +1071,7 @@ fn a_claude_code_intent_does_not_wait_for_agys_plan() {
     let claude_code = Holds {
         limits: Some(&status),
         sign_ins: None,
+        programs: None,
         default_program: AgentProgram::ClaudeCode,
     };
     let me = intent("me", IntentState::Queued, Phase::Review);
@@ -1027,6 +1095,66 @@ fn a_claude_code_intent_does_not_wait_for_agys_plan() {
     let mut claude = me.clone();
     claude.program = Some(AgentProgram::ClaudeCode);
     assert_eq!(reason(agy_default, &claude), SLOT_TEXT);
+}
+
+#[test]
+fn a_held_program_waits_after_a_sign_in_hold_and_before_a_limits_hold() {
+    let (now, zone) = local(NOW);
+    let agy = common::programs::held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Limit,
+        Some(utc("2026-11-28T19:40:00Z")),
+    );
+    let programs = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        agy,
+    ]);
+    let plan = holding(vec![Hold::Plan {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".to_owned(),
+        resets_at: Some(utc("2026-11-28T18:10:00Z")),
+        until: utc("2026-11-28T18:10:00Z"),
+    }]);
+    let holds = Holds {
+        limits: Some(&plan),
+        sign_ins: None,
+        programs: Some(&programs),
+        default_program: AgentProgram::ClaudeCode,
+    };
+    let mut agys = intent("agy-work", IntentState::Queued, Phase::Review);
+    agys.program = Some(AgentProgram::Agy);
+    let reason = |holds: Holds<'_>, intent: &Intent| {
+        queued_reason_for(&[intent], &[], &[], holds, intent, now, &zone)
+    };
+    // The program hold beats the plan hold of the same program.
+    assert_eq!(
+        reason(holds, &agys),
+        "Waiting: agy's usage limit is reached. agy is tried again at 2:40 PM."
+    );
+    // A Claude Code intent waits for a free slot, not for agy.
+    let mine = intent("me", IntentState::Queued, Phase::Review);
+    assert_eq!(reason(holds, &mine), SLOT_TEXT);
+    // agy's sign-in held refused: the built line first.
+    let overview = SignInsOverview {
+        interval_mins: Some(15),
+        sign_ins: vec![sign_in_held(agy_row(&[]), SignInHoldReason::Refused)],
+    };
+    let with_sign_in = Holds {
+        sign_ins: Some(&overview),
+        ..holds
+    };
+    assert!(reason(with_sign_in, &agys).starts_with("Waiting: agy's sign-in was refused."));
+    // agy probing.
+    let mut trying = programs.clone();
+    trying.programs[1] = probing(trying.programs[1].clone());
+    let while_probing = Holds {
+        programs: Some(&trying),
+        ..holds
+    };
+    assert_eq!(
+        reason(while_probing, &agys),
+        "Waiting: agy is being tried again with one intent first."
+    );
 }
 
 #[test]

@@ -117,6 +117,18 @@ pub fn claude_row(choice: SignInChoice, variables: &[&str]) -> SignIn {
     }
 }
 
+/// agy's row as the daemon sends it when it is signed in on the machine,
+/// with the sign-in variables `variables`: [`claude_row`]'s, with agy's id,
+/// program and name.
+pub fn agy_row(variables: &[&str]) -> SignIn {
+    SignIn {
+        id: "agents:agy".into(),
+        program: Some(AgentProgram::Agy),
+        name: "agy".into(),
+        ..claude_row(SignInChoice::Machine, variables)
+    }
+}
+
 /// The row as it reads while its program is held for `reason` since `now()`.
 pub fn held(mut row: SignIn, reason: SignInHoldReason) -> SignIn {
     if let Some(agents) = row.agents.as_mut() {

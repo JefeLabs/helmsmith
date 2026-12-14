@@ -81,9 +81,10 @@ pub fn open_with(cx: &mut TestAppContext, setup: Setup) -> Opened {
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups and the Prompt-based operations section take.
-        (1200., 5250.),
+        // Tall enough for every section, with the room the Program menu, the
+        // Agent programs, caps, Isolation and Sandbox groups, agy's shared
+        // sign-in sentence and the Prompt-based operations section take.
+        (1200., 7050.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

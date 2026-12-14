@@ -2,14 +2,18 @@
 //!
 //! - **Expanded:** a header with the title and a New agent button, then one
 //!   row per agent: a left accent bar in the agent's color; on its first line
-//!   the status dot, the name (always shown, truncated only if it must be) and
+//!   the status dot, the name (always shown, truncated only if it must be),
+//!   the agent's program's name when the row draws it ([`AgentRowVm::program`]:
+//!   in `status-warn`, after a warning mark, while the program is held or
+//!   cannot run, else muted when it is not the runtime's default program) and
 //!   the marks; on its second, starting under the name, the title of the
 //!   agent's intent, else the state's words, on one line cut to the row.
 //! - **Compact** (the fixed 56 px strip, about 55 px of content): an icon-only
 //!   New agent button, then one marker per agent: the agent's color as an
 //!   outline around its initial, and its status dot. The accessibility
-//!   label carries "<name>, <state>", then the marks and the intent's
-//!   title, so the color is never the only identifier and colliding
+//!   label carries "<name>, <program>, <state>" ("<program> is held" or
+//!   "<program> cannot run" while it is warned of), then the marks and the
+//!   intent's title, so the color is never the only identifier and colliding
 //!   initials (Mercury, Mars) are told apart.
 //!
 //! In both modes the pointer resting on a row or a marker shows the agent's
@@ -17,12 +21,16 @@
 //! and leaving hides it: the intent's title and its description as plain
 //! text (the agent's line first, with its state's words), else the name,
 //! then the description or the state's words; a divider; then the runtime,
-//! program, model, thinking and folder. Its width is fixed, so a long text
+//! program, model, thinking and folder; then the program's note
+//! ([`AGENT_CARD_NOTE_ID`]) and its warning ([`AGENT_CARD_WARNING_ID`], in
+//! `status-warn`), when there are any. Its width is fixed, so a long text
 //! wraps or is cut and never widens it. It is built when it shows, from the
-//! agents, the intents and the runtime shown.
+//! agents, the intents, the programs status and the runtime shown.
 //!
 //! The status dot's shape is a second cue next to its color ([`state_dot`]):
-//! idle is a hollow ring, quiet is the working dot dimmed.
+//! idle is a hollow ring, quiet is the working dot dimmed. It tells the
+//! agent's state alone: a held program is told by its name, never by the
+//! dot.
 //!
 //! In both modes a click opens the agent's chat tab (or makes it the active
 //! one). On the focused row or marker (listbox keys), Space selects and Enter
@@ -50,7 +58,13 @@
 //! (`<name> in a container` or `<name> in a worktree`), and any one when a
 //! sandbox is offered (`<name> in Strands Box`, `<name> in Docker Sandboxes`
 //! or `<name> without a sandbox`, after each repository's own entries).
-//! A create in flight disables the button. Agents are never inserted here: a
+//! New agent leaves the program to the runtime's default. Beside it (under it
+//! when compact) a menu button lists the programs, `New agent with agy`, the
+//! default's ending ` (default)`: each one that can run agents creates as New
+//! agent does, under it, and when New agent is a picker it heads its own
+//! entries of the picker; one that cannot is disabled, with its status line.
+//! It is disabled while the programs status is unknown.
+//! A create in flight disables both buttons. Agents are never inserted here: a
 //! created agent arrives through the daemon's events and is selected when it
 //! appears, unless the user selected another agent meanwhile. A failed
 //! command shows a transient notification with the daemon's message. A
@@ -70,11 +84,14 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use chrono::Utc;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, WindowExt as _};
+use gpui_kit::component::{
+    h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, Div, ElementId,
@@ -83,22 +100,26 @@ use gpui_kit::{
     ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement, Styled as _,
     Subscription, TestSupportExt as _, Window,
 };
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::AgentId;
+use smithagents_core::program::ProgramsStatus;
 use smithagents_theme::native::NativeTheme;
 
 use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
+use crate::programs_vm::{program_notes, program_status, program_warnings};
 use crate::shell_state::{
-    ChromeState, ConnectionEvent, IntentsState, PluginsState, ShellDispatcher, ShellServices,
-    WorkspaceAgentsState, WorkspaceMeta,
+    ChromeState, ConnectionEvent, ConnectionState, IntentsState, PluginsState, ShellDispatcher,
+    ShellServices, WorkspaceAgentsState, WorkspaceMeta,
 };
+use crate::sign_ins_vm::where_of;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
-    agent_rows_from, close_description, command_error_text, new_agent_entries_with,
-    new_agent_plan_with, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentPlan,
-    StatusMessage,
+    agent_rows_with, close_description, command_error_text, new_agent_entries_with,
+    new_agent_plan_with, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentEntryVm,
+    NewAgentPlan, ProgramWarning, RowPrograms, StatusMessage,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
@@ -131,6 +152,9 @@ pub const LEFT_PANE_CONTENT_ID: &str = "agents-pane";
 pub const EXPANDED_TITLE_ID: &str = "agents-title";
 /// Element id of the New agent button, in both modes.
 pub const NEW_AGENT_ID: &str = "new-agent";
+/// Element id of the menu button that chooses a new agent's program, beside
+/// New agent (under it when compact).
+pub const NEW_AGENT_PROGRAM_ID: &str = "new-agent-program";
 /// Element id of the list of rows or markers.
 pub const AGENT_LIST_ID: &str = "agent-list";
 /// Element id of the hint shown when there is no agent (expanded only).
@@ -147,6 +171,12 @@ pub const ROW_DETAIL_ID: &str = "detail";
 /// Element id of the card that shows while the pointer rests on a row or a
 /// marker.
 pub const AGENT_CARD_ID: &str = "agent-card";
+/// Element id of the card's line that says its agent's program did not say
+/// its version.
+pub const AGENT_CARD_NOTE_ID: &str = "agent-card-program-note";
+/// Element id of the card's last line while its agent's program is held or
+/// cannot run.
+pub const AGENT_CARD_WARNING_ID: &str = "agent-card-program-warning";
 /// Element id of the text of the pane's notification.
 pub const NOTICE_ID: &str = "agents-notice";
 
@@ -227,6 +257,22 @@ pub fn agent_marker_id(id: AgentId) -> ElementId {
     ElementId::Name(format!("agent-marker-{id}").into())
 }
 
+/// The name on a row's line 1: element id "agent-name-<id>".
+pub fn agent_name_id(id: AgentId) -> ElementId {
+    ElementId::Name(format!("agent-name-{id}").into())
+}
+
+/// The program's name on a row's line 1: element id "agent-program-<id>".
+pub fn agent_program_id(id: AgentId) -> ElementId {
+    ElementId::Name(format!("agent-program-{id}").into())
+}
+
+/// The warning mark before a warned program's name on a row's line 1:
+/// element id "agent-program-warning-<id>".
+pub fn agent_program_warning_id(id: AgentId) -> ElementId {
+    ElementId::Name(format!("agent-program-warning-{id}").into())
+}
+
 /// Element id of `mark` on an agent's expanded row.
 pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
     ElementId::Name(format!("agent-mark-{id}-{}", mark.word()).into())
@@ -235,6 +281,18 @@ pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
 /// Element id of the repository picker's entry `ix` (in the picker's order).
 pub fn repo_choice_id(ix: usize) -> ElementId {
     ("repo-choice", ix).into()
+}
+
+/// Element id of `program`'s item in New agent's program menu:
+/// "new-agent-program-<adapter>".
+pub fn new_agent_program_item_id(program: AgentProgram) -> ElementId {
+    ElementId::Name(format!("new-agent-program-{}", program.adapter()).into())
+}
+
+/// Element id of `program`'s repository entry `ix` in New agent's program
+/// menu (in the picker's order): "new-agent-program-<adapter>-repo-<ix>".
+pub fn program_repo_choice_id(program: AgentProgram, ix: usize) -> ElementId {
+    ElementId::Name(format!("new-agent-program-{}-repo-{ix}", program.adapter()).into())
 }
 
 /// An agent's row or marker being dragged to a new place in the list: the
@@ -543,10 +601,16 @@ impl AgentsPane {
 
     /// The tooltip of agent `id`'s row and marker: its card, read each time
     /// it is drawn ([`card_of`]), so no card is built for an agent nobody
-    /// points at. It keeps only the four handles the card reads.
-    fn card_tooltip(&self, id: AgentId) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    /// points at. It keeps only the five handles the card reads, and `warn`,
+    /// the color of its program's warning.
+    fn card_tooltip(
+        &self,
+        id: AgentId,
+        warn: Hsla,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let sources = CardSources {
             meta: self.services.meta.clone(),
+            connection: self.services.connection.clone(),
             agents: self.services.agents.clone(),
             intents: self.services.intents.clone(),
             plugins: self.services.plugins.clone(),
@@ -554,10 +618,31 @@ impl AgentsPane {
         move |window, cx| {
             let sources = sources.clone();
             Tooltip::element(move |_, cx| {
-                div().children(card_of(&sources, id, cx).map(|card| agent_card_view(card, cx)))
+                div()
+                    .children(card_of(&sources, id, cx).map(|card| agent_card_view(card, warn, cx)))
             })
             .build(window, cx)
         }
+    }
+
+    /// The rows of the agents, each with what the runtime's programs status
+    /// and agent defaults say of its program ([`row_programs`]).
+    fn rows(&self, cx: &App) -> Vec<AgentRowVm> {
+        let services = &self.services;
+        let agents = services.agents.read(cx);
+        let intents = services.intents.read(cx);
+        let programs = row_programs(
+            services.meta.read(cx),
+            intents,
+            services.connection.read(cx),
+        );
+        agent_rows_with(
+            agents.agents(),
+            agents.selected(),
+            agents.tabs(),
+            |id| intents.intent(id).map(|i| i.content.title.clone()),
+            &programs,
+        )
     }
 
     /// Makes `item`, the row or marker of `row`'s agent at place `ix` of the
@@ -624,7 +709,7 @@ impl AgentsPane {
             .focus_visible(move |style| style.border_color(ring))
             .on_click(cx.listener(move |this, event, _, cx| this.on_item_click(id, event, cx)))
             .map(|item| self.reorderable(item, &row, ix, paint.line, cx))
-            .tooltip(self.card_tooltip(id))
+            .tooltip(self.card_tooltip(id, paint.warn))
             .child(
                 div()
                     .id(ACCENT_BAR_ID)
@@ -639,35 +724,7 @@ impl AgentsPane {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_1p5()
-                            .items_center()
-                            .child({
-                                let (style, color) = paint.dot(&row, cx);
-                                status_dot(style, ROW_DOT, color)
-                                    .id(STATUS_DOT_ID)
-                                    .test_support()
-                            })
-                            .child(
-                                Label::new(row.name.clone())
-                                    .text_sm()
-                                    .text_color(name_color)
-                                    .truncate(),
-                            )
-                            .children(row.marks.iter().map(|mark| {
-                                div()
-                                    .id(agent_mark_id(id, *mark))
-                                    .test_support()
-                                    .flex_none()
-                                    .child(
-                                        Label::new(mark.label())
-                                            .text_xs()
-                                            .text_color(paint.muted_foreground),
-                                    )
-                            })),
-                    )
+                    .child(row_first_line(&row, name_color, paint, cx))
                     .child(
                         // A space as wide as the dot, then line 1's gap: the
                         // second line starts under the name at any text size.
@@ -708,7 +765,7 @@ impl AgentsPane {
             .aria_label(row.a11y_label.clone())
             .aria_selected(row.selected)
             .when(row.has_open_tab, |this| this.aria_description("Chat open"))
-            .tooltip(self.card_tooltip(id))
+            .tooltip(self.card_tooltip(id, paint.warn))
             .relative()
             .flex_none()
             .size(px(MARKER_SIZE))
@@ -782,6 +839,30 @@ impl AgentsPane {
             })
             .collect()
     }
+
+    /// New agent and, beside it (under its marker when compact), the menu
+    /// button that chooses the new agent's program.
+    fn new_agent_buttons(
+        &self,
+        compact: bool,
+        repos_plan: (NewAgentPlan, Vec<NewAgentEntryVm>),
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Div {
+        let picker =
+            matches!(repos_plan.0, NewAgentPlan::Pick { .. }).then(|| repos_plan.1.clone());
+        let program = self.new_agent_program_button(picker, paint, cx);
+        let new_agent = self.new_agent_button(compact, repos_plan, paint, cx);
+        if compact {
+            v_flex().items_center()
+        } else {
+            h_flex().items_center()
+        }
+        .flex_none()
+        .gap_0p5()
+        .child(new_agent)
+        .child(program)
+    }
 }
 
 impl Focusable for AgentsPane {
@@ -798,7 +879,6 @@ impl Render for AgentsPane {
         let sandboxes = self.sandboxes_offered(cx);
         let (mode, rows, plan) = {
             let agents_state = self.services.agents.read(cx);
-            let intents = self.services.intents.read(cx);
             let repos = agents_state.repos();
             let plan = new_agent_plan_with(repos, agents_state.last_repo_id(), offer, &sandboxes);
             let choices = match &plan {
@@ -810,19 +890,14 @@ impl Render for AgentsPane {
             };
             (
                 self.services.chrome.read(cx).left_pane_mode(),
-                agent_rows_from(
-                    agents_state.agents(),
-                    agents_state.selected(),
-                    agents_state.tabs(),
-                    |id| intents.intent(id).map(|i| i.content.title.clone()),
-                ),
+                self.rows(cx),
                 (plan, choices),
             )
         };
         self.sync_item_focus(&rows, cx);
         let paint = Paint::new(self.services.appearance.read(cx).shared_native_theme(), cx);
         let compact = mode == LeftPaneMode::Compact;
-        let new_agent = self.new_agent_button(compact, plan, &paint, cx);
+        let new_agent = self.new_agent_buttons(compact, plan, &paint, cx);
         let list = v_flex()
             .id(AGENT_LIST_ID)
             .role(Role::ListBox)
@@ -938,12 +1013,55 @@ fn landing_line(style: StyleRefinement, from: usize, ix: usize, color: Hsla) -> 
     }
 }
 
-/// What an agent's card reads: the runtime shown, the agents, the intents
-/// with the runtime's agent defaults, and the plugins with the calls of
-/// prompt-based operations.
+/// What the rows and the cards know of the programs now: the runtime's
+/// default program once its agent defaults are read, and each program's
+/// warning ([`program_warnings`], a hold's time read against the
+/// connection's clock) and note ([`program_notes`]).
+fn row_programs(
+    meta: &WorkspaceMeta,
+    intents: &IntentsState,
+    connection: &ConnectionState,
+) -> RowPrograms {
+    let status = intents.programs();
+    let zone = connection.zone();
+    let warnings = program_warnings(
+        status,
+        &where_of(meta.shown_runtime()),
+        intents.limits(),
+        connection.now().with_timezone(&Utc),
+        &*zone,
+    );
+    RowPrograms {
+        default: intents.agent_defaults().map(|defaults| defaults.program),
+        warnings: warnings
+            .into_iter()
+            .map(|(program, line)| (program, warning_kind(status, program), line))
+            .collect(),
+        notes: program_notes(status),
+    }
+}
+
+/// Why [`program_warnings`] names `program`: its hold's line while it is
+/// held, else its status line, as it cannot run.
+fn warning_kind(status: Option<&ProgramsStatus>, program: AgentProgram) -> ProgramWarning {
+    let held = status
+        .and_then(|status| program_status(status, program))
+        .is_some_and(|entry| entry.hold.is_some());
+    if held {
+        ProgramWarning::Held
+    } else {
+        ProgramWarning::CannotRun
+    }
+}
+
+/// What an agent's card reads: the runtime shown, the connection's clock,
+/// the agents, the intents with the runtime's agent defaults and its
+/// programs status, and the plugins with the calls of prompt-based
+/// operations.
 #[derive(Clone)]
 struct CardSources {
     meta: Entity<WorkspaceMeta>,
+    connection: Entity<ConnectionState>,
     agents: Entity<WorkspaceAgentsState>,
     intents: Entity<IntentsState>,
     plugins: Entity<PluginsState>,
@@ -951,12 +1069,12 @@ struct CardSources {
 
 /// The card of agent `id` as `sources` have it now: its intent, the
 /// runtime's agent defaults, the runtime as the runtime selector names it,
-/// and after the folder's line the call of a prompt-based operation that
-/// made it, when one is held. `None` once the agent is gone.
+/// after the folder's line the call of a prompt-based operation that made
+/// it, when one is held, and then its program's note and warning
+/// ([`row_programs`]), when there are any. `None` once the agent is gone.
 fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> {
-    let runtime = sources
-        .meta
-        .read(cx)
+    let meta = sources.meta.read(cx);
+    let runtime = meta
         .shown_runtime()
         .map_or_else(|| THIS_COMPUTER.to_owned(), runtime_shown_name);
     let intents = sources.intents.read(cx);
@@ -967,16 +1085,21 @@ fn card_of(sources: &CardSources, id: AgentId, cx: &App) -> Option<AgentCardVm> 
     if let Some(call) = plugins.operations().call_of_agent(id) {
         card.details.push(operation_detail(call, plugins.plugins()));
     }
-    Some(card)
+    let programs = row_programs(meta, intents, sources.connection.read(cx));
+    Some(card.with_program_lines(
+        programs.note_of(agent.program).map(str::to_owned),
+        programs.warning_of(agent.program).map(str::to_owned),
+    ))
 }
 
 /// The card ([`AgentCardVm`]) inside the kit's tooltip, at a fixed width:
 /// the agent's line, the heading (semibold, at most two lines) and the body
 /// (at most four lines; none when it is empty), each cut with "…"; a
 /// divider; then the details, a label column and a value column whose
-/// values are cut to one line. The body is plain text, so nothing in it can
-/// be clicked.
-fn agent_card_view(card: AgentCardVm, cx: &App) -> impl IntoElement {
+/// values are cut to one line; then the program's note, plain, and its
+/// warning, in `warn`, each wrapped to the card's width. The body is plain
+/// text, so nothing in it can be clicked.
+fn agent_card_view(card: AgentCardVm, warn: Hsla, cx: &App) -> impl IntoElement {
     let (foreground, muted) = (cx.theme().popover_foreground, cx.theme().muted_foreground);
     v_flex()
         .id(AGENT_CARD_ID)
@@ -1026,6 +1149,78 @@ fn agent_card_view(card: AgentCardVm, cx: &App) -> impl IntoElement {
                         .truncate(),
                 )
         }))
+        .when_some(card.note, |this, note| {
+            this.child(
+                Label::new(note)
+                    .id(AGENT_CARD_NOTE_ID)
+                    .text_xs()
+                    .text_color(foreground),
+            )
+        })
+        .when_some(card.warning, |this, warning| {
+            this.child(
+                Label::new(warning)
+                    .id(AGENT_CARD_WARNING_ID)
+                    .text_xs()
+                    .text_color(warn),
+            )
+        })
+}
+
+/// A row's line 1: its status dot ([`state_dot`]: the agent's state alone),
+/// its name in `name_color` (cut only when it must be), its program's name
+/// when the row draws it ([`AgentRowVm::program`], in its token, after the
+/// warning mark while it is warned of), then its marks.
+fn row_first_line(row: &AgentRowVm, name_color: Hsla, paint: &Paint, cx: &App) -> Div {
+    let id = row.id;
+    let (style, color) = paint.dot(row, cx);
+    h_flex()
+        .min_w_0()
+        .gap_1p5()
+        .items_center()
+        .child(
+            status_dot(style, ROW_DOT, color)
+                .id(STATUS_DOT_ID)
+                .test_support(),
+        )
+        .child(
+            div().id(agent_name_id(id)).test_support().min_w_0().child(
+                Label::new(row.name.clone())
+                    .text_sm()
+                    .text_color(name_color)
+                    .truncate(),
+            ),
+        )
+        .when_some(row.program, |this, program| {
+            let color = paint.token(program.token, cx);
+            this.when(program.warned(), |this| {
+                this.child(
+                    div()
+                        .id(agent_program_warning_id(id))
+                        .test_support()
+                        .flex_none()
+                        .child(Icon::new(IconName::TriangleAlert).text_color(color).small()),
+                )
+            })
+            .child(
+                div()
+                    .id(agent_program_id(id))
+                    .test_support()
+                    .flex_none()
+                    .child(Label::new(program.name).text_xs().text_color(color)),
+            )
+        })
+        .children(row.marks.iter().map(|mark| {
+            div()
+                .id(agent_mark_id(id, *mark))
+                .test_support()
+                .flex_none()
+                .child(
+                    Label::new(mark.label())
+                        .text_xs()
+                        .text_color(paint.muted_foreground),
+                )
+        }))
 }
 
 /// The colors one frame of the pane paints with, all from the theme.
@@ -1044,6 +1239,9 @@ struct Paint {
     /// The line that shows where a dragged agent will land: the Accent
     /// part, which shows on a selected row too.
     line: Hsla,
+    /// The agent card's warning: `status-warn`, as the runtime's popover
+    /// reads it.
+    warn: Hsla,
     radius: Pixels,
 }
 
@@ -1060,9 +1258,15 @@ impl Paint {
             hover: token("muted"),
             ring: token("ring"),
             line: token("primary"),
+            warn: token("status-warn"),
             radius: cx.theme().radius,
             native,
         }
+    }
+
+    /// `token`'s color read in the pane ([`region_token_paint`]).
+    fn token(&self, token: &str, cx: &App) -> Hsla {
+        region_token_paint(self.native.as_deref(), Region::LeftPane, token, cx)
     }
 
     /// The agent color for `hue`; `None` only without a native theme.
@@ -1077,8 +1281,7 @@ impl Paint {
     /// `muted-foreground` is the pane's muted text).
     fn dot(&self, row: &AgentRowVm, cx: &App) -> (DotStyle, Hsla) {
         let style = state_dot(row.state_kind);
-        let color = region_token_paint(self.native.as_deref(), Region::LeftPane, style.token, cx);
-        (style, color)
+        (style, self.token(style.token, cx))
     }
 }
 

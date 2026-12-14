@@ -89,10 +89,11 @@ fn open(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Shell>) {
             ..Default::default()
         },
         // Tall enough for Source repositories' path field below the theme
-        // gallery, the Agent defaults (with the room their caps, Isolation
-        // and Sandbox groups take), Sign-ins and Secrets, with the room the
-        // Prompt-based operations section takes.
-        (1200., 4950.),
+        // gallery, the Agent defaults (with the room their Program menu and
+        // their Agent programs, caps, Isolation and Sandbox groups take),
+        // Sign-ins (with the room agy's shared sign-in sentence takes) and
+        // Secrets, with the room the Prompt-based operations section takes.
+        (1200., 6750.),
     );
     frame(cx, window);
     (window, shell)
@@ -258,10 +259,11 @@ fn open_with_an_agent(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Sh
             ..Default::default()
         },
         // Tall enough for Source repositories' path field below the theme
-        // gallery, the Agent defaults (with the room their caps, Isolation
-        // and Sandbox groups take), Sign-ins and Secrets, with the room the
-        // Prompt-based operations section takes.
-        (1200., 4950.),
+        // gallery, the Agent defaults (with the room their Program menu and
+        // their Agent programs, caps, Isolation and Sandbox groups take),
+        // Sign-ins (with the room agy's shared sign-in sentence takes) and
+        // Secrets, with the room the Prompt-based operations section takes.
+        (1200., 6750.),
     );
     frame(cx, window);
     (window, shell, mercury.id)

@@ -1,5 +1,6 @@
 //! The New agent button and its flow: the plan for the repositories there
-//! are, the picker, the create in flight, and selecting the created agent.
+//! are, the picker, the program menu beside the button, the create in
+//! flight, and selecting the created agent.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -9,29 +10,42 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
+    div, px, AnyElement, App, Context, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    WeakEntity, Window,
 };
-use smithagents_core::agent::{Agent, Isolation};
+use smithagents_core::agent::{Agent, AgentProgram, Isolation};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::sandbox::SandboxChoice;
 
 use super::{
-    notify, notify_link_error_in_one_line, notify_unreachable, repo_choice_id, AgentsPane,
-    AwaitedAgent, Paint, NEW_AGENT_ID, NEW_AGENT_LABEL,
+    new_agent_program_item_id, notify, notify_link_error_in_one_line, notify_unreachable,
+    program_repo_choice_id, repo_choice_id, AgentsPane, AwaitedAgent, Paint, NEW_AGENT_ID,
+    NEW_AGENT_LABEL, NEW_AGENT_PROGRAM_ID,
 };
 use crate::model::Action;
+use crate::programs_vm::{
+    new_agent_item_text, program_choices, ProgramChoiceVm, NEW_AGENT_PROGRAM_LABEL,
+};
+use crate::sign_ins_vm::where_of;
 use crate::view_models::{
     create_wait_placed, isolation_offer, new_agent_plan_with, sandbox_offer, NewAgentEntryVm,
     NewAgentPlan, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT, NEED_REPO_TEXT,
     NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::CommandOutcome;
+use crate::views::input_form::menu_entry_with_line;
 
 impl AgentsPane {
-    /// The New agent button's click when it is not a picker: follows the plan
-    /// for the repositories there are now.
-    fn on_new_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The New agent button's click when it is not a picker, or an item of
+    /// its program menu: follows the plan for the repositories there are
+    /// now, under `program` (`None`: the runtime's default).
+    fn on_new_agent_with(
+        &mut self,
+        program: Option<AgentProgram>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.creating() {
             return;
         }
@@ -46,7 +60,7 @@ impl AgentsPane {
                 &sandboxes,
             )
         };
-        tracing::debug!(?plan, "new agent");
+        tracing::debug!(?plan, ?program, "new agent");
         match plan {
             NewAgentPlan::NeedRepo => {
                 // Settings opens on Source repositories with its path field
@@ -56,7 +70,7 @@ impl AgentsPane {
                 });
                 notify(NotificationType::Info, None, NEED_REPO_TEXT, window, cx);
             }
-            NewAgentPlan::Create(repo) => self.start_create(repo, None, None, window, cx),
+            NewAgentPlan::Create(repo) => self.start_create(repo, None, None, program, window, cx),
             // Repositories arrived since the last frame: the next frame draws
             // the picker.
             NewAgentPlan::Pick { .. } => cx.notify(),
@@ -94,31 +108,35 @@ impl AgentsPane {
     }
 
     /// A picker entry chosen: its repository remembered, then created in with
-    /// the entry's isolation and sandbox.
+    /// the entry's isolation and sandbox, under `program` (`None`: the
+    /// runtime's default).
     fn pick_repo(
         &mut self,
         repo: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.services
             .agents
             .update(cx, |agents, _| agents.set_last_repo_id(repo));
-        self.start_create(repo, isolation, sandbox, window, cx);
+        self.start_create(repo, isolation, sandbox, program, window, cx);
     }
 
-    /// Sends the create and waits for it: as long as a container's clone may
-    /// take when the agent will be in a container, as long as Docker
-    /// Sandboxes' create may take when it will be in Docker Sandboxes, else
-    /// at most the shell's command timeout ([`create_wait_placed`]).
-    /// Cancelling or giving up drops the wait.
+    /// Sends the create, under `program` (`None`: the runtime's default), and
+    /// waits for it: as long as a container's clone may take when the agent
+    /// will be in a container, as long as Docker Sandboxes' create may take
+    /// when it will be in Docker Sandboxes, else at most the shell's command
+    /// timeout ([`create_wait_placed`]). Cancelling or giving up drops the
+    /// wait.
     fn start_create(
         &mut self,
         repo: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -137,7 +155,7 @@ impl AgentsPane {
             let conn = self.services.connection.read(cx);
             (
                 conn.agent_commands()
-                    .map(|commands| commands.create_agent(repo, isolation, sandbox)),
+                    .map(|commands| commands.create_agent(repo, isolation, sandbox, program)),
                 create_wait_placed(
                     isolation,
                     sandbox,
@@ -152,7 +170,7 @@ impl AgentsPane {
             notify_unreachable("Could not create the agent", NOT_CONNECTED_TEXT, window, cx);
             return;
         };
-        tracing::debug!(%repo, "creating an agent");
+        tracing::debug!(%repo, ?program, "creating an agent");
         self.create_slot.spawn_in(
             |this| &mut this.create_slot,
             (),
@@ -255,9 +273,52 @@ impl AgentsPane {
                 .into_any_element()
             }
             _ => button
-                .on_click(cx.listener(|this, _, window, cx| this.on_new_agent(window, cx)))
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.on_new_agent_with(None, window, cx)),
+                )
                 .into_any_element(),
         }
+    }
+
+    /// The menu button beside New agent whose menu chooses the new agent's
+    /// program ([`program_menu`]); `picker`: New agent's picker entries, when
+    /// it is a picker. Disabled while a create is in flight, and while the
+    /// programs status is unknown: no status, no choice.
+    pub(super) fn new_agent_program_button(
+        &self,
+        picker: Option<Vec<NewAgentEntryVm>>,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (choices, default) = {
+            let intents = self.services.intents.read(cx);
+            let place = where_of(self.services.meta.read(cx).shown_runtime());
+            (
+                program_choices(intents.programs(), &place),
+                intents.default_program(),
+            )
+        };
+        // The choices are empty only while the status is unknown.
+        let disabled = self.creating() || choices.is_empty();
+        // The kit draws the caller's colours over its disabled style: a
+        // disabled caret is muted here.
+        let tone = if disabled {
+            paint.muted_foreground
+        } else {
+            paint.foreground
+        };
+        let button = Button::new(NEW_AGENT_PROGRAM_ID)
+            .icon(Icon::new(IconName::ChevronDown).text_color(tone))
+            .ghost()
+            .small()
+            .text_color(tone)
+            .accessibility_label(NEW_AGENT_PROGRAM_LABEL)
+            .disabled(disabled);
+        let pane = cx.entity().downgrade();
+        crate::views::overlay::dropdown_menu(button, move |menu, _, cx| {
+            program_menu(menu, &choices, default, picker.as_deref(), &pane, cx)
+        })
+        .into_any_element()
     }
 }
 
@@ -271,46 +332,116 @@ fn picker_menu(
     pane: &WeakEntity<AgentsPane>,
     cx: &App,
 ) -> PopupMenu {
-    let muted = cx.theme().muted_foreground;
+    let muted = menu_muted(cx);
     menu = menu.label("New agent in").max_w(px(420.));
     for (ix, choice) in entries.iter().enumerate() {
-        let (title, path, repo, isolation, sandbox) = (
-            choice.title.clone(),
-            choice.path.clone(),
-            choice.repo,
-            choice.isolation,
-            choice.sandbox,
-        );
+        let (repo, isolation, sandbox) = (choice.repo, choice.isolation, choice.sandbox);
         let pane = pane.clone();
         menu = menu.item(
-            // gpui-component gives an element item's menu-item node no name
-            // (`PopupMenuItem::a11y_label` is `None` for it), so the entry
-            // carries its own named node; its two lines are plain text, so a
-            // screen reader does not read them a second time.
-            PopupMenuItem::element(move |_, _| {
-                v_flex()
-                    .id(repo_choice_id(ix))
-                    .role(Role::Group)
-                    .test_support()
-                    .aria_label(format!("{title}, {path}"))
-                    .min_w_0()
-                    .py_0p5()
-                    .child(div().text_sm().child(title.clone()))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .truncate()
-                            .child(path.clone()),
-                    )
-            })
-            .checked(choice.preselected)
-            .on_click(move |_, window, cx| {
-                let _ = pane.update(cx, |pane, cx| {
-                    pane.pick_repo(repo, isolation, sandbox, window, cx)
-                });
-            }),
+            repo_entry(repo_choice_id(ix), choice, muted, choice.preselected).on_click(
+                move |_, window, cx| {
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.pick_repo(repo, isolation, sandbox, None, window, cx)
+                    });
+                },
+            ),
         );
     }
     menu
+}
+
+/// New agent's program menu: an entry per program of `choices`, each
+/// reading [`new_agent_item_text`]. A program that can run agents creates as
+/// New agent does, under it: one item, or, when New agent is a picker
+/// (`picker`), a heading followed by the picker's entries, none of them
+/// checked. One that cannot is one disabled item, with its line, and is never
+/// sent.
+fn program_menu(
+    mut menu: PopupMenu,
+    choices: &[ProgramChoiceVm],
+    default: AgentProgram,
+    picker: Option<&[NewAgentEntryVm]>,
+    pane: &WeakEntity<AgentsPane>,
+    cx: &App,
+) -> PopupMenu {
+    let muted = menu_muted(cx);
+    menu = menu.max_w(px(420.));
+    for choice in choices {
+        let program = choice.program;
+        let text = new_agent_item_text(program, default);
+        let id = new_agent_program_item_id(program);
+        menu = match picker {
+            _ if !choice.usable => {
+                menu.item(menu_entry_with_line(id, text, choice.line.clone(), muted).disabled(true))
+            }
+            Some(entries) => {
+                let mut listed = menu.label(text);
+                for (ix, entry) in entries.iter().enumerate() {
+                    let (repo, isolation, sandbox) = (entry.repo, entry.isolation, entry.sandbox);
+                    let pane = pane.clone();
+                    listed = listed.item(
+                        repo_entry(program_repo_choice_id(program, ix), entry, muted, false)
+                            .on_click(move |_, window, cx| {
+                                let _ = pane.update(cx, |pane, cx| {
+                                    pane.pick_repo(
+                                        repo,
+                                        isolation,
+                                        sandbox,
+                                        Some(program),
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            }),
+                    );
+                }
+                listed
+            }
+            None => {
+                let pane = pane.clone();
+                menu.item(menu_entry_with_line(id, text, None, muted).on_click(
+                    move |_, window, cx| {
+                        let _ = pane.update(cx, |pane, cx| {
+                            pane.on_new_agent_with(Some(program), window, cx)
+                        });
+                    },
+                ))
+            }
+        };
+    }
+    menu
+}
+
+/// The muted text of New agent's two menus, the picker and the program menu:
+/// a menu is drawn as the theme's popover, outside the pane's region.
+fn menu_muted(cx: &App) -> Hsla {
+    cx.theme().muted_foreground
+}
+
+/// A picker entry: the folder's name (and the isolation or sandbox) over its
+/// full path; checked when `ticked` (the plain picker's preselected entry).
+fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla, ticked: bool) -> PopupMenuItem {
+    let (title, path) = (entry.title.clone(), entry.path.clone());
+    // gpui-component gives an element item's menu-item node no name
+    // (`PopupMenuItem::a11y_label` is `None` for it), so the entry carries
+    // its own named node; its two lines are plain text, so a screen reader
+    // does not read them a second time.
+    PopupMenuItem::element(move |_, _| {
+        v_flex()
+            .id(id.clone())
+            .role(Role::Group)
+            .test_support()
+            .aria_label(format!("{title}, {path}"))
+            .min_w_0()
+            .py_0p5()
+            .child(div().text_sm().child(title.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .truncate()
+                    .child(path.clone()),
+            )
+    })
+    .checked(ticked)
 }

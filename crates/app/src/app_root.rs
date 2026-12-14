@@ -461,7 +461,7 @@ impl AppRoot {
                 }
             }),
         ];
-        Self {
+        let root = Self {
             engine,
             app_home,
             shells,
@@ -494,7 +494,9 @@ impl AppRoot {
             isolation_chosen_here: HashSet::new(),
             connection_watch,
             _subscriptions: subscriptions,
-        }
+        };
+        root.tell_others_here(&root.open_id, cx);
+        root
     }
 
     /// The Workspace the shell is for.
@@ -1540,10 +1542,21 @@ impl AppRoot {
                 if self.list.workspace(&self.open_id) != before.workspace(&self.open_id) {
                     self.open_workspace_changed(cx);
                 }
+                self.tell_others_here(&self.open_id, cx);
             }
         }
         self.list_on_page(cx);
         saved.map_err(|e| save_failed_text(&e))
+    }
+
+    /// Tells the shell, which is Workspace `open`'s, whether another
+    /// Workspace of the list has a usable runtime on this computer: agy's
+    /// shared sign-in sentence says so. Whatever builds the shell, and every
+    /// saved change of the list, tells it.
+    fn tell_others_here(&self, open: &WorkspaceId, cx: &mut App) {
+        let others = self.list.local_runtime_elsewhere(open);
+        let meta = self.shell.read(cx).services().meta.clone();
+        meta.update(cx, |meta, cx| meta.set_others_here(others, cx));
     }
 
     /// Single source of truth: updates [`WorkspaceMeta`], which wakes both the
@@ -1847,6 +1860,7 @@ impl AppRoot {
                         if root.list.workspace(&root.open_id) != before.workspace(&root.open_id) {
                             root.open_workspace_changed(cx);
                         }
+                        root.tell_others_here(&root.open_id, cx);
                         root.list_on_page(cx);
                         if close_form_on_ok {
                             root.page.update(cx, |page, cx| page.close_form(cx));
@@ -2047,6 +2061,7 @@ impl AppRoot {
                         if root.list.workspace(&root.open_id) != before.workspace(&root.open_id) {
                             root.open_workspace_changed(cx);
                         }
+                        root.tell_others_here(&root.open_id, cx);
                         root.list_on_page(cx);
                         root.runtime_added(&workspace, &id, ssh, window, cx);
                     }
@@ -2310,6 +2325,9 @@ impl AppRoot {
             window,
             cx,
         );
+        // The Workspace the new shell is for: a switch makes it the open one
+        // only once this returns.
+        self.tell_others_here(&workspace.id, cx);
         self.connection_watch = watch_connect(&self.shell, &workspace.id, &runtime.id, cx);
         // Steps whose "Connect" row followed the shell that went follow
         // this one, when it is the same Workspace's.

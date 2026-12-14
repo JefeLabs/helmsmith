@@ -115,6 +115,8 @@ pub const CARD_TITLE_ID: &str = "title";
 pub const CARD_META_ID: &str = "meta";
 pub const CARD_HEADING_ID: &str = "heading";
 pub const CARD_LINE_ID: &str = "line";
+/// Element id of a Complete or Queued intent's Program menu button.
+pub const INTENT_PROGRAM_ID: &str = "intent-program";
 const TITLE: &str = "Intents";
 
 /// How often the list is redrawn, so its ages ("5m") advance.
@@ -128,6 +130,13 @@ pub fn intent_card_id(id: IntentId) -> ElementId {
 /// Element id of the filter menu's entry for `choice`.
 pub fn filter_item_id(choice: IntentFilterChoice) -> ElementId {
     ElementId::Name(format!("intents-filter-{}", choice.as_str()).into())
+}
+
+/// Element id of the Program menu's entry for `choice`:
+/// "intent-program-default", "intent-program-<adapter>".
+pub fn intent_program_item_id(choice: Option<AgentProgram>) -> ElementId {
+    let name = choice.map_or("default", AgentProgram::adapter);
+    ElementId::Name(format!("intent-program-{name}").into())
 }
 
 /// Registers the pane's key bindings: the create screen's ⌥ keys and Escape
@@ -158,6 +167,8 @@ pub enum Busy {
     Item(ItemId),
     Send,
     Resolve,
+    /// A Complete or Queued intent's Program menu.
+    Program,
     /// An idea intent's "Open pull request".
     PullRequest,
     /// An idea intent's "Create implementation intent".

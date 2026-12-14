@@ -18,7 +18,6 @@ use smithagents_app::view_models::{
     connection_banner, BannerSeverity, BannerVm, NOT_CONNECTED_TEXT,
 };
 use smithagents_app::views::settings::REPO_PATH_LABEL;
-use smithagents_app::workspace_vm::card_with_sign_ins;
 use smithagents_app::workspace_vm::{
     add_runtime_title, place_refused_text, FormField, ADD_RUNTIME_BUTTON, ADD_RUNTIME_ITEM,
     FIRST_RUNTIME_CAPTION, MAX_RUNTIMES_TEXT, MORE_RUNTIMES_LATER_TEXT, THIS_COMPUTER_TAKEN_TEXT,
@@ -46,6 +45,7 @@ use smithagents_app::workspace_vm::{
     RUNTIMES_ITEM, RUNTIME_LABEL, RUNTIME_NAME_LABEL, SAVE_LABEL, SHOW_ANOTHER_FIRST,
     SSH_PORT_LABEL, THIS_COMPUTER, THIS_COMPUTER_IN_SENTENCE, UNREADABLE_TEXT, WORKSPACES_ITEM,
 };
+use smithagents_app::workspace_vm::{card_with_sign_ins, with_held_program};
 use smithagents_app::workspace_vm::{
     connected_text, daemon_version_text, CardVm, CARD_NOT_CONNECTED_TEXT, CONNECTED_TEXT,
     CONNECTING_TEXT, FORWARD_CONNECTED_TEXT, RECONNECTING_TEXT,
@@ -1204,6 +1204,43 @@ fn a_held_queue_is_said_in_the_cards_names() {
             card_status_text(CardStatus::Failed),
         ],
         ["connected", "connecting", "not connected"]
+    );
+}
+
+#[test]
+fn a_held_program_marks_the_runtime_with_its_own_word() {
+    let card = |queue_held| {
+        card_vm(
+            &Workspace::local(),
+            THIS_COMPUTER_IN_SENTENCE,
+            &Connection::Connected,
+            None,
+            None,
+            queue_held,
+        )
+    };
+    assert!(!card(false).marked());
+    let program = with_held_program(card(false), true);
+    assert!(program.marked() && !program.held);
+    assert_eq!(
+        program.runtime_a11y_label,
+        "Runtime: This computer, connected, a program held"
+    );
+    assert_eq!(
+        program.compact_a11y_label,
+        "Workspace Main, Runtime: This computer, connected, a program held"
+    );
+    // A held queue keeps its own word.
+    let both = with_held_program(card(true), true);
+    assert_eq!(
+        both.runtime_a11y_label,
+        "Runtime: This computer, connected, queue held"
+    );
+    // The sign-ins' count still ends the compact names.
+    let counted = card_with_sign_ins(program, None, 2);
+    assert_eq!(
+        counted.compact_runtime_a11y_label,
+        "Runtime: This computer, connected, a program held, 2 signed out"
     );
 }
 

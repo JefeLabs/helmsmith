@@ -272,22 +272,39 @@ pub fn git_missing_text(name: &str) -> String {
     )
 }
 
-/// None of the three agent programs is there.
+/// The agent programs the sentences below name as installed from Settings,
+/// Agent defaults, with mise once the daemon runs: Codex is never offered.
+const INSTALLED_FROM_SETTINGS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
+
+/// The agent programs this build runs agents with: Codex runs none yet, so
+/// the sentences below never name it as one agents can use.
+const RUNS_AGENTS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
+
+/// None of the agent programs this build runs agents with is there
+/// ([`RUNS_AGENTS`]), whether or not Codex is: the sentence names the two,
+/// so it stays true with Codex there.
 pub fn no_agent_program_text(name: &str) -> String {
+    let installed = INSTALLED_FROM_SETTINGS.map(Tool::shown).join(" or ");
     format!(
-        "No agent program is installed on {name}, so agents cannot run there yet. Install Claude \
-         Code, agy or Codex on that machine, and sign in there. SmithAgents never signs in for \
-         you."
+        "Neither Claude Code nor agy is installed on {name}, so agents cannot run there yet. Once the \
+         daemon runs, install {installed} from Settings, Agent defaults (with mise), or install \
+         one by hand there, and sign in there. SmithAgents never signs in for you."
     )
 }
 
 /// What is missing of the agent programs, and what agents there can use
-/// meanwhile; None when none is missing, or all three are (that is
-/// [`no_agent_program_text`]'s).
+/// meanwhile (never Codex: [`RUNS_AGENTS`]), then which of the missing
+/// Settings, Agent defaults, can install (left out when only Codex is
+/// missing); None when none is missing, or when no program agents can use
+/// is there (that is [`no_agent_program_text`]'s).
 pub fn missing_programs_text(name: &str, missing: &[Tool]) -> Option<String> {
     let (gone, there): (Vec<Tool>, Vec<Tool>) = Tool::AGENT_PROGRAMS
         .into_iter()
         .partition(|tool| missing.contains(tool));
+    let there: Vec<Tool> = there
+        .into_iter()
+        .filter(|tool| RUNS_AGENTS.contains(tool))
+        .collect();
     if gone.is_empty() || there.is_empty() {
         return None;
     }
@@ -298,11 +315,22 @@ pub fn missing_programs_text(name: &str, missing: &[Tool]) -> Option<String> {
             .collect::<Vec<_>>()
             .join(joiner)
     };
-    Some(format!(
+    let mut text = format!(
         "Not found on {name}: {}. Agents there can use {} only until they are installed.",
         shown(&gone, ", "),
         shown(&there, " and ")
-    ))
+    );
+    let installable: Vec<Tool> = INSTALLED_FROM_SETTINGS
+        .into_iter()
+        .filter(|tool| gone.contains(tool))
+        .collect();
+    if !installable.is_empty() {
+        text.push_str(&format!(
+            " Once the daemon runs there, Settings, Agent defaults, can install {} with mise.",
+            shown(&installable, " and ")
+        ));
+    }
+    Some(text)
 }
 
 fn line(severity: Severity, text: String) -> CheckLineVm {
@@ -617,7 +645,7 @@ fn tools_lines(c: &Lines) -> Vec<CheckLineVm> {
             None => lines.push(line(Severity::Fine, format!("{shown}: not found."))),
         }
     }
-    if missing.len() == Tool::AGENT_PROGRAMS.len() {
+    if RUNS_AGENTS.iter().all(|tool| missing.contains(tool)) {
         lines.push(line(Severity::Warning, no_agent_program_text(c.name)));
     } else if let Some(text) = missing_programs_text(c.name, &missing) {
         lines.push(line(Severity::Fine, text));

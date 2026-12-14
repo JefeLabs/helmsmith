@@ -17,13 +17,13 @@ use common::intents::fixed_clock;
 use common::page::{type_into, value_of};
 use common::secrets::{api_error, design_overview, env, variable};
 use common::sign_ins::{
-    claude_row, held, now, sign_ins_overview, FakeSignIns, SignInCall, SignInReply,
+    agy_row, claude_row, held, now, sign_ins_overview, FakeSignIns, SignInCall, SignInReply,
 };
 use common::ui::{dark_native, open_shell_options, painted_at, token_background};
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Background, ElementId, Entity, Role, TestAppContext, WindowHandle,
+    AppContext as _, Background, ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle,
 };
 use smithagents_app::app_state::AppStateStore;
 use smithagents_app::link::{AssignError, AssignStep};
@@ -57,9 +57,9 @@ use smithagents_app::views::sign_ins::{
     assign_open_id, held_line_id, held_mark_id, keep_it_id, renew_id, sign_in_account_id,
     sign_in_assignment_id, sign_in_check_id, sign_in_copy_id, sign_in_last_turn_id,
     sign_in_mark_id, sign_in_message_id, sign_in_open_id, sign_in_open_secrets_id,
-    sign_in_probing_id, sign_in_row_error_id, sign_in_row_id, sign_in_rows_id, sign_in_state_id,
-    sign_in_steps_id, sign_in_time_id, sign_out_cancel_id, sign_out_confirm_id, sign_out_open_id,
-    sign_out_question_id, sign_out_steps_id, try_again_id, SignInPlace,
+    sign_in_probing_id, sign_in_row_error_id, sign_in_row_id, sign_in_rows_id, sign_in_shared_id,
+    sign_in_state_id, sign_in_steps_id, sign_in_time_id, sign_out_cancel_id, sign_out_confirm_id,
+    sign_out_open_id, sign_out_question_id, sign_out_steps_id, try_again_id, SignInPlace,
 };
 use smithagents_app::workspaces::{Place, Runtime, SshRuntime, Workspace, WorkspaceId};
 use smithagents_client::remote::Destination;
@@ -74,9 +74,14 @@ use smithagents_core::sign_ins::{
 /// How long a command may go unanswered in these tests.
 const TIMEOUT: Duration = Duration::from_millis(200);
 /// Tall enough for every section, so each row of Sign-ins is painted, with
-/// the room the caps, Isolation and Sandbox groups of Agent defaults and the
+/// the room the Program menu and the Agent programs, caps, Isolation and
+/// Sandbox groups of Agent defaults, agy's shared sign-in sentence and the
 /// Prompt-based operations section take.
-const TALL: f32 = 5850.;
+const TALL: f32 = 7650.;
+/// The height every Settings test window gives agy's shared sign-in sentence beyond what it gave before. A
+/// sentence taller than this pushes a control out of some window: grow this and every Settings test window by the
+/// same height.
+const AGY_SHARED_ROOM: f32 = 200.;
 
 const CLAUDE: &str = "agents:claude_code";
 const VAULT: &str = "provider:fake-vault";
@@ -2903,4 +2908,66 @@ fn claude_agents(choice: SignInChoice) -> Option<AgentsSignIn> {
 /// The row of Claude Code in `overview`.
 fn claude_row_of(overview: &SignInsOverview) -> SignIn {
     overview.sign_ins[0].clone()
+}
+
+#[gpui_kit::test]
+fn agys_row_says_whose_google_sign_in_it_uses(cx: &mut TestAppContext) {
+    let overview = SignInsOverview {
+        interval_mins: Some(15),
+        sign_ins: vec![agy_row(&[])],
+    };
+    let opened = open_with(cx, Some(overview), true);
+    let window = opened.window;
+    let id = sign_in_shared_id(SignInPlace::Settings, "agents:agy");
+    assert!(label_of(cx, window, id.clone())
+        .is_some_and(|t| t.contains("any runtime you add here later")));
+    opened
+        .services
+        .meta
+        .update(cx, |meta, cx| meta.set_others_here(true, cx));
+    assert!(label_of(cx, window, id.clone())
+        .is_some_and(|t| t.contains("the same as every runtime of yours here")));
+    for own in ["GEMINI_API_KEY", "AGY_ADC_AUTH"] {
+        let keyed = SignInsOverview {
+            interval_mins: Some(15),
+            sign_ins: vec![agy_row(&[own])],
+        };
+        opened.state.update(cx, |state, cx| {
+            state.dispatch(Action::SignInsLoaded(keyed), cx)
+        });
+        assert!(
+            is_shown(
+                cx,
+                window,
+                sign_in_row_id(SignInPlace::Settings, "agents:agy")
+            ),
+            "agy's row is drawn under {own}"
+        );
+        assert!(
+            !is_shown(cx, window, id.clone()),
+            "no shared sentence under {own}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn agys_shared_sentence_fits_its_room(cx: &mut TestAppContext) {
+    let overview = SignInsOverview {
+        interval_mins: Some(15),
+        sign_ins: vec![agy_row(&[])],
+    };
+    let opened = open_with(cx, Some(overview), true);
+    // The longer of its two forms.
+    opened
+        .services
+        .meta
+        .update(cx, |meta, cx| meta.set_others_here(true, cx));
+    let id = sign_in_shared_id(SignInPlace::Settings, "agents:agy");
+    let height = with_window(cx, opened.window, |window, _| {
+        window.find(id).bounds().size.height
+    });
+    assert!(
+        height <= Pixels::from(AGY_SHARED_ROOM),
+        "the sentence is {height:?}: grow AGY_SHARED_ROOM and every window by it"
+    );
 }

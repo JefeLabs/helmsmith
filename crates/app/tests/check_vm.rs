@@ -238,8 +238,9 @@ fn what_stops_an_install_is_a_blocker_and_nothing_else_is() {
         find_line(&sections, TOOLS_SECTION, "git is not installed"),
         line(Severity::Warning, &git_missing_text("build box"))
     );
+    // "mise:" alone: the line that no agent program is there names mise too.
     assert_eq!(
-        find_line(&sections, TOOLS_SECTION, "mise"),
+        find_line(&sections, TOOLS_SECTION, "mise:"),
         line(Severity::Fine, "mise: not found.")
     );
     // Nothing else is a Blocker: the Blockers are what install_stops names.
@@ -761,15 +762,15 @@ fn the_programs_lines_name_all_three() {
     check.tools = Ok(Tools::default().with(Tool::Git, found(Some("git version 2.43.0"))));
     let sections = sections_of(&check, false, &with);
     assert_eq!(
-        find_line(&sections, TOOLS_SECTION, "No agent program"),
+        find_line(&sections, TOOLS_SECTION, "Neither Claude Code nor agy"),
         line(
             Severity::Warning,
-            "No agent program is installed on build box, so agents cannot run there yet. Install Claude Code, agy or Codex on that machine, and sign in there. SmithAgents never signs in for you."
+            "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you."
         )
     );
     assert_eq!(
         no_agent_program_text("build box"),
-        "No agent program is installed on build box, so agents cannot run there yet. Install Claude Code, agy or Codex on that machine, and sign in there. SmithAgents never signs in for you."
+        "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet. Once the daemon runs, install Claude Code or agy from Settings, Agent defaults (with mise), or install one by hand there, and sign in there. SmithAgents never signs in for you."
     );
     assert!(!has_line(&sections, TOOLS_SECTION, "Not found on"));
     // Claude Code only.
@@ -778,15 +779,15 @@ fn the_programs_lines_name_all_three() {
         find_line(&sections, TOOLS_SECTION, "Not found on"),
         line(
             Severity::Fine,
-            "Not found on build box: agy, Codex. Agents there can use Claude Code only until they are installed."
+            "Not found on build box: agy, Codex. Agents there can use Claude Code only until they are installed. Once the daemon runs there, Settings, Agent defaults, can install agy with mise."
         )
     );
     assert_eq!(
         find_line(&sections, TOOLS_SECTION, "Claude Code 2"),
         line(Severity::Fine, "Claude Code 2.1.332 · sign-in not checked")
     );
-    assert!(!has_line(&sections, TOOLS_SECTION, "No agent program"));
-    // Two found, one missing: the found joined by " and ".
+    assert!(!has_line(&sections, TOOLS_SECTION, "Neither Claude Code"));
+    // Two found, one missing: Codex, found, is never one agents can use.
     let mut check = machine_check(DaemonFound::Missing, None);
     check.tools = Ok(Tools::default()
         .with(Tool::ClaudeCode, found(Some("2.1.332 (Claude Code)")))
@@ -794,7 +795,7 @@ fn the_programs_lines_name_all_three() {
     let sections = sections_of(&check, false, &with);
     assert_eq!(
         find_line(&sections, TOOLS_SECTION, "Not found on").text,
-        "Not found on build box: agy. Agents there can use Claude Code and Codex only until they are installed."
+        "Not found on build box: agy. Agents there can use Claude Code only until they are installed. Once the daemon runs there, Settings, Agent defaults, can install agy with mise."
     );
     // All three found: no line about what is missing.
     let mut check = machine_check(DaemonFound::Missing, None);
@@ -804,7 +805,7 @@ fn the_programs_lines_name_all_three() {
         .with(Tool::Codex, found(Some("0.151.0"))));
     let sections = sections_of(&check, false, &with);
     assert!(!has_line(&sections, TOOLS_SECTION, "Not found on"));
-    assert!(!has_line(&sections, TOOLS_SECTION, "No agent program"));
+    assert!(!has_line(&sections, TOOLS_SECTION, "Neither Claude Code"));
 }
 
 #[test]
@@ -817,16 +818,66 @@ fn what_the_programs_lines_hold_is_functions_of_the_missing() {
     );
     assert_eq!(
         missing_programs_text("build box", &[Codex, Agy]).as_deref(),
-        Some("Not found on build box: agy, Codex. Agents there can use Claude Code only until they are installed.")
+        Some("Not found on build box: agy, Codex. Agents there can use Claude Code only until they are installed. Once the daemon runs there, Settings, Agent defaults, can install agy with mise.")
     );
     assert_eq!(
         missing_programs_text("build box", &[Agy]).as_deref(),
-        Some("Not found on build box: agy. Agents there can use Claude Code and Codex only until they are installed.")
+        Some("Not found on build box: agy. Agents there can use Claude Code only until they are installed. Once the daemon runs there, Settings, Agent defaults, can install agy with mise.")
     );
     assert_eq!(
         git_missing_text("build box"),
         "git is not installed on build box, so agents there can work only in plain folders until it is installed."
     );
+}
+
+#[test]
+fn codex_alone_missing_offers_no_install() {
+    assert_eq!(
+        missing_programs_text("build box", &[Tool::Codex]).as_deref(),
+        Some("Not found on build box: Codex. Agents there can use Claude Code and agy only until they are installed.")
+    );
+}
+
+#[test]
+fn codex_is_never_named_as_a_program_agents_can_use() {
+    use Tool::{Agy, ClaudeCode};
+    // Codex runs no agent in this build: with Claude Code and agy missing,
+    // the machine has no program agents can use.
+    assert_eq!(missing_programs_text("build box", &[ClaudeCode, Agy]), None);
+    let with = bundles(true);
+    let mut check = machine_check(DaemonFound::Missing, None);
+    check.tools = Ok(Tools::default()
+        .with(Tool::Git, found(Some("git version 2.43.0")))
+        .with(Tool::Codex, found(Some("codex-cli 0.151.0"))));
+    let sections = sections_of(&check, false, &with);
+    // True with Codex there: it names the two programs agents can use.
+    let warning = find_line(&sections, TOOLS_SECTION, "so agents cannot run there yet");
+    assert_eq!(
+        warning,
+        line(Severity::Warning, &no_agent_program_text("build box"))
+    );
+    assert!(
+        warning.text.starts_with(
+            "Neither Claude Code nor agy is installed on build box, so agents cannot run there yet."
+        ),
+        "{}",
+        warning.text
+    );
+    assert!(!has_line(&sections, TOOLS_SECTION, "No agent program"));
+    assert!(!has_line(&sections, TOOLS_SECTION, "can use Codex"));
+    assert!(!has_line(&sections, TOOLS_SECTION, "Not found on"));
+}
+
+#[test]
+fn claude_code_and_agy_missing_are_both_offered() {
+    // With both missing the no-agent sentence says it, whether or not Codex
+    // is there, and offers both.
+    assert_eq!(
+        missing_programs_text("build box", &[Tool::Agy, Tool::ClaudeCode]),
+        None
+    );
+    assert!(no_agent_program_text("build box")
+        .contains("install Claude Code or agy from Settings, Agent defaults (with mise)"));
 }
 
 #[test]

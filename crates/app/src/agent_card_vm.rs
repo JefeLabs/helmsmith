@@ -1,6 +1,7 @@
 //! The card that shows while the pointer rests on an agent in the agents
-//! list, a row or a compact marker: what the agent works on and how it runs.
-//! Derived without GPUI so it can be unit-tested.
+//! list, a row or a compact marker: what the agent works on and how it runs,
+//! then its program's note and warning when there are any. Derived without
+//! GPUI so it can be unit-tested.
 
 use smithagents_core::agent::Agent;
 use smithagents_core::intent::{AgentDefaults, Intent};
@@ -66,13 +67,34 @@ pub struct AgentCardVm {
     /// Folder; a row without a value is left out. The card of an agent a
     /// prompt-based operation made adds Operation ([`operation_detail`]).
     pub details: Vec<(&'static str, String)>,
+    /// The agent's program's sentence when it did not say its version
+    /// ([`crate::programs_vm::program_notes`]), drawn plain after the
+    /// details.
+    pub note: Option<String>,
+    /// The line of the agent's program while it is held or cannot run
+    /// ([`crate::programs_vm::program_warnings`]), drawn last, in
+    /// `status-warn`.
+    pub warning: Option<String>,
+}
+
+impl AgentCardVm {
+    /// The card with its agent's program's lines, drawn after the details:
+    /// the note, then the warning.
+    pub fn with_program_lines(self, note: Option<String>, warning: Option<String>) -> Self {
+        Self {
+            note,
+            warning,
+            ..self
+        }
+    }
 }
 
 /// The heading and the body can be the intent's title and description, the
 /// person's own words or the model's: both are shown as their length. The
 /// details are shown by their labels only: the Folder value holds the
 /// branch, `intent/<slug of the title>` for an intent's agent, and the
-/// Runtime value can be an SSH destination.
+/// Runtime value can be an SSH destination. The program's note and warning
+/// can be the daemon's sentence: only whether there is one is shown.
 impl std::fmt::Debug for AgentCardVm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let labels: Vec<&str> = self.details.iter().map(|(label, _)| *label).collect();
@@ -81,6 +103,8 @@ impl std::fmt::Debug for AgentCardVm {
             .field("heading_len", &self.heading.len())
             .field("body_len", &self.body.len())
             .field("details", &labels)
+            .field("has_note", &self.note.is_some())
+            .field("has_warning", &self.warning.is_some())
             .finish()
     }
 }
@@ -123,12 +147,16 @@ pub fn agent_card(
             heading: title,
             body: description.unwrap_or_default(),
             details,
+            note: None,
+            warning: None,
         },
         None => AgentCardVm {
             agent_line: None,
             heading: agent.name.clone(),
             body: description.unwrap_or_else(|| state.to_owned()),
             details,
+            note: None,
+            warning: None,
         },
     }
 }

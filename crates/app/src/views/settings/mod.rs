@@ -2,6 +2,7 @@
 //! per-section GPUI entities.
 
 mod agent_defaults;
+mod agent_programs;
 mod appearance;
 mod isolation;
 mod limits;
@@ -36,7 +37,8 @@ use crate::views::operations_watch::OperationsWatch;
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 
-use agent_defaults::{AgentDefaultsSection, DefaultsCoordinator};
+use agent_defaults::{AgentDefaultsSection, DefaultsCoordinator, DefaultsGroups};
+use agent_programs::AgentProgramsGroup;
 use appearance::AppearanceSection;
 use limits::LimitsSection;
 use operation_caps::OperationCapsGroup;
@@ -48,6 +50,12 @@ use sign_ins::SignInsSection;
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,
     QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID, UNAVAILABLE_LABEL,
+};
+pub use agent_programs::{
+    effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
+    AGENT_PROGRAMS_GROUP_ID, AGENT_PROGRAMS_ID, AGY_DEFAULT_NOTE_ID, INSTALL_CANCEL_ID,
+    INSTALL_CONFIRM_ID, INSTALL_QUESTION_ID, PROGRAMS_CHECK_ERROR_ID, PROGRAMS_CHECK_ID,
+    PROGRAMS_GIT_ID, PROGRAM_ERROR_ID, PROGRAM_HELP_ID, PROGRAM_MENU_ID,
 };
 pub use appearance::{
     init, SelectNextOption, SelectPreviousOption, FONT_LABEL, FONT_OPTIONS_ID, RADIO_KEY_CONTEXT,
@@ -169,19 +177,25 @@ impl SettingsPane {
             DefaultsCoordinator::new(services.intents.clone(), services.connection.clone(), cx)
         });
         let appearance = cx.new(|cx| AppearanceSection::new(services.appearance.clone(), cx));
+        let programs =
+            cx.new(|cx| AgentProgramsGroup::new(&services, coordinator.clone(), window, cx));
         let isolation =
             cx.new(|cx| IsolationGroup::new(&services, coordinator.clone(), window, cx));
         let sandbox = cx.new(|cx| SandboxGroup::new(&services, coordinator.clone(), window, cx));
         let caps =
             cx.new(|cx| OperationCapsGroup::new(&services, operations_watch.clone(), window, cx));
+        let groups = DefaultsGroups {
+            isolation,
+            sandbox,
+            caps,
+            programs,
+        };
         let agent_defaults = cx.new(|cx| {
             AgentDefaultsSection::new(
                 services.appearance.clone(),
                 services.intents.clone(),
                 coordinator.clone(),
-                caps,
-                isolation,
-                sandbox,
+                groups,
                 cx,
             )
         });

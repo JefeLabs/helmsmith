@@ -330,7 +330,7 @@ fn a_card_shows_slug_title_meta_and_preview(cx: &mut TestAppContext) {
     );
     assert_eq!(
         part(cx, CARD_META_ID).as_deref(),
-        Some("Nov 26, 2026, 6:15 AM | Sent | done | 4h")
+        Some("Nov 26, 2026, 6:15 AM | Sent | Claude Code | done | 4h")
     );
     assert_eq!(part(cx, CARD_HEADING_ID).as_deref(), Some("What happens"));
     assert_eq!(

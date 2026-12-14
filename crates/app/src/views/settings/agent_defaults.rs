@@ -4,14 +4,16 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{v_flex, Disableable as _, Sizable as _};
+use gpui_kit::component::{v_flex, Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
     div, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    WeakEntity, Window,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, WeakEntity, Window,
 };
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::intent::AgentDefaults;
 
+use super::agent_programs::{program_part_id, AgentProgramsGroup, ProgramPart, PROGRAM_ERROR_ID};
 use super::isolation::{
     IsolationGroup, CPUS_ERROR_ID, ISOLATION_ERROR_ID, MEMORY_ERROR_ID, OWN_IMAGE_ERROR_ID,
 };
@@ -56,6 +58,12 @@ pub fn queue_limit_item_id(limit: Option<u32>) -> ElementId {
 /// one a change was sent from, under which its failure shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DefaultsControl {
+    /// The default program's menu.
+    Program,
+    /// A program's Model menu, in its block.
+    Model(AgentProgram),
+    /// A program's Effort menu, in its block.
+    Effort(AgentProgram),
     QueueLimit,
     Limit(LimitField),
     /// The Isolation radio.
@@ -79,6 +87,9 @@ pub(super) enum DefaultsControl {
 impl DefaultsControl {
     fn error_id(self) -> ElementId {
         match self {
+            DefaultsControl::Program => PROGRAM_ERROR_ID.into(),
+            DefaultsControl::Model(program) => program_part_id(program, ProgramPart::ModelError),
+            DefaultsControl::Effort(program) => program_part_id(program, ProgramPart::EffortError),
             DefaultsControl::QueueLimit => QUEUE_LIMIT_ERROR_ID.into(),
             DefaultsControl::Limit(field) => limit_error_id(field),
             DefaultsControl::Isolation => ISOLATION_ERROR_ID.into(),
@@ -255,13 +266,19 @@ impl DefaultsCoordinator {
     }
 }
 
+/// The groups Agent defaults draws, each made in `SettingsPane::new` and observed by the section.
+pub(super) struct DefaultsGroups {
+    pub isolation: Entity<IsolationGroup>,
+    pub sandbox: Entity<SandboxGroup>,
+    pub caps: Entity<OperationCapsGroup>,
+    pub programs: Entity<AgentProgramsGroup>,
+}
+
 pub(super) struct AgentDefaultsSection {
     appearance: Entity<AppearanceState>,
     intents: Entity<IntentsState>,
     coordinator: Entity<DefaultsCoordinator>,
-    caps: Entity<OperationCapsGroup>,
-    isolation: Entity<IsolationGroup>,
-    sandbox: Entity<SandboxGroup>,
+    groups: DefaultsGroups,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -270,26 +287,23 @@ impl AgentDefaultsSection {
         appearance: Entity<AppearanceState>,
         intents: Entity<IntentsState>,
         coordinator: Entity<DefaultsCoordinator>,
-        caps: Entity<OperationCapsGroup>,
-        isolation: Entity<IsolationGroup>,
-        sandbox: Entity<SandboxGroup>,
+        groups: DefaultsGroups,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&intents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
-            cx.observe(&caps, |_, _, cx| cx.notify()),
-            cx.observe(&isolation, |_, _, cx| cx.notify()),
-            cx.observe(&sandbox, |_, _, cx| cx.notify()),
+            cx.observe(&groups.caps, |_, _, cx| cx.notify()),
+            cx.observe(&groups.isolation, |_, _, cx| cx.notify()),
+            cx.observe(&groups.sandbox, |_, _, cx| cx.notify()),
+            cx.observe(&groups.programs, |_, _, cx| cx.notify()),
         ];
         Self {
             appearance,
             intents,
             coordinator,
-            caps,
-            isolation,
-            sandbox,
+            groups,
             _subscriptions: subscriptions,
         }
     }
@@ -311,6 +325,7 @@ impl Render for AgentDefaultsSection {
         v_flex()
             .w_full()
             .gap_1p5()
+            .child(self.groups.programs.clone())
             .child(
                 Label::new(QUEUE_LIMIT_LABEL)
                     .id(QUEUE_LIMIT_LABEL_ID)
@@ -320,13 +335,13 @@ impl Render for AgentDefaultsSection {
             )
             .child(
                 div().child(crate::views::overlay::dropdown_menu(
-                    Button::new(QUEUE_LIMIT_ID)
-                        .label(label)
-                        .outline()
-                        .small()
-                        .dropdown_caret(true)
-                        .loading(busy == Some(DefaultsControl::QueueLimit))
-                        .disabled(busy.is_some() || current.is_none()),
+                    menu_button(
+                        QUEUE_LIMIT_ID,
+                        label,
+                        busy.is_some() || current.is_none(),
+                        &paint,
+                    )
+                    .loading(busy == Some(DefaultsControl::QueueLimit)),
                     move |menu, _, _| queue_limit_menu(menu, current, &coordinator),
                 )),
             )
@@ -341,10 +356,40 @@ impl Render for AgentDefaultsSection {
                 .text_xs()
                 .text_color(paint.muted_foreground),
             )
-            .child(self.caps.clone())
-            .child(self.isolation.clone())
-            .child(self.sandbox.clone())
+            .child(self.groups.caps.clone())
+            .child(self.groups.isolation.clone())
+            .child(self.groups.sandbox.clone())
     }
+}
+
+/// A menu's button, `disabled` or not: `label` and a caret after it, both in
+/// the region's text, muted while it is disabled. The kit draws its own
+/// caret in its normal tone even when disabled, so the caret is drawn here.
+/// Its auto start margin keeps it at the far edge of a button wider than its
+/// label, with the label at the start.
+pub(super) fn menu_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    paint: &Paint,
+) -> Button {
+    let tone = if disabled {
+        paint.muted_foreground
+    } else {
+        paint.foreground
+    };
+    Button::new(id)
+        .label(label)
+        .outline()
+        .small()
+        .text_color(tone)
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .small()
+                .ml_auto()
+                .text_color(tone),
+        )
+        .disabled(disabled)
 }
 
 /// A menu entry that reads `text`.

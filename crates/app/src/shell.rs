@@ -418,7 +418,8 @@ pub struct ShellOptions {
     /// Try again, an assignment); `None` sends them through the link.
     pub sign_in_commands: Option<Rc<dyn SignInCommands>>,
     /// Replaces the daemon link for what Settings asks of the daemon's
-    /// programs (a check, the agent image's build); `None` sends them through
+    /// programs (a check, the agent image's build, and a program's install:
+    /// what it would install, then the install); `None` sends them through
     /// the link.
     pub program_commands: Option<Rc<dyn ProgramCommands>>,
     /// Replaces the daemon link for the Alerts entry's commands (the monitors
