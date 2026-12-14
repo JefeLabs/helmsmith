@@ -579,6 +579,34 @@ fn a_change_out_is_not_read_over_when_agent_defaults_comes_into_view(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn no_change_is_offered_while_the_read_on_coming_into_view_is_out(cx: &mut TestAppContext) {
+    let fake = answering();
+    let opened = open(cx, Some(&fake), true);
+    let window = opened.window;
+    fake.hold_answers();
+    expand_agent_defaults(cx, &opened, false);
+    expand_agent_defaults(cx, &opened, true);
+    for id in [RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_ID] {
+        assert_eq!(
+            disabled(cx, window, id),
+            Some(true),
+            "{id} is offered while the caps are read"
+        );
+    }
+    // The read brings another client's run cap.
+    fake.answer_caps(Ok(caps(Some(2000), Some(7))));
+    fake.release();
+    frame(cx, window);
+    assert_eq!(text(cx, window, RUN_CAP_DEFAULT_ID).as_deref(), Some("7"));
+    fake.answer_caps(Ok(caps(Some(500), Some(7))));
+    choose(cx, window, RECORD_CAP_DEFAULT_ID, Some(500));
+    assert_eq!(
+        changes(&fake),
+        [OpCommand::SetCaps(caps(Some(500), Some(7)))]
+    );
+}
+
+#[gpui_kit::test]
 fn after_a_drop_the_caps_stay_shown_and_change_only_once_read_again(cx: &mut TestAppContext) {
     let fake = answering();
     let opened = open(cx, Some(&fake), true);

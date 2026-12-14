@@ -10,9 +10,10 @@
 //!   read's failure with `Try again`, or that they load. Never a default for
 //!   what was not read.
 //! - A change sends both caps: the one chosen, and the other as it was read.
-//!   It is offered only while connected and while no read is out or wanted,
-//!   so caps read before a drop are read again before a change is sent over
-//!   them. One change at a time; its answer becomes the model's caps; a
+//!   It is offered only while connected and while no read is out or wanted
+//!   (the watch's, or the group's own on coming into view), so caps read
+//!   before a drop are read again before a change is sent over them, and a
+//!   change never goes out over caps the group has asked to read again. One change at a time; its answer becomes the model's caps; a
 //!   refusal says the daemon's sentence; no answer says so and marks the
 //!   lists to be read again.
 //! - The daemon tells no one when the caps change: each time Agent defaults
@@ -268,7 +269,8 @@ impl OperationCapsGroup {
     }
 
     /// Sends `cap` as `value` with the other cap as read: only while a
-    /// change is offered, and one at a time.
+    /// change is offered, and while nothing is out (a change, or the read on
+    /// coming into view, whose caps it would be sent over).
     fn change(
         &mut self,
         cap: Cap,
@@ -276,7 +278,7 @@ impl OperationCapsGroup {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(self.slot.key(), Some(Out::Change(_))) {
+        if self.slot.is_busy() {
             return;
         }
         let Some(read) = self.offered(cx) else {
@@ -388,7 +390,7 @@ impl Render for OperationCapsGroup {
             Some(Out::Change(cap)) => Some(*cap),
             _ => None,
         };
-        let off = changing.is_some() || self.offered(cx).is_none();
+        let off = self.slot.is_busy() || self.offered(cx).is_none();
         let note = self
             .unread_note(cx)
             .map(|(text, retry)| self.note(text, retry, &paint, cx));
