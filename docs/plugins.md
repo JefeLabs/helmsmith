@@ -2466,12 +2466,13 @@ connected to. Another runtime's daemon keeps its own.
   records go to it, and nothing starts until `Start` is pressed. Enter never
   presses `Start`. The records are read again at `Start`. When the operation
   changes while the sheet is open, `Start` waits until the app has read it
-  again. A call made on a selection clears the marks.
+  again. A call made on a selection clears the marks, unless they were
+  changed while `Start` waited.
 - **After `Start`.** The new agent's chat opens (an intent's outcome opens
   the intent). A sheet closed while `Start` waits opens nothing: a notice in
   the window says where the agent or the intent is, or why it was not
   started, unless the runtime was switched meanwhile (the agent is then in
-  that runtime's Agents list, the intent in its Intents pane). An agent an
+  that runtime's agents list, the intent in its Intents pane). An agent an
   operation made says so in its info: `Operation`, the operation's label and
   the records it was given.
 - **A monitor's operation.** `When it alerts…` on a monitor's row in Alerts
@@ -2920,8 +2921,9 @@ for the records marked, in the table's order, and has `Clear`. The marks are
 cleared when the table starts over (a sort, a filter, a retry), and a mark
 whose record the table no longer holds is dropped, so an action never
 applies to a record the person cannot see. They are cleared once an
-action's runs exist, or once an operation's `Start` makes its call; a
-question or a call sheet that was cancelled keeps them.
+action's runs exist, or once an operation's `Start` makes its call, unless
+they were changed while `Start` waited; a question or a call sheet that was
+cancelled keeps them.
 
 **The approval sheet.** A remote run's plan is approved in a sheet over the
 window, and the sheet is also a run's detail: a run that awaits no decision

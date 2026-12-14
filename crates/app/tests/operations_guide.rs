@@ -57,7 +57,7 @@ const NEW_SENTENCES: [&str; 6] = [
     "While the view's resource has an action or a prompt-based operation of scope selection, the first cell of each record row of a tool's table (not of a child row) has a checkbox.",
     "At most 50 records are marked: a 51st says",
     "offers the plugin's actions and the prompt-based operations of scope selection for the records marked, in the table's order, and has Clear.",
-    "They are cleared once an action's runs exist, or once an operation's Start makes its call; a question or a call sheet that was cancelled keeps them.",
+    "They are cleared once an action's runs exist, or once an operation's Start makes its call, unless they were changed while Start waited; a question or a call sheet that was cancelled keeps them.",
 ];
 
 /// What `docs/limits.md` says in its place.
@@ -265,8 +265,8 @@ fn the_part_says_what_the_app_does_beyond_the_labels() {
         "Enter never presses Start",
         "The records are read again at Start",
         "Start waits until the app has read it again",
-        "A call made on a selection clears the marks",
-        "unless the runtime was switched meanwhile (the agent is then in that runtime's Agents list",
+        "A call made on a selection clears the marks, unless they were changed while Start waited",
+        "unless the runtime was switched meanwhile (the agent is then in that runtime's agents list",
         "Each run that ends while the app is connected is told once in the window",
         "after a drop",
         "Save is off until Try again answers",
