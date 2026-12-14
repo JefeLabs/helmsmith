@@ -56,7 +56,8 @@
 //! **The Runtime selector.** While the Workspace has two or more runtimes
 //! this version can use ([`selector_vm`]), the runtime's line is a menu
 //! button in the line's place, under the Workspace's: the shown runtime's
-//! dot, its line, a caret and the held queue's mark ([`runtime_selector`]).
+//! dot, its line, a caret and the mark of a held queue or program
+//! ([`runtime_selector`]).
 //! It is the same element ([`CARD_RUNTIME_ID`]), named and described as the
 //! line, with the popover, and a click, Enter or Space opens its menu: one
 //! item per runtime, the shown one checked, one this version cannot use
@@ -67,10 +68,11 @@
 //! the Workspace menu's choices are; "Add runtime…" shows the page with the
 //! Add form of this Workspace; "Runtimes…" shows the page. The compact card
 //! then has a second marker ([`CARD_RUNTIME_MARKER_ID`]) under the
-//! Workspace's: the shown runtime's initial, its dot and its queue's mark,
-//! which opens the same menu and carries the popover. The Workspace's marker
-//! is named for the Workspace alone and has neither. With one usable runtime
-//! the card is as the paragraphs above say.
+//! Workspace's: the shown runtime's initial, its dot and the mark of its
+//! held queue or program, which opens the same menu and carries the
+//! popover. The Workspace's marker is named for the Workspace alone and has
+//! neither. With one usable runtime the card is as the paragraphs above
+//! say.
 //!
 //! **The Sign-ins button** ([`CARD_SIGN_INS_ID`]) is a small ghost button
 //! after the runtime's line (or after the Runtime selector), a sibling of it
@@ -213,8 +215,8 @@ const MARKER_INSET: f32 = 4.;
 /// The compact card's dot, with its ring in the pane's surface.
 const MARKER_DOT: f32 = 12.;
 const MARKER_DOT_GAP: f32 = 2.;
-/// A held queue's mark, as a rail tool's: its size and, on the compact
-/// card, its inset from the top right corner.
+/// The mark of a held queue or program, as a rail tool's: its size and, on
+/// the compact card, its inset from the top right corner.
 const MARK_SIZE: f32 = 6.;
 const MARK_INSET: f32 = 3.;
 /// The runtime's popover: its gap under the card, its widest, and the room
@@ -628,7 +630,9 @@ struct Paint {
     marker: Hsla,
     marker_foreground: Hsla,
     dot: Hsla,
-    /// A held queue: its mark and its sentence.
+    /// A warning: the mark of a held queue or program, and the popover's
+    /// lines that warn (a held queue's sentence, a held program's line, a
+    /// missing git's line).
     warn: Hsla,
     popover_foreground: Hsla,
 }
@@ -936,10 +940,10 @@ fn expanded(vm: CardVm, paint: &Paint) -> Button {
 
 /// The runtime's line of the expanded card, under the Workspace's button
 /// and outside it: "Runtime: <shown name>" on one line, where the name
-/// starts, cut with an ellipsis, the held queue's mark at its end. A
-/// keyboard stop of its own, which shows the popover while the pointer
-/// rests on it or it has the focus; a press, Enter or Space on it opens
-/// nothing.
+/// starts, cut with an ellipsis, the mark of a held queue or program at its
+/// end ([`CardVm::marked`]). A keyboard stop of its own, which shows the
+/// popover while the pointer rests on it or it has the focus; a press, Enter
+/// or Space on it opens nothing.
 fn runtime_line(
     vm: &CardVm,
     description: String,
@@ -1020,7 +1024,8 @@ struct Marker {
     description: Option<String>,
     popover: bool,
     initial: String,
-    /// A held queue's mark at its top right.
+    /// The mark of a held queue or program at its top right
+    /// ([`CardVm::marked`]).
     held: bool,
 }
 
@@ -1055,8 +1060,8 @@ impl Marker {
         }
     }
 
-    /// The runtime's marker: the shown runtime's initial, its dot and its
-    /// queue's mark, with the popover.
+    /// The runtime's marker: the shown runtime's initial, its dot and the
+    /// mark of its held queue or program, with the popover.
     fn runtime(vm: &CardVm, description: String) -> Self {
         Self {
             button_id: RUNTIME_MARKER_BUTTON_ID,
@@ -1072,7 +1077,8 @@ impl Marker {
 }
 
 /// One marker of the compact card: the initial on a square, the dot at its
-/// corner and, when `marker` says so, a held queue's mark at its top right.
+/// corner and, when `marker` says so, the mark of a held queue or program at
+/// its top right.
 ///
 /// The square is a keyboard stop (`focus`) and its node for assistive
 /// technology: a button named `marker.label` and described by what the
@@ -1175,8 +1181,9 @@ fn marker_button(
 
 /// The expanded card's runtime line when the Workspace has two or more
 /// runtimes this version can use: a menu button in the line's place. It
-/// holds the shown runtime's dot, its line, a caret and, while its queue is
-/// held, the mark. The line ([`CARD_RUNTIME_ID`]) is a keyboard stop, named
+/// holds the shown runtime's dot, its line, a caret and, while its queue or
+/// one of its programs is held ([`CardVm::marked`]), the mark. The line
+/// ([`CARD_RUNTIME_ID`]) is a keyboard stop, named
 /// [`CardVm::runtime_a11y_label`] and described by `description`, which
 /// shows the popover while the pointer rests on it or it has the focus; a
 /// click, Enter or Space opens the menu and a press takes no focus. The

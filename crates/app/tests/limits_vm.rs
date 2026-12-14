@@ -984,6 +984,9 @@ fn the_runtime_info_lists_each_held_program_a_note_and_git() {
         !printed.contains("PATH") && !printed.contains("did not say"),
         "{printed}"
     );
+    // Nor a held program's line, nor git's.
+    assert!(!printed.contains("is held"), "{printed}");
+    assert!(!printed.contains("git is not installed"), "{printed}");
     let mut queued = intent("agy-work", IntentState::Queued, Phase::Review);
     queued.program = Some(AgentProgram::Agy);
     model.apply(Action::IntentsLoaded(vec![queued]));
@@ -991,6 +994,50 @@ fn the_runtime_info_lists_each_held_program_a_note_and_git() {
     assert_eq!(
         info.held.as_deref(),
         Some("Queue held: agy's runs fail before they begin")
+    );
+}
+
+#[test]
+fn the_runtime_infos_text_reads_every_line_in_the_popovers_order() {
+    let agy = held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Failing,
+        Some(t("2026-11-28T19:40:00Z")),
+    );
+    let mut status = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::UnknownVersion),
+        agy,
+    ]);
+    status.git = git_missing();
+    let mut model = connected_with(Some(example()), false);
+    let mut queued = intent("agy-work", IntentState::Queued, Phase::Review);
+    queued.program = Some(AgentProgram::Agy);
+    model.apply(Action::IntentsLoaded(vec![queued]));
+    model.apply(Action::ProgramsLoaded(status));
+    let info = runtime_info(&model, now(), &zone()).unwrap_or_else(|| panic!("an info"));
+    // Every part has something to say.
+    assert!(
+        info.held.is_some()
+            && !info.programs.is_empty()
+            && info.try_again.is_some()
+            && !info.notes.is_empty()
+            && info.git.is_some()
+            && !info.readings.is_empty(),
+        "{info:?}"
+    );
+    assert_eq!(
+        info.text(),
+        [
+            "Queue held: agy's runs fail before they begin",
+            "agy is held: its last two runs failed before they began, until 2:40 PM.",
+            TRY_AGAIN_IN_SETTINGS_TEXT,
+            "Claude Code did not say its version; SmithAgents runs it anyway.",
+            GIT_MISSING,
+            "CPU 91%",
+            "Memory 6.1 GB free",
+            "Disk 80 GB free",
+        ]
+        .join(", ")
     );
 }
 

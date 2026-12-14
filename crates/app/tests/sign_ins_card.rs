@@ -895,3 +895,64 @@ fn a_held_program_marks_the_runtime_until_its_hold_ends(cx: &mut TestAppContext)
         "Runtime: This computer · Max (personal), connected"
     );
 }
+
+#[gpui_kit::test]
+fn a_held_program_marks_the_compact_card_until_its_hold_ends(cx: &mut TestAppContext) {
+    let until = "2026-11-28T19:40:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("a time: {e}"));
+    // agy held, with no intent queued and no sign-in held.
+    let agy_held = || {
+        status_of(vec![common::programs::held(
+            program_entry(AgentProgram::Agy, ProgramState::Ok),
+            HoldReason::Failing,
+            Some(until),
+        )])
+    };
+    let ended = || {
+        let mut status = agy_held();
+        status.programs[0].hold = None;
+        status
+    };
+
+    // One runtime: the one marker carries the mark, and its name the word.
+    let opened = open(cx, Value::Null);
+    let window = opened.window;
+    compact(cx, &opened);
+    assert!(!drawn(cx, window, CARD_RUNTIME_MARK_ID));
+    dispatch(cx, &opened, Action::ProgramsLoaded(agy_held()));
+    assert!(drawn(cx, window, CARD_RUNTIME_MARK_ID));
+    assert!(inside(cx, window, CARD_RUNTIME_MARK_ID, CARD_MARKER_ID));
+    assert_eq!(
+        name(cx, window, CARD_MARKER_ID),
+        "Workspace Main, Runtime: This computer · Max (personal), connected, a program held, \
+         1 signed out"
+    );
+    dispatch(cx, &opened, Action::ProgramsLoaded(ended()));
+    assert!(!drawn(cx, window, CARD_RUNTIME_MARK_ID));
+
+    // Two runtimes: the runtime's marker carries it; the Workspace's has none.
+    let two = open(cx, two_runtimes());
+    compact(cx, &two);
+    assert!(!drawn(cx, two.window, CARD_RUNTIME_MARK_ID));
+    dispatch(cx, &two, Action::ProgramsLoaded(agy_held()));
+    assert!(drawn(cx, two.window, CARD_RUNTIME_MARK_ID));
+    assert!(inside(
+        cx,
+        two.window,
+        CARD_RUNTIME_MARK_ID,
+        CARD_RUNTIME_MARKER_ID
+    ));
+    assert!(!inside(
+        cx,
+        two.window,
+        CARD_RUNTIME_MARK_ID,
+        CARD_MARKER_ID
+    ));
+    assert_eq!(
+        name(cx, two.window, CARD_RUNTIME_MARKER_ID),
+        "Runtime: Laptop · Max (personal), connected, a program held, 1 signed out"
+    );
+    dispatch(cx, &two, Action::ProgramsLoaded(ended()));
+    assert!(!drawn(cx, two.window, CARD_RUNTIME_MARK_ID));
+}
