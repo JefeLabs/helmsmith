@@ -623,6 +623,13 @@ fn after_a_drop_the_caps_stay_shown_and_change_only_once_read_again(cx: &mut Tes
         assert_eq!(text(cx, window, id).as_deref(), Some(read), "{id}");
         assert_eq!(disabled(cx, window, id), Some(true), "{id}");
     }
+    // Why they are off; the reconnect reads them again by itself.
+    assert_eq!(
+        text(cx, window, CAPS_NOTE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT),
+        "the buttons are off with no line"
+    );
+    assert!(!drawn(cx, window, CAPS_TRY_AGAIN_ID));
     // Agent defaults coming into view while the link is down reads nothing.
     let reads = count(&fake, &OpCommand::Caps);
     expand_agent_defaults(cx, &opened, false);
@@ -652,6 +659,7 @@ fn after_a_drop_the_caps_stay_shown_and_change_only_once_read_again(cx: &mut Tes
     );
     assert_eq!(disabled(cx, window, RECORD_CAP_DEFAULT_ID), Some(false));
     assert_eq!(disabled(cx, window, RUN_CAP_DEFAULT_ID), Some(false));
+    assert!(!drawn(cx, window, CAPS_NOTE_ID));
 }
 
 #[gpui_kit::test]

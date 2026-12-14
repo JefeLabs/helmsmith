@@ -8,7 +8,9 @@
 //!   While they are not read both buttons say `Unavailable` and are off, and
 //!   a line says why: not connected (or no commands to read them with), the
 //!   read's failure with `Try again`, or that they load. Never a default for
-//!   what was not read.
+//!   what was not read. Read caps stay shown when the link drops, the
+//!   buttons off with the line that it is not connected (no `Try again`:
+//!   the reconnect reads them again by itself).
 //! - A change sends both caps: the one chosen, and the other as it was read.
 //!   It is offered only while connected and while no read is out or wanted
 //!   (the watch's, or the group's own on coming into view), so caps read
@@ -206,15 +208,16 @@ impl OperationCapsGroup {
         operations.caps()
     }
 
-    /// Why the caps are not shown, and whether `Try again` goes with it:
-    /// not connected (or no commands), the read's failure, else that they
-    /// load. `None` once they are read.
+    /// Why the caps are not shown or not offered, and whether `Try again`
+    /// goes with it: not connected (or no commands), read or not (the
+    /// reconnect reads them again by itself); else, while not read, the
+    /// read's failure, or that they load. `None` once read while linked.
     fn unread_note(&self, cx: &App) -> Option<(String, bool)> {
-        if self.services.plugins.read(cx).operations().caps().is_some() {
-            return None;
-        }
         if !self.linked(cx) {
             return Some((NOT_CONNECTED_TEXT.to_owned(), false));
+        }
+        if self.services.plugins.read(cx).operations().caps().is_some() {
+            return None;
         }
         Some(match self.watch.read(cx).caps_failure() {
             Some(reason) => (caps_unread_text(reason), true),
