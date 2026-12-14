@@ -50,7 +50,13 @@
 //! (`<name> in a container` or `<name> in a worktree`), and any one when a
 //! sandbox is offered (`<name> in Strands Box`, `<name> in Docker Sandboxes`
 //! or `<name> without a sandbox`, after each repository's own entries).
-//! A create in flight disables the button. Agents are never inserted here: a
+//! New agent leaves the program to the runtime's default. Beside it (under it
+//! when compact) a menu button lists the programs, `New agent with agy`, the
+//! default's ending ` (default)`: each one that can run agents creates as New
+//! agent does, under it, and when New agent is a picker it heads its own
+//! entries of the picker; one that cannot is disabled, with its status line.
+//! It is disabled while the programs status is unknown.
+//! A create in flight disables both buttons. Agents are never inserted here: a
 //! created agent arrives through the daemon's events and is selected when it
 //! appears, unless the user selected another agent meanwhile. A failed
 //! command shows a transient notification with the daemon's message. A
@@ -83,6 +89,7 @@ use gpui_kit::{
     ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement, Styled as _,
     Subscription, TestSupportExt as _, Window,
 };
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::AgentId;
 use smithagents_theme::native::NativeTheme;
 
@@ -97,8 +104,8 @@ use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
     agent_rows_from, close_description, command_error_text, new_agent_entries_with,
-    new_agent_plan_with, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentPlan,
-    StatusMessage,
+    new_agent_plan_with, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentEntryVm,
+    NewAgentPlan, StatusMessage,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
@@ -131,6 +138,9 @@ pub const LEFT_PANE_CONTENT_ID: &str = "agents-pane";
 pub const EXPANDED_TITLE_ID: &str = "agents-title";
 /// Element id of the New agent button, in both modes.
 pub const NEW_AGENT_ID: &str = "new-agent";
+/// Element id of the menu button that chooses a new agent's program, beside
+/// New agent (under it when compact).
+pub const NEW_AGENT_PROGRAM_ID: &str = "new-agent-program";
 /// Element id of the list of rows or markers.
 pub const AGENT_LIST_ID: &str = "agent-list";
 /// Element id of the hint shown when there is no agent (expanded only).
@@ -235,6 +245,18 @@ pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
 /// Element id of the repository picker's entry `ix` (in the picker's order).
 pub fn repo_choice_id(ix: usize) -> ElementId {
     ("repo-choice", ix).into()
+}
+
+/// Element id of `program`'s item in New agent's program menu:
+/// "new-agent-program-<adapter>".
+pub fn new_agent_program_item_id(program: AgentProgram) -> ElementId {
+    ElementId::Name(format!("new-agent-program-{}", program.adapter()).into())
+}
+
+/// Element id of `program`'s repository entry `ix` in New agent's program
+/// menu (in the picker's order): "new-agent-program-<adapter>-repo-<ix>".
+pub fn program_repo_choice_id(program: AgentProgram, ix: usize) -> ElementId {
+    ElementId::Name(format!("new-agent-program-{}-repo-{ix}", program.adapter()).into())
 }
 
 /// An agent's row or marker being dragged to a new place in the list: the
@@ -782,6 +804,30 @@ impl AgentsPane {
             })
             .collect()
     }
+
+    /// New agent and, beside it (under its marker when compact), the menu
+    /// button that chooses the new agent's program.
+    fn new_agent_buttons(
+        &self,
+        compact: bool,
+        repos_plan: (NewAgentPlan, Vec<NewAgentEntryVm>),
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Div {
+        let picker =
+            matches!(repos_plan.0, NewAgentPlan::Pick { .. }).then(|| repos_plan.1.clone());
+        let program = self.new_agent_program_button(picker, paint, cx);
+        let new_agent = self.new_agent_button(compact, repos_plan, paint, cx);
+        if compact {
+            v_flex().items_center()
+        } else {
+            h_flex().items_center()
+        }
+        .flex_none()
+        .gap_0p5()
+        .child(new_agent)
+        .child(program)
+    }
 }
 
 impl Focusable for AgentsPane {
@@ -822,7 +868,7 @@ impl Render for AgentsPane {
         self.sync_item_focus(&rows, cx);
         let paint = Paint::new(self.services.appearance.read(cx).shared_native_theme(), cx);
         let compact = mode == LeftPaneMode::Compact;
-        let new_agent = self.new_agent_button(compact, plan, &paint, cx);
+        let new_agent = self.new_agent_buttons(compact, plan, &paint, cx);
         let list = v_flex()
             .id(AGENT_LIST_ID)
             .role(Role::ListBox)

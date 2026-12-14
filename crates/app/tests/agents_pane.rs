@@ -15,8 +15,9 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use common::intents::{intent, model_with};
 use common::operations::{call, loaded};
-use common::programs::programs_status;
+use common::programs::{program_entry, programs_status, status_of};
 use common::sandboxes::{tool_status, with_tools};
+use common::steps::{click, with_window};
 use common::tools::github_status;
 use common::ui::{
     agent, dark_native, fake_connection, open_shell, open_shell_options, painted_at, quad_at,
@@ -46,11 +47,12 @@ use smithagents_app::view_models::{
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
-    agent_mark_id, agent_marker_id, agent_row_id, repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID,
-    AGENT_CARD_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL,
-    CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID,
-    DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NOTICE_ID,
-    NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    agent_mark_id, agent_marker_id, agent_row_id, new_agent_program_item_id,
+    program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID, AGENT_CARD_ID,
+    AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID,
+    CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
+    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_PROGRAM_ID, NOTICE_ID, NO_AGENTS_TEXT,
+    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
@@ -65,7 +67,7 @@ use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
-use smithagents_core::program::{EngineState, ProgramsStatus};
+use smithagents_core::program::{EngineState, ProgramState, ProgramsStatus};
 use smithagents_core::prompt_operation::{CallStarter, CallState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
 use smithagents_theme::regions::Part;
@@ -2849,4 +2851,178 @@ fn a_discarding_close_refused_for_undelivered_work_shows_the_refusal_and_asks_no
         [mercury.id],
         "no other discard was sent"
     );
+}
+
+/// The open menu's entry `id`: its accessible label, and whether its menu item is checked. The Kit's menu item
+/// does not tell assistive technology that it is disabled: a disabled one is known by a click that leaves the menu
+/// open, as an item that can be chosen closes it.
+fn menu_entry(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<(String, bool)> {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        let menu = window.within("popup-menu");
+        let entry = menu.try_find(id)?;
+        let item = menu
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|item| entry.path().starts_with(item.path()))?;
+        Some((
+            entry.label().unwrap_or_default().to_owned(),
+            item.checked() == Some(true),
+        ))
+    })
+}
+
+fn with_programs(mut model: ShellModel) -> ShellModel {
+    model.apply(Action::ProgramsLoaded(status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+    ])));
+    model
+}
+
+#[gpui_kit::test]
+fn a_program_chosen_creates_its_agent_under_it(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let one = repo("/path/to/alpha", 0);
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![one.clone()])),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert_eq!(
+        menu_entry(
+            cx,
+            window,
+            new_agent_program_item_id(AgentProgram::ClaudeCode)
+        )
+        .map(|e| e.0)
+        .as_deref(),
+        Some("New agent with Claude Code (default)")
+    );
+    click(cx, window, new_agent_program_item_id(AgentProgram::Agy));
+    assert_eq!(*fake.creates.borrow(), [one.id]);
+    assert_eq!(*fake.programs.borrow(), [Some(AgentProgram::Agy)]);
+}
+
+#[gpui_kit::test]
+fn new_agents_own_click_leaves_the_program_to_the_daemon(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![repo("/path/to/alpha", 0)])),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(*fake.programs.borrow(), [None]);
+}
+
+#[gpui_kit::test]
+fn with_several_repositories_each_program_lists_them(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    // As `several_repositories_open_a_picker_with_the_last_used_first`: entry 0 is the last used.
+    let (alpha, beta) = (repo("/path/to/alpha", 0), repo("/path/to/beta", 1));
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![alpha.clone(), beta.clone()])),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert!(menu_entry(
+        cx,
+        window,
+        program_repo_choice_id(AgentProgram::ClaudeCode, 1)
+    )
+    .is_some());
+    click(cx, window, program_repo_choice_id(AgentProgram::Agy, 0));
+    assert_eq!(fake.creates.borrow().len(), 1);
+    assert_eq!(*fake.programs.borrow(), [Some(AgentProgram::Agy)]);
+}
+
+#[gpui_kit::test]
+fn one_repository_with_a_sandbox_offered_lists_its_entries_under_each_program(
+    cx: &mut TestAppContext,
+) {
+    let fake = Rc::new(FakeCommands::default());
+    // Docker Sandboxes' held status is ready: New agent's own click opens its picker too.
+    let mut status = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+    ]);
+    status.sandboxes = vec![tool_status(
+        SandboxKind::DockerSandboxes,
+        SandboxState::Ready,
+        Some("0.55.0"),
+        None,
+        &[],
+    )];
+    let mut model = connected(vec![], vec![repo("/path/to/alpha", 0)]);
+    model.apply(Action::ProgramsLoaded(status));
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert_eq!(
+        menu_entry(cx, window, program_repo_choice_id(AgentProgram::Agy, 1))
+            .map(|e| e.0)
+            .as_deref(),
+        Some("alpha in Docker Sandboxes, /path/to/alpha")
+    );
+    click(cx, window, program_repo_choice_id(AgentProgram::Agy, 1));
+    assert_eq!(*fake.programs.borrow(), [Some(AgentProgram::Agy)]);
+    assert_eq!(
+        *fake.sandboxes.borrow(),
+        [Some(SandboxChoice::DockerSandboxes)]
+    );
+}
+
+#[gpui_kit::test]
+fn codex_is_shown_disabled_and_never_created(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![repo("/path/to/alpha", 0)])),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert_eq!(
+        menu_entry(cx, window, new_agent_program_item_id(AgentProgram::Codex)),
+        Some((
+            "New agent with Codex, This daemon cannot run Codex yet.".into(),
+            false
+        ))
+    );
+    click(cx, window, new_agent_program_item_id(AgentProgram::Codex));
+    assert!(
+        menu_entry(cx, window, new_agent_program_item_id(AgentProgram::Codex)).is_some(),
+        "the menu stays open"
+    );
+    assert!(fake.creates.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn no_status_no_program_menu(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(
+        cx,
+        connected(vec![], vec![repo("/path/to/alpha", 0)]),
+        &fake,
+        None,
+    );
+    let disabled = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.find(NEW_AGENT_PROGRAM_ID).disabled() == Some(true)
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+    assert!(disabled);
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(*fake.programs.borrow(), [None]);
 }
