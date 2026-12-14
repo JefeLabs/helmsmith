@@ -10,8 +10,8 @@ use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use operations_support::{
     dataset_op, desk_row_op, ops_fixture, ops_fixture_on, ops_fixture_with_containers,
-    ops_fixture_with_programs, ops_fixture_without_repos, row_op, selection_op, ticket_monitor,
-    view_call, wait_for_requests,
+    ops_fixture_with_follow_ups_sandboxed, ops_fixture_with_programs, ops_fixture_without_repos,
+    row_op, selection_op, ticket_monitor, view_call, wait_for_requests, wait_until_settled,
 };
 use serde_json::{json, Value};
 use smithagents_core::agent::{AddSourceControl, AgentProgram, Isolation};
@@ -21,7 +21,7 @@ use smithagents_core::intent::{AgentDefaults, IsolationSettings};
 use smithagents_core::monitor::MonitorKind;
 use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
-    CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
+    CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
 };
 use smithagents_server::store::Store;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
@@ -1110,9 +1110,11 @@ async fn a_monitor_that_cannot_be_read_is_given_no_operation() {
 }
 
 #[tokio::test]
-async fn this_daemon_s_automatic_runs_make_no_intent() {
-    // The routes' service is the daemon's own: no automatic intents.
-    let fx = ops_fixture().await;
+async fn this_daemon_s_automatic_runs_make_intents() {
+    // The routes' service is the daemon's own, and so is the one the alerts' runs are made
+    // through: each as `OperationService::new` makes it, automatic intents on. T1 open; the
+    // program service finds the fixture's `claude` stand-in.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
     let monitor = fx.each_monitor_on_open_tickets().await;
     let plan = fx
         .operations()
@@ -1122,18 +1124,21 @@ async fn this_daemon_s_automatic_runs_make_no_intent() {
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let no_intents = json!(
-        "an automatic run of this operation will not run: on this daemon it makes no intent by \
-         itself; run it by hand from the alert's row"
-    );
     let path = format!("/v1/monitors/{monitor}/on-alert");
     let body = json!({"operation_id": plan.id, "run_cap": "default"});
     let (status, set) = fx.route(Method::PUT, &path, Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{set}");
-    assert_eq!(set["note"], no_intents);
+    assert_eq!(set["note"], Value::Null);
     let (status, all) = fx.route(Method::GET, "/v1/monitor-follow-ups", None).await;
     assert_eq!(status, StatusCode::OK, "{all}");
-    assert_eq!(all[0]["note"], no_intents);
+    assert_eq!(all[0]["note"], Value::Null);
+    fx.monitors()
+        .evaluate_one(&monitor)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].state, CallState::Started, "{calls:?}");
+    assert!(calls[0].intent_id.is_some(), "{calls:?}");
 }
 
 /// The note of `monitor`'s follow-up once it names operation `op`.

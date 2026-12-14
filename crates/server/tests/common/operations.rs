@@ -246,9 +246,10 @@ pub struct OpsFx {
     fake: Option<FakeDocker>,
     /// How many times the agent service asked for an agent's environment.
     env_reads: Arc<AtomicUsize>,
-    /// Whether [`OpsFx::operations`] lets automatic runs make intents:
-    /// `true` in every fixture of this file but
-    /// [`ops_fixture_with_follow_ups_no_intents`].
+    /// Whether [`OpsFx::operations`] keeps automatic intents as
+    /// `OperationService::new` makes them: `true` in every fixture of this
+    /// file but [`ops_fixture_with_follow_ups_no_intents`], whose services
+    /// switch them off by name.
     pub automatic_intents: bool,
     /// The machine's readings the limits monitor takes.
     pub probe: ScriptedProbe,
@@ -954,8 +955,9 @@ fn base() -> Base {
 
 /// The monitor service and the operation service over it; for a follow-ups
 /// fixture what the monitors are followed by too: their follow-ups, run by
-/// an operation service of no monitors on `tasks`, as the daemon's are, and
-/// their own clock, 25 hours behind the real time.
+/// an operation service of no monitors on `tasks`, as the daemon's are
+/// (automatic intents as `OperationService::new` makes them, or switched off
+/// by name), and their own clock, 25 hours behind the real time.
 fn operation_services(
     store: &Store,
     bus: &EventBus,
@@ -976,15 +978,22 @@ fn operation_services(
         )
     };
     let followed = follow_ups.map(|f| FollowedBy {
-        runs: AutomaticRuns::new(
-            made(None).with_automatic_intents(f.automatic_intents),
-            tasks.clone(),
-        ),
+        runs: AutomaticRuns::new(switched(made(None), f.automatic_intents), tasks.clone()),
         clock: Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc())),
     });
     let monitors = monitor_service(store, bus, plugins, followed.clone());
     let ops = made(Some(monitors.clone()));
     (monitors, followed, ops)
+}
+
+/// `ops` as `OperationService::new` made it when `automatic_intents`, else
+/// with automatic intents switched off by name.
+fn switched(ops: OperationService, automatic_intents: bool) -> OperationService {
+    if automatic_intents {
+        ops
+    } else {
+        ops.with_automatic_intents(false)
+    }
 }
 
 /// A secrets service that finds no command and holds no secret.
@@ -1096,11 +1105,10 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
 
 impl OpsFx {
     /// The operation service the fixture built, shared by every call, with
-    /// automatic intents as [`OpsFx::automatic_intents`] says.
+    /// automatic intents as `OperationService::new` makes them, or switched
+    /// off by name when [`OpsFx::automatic_intents`] is false.
     pub fn operations(&self) -> OperationService {
-        self.ops
-            .clone()
-            .with_automatic_intents(self.automatic_intents)
+        switched(self.ops.clone(), self.automatic_intents)
     }
 
     /// The monitor service in use: the one the fixture built, or the one

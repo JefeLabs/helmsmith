@@ -1,10 +1,10 @@
 //! Headless checks of the sheet that sets what a monitor runs when it
 //! alerts, opened by `When it alerts…` on a monitor's row in the Alerts
 //! entry: it reads what the monitor runs first and never writes over what it
-//! could not read, lists the operations that open a chat and apply (and the
-//! one read, whatever it is, checked), sends only a change, and says what came
-//! of it. Nothing is offered or sent while what applies is not known or the
-//! link is down.
+//! could not read, lists the operations that apply, those that make an intent
+//! too (and the one read, whatever it is, checked), sends only a change, and
+//! says what came of it. Nothing is offered or sent while what applies is not
+//! known or the link is down.
 //!
 //! Every shell here is offline and connected: its operation and monitor
 //! commands are fakes, its daemon lists GitHub, its runtime is `build box`,
@@ -42,8 +42,8 @@ use smithagents_app::layout_store::{
 };
 use smithagents_app::model::{Action, Connection};
 use smithagents_app::on_alert_vm::{
-    removed_text, saved_text, unread_text, CONTAINER_TEXT, NO_INTENT_TEXT, ON_ALERT_SILENT_TEXT,
-    ON_ALERT_TEXT, PLUGINS_UNREAD_TEXT, UNLISTED_TEXT,
+    removed_text, saved_text, unread_text, CONTAINER_TEXT, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT,
+    PLUGINS_UNREAD_TEXT, UNLISTED_TEXT,
 };
 use smithagents_app::operation_form_vm::ceiling_text;
 use smithagents_app::operations::{OperationsModel, OperationsRead};
@@ -60,9 +60,8 @@ use smithagents_app::views::alerts::{
 use smithagents_app::views::alerts_watch::REREAD_GAP;
 use smithagents_app::views::on_alert_sheet::{
     on_alert_choice_id, ON_ALERT_CANCEL_ID, ON_ALERT_CEILING_ID, ON_ALERT_CONTAINER_ID,
-    ON_ALERT_NO_INTENT_ID, ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAID_ID,
-    ON_ALERT_SAVE_ID, ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID,
-    ON_ALERT_TRY_AGAIN_ID,
+    ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAID_ID, ON_ALERT_SAVE_ID,
+    ON_ALERT_SHEET_ID, ON_ALERT_TEXT_ID, ON_ALERT_TITLE_ID, ON_ALERT_TRY_AGAIN_ID,
 };
 use smithagents_app::views::rail::{RailEntry, RAIL_ALERTS_ID};
 use smithagents_core::agent::AgentProgram;
@@ -403,7 +402,7 @@ fn drop_link(cx: &mut TestAppContext, opened: &Opened) {
 }
 
 #[gpui_kit::test]
-fn the_sheet_lists_chat_operations_that_apply_and_says_why(cx: &mut TestAppContext) {
+fn the_sheet_lists_the_operations_that_apply_and_says_why(cx: &mut TestAppContext) {
     let opened = open(cx);
     let window = opened.window;
     open_sheet(cx, &opened, "m1", None);
@@ -425,10 +424,10 @@ fn the_sheet_lists_chat_operations_that_apply_and_says_why(cx: &mut TestAppConte
         text(cx, window, ON_ALERT_OPERATION_ID).as_deref(),
         Some("None")
     );
-    // `make` makes an intent and `sum` takes a view's records: neither is listed.
+    // `make`, which makes an intent, is listed as `triage` is; `sum` takes a view's records.
     assert_eq!(
         entries(cx, window, ON_ALERT_OPERATION_ID),
-        ["None", "Triage triage"]
+        ["None", "Triage triage", "Triage make"]
     );
     assert_eq!(
         text(cx, window, ON_ALERT_TEXT_ID).as_deref(),
@@ -442,16 +441,14 @@ fn the_sheet_lists_chat_operations_that_apply_and_says_why(cx: &mut TestAppConte
         text(cx, window, ON_ALERT_CEILING_ID),
         Some(ceiling_text(RUNTIME))
     );
-    assert_eq!(
-        text(cx, window, ON_ALERT_NO_INTENT_ID).as_deref(),
-        Some(NO_INTENT_TEXT)
-    );
+    // No line says an operation that makes an intent is left out.
+    assert!(!drawn(cx, window, "on-alert-no-intent"));
     assert!(
         !enabled(cx, window, ON_ALERT_RUN_CAP_ID),
         "a run cap with no operation"
     );
     assert!(!enabled(cx, window, ON_ALERT_SAVE_ID), "nothing changed");
-    // Nothing offers to turn automatic intents on: the sheet's controls are
+    // Nothing offers to turn automatic intents on or off: the sheet's controls are
     // its two menus, Cancel and Save, and it holds no tick.
     let (buttons, ticks) = with_window(cx, window, |window, _| {
         let sheet = window.within(ON_ALERT_SHEET_ID);
@@ -697,9 +694,35 @@ fn the_sheet_s_read_brings_the_row_up_to_date(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_intent_operation_set_through_the_api_shows_its_label(cx: &mut TestAppContext) {
+fn an_intent_operation_is_offered_and_saved_as_a_chat_one_is(cx: &mut TestAppContext) {
     let opened = open(cx);
     let window = opened.window;
+    open_sheet(cx, &opened, "m1", None);
+    assert_eq!(
+        entries(cx, window, ON_ALERT_OPERATION_ID),
+        ["None", "Triage triage", "Triage make"]
+    );
+    choose(cx, window, ON_ALERT_OPERATION_ID, 2);
+    assert_eq!(
+        text(cx, window, ON_ALERT_OPERATION_ID).as_deref(),
+        Some("Triage make")
+    );
+    assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
+    opened.fake.answer_set_on_alert(Ok(follow_up("m1", "make")));
+    click(cx, window, ON_ALERT_SAVE_ID);
+    assert_eq!(
+        writes(&opened.fake),
+        [OpCommand::SetOnAlert {
+            monitor: "m1".into(),
+            on_alert: OnAlert {
+                operation_id: "make".into(),
+                run_cap: CapSetting::Default,
+            },
+        }]
+    );
+    assert!(!drawn(cx, window, ON_ALERT_SHEET_ID));
+    assert_eq!(status_text(cx, &opened), Some(saved_text("Stale issues")));
+    // Read again, it is checked among the others, and stays so.
     open_sheet(cx, &opened, "m1", Some(follow_up("m1", "make")));
     assert_eq!(
         text(cx, window, ON_ALERT_OPERATION_ID).as_deref(),
@@ -709,22 +732,7 @@ fn an_intent_operation_set_through_the_api_shows_its_label(cx: &mut TestAppConte
         entries(cx, window, ON_ALERT_OPERATION_ID),
         ["None", "Triage triage", "Triage make"]
     );
-    // Kept as it is until the person picks another.
     assert!(!enabled(cx, window, ON_ALERT_SAVE_ID));
-    choose(cx, window, ON_ALERT_OPERATION_ID, 1);
-    assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
-    assert_eq!(
-        entries(cx, window, ON_ALERT_OPERATION_ID),
-        ["None", "Triage triage", "Triage make"],
-        "the operation read is no longer offered"
-    );
-    choose(cx, window, ON_ALERT_OPERATION_ID, 2);
-    assert_eq!(
-        text(cx, window, ON_ALERT_OPERATION_ID).as_deref(),
-        Some("Triage make")
-    );
-    assert!(!enabled(cx, window, ON_ALERT_SAVE_ID));
-    assert!(writes(&opened.fake).is_empty());
 }
 
 #[gpui_kit::test]
@@ -739,17 +747,17 @@ fn an_operation_that_no_longer_applies_stays_until_another_is_picked(cx: &mut Te
     );
     assert_eq!(
         entries(cx, window, ON_ALERT_OPERATION_ID),
-        ["None", "Triage triage", "Triage sum"]
+        ["None", "Triage triage", "Triage make", "Triage sum"]
     );
     assert!(!enabled(cx, window, ON_ALERT_SAVE_ID));
     choose(cx, window, ON_ALERT_OPERATION_ID, 1);
     assert!(enabled(cx, window, ON_ALERT_SAVE_ID));
     assert_eq!(
         entries(cx, window, ON_ALERT_OPERATION_ID),
-        ["None", "Triage triage", "Triage sum"],
+        ["None", "Triage triage", "Triage make", "Triage sum"],
         "the operation read is no longer offered"
     );
-    choose(cx, window, ON_ALERT_OPERATION_ID, 2);
+    choose(cx, window, ON_ALERT_OPERATION_ID, 3);
     assert!(!enabled(cx, window, ON_ALERT_SAVE_ID));
     click(cx, window, ON_ALERT_CANCEL_ID);
     // One the model does not hold.
@@ -760,7 +768,7 @@ fn an_operation_that_no_longer_applies_stays_until_another_is_picked(cx: &mut Te
     );
     assert_eq!(
         entries(cx, window, ON_ALERT_OPERATION_ID),
-        ["None", "Triage triage", UNLISTED_TEXT]
+        ["None", "Triage triage", "Triage make", UNLISTED_TEXT]
     );
     assert!(!enabled(cx, window, ON_ALERT_SAVE_ID));
     assert!(writes(&opened.fake).is_empty());

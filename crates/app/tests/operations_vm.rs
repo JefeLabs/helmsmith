@@ -183,20 +183,20 @@ fn a_shape_monitor_offers_only_its_shape_s_operations() {
 }
 
 #[test]
-fn a_monitor_lists_only_chat_operations_for_when_it_alerts() {
+fn a_monitor_lists_every_operation_that_applies_for_when_it_alerts() {
     let plugins = plugins_with_github();
     let ops = every_kind();
     let each = issue_monitor("m1", "Stale issues", MonitorKind::Each);
     assert_eq!(
         ids(follow_up_operations(&ops, &each, &plugins)),
-        ["own-row", "tickets"]
+        ["own-row", "tickets", "intent-row"]
     );
     let mut with_intent = every_kind();
     with_intent.push(intent_operation("intent-dataset", OperationScope::Dataset));
     let count = issue_monitor("m2", "Open issues", MonitorKind::Count);
     assert_eq!(
         ids(follow_up_operations(&with_intent, &count, &plugins)),
-        ["own-dataset", "tickets-dataset"]
+        ["own-dataset", "tickets-dataset", "intent-dataset"]
     );
 }
 

@@ -15,17 +15,16 @@
 //!   when it was already on its way. Nothing is read by itself on the
 //!   reconnect.
 //! - **What it lists.** `Operation`: `None`, the prompt-based operations that
-//!   open a chat and apply to the monitor (one record for an `each` monitor,
-//!   a view's records for a `count` one, over its target), then the one read
-//!   when it is none of those: its label when the model holds it (one that
-//!   makes an intent, set through the API, among them), else that the app
-//!   does not list it. The one read stays checked, and offered, until the
-//!   person picks another. `Run cap`, off while `None` is chosen. Under them:
-//!   that the operation runs once for each alert with no call sheet first,
-//!   that it runs by itself only while the runtime's new agents work in a
-//!   container (or in a sandbox as worktree agents), the daemon's ceiling of
-//!   automatic runs, and that an operation that makes an intent is not
-//!   listed. Nothing in the sheet turns automatic intents on.
+//!   apply to the monitor (one record for an `each` monitor, a view's records
+//!   for a `count` one, over its target), those that make an intent too, each
+//!   by its name, then the one read when it is none of those: its label when
+//!   the model holds it, else that the app does not list it. The one read
+//!   stays checked, and offered, until the person picks another. `Run cap`,
+//!   off while `None` is chosen. Under them: that the operation runs once for
+//!   each alert with no call sheet first, that one that opens a chat runs by
+//!   itself only while the runtime's new agents work in a container (or in a
+//!   sandbox as worktree agents), and the daemon's ceiling of automatic runs.
+//!   Nothing in the sheet turns automatic intents on or off.
 //! - **Nothing is offered while what applies is not known.** While the
 //!   plugins or the operations are not known, both menus and Save are off
 //!   and the sheet says the list loads, or why it could not be read (the
@@ -78,8 +77,8 @@ use crate::link::{LinkError, OperationCommands};
 use crate::model::{Action, Connection};
 use crate::on_alert_vm::{
     change, operation_items, removed_text, saved_text, sheet_title, unread_text, OnAlertChange,
-    CONTAINER_TEXT, NO_INTENT_TEXT, NO_OPERATION_LABEL, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT,
-    OPERATION_LABEL, PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, UNLISTED_TEXT,
+    CONTAINER_TEXT, NO_OPERATION_LABEL, ON_ALERT_SILENT_TEXT, ON_ALERT_TEXT, OPERATION_LABEL,
+    PLUGINS_UNREAD_TEXT, RUN_CAP_LABEL, SAVE_LABEL, UNLISTED_TEXT,
 };
 use crate::operation_form_vm::{cap_items, cap_text, ceiling_text, CANCEL_LABEL, RUN_CAP_CHOICES};
 use crate::operations_vm::{follow_up_operations, operation_name, OPERATIONS_UNREAD_TEXT};
@@ -100,12 +99,11 @@ use crate::views::{close_own_dialog, pane_heading};
 /// The sheet's content, drawn while it is open.
 pub const ON_ALERT_SHEET_ID: &str = "on-alert-sheet";
 pub const ON_ALERT_TITLE_ID: &str = "on-alert-title";
-/// `ON_ALERT_TEXT`, `CONTAINER_TEXT`, the ceiling's sentence and
-/// `NO_INTENT_TEXT`, each a line of its own.
+/// `ON_ALERT_TEXT`, `CONTAINER_TEXT` and the ceiling's sentence, each a line
+/// of its own.
 pub const ON_ALERT_TEXT_ID: &str = "on-alert-text";
 pub const ON_ALERT_CONTAINER_ID: &str = "on-alert-container";
 pub const ON_ALERT_CEILING_ID: &str = "on-alert-ceiling";
-pub const ON_ALERT_NO_INTENT_ID: &str = "on-alert-no-intent";
 /// The menus' buttons, each labelled by its choice.
 pub const ON_ALERT_OPERATION_ID: &str = "on-alert-operation";
 pub const ON_ALERT_RUN_CAP_ID: &str = "on-alert-run-cap";
@@ -819,8 +817,7 @@ impl Render for OnAlertSheet {
                         ON_ALERT_CEILING_ID,
                         ceiling_text(&runtime),
                         paint.muted,
-                    ))
-                    .child(line(ON_ALERT_NO_INTENT_ID, NO_INTENT_TEXT, paint.muted)),
+                    )),
             )
             .children(self.said_row(&paint, cx))
             .child(self.buttons(cx))
