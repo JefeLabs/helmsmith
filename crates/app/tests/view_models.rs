@@ -14,9 +14,10 @@ use smithagents_app::view_models::{
     new_agent_entries_with, new_agent_plan, new_agent_plan_offering, new_agent_plan_with,
     repo_choices, repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token,
     status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity, DotStyle, LeftPaneMode,
-    NewAgentPlan, RowProgramVm, RowPrograms, StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL,
-    CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT,
-    DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
+    NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind, StatusMessage,
+    CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_WORKTREE_TEXT,
+    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
+    SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_center_host::HostError;
 use smithagents_client::ClientError;
@@ -749,6 +750,7 @@ fn a_rows_program_name_is_warned_muted_or_left_out() {
         |programs: &RowPrograms| agent_rows_with([&agy], None, &[], |_| None, programs).remove(0);
     let held = vec![(
         AgentProgram::Agy,
+        ProgramWarning::Held,
         "agy is held: it refused its sign-in.".to_owned(),
     )];
     let warned = Some(RowProgramVm {
@@ -801,9 +803,10 @@ fn a_rows_program_name_is_warned_muted_or_left_out() {
     };
     let noted_row = row(&noted);
     assert_eq!(noted_row.program, None);
-    assert_eq!(noted_row.program_warning, None);
+    assert_eq!(noted.warning_of(AgentProgram::Agy), None);
+    assert_eq!(noted.warning_kind_of(AgentProgram::Agy), None);
     assert_eq!(
-        noted_row.program_note.as_deref(),
+        noted.note_of(AgentProgram::Agy),
         Some("agy did not say its version; SmithAgents runs it anyway.")
     );
 }
@@ -815,17 +818,80 @@ fn a_row_of_a_program_that_cannot_run_carries_its_line() {
         default: Some(AgentProgram::ClaudeCode),
         warnings: vec![(
             AgentProgram::Codex,
+            ProgramWarning::CannotRun,
             "This daemon cannot run Codex yet.".into(),
         )],
         notes: vec![],
     };
     let row = agent_rows_with([&codex], None, &[], |_| None, &programs).remove(0);
     assert_eq!(
-        row.program_warning.as_deref(),
+        programs.warning_of(AgentProgram::Codex),
         Some("This daemon cannot run Codex yet.")
+    );
+    assert_eq!(
+        programs.warning_kind_of(AgentProgram::Codex),
+        Some(ProgramWarning::CannotRun)
     );
     let printed = format!("{row:?} {programs:?}");
     assert!(!printed.contains("cannot run"), "{printed}");
+}
+
+#[test]
+fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
+    let warned = |program: AgentProgram, kind: ProgramWarning, line: &str| RowPrograms {
+        default: Some(AgentProgram::Agy),
+        warnings: vec![(program, kind, line.to_owned())],
+        notes: vec![],
+    };
+    let claude = agent_named("Mercury", AgentProgram::ClaudeCode, AgentState::Working);
+    let held = warned(
+        AgentProgram::ClaudeCode,
+        ProgramWarning::Held,
+        "Claude Code is held: it refused its sign-in.",
+    );
+    let row = agent_rows_with([&claude], None, &[], |_| None, &held).remove(0);
+    assert_eq!(row.a11y_label, "Mercury, Claude Code is held, working");
+    // The marks keep their place after the state.
+    let in_a_container = Agent {
+        isolation: Isolation::Container,
+        ..claude.clone()
+    };
+    let row = agent_rows_with([&in_a_container], None, &[], |_| None, &held).remove(0);
+    assert_eq!(
+        row.a11y_label,
+        "Mercury, Claude Code is held, working, Container"
+    );
+
+    let id = IntentId::new();
+    let codex = Agent {
+        intent_id: Some(id),
+        ..agent_named("Mercury", AgentProgram::Codex, AgentState::Working)
+    };
+    let title = |asked: IntentId| (asked == id).then(|| "Fix the zoom".to_owned());
+    let cannot_run = warned(
+        AgentProgram::Codex,
+        ProgramWarning::CannotRun,
+        "This daemon cannot run Codex yet.",
+    );
+    let row = agent_rows_with([&codex], None, &[], title, &cannot_run).remove(0);
+    assert_eq!(
+        row.a11y_label,
+        "Mercury, Codex cannot run, working, Fix the zoom"
+    );
+
+    // Another program's warning, or a note, leaves the label as it is.
+    let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Working);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &held).remove(0);
+    assert_eq!(row.a11y_label, "Mercury, Codex, working");
+    let noted = RowPrograms {
+        notes: vec![(
+            AgentProgram::Codex,
+            "Codex did not say its version; SmithAgents runs it anyway.".into(),
+        )],
+        ..RowPrograms::default()
+    };
+    let row = agent_rows_with([&codex], None, &[], |_| None, &noted).remove(0);
+    assert_eq!(row.a11y_label, "Mercury, Codex, working");
 }
 
 #[test]

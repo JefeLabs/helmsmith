@@ -48,12 +48,13 @@ use smithagents_app::view_models::{
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
-    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
-    new_agent_program_item_id, program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID,
-    AGENTS_EMPTY_ID, AGENT_CARD_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID,
-    CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID,
-    DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID,
-    NEW_AGENT_PROGRAM_ID, NOTICE_ID, NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_program_warning_id,
+    agent_row_id, new_agent_program_item_id, program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID,
+    AGENTS_EMPTY_ID, AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID,
+    CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID,
+    CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
+    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_PROGRAM_ID, NOTICE_ID, NO_AGENTS_TEXT,
+    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
@@ -68,7 +69,9 @@ use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
-use smithagents_core::program::{EngineState, HoldReason, ProgramState, ProgramsStatus};
+use smithagents_core::program::{
+    EngineState, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
+};
 use smithagents_core::prompt_operation::{CallStarter, CallState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
 use smithagents_theme::regions::Part;
@@ -1110,6 +1113,123 @@ fn a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state(cx: &m
         texts.last().map(String::as_str),
         Some("agy is held: it refused its sign-in.")
     );
+}
+
+#[gpui_kit::test]
+fn a_warned_program_is_marked_on_its_row_and_its_label_says_why(cx: &mut TestAppContext) {
+    let mercury = Agent {
+        program: AgentProgram::Agy,
+        ..agent_with("Mercury", 0, 200.0, AgentState::Working)
+    };
+    let venus = Agent {
+        program: AgentProgram::Codex,
+        ..agent_with("Venus", 1, 260.0, AgentState::Idle)
+    };
+    let status = |agy: ProgramStatus| {
+        status_of(vec![
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+            agy,
+            program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+        ])
+    };
+    let held_agy = held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Refused,
+        None,
+    );
+    let mut model = connected(vec![mercury.clone(), venus.clone()], vec![]);
+    // Claude Code is the default: agy and Codex are drawn on their rows.
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    model.apply(Action::ProgramsLoaded(status(held_agy)));
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // Held: the mark, then the program's name.
+        let mark = window.find(agent_program_warning_id(mercury.id)).bounds();
+        let program = window.find(agent_program_id(mercury.id)).bounds();
+        assert!(
+            mark.right() <= program.left(),
+            "the mark before the program's name"
+        );
+        assert_eq!(
+            window.find(agent_row_id(mercury.id)).label(),
+            Some("Mercury, agy is held, working")
+        );
+        // Not usable: marked too.
+        assert!(window
+            .try_find(agent_program_warning_id(venus.id))
+            .is_some());
+        assert_eq!(
+            window.find(agent_row_id(venus.id)).label(),
+            Some("Venus, Codex cannot run, idle")
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+
+    // agy runs again, still not the default: its name is drawn muted, unmarked.
+    let fine_agy = program_entry(AgentProgram::Agy, ProgramState::Ok);
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(status(fine_agy)), cx)
+    });
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window
+            .try_find(agent_program_warning_id(mercury.id))
+            .is_none());
+        let texts: Vec<String> = texts_within(window, &agent_program_id(mercury.id))
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(texts, ["agy"]);
+        assert_eq!(
+            window.find(agent_row_id(mercury.id)).label(),
+            Some("Mercury, agy, working")
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn the_card_draws_its_programs_note_above_its_warning(cx: &mut TestAppContext) {
+    let mercury = Agent {
+        program: AgentProgram::Agy,
+        ..agent_with("Mercury", 0, 200.0, AgentState::Idle)
+    };
+    let agy = held(
+        program_entry(AgentProgram::Agy, ProgramState::UnknownVersion),
+        HoldReason::Limit,
+        None,
+    );
+    let mut model = connected(vec![mercury.clone()], vec![]);
+    model.apply(Action::ProgramsLoaded(status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        agy,
+    ])));
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    rest_on(cx, window, agent_row_id(mercury.id));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let text_of = |window: &gpui_kit::Window, id: &'static str| -> Vec<String> {
+            texts_within(window, &ElementId::from(id))
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect()
+        };
+        assert_eq!(
+            text_of(window, AGENT_CARD_NOTE_ID),
+            ["agy did not say its version; SmithAgents runs it anyway."]
+        );
+        assert_eq!(
+            text_of(window, AGENT_CARD_WARNING_ID),
+            ["agy is held: its usage limit is reached."]
+        );
+        let note = window.find(AGENT_CARD_NOTE_ID).bounds();
+        let warning = window.find(AGENT_CARD_WARNING_ID).bounds();
+        assert!(note.bottom() <= warning.top(), "the note above the warning");
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
 }
 
 #[gpui_kit::test]

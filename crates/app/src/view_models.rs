@@ -394,7 +394,8 @@ pub struct AgentRowVm {
     /// "<name>, <program>, <state label>", then ", <mark>" for each mark and
     /// ", <intent title>" when there is one: the accessibility label of the
     /// row and of the compact marker, so colliding initials are told apart.
-    /// It names the program whether or not line 1 draws it.
+    /// It names the program whether or not line 1 draws it, as "<program> is
+    /// held" or "<program> cannot run" while it is warned of.
     pub a11y_label: String,
     /// The marks the row draws after the name ([`agent_marks`]).
     pub marks: Vec<AgentMark>,
@@ -404,10 +405,6 @@ pub struct AgentRowVm {
     pub intent_title: Option<String>,
     /// The program's name on line 1; `None`: not drawn.
     pub program: Option<RowProgramVm>,
-    /// The program's line from `warnings`; the card ends with it.
-    pub program_warning: Option<String>,
-    /// The program's sentence from `notes`; on the card before the warning.
-    pub program_note: Option<String>,
 }
 
 /// The program's name as line 1 draws it, after the agent's name and before the marks.
@@ -418,28 +415,60 @@ pub struct RowProgramVm {
     pub token: &'static str,
 }
 
+impl RowProgramVm {
+    /// Whether the program is warned of: drawn in `status-warn`, after the
+    /// warning mark, so its colour is not the only cue.
+    pub fn warned(&self) -> bool {
+        self.token == PROGRAM_WARN_TOKEN
+    }
+}
+
+/// Why a program is warned of: what its line in [`RowPrograms::warnings`]
+/// is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramWarning {
+    /// It is held: the line is its hold's.
+    Held,
+    /// It is not usable and not held: the line is its status line.
+    CannotRun,
+}
+
+impl ProgramWarning {
+    /// The words after the program's name in a row's accessible label: "is
+    /// held", "cannot run".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Held => "is held",
+            Self::CannotRun => "cannot run",
+        }
+    }
+}
+
 /// What the rows know of the programs.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RowPrograms {
     /// The runtime's default program; `None` while the agent defaults are not read.
     pub default: Option<AgentProgram>,
-    /// `program_warnings`: each program held or not usable, with its line.
-    pub warnings: Vec<(AgentProgram, String)>,
+    /// `program_warnings`: each program held or not usable, why, and its line.
+    pub warnings: Vec<(AgentProgram, ProgramWarning, String)>,
     /// `program_notes`: each `unknown_version` program's sentence.
     pub notes: Vec<(AgentProgram, String)>,
 }
 
 /// A warning or a note can be the daemon's sentence or name a machine: only
-/// the programs they are of are printed.
+/// the programs they are of, and why each is warned of, are printed.
 impl std::fmt::Debug for RowPrograms {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let programs = |lines: &[(AgentProgram, String)]| -> Vec<AgentProgram> {
-            lines.iter().map(|(program, _)| *program).collect()
-        };
+        let warnings: Vec<(AgentProgram, ProgramWarning)> = self
+            .warnings
+            .iter()
+            .map(|(program, kind, _)| (*program, *kind))
+            .collect();
+        let notes: Vec<AgentProgram> = self.notes.iter().map(|(program, _)| *program).collect();
         f.debug_struct("RowPrograms")
             .field("default", &self.default)
-            .field("warnings", &programs(&self.warnings))
-            .field("notes", &programs(&self.notes))
+            .field("warnings", &warnings)
+            .field("notes", &notes)
             .finish()
     }
 }
@@ -447,21 +476,29 @@ impl std::fmt::Debug for RowPrograms {
 impl RowPrograms {
     /// `program`'s line in `warnings`, if it has one.
     pub fn warning_of(&self, program: AgentProgram) -> Option<&str> {
-        line_of(&self.warnings, program)
+        self.warning(program).map(|(_, line)| line.as_str())
+    }
+
+    /// Why `program` is in `warnings`, if it is.
+    pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
+        self.warning(program).map(|(kind, _)| *kind)
     }
 
     /// `program`'s sentence in `notes`, if it has one.
     pub fn note_of(&self, program: AgentProgram) -> Option<&str> {
-        line_of(&self.notes, program)
+        self.notes
+            .iter()
+            .find(|(listed, _)| *listed == program)
+            .map(|(_, line)| line.as_str())
     }
-}
 
-/// `program`'s line in `lines`.
-fn line_of(lines: &[(AgentProgram, String)], program: AgentProgram) -> Option<&str> {
-    lines
-        .iter()
-        .find(|(listed, _)| *listed == program)
-        .map(|(_, line)| line.as_str())
+    /// `program`'s entry in `warnings`, without the program.
+    fn warning(&self, program: AgentProgram) -> Option<(&ProgramWarning, &String)> {
+        self.warnings
+            .iter()
+            .find(|(listed, _, _)| *listed == program)
+            .map(|(_, kind, line)| (kind, line))
+    }
 }
 
 /// The token line 1 draws a warned program's name in.
@@ -488,9 +525,7 @@ fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgr
 }
 
 /// The intent's title is the person's own text, and the label ends with it:
-/// both are shown as their length, never their words. The program's warning
-/// and note can be the daemon's sentence: only whether there is one is
-/// shown.
+/// both are shown as their length, never their words.
 impl std::fmt::Debug for AgentRowVm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AgentRowVm")
@@ -509,8 +544,6 @@ impl std::fmt::Debug for AgentRowVm {
                 &self.intent_title.as_ref().map(String::len),
             )
             .field("program", &self.program)
-            .field("has_program_warning", &self.program_warning.is_some())
-            .field("has_program_note", &self.program_note.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -587,8 +620,8 @@ pub fn agent_rows_from<'a>(
 }
 
 /// [`agent_rows_from`], each row with what `programs` says of its agent's
-/// program: its name on line 1 ([`AgentRowVm::program`]), its warning and
-/// its note.
+/// program: its name on line 1 ([`AgentRowVm::program`]), and whether its
+/// label says it is held or cannot run.
 pub fn agent_rows_with<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
@@ -617,12 +650,17 @@ pub fn agent_rows_with<'a>(
                 accent_hue: agent.color.h,
                 selected: selected == Some(agent.id),
                 has_open_tab: tabs.contains(&agent.id),
-                a11y_label: agent_label(&agent.name, agent.program, kind, &marks, title.as_deref()),
+                a11y_label: agent_label(
+                    &agent.name,
+                    agent.program,
+                    programs.warning_kind_of(agent.program),
+                    kind,
+                    &marks,
+                    title.as_deref(),
+                ),
                 marks,
                 intent_title: title,
                 program: row_program(agent.program, programs),
-                program_warning: programs.warning_of(agent.program).map(str::to_owned),
-                program_note: programs.note_of(agent.program).map(str::to_owned),
             }
         })
         .collect()
@@ -632,10 +670,13 @@ pub fn agent_rows_with<'a>(
 const UNNAMED: &str = "Unnamed agent";
 
 /// "<name>, <program>, <state label>", then ", <mark>" for each mark, then
-/// ", <title>" when there is an intent title.
+/// ", <title>" when there is an intent title. A warned program reads
+/// "<program> is held" or "<program> cannot run" ([`ProgramWarning::words`]),
+/// never its warning's sentence.
 fn agent_label(
     name: &str,
     program: AgentProgram,
+    warning: Option<ProgramWarning>,
     kind: StateKind,
     marks: &[AgentMark],
     title: Option<&str>,
@@ -645,7 +686,13 @@ fn agent_label(
     } else {
         name
     };
-    let mut label = format!("{name}, {}, {}", program.name(), state_label(kind));
+    let mut label = format!("{name}, {}", program.name());
+    if let Some(warning) = warning {
+        label.push(' ');
+        label.push_str(warning.words());
+    }
+    label.push_str(", ");
+    label.push_str(state_label(kind));
     for mark in marks {
         label.push_str(", ");
         label.push_str(mark.label());
