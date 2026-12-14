@@ -11,7 +11,9 @@
 //!   the note as read now (the daemon publishes no event when they change).
 //!   A read answered before the link dropped is no read of what the daemon
 //!   holds after it: the drop makes it unread again, as a read that got no
-//!   answer, and nothing is read by itself on the reconnect.
+//!   answer, and a read out at the drop is ended so, its answer dropped even
+//!   when it was already on its way. Nothing is read by itself on the
+//!   reconnect.
 //! - **What it lists.** `Operation`: `None`, the prompt-based operations that
 //!   open a chat and apply to the monitor (one record for an `each` monitor,
 //!   a view's records for a `count` one, over its target), then the one read
@@ -309,9 +311,14 @@ impl OnAlertSheet {
     /// A dropped connection ends the waits that are out, and a read answered
     /// before it is no read of what the daemon holds after it: unless saved,
     /// the sheet goes back to unread, as a read that got no answer, until
-    /// `Try again` answers. Nothing is read by itself on the reconnect.
+    /// `Try again` answers. A read out at the drop is taken from its slot, so
+    /// an answer already on its way is dropped, not taken as read. Nothing is
+    /// read by itself on the reconnect.
     fn on_dropped(&mut self) {
-        self.reading.give_up();
+        if self.reading.cancel() {
+            tracing::debug!(monitor = %self.monitor.id, "the link dropped while a monitor's operation was read");
+            self.read = Read::Failed(DAEMON_SILENT_TEXT.to_owned());
+        }
         self.saving.give_up();
         if !self.saved && matches!(self.read, Read::Answered(_)) {
             tracing::debug!(monitor = %self.monitor.id, "the link dropped; a monitor's operation is unread");

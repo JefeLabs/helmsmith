@@ -1207,6 +1207,38 @@ fn a_drop_while_the_read_is_out_offers_try_again(cx: &mut TestAppContext) {
     assert!(!drawn(cx, window, ON_ALERT_SAID_ID));
 }
 
+#[gpui_kit::test]
+fn a_read_whose_answer_came_as_the_link_dropped_stays_unread(cx: &mut TestAppContext) {
+    let opened = open(cx);
+    let window = opened.window;
+    opened.fake.hold_answers();
+    opened
+        .fake
+        .answer_on_alert(Ok(Some(follow_up("m1", "triage"))));
+    click(cx, window, monitor_on_alert_id("m1"));
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID).as_deref(),
+        Some(LOADING_TEXT)
+    );
+    // The read's answer is on its way when the drop is handled: no frame
+    // runs between the two.
+    opened.fake.release();
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::ConnectionChanged(Connection::Reconnecting), cx)
+    });
+    frame(cx, window);
+    reconnect(cx, &opened);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID),
+        Some(unanswered()),
+        "a read taken before the drop landed as answered"
+    );
+    for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAVE_ID] {
+        assert!(!enabled(cx, window, control), "{control} is on");
+    }
+    assert!(drawn(cx, window, ON_ALERT_TRY_AGAIN_ID));
+}
+
 /// Where `id` is drawn, while it is.
 fn drawn_at(
     cx: &mut TestAppContext,
