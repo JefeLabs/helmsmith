@@ -3,10 +3,11 @@
 //! menus read the caps as the daemon gave them, and `Unavailable` while they
 //! are not read (never a default), with why; a change sends both caps, the
 //! other as it was read, one change at a time; a refusal is said, and a
-//! change that got no answer says so and the caps are read again; the caps
-//! are read again each time Agent defaults comes into view; after a drop the
-//! caps stay shown and no change is offered until they are read again. The
-//! group fits the room every Settings test window gives it.
+//! change that got no answer says so and the caps are read again, with an
+//! open call sheet's `Start` still offered; the caps are read again each
+//! time Agent defaults comes into view; after a drop the caps stay shown and
+//! no change is offered until they are read again. The group fits the room
+//! every Settings test window gives it.
 //!
 //! Every shell here is offline, its operation commands a [`FakeOperations`]
 //! (or none at all); a wait is the test executor's clock.
@@ -20,7 +21,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::intents::FakeIntents;
-use common::operations::{caps, FakeOperations, OpCommand};
+use common::operations::{caps, operation, preview, FakeOperations, OpCommand};
 use common::tools::github_status;
 use common::ui::open_shell_options;
 use gpui_kit::base::{test_support, Root};
@@ -33,16 +34,19 @@ use smithagents_app::model::{Action, Connection};
 use smithagents_app::operation_form_vm::{
     ceiling_text, RECORD_CAP_DEFAULT_HELP, RUN_CAP_DEFAULT_HELP,
 };
+use smithagents_app::operations_vm::{records_target, CalledOn};
 use smithagents_app::shell::ShellOptions;
-use smithagents_app::shell_state::{ChromeState, PluginsState, ShellState};
+use smithagents_app::shell_state::{ChromeState, PluginsState, ShellServices, ShellState};
 use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::alerts_watch::REREAD_GAP;
+use smithagents_app::views::call_sheet::{self, CallRequest, CALL_START_ID};
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
     cap_default_item_id, CAPS_CEILING_ID, CAPS_ERROR_ID, CAPS_NOTE_ID, CAPS_TRY_AGAIN_ID,
     ISOLATION_GROUP_ID, OPERATION_CAPS_GROUP_ID, QUEUE_LIMIT_HELP_ID, RECORD_CAP_DEFAULT_HELP_ID,
     RECORD_CAP_DEFAULT_ID, RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
 };
+use smithagents_core::prompt_operation::OperationScope;
 
 /// The height every Settings test window gives the caps group beyond what it gave before; grow this and
 /// every Settings test window by the same height.
@@ -151,6 +155,7 @@ struct Opened {
     state: Entity<ShellState>,
     chrome: Entity<ChromeState>,
     plugins: Entity<PluginsState>,
+    services: ShellServices,
 }
 
 /// An offline shell, connected when `connected`, whose operation commands
@@ -179,7 +184,8 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
     let (window, shell) = open_shell_options(cx, options, (1200., 5250.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     let chrome = shell.read_with(cx, |shell, _| shell.services().chrome.clone());
-    let plugins = shell.read_with(cx, |shell, _| shell.services().plugins.clone());
+    let services = shell.read_with(cx, |shell, _| shell.services().clone());
+    let plugins = services.plugins.clone();
     frame(cx, window);
     state.update(cx, |state, cx| state.reveal(RailEntry::Settings, cx));
     frame(cx, window);
@@ -188,6 +194,7 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
         state,
         chrome,
         plugins,
+        services,
     };
     expand_agent_defaults(cx, &opened, true);
     opened
@@ -560,6 +567,53 @@ fn a_silent_change_reads_the_caps_again(cx: &mut TestAppContext) {
     cx.executor().advance_clock(REREAD_GAP);
     frame(cx, window);
     assert_eq!(count(&fake, &OpCommand::Caps), reads + 1);
+}
+
+#[gpui_kit::test]
+fn a_silent_change_leaves_a_call_sheet_s_start_offered(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    let triage = operation("triage", OperationScope::Row);
+    fake.answer_operations(Ok(vec![triage.clone()]));
+    fake.answer_follow_ups(Ok(Vec::new()));
+    fake.answer_caps(Ok(caps(Some(2000), Some(5))));
+    fake.answer_calls(Ok(Vec::new()));
+    let opened = open(cx, Some(&fake), true);
+    let window = opened.window;
+    fake.hold_answers();
+    choose(cx, window, RUN_CAP_DEFAULT_ID, Some(10));
+    // A call sheet opened while the change is out: its preview answers alone.
+    fake.answer_preview(Ok(preview(1, 0, false)));
+    let request = CallRequest {
+        operation: triage,
+        target: records_target("github", "issue", vec!["42".into()]),
+        on: CalledOn::Record {
+            resource: "Issues".into(),
+            id: "42".into(),
+        },
+        on_started: None,
+    };
+    let services = opened.services.clone();
+    with_window(cx, window, |window, cx| {
+        call_sheet::open(services, request, window, cx)
+    });
+    frame(cx, window);
+    fake.release_last();
+    frame(cx, window);
+    assert_eq!(disabled(cx, window, CALL_START_ID), Some(false));
+    // The change gets no answer: only the caps and follow-ups are read
+    // again, and the operations stay current.
+    cx.executor()
+        .advance_clock(TIMEOUT + Duration::from_millis(1));
+    frame(cx, window);
+    assert_eq!(
+        text(cx, window, CAPS_ERROR_ID).as_deref(),
+        Some(DAEMON_SILENT_TEXT)
+    );
+    assert_eq!(
+        disabled(cx, window, CALL_START_ID),
+        Some(false),
+        "the caps' silence held the call sheet's Start off"
+    );
 }
 
 #[gpui_kit::test]

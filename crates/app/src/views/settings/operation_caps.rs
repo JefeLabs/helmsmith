@@ -19,8 +19,9 @@
 //!   change at a time; its answer becomes the model's caps (and when a read
 //!   of the lists began while it was out, the lists are read once more, as
 //!   that read may bring the caps from before the change); a refusal says
-//!   the daemon's sentence; no answer says so and marks the lists to be read
-//!   again.
+//!   the daemon's sentence; no answer says so and marks the caps and
+//!   follow-ups to be read again (the operations stay current, so a call
+//!   sheet's `Start` is not held off).
 //! - The daemon tells no one when the caps change: each time Agent defaults
 //!   comes into view while connected, the group reads them once more (not
 //!   while a change is out). A refusal or no answer changes nothing shown.
@@ -339,8 +340,9 @@ impl OperationCapsGroup {
                     "a change of the caps' defaults got no answer"
                 );
                 self.error = Some(DAEMON_SILENT_TEXT.to_owned());
-                // Whether it was made shows once the caps are read again.
-                ShellDispatcher::dispatch(&self.services, Action::OperationsStale, cx);
+                // Whether it was made shows once the caps are read again; the
+                // operations it cannot have changed stay current.
+                ShellDispatcher::dispatch(&self.services, Action::FollowUpsStale, cx);
             }
         }
         cx.notify();
