@@ -34,6 +34,7 @@ use crate::view_models::{
     NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::CommandOutcome;
+use crate::views::input_form::menu_entry_with_line;
 
 impl AgentsPane {
     /// The New agent button's click when it is not a picker, or an item of
@@ -368,7 +369,7 @@ fn program_menu(
         let id = new_agent_program_item_id(program);
         menu = match picker {
             _ if !choice.usable => {
-                menu.item(program_entry(id, text, choice.line.clone(), muted).disabled(true))
+                menu.item(menu_entry_with_line(id, text, choice.line.clone(), muted).disabled(true))
             }
             Some(entries) => {
                 let mut listed = menu.label(text);
@@ -396,13 +397,13 @@ fn program_menu(
             }
             None => {
                 let pane = pane.clone();
-                menu.item(
-                    program_entry(id, text, None, muted).on_click(move |_, window, cx| {
+                menu.item(menu_entry_with_line(id, text, None, muted).on_click(
+                    move |_, window, cx| {
                         let _ = pane.update(cx, |pane, cx| {
                             pane.on_new_agent_with(Some(program), window, cx)
                         });
-                    }),
-                )
+                    },
+                ))
             }
         };
     }
@@ -441,26 +442,4 @@ fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla) -> PopupMenuI
             )
     })
     .checked(entry.preselected)
-}
-
-/// A program's item: `text`, and for a program that cannot run agents its
-/// line under the text, muted, and at the end of its accessible label.
-fn program_entry(id: ElementId, text: String, line: Option<String>, muted: Hsla) -> PopupMenuItem {
-    let label = match &line {
-        Some(line) => format!("{text}, {line}"),
-        None => text.clone(),
-    };
-    PopupMenuItem::element(move |_, _| {
-        v_flex()
-            .id(id.clone())
-            .role(Role::Group)
-            .test_support()
-            .aria_label(label.clone())
-            .text_sm()
-            .child(text.clone())
-            .children(
-                line.clone()
-                    .map(|line| div().text_xs().text_color(muted).child(line)),
-            )
-    })
 }

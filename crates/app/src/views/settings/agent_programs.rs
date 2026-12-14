@@ -40,14 +40,15 @@ use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::label::Label;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{
-    h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+    h_flex, v_flex, ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
+    WindowExt as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
@@ -76,6 +77,7 @@ use crate::shell_state::{ConnectionEvent, ConnectionState, ShellServices};
 use crate::sign_ins_vm::{where_of, Where};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
+use crate::views::input_form::menu_entry_with_line;
 use crate::views::model_text::opens_a_link;
 
 /// The whole group, from the Program caption to Check again's error line.
@@ -773,19 +775,15 @@ impl AgentProgramsGroup {
         let choices = program_choices(status, place);
         let muted = paint.muted_foreground;
         let group = cx.entity().downgrade();
+        let disabled = busy.is_some() || current.is_none() || status.is_none();
         v_flex()
             .w_full()
             .gap_1p5()
             .child(caption(PROGRAM_CAPTION, paint))
             .child(
                 div().child(crate::views::overlay::dropdown_menu(
-                    Button::new(PROGRAM_MENU_ID)
-                        .label(label)
-                        .outline()
-                        .small()
-                        .dropdown_caret(true)
-                        .loading(busy == Some(DefaultsControl::Program))
-                        .disabled(busy.is_some() || current.is_none() || status.is_none()),
+                    menu_button(PROGRAM_MENU_ID, label, disabled, paint)
+                        .loading(busy == Some(DefaultsControl::Program)),
                     move |menu, _, _| program_menu(menu, &choices, current, muted, &group),
                 )),
             )
@@ -935,13 +933,8 @@ impl AgentProgramsGroup {
             .child(caption(text, paint))
             .child(
                 div().child(crate::views::overlay::dropdown_menu(
-                    Button::new(button)
-                        .label(shown)
-                        .outline()
-                        .small()
-                        .dropdown_caret(true)
-                        .loading(busy == Some(control))
-                        .disabled(busy.is_some() || !read),
+                    menu_button(button, shown, busy.is_some() || !read, paint)
+                        .loading(busy == Some(control)),
                     move |menu, _, _| setting_items(menu, &items, &group),
                 )),
             )
@@ -1046,6 +1039,29 @@ fn caption(text: &'static str, paint: &Paint) -> impl IntoElement {
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(paint.muted_foreground)
+}
+
+/// A menu's button, `disabled` or not: `label` and a caret after it, both in
+/// the region's text, muted while it is disabled. The kit draws its own
+/// caret in its normal tone even when disabled, so the caret is drawn here.
+fn menu_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    paint: &Paint,
+) -> Button {
+    let tone = if disabled {
+        paint.muted_foreground
+    } else {
+        paint.foreground
+    };
+    Button::new(id)
+        .label(label)
+        .outline()
+        .small()
+        .text_color(tone)
+        .child(Icon::new(IconName::ChevronDown).small().text_color(tone))
+        .disabled(disabled)
 }
 
 /// The warning mark before a line.
@@ -1180,8 +1196,9 @@ fn confirm_install(
     });
 }
 
-/// The Program menu: every program, the stored default checked; one that
-/// cannot run agents disabled, with its line, and never sent.
+/// The Program menu: every program by its name, the stored default checked;
+/// one that cannot run agents disabled, with its line under its name, muted,
+/// and at the end of its accessible label, and never sent.
 fn program_menu(
     mut menu: PopupMenu,
     choices: &[ProgramChoiceVm],
@@ -1191,9 +1208,14 @@ fn program_menu(
 ) -> PopupMenu {
     for choice in choices {
         let program = choice.program;
-        let item = program_entry(choice, muted)
-            .checked(current == Some(program))
-            .disabled(!choice.usable);
+        let item = menu_entry_with_line(
+            program_item_id(program),
+            program.name().to_owned(),
+            choice.line.clone(),
+            muted,
+        )
+        .checked(current == Some(program))
+        .disabled(!choice.usable);
         menu = menu.item(if choice.usable {
             let group = group.clone();
             item.on_click(move |_, window, cx| {
@@ -1226,31 +1248,6 @@ fn setting_items(
         );
     }
     menu
-}
-
-/// A program's entry: its name, and for one that cannot run agents its
-/// line under the name, muted, and at the end of its accessible label.
-fn program_entry(choice: &ProgramChoiceVm, muted: Hsla) -> PopupMenuItem {
-    let id = program_item_id(choice.program);
-    let name = choice.program.name();
-    let line = choice.line.clone();
-    let label = match &line {
-        Some(line) => format!("{name}, {line}"),
-        None => name.to_owned(),
-    };
-    PopupMenuItem::element(move |_, _| {
-        v_flex()
-            .id(id.clone())
-            .role(Role::Group)
-            .test_support()
-            .aria_label(label.clone())
-            .text_sm()
-            .child(name)
-            .children(
-                line.clone()
-                    .map(|line| div().text_xs().text_color(muted).child(line)),
-            )
-    })
 }
 
 #[cfg(test)]

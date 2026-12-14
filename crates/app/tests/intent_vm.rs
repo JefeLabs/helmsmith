@@ -213,6 +213,8 @@ fn a_card_names_a_program_that_is_not_the_default() {
             .map(str::to_owned)
             .collect()
     };
+    // Right after the intent's state word.
+    assert_eq!(&parts(AgentProgram::ClaudeCode)[1..3], ["Queued", "agy"]);
     assert!(parts(AgentProgram::ClaudeCode)
         .iter()
         .any(|part| part == "agy"));
@@ -226,11 +228,31 @@ fn a_sent_card_always_names_its_agents_program() {
     let me = intent("me", IntentState::Queued, Phase::Review);
     let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
     let sent = sent_by("Fix zoom", 5, &mercury);
+    let venus = smithagents_core::agent::Agent {
+        program: AgentProgram::Agy,
+        ..agent_of(&me, "Venus", AgentState::Working, false)
+    };
+    let sent_by_venus = sent_by("Fix pan", 6, &venus);
     for default in [AgentProgram::ClaudeCode, AgentProgram::Agy] {
-        let meta = intent_cards_for(&[&sent], &[&mercury], IntentFilterChoice::All, now, default)
-            [0]
-        .meta
-        .clone();
+        let cards = intent_cards_for(
+            &[&sent, &sent_by_venus],
+            &[&mercury, &venus],
+            IntentFilterChoice::All,
+            now,
+            default,
+        );
+        // Each agent's own program, after the state word and before the
+        // agent's state.
+        for (card, program) in cards.iter().zip(["Claude Code", "agy"]) {
+            let parts: Vec<&str> = card.meta.split(" | ").collect();
+            assert_eq!(
+                parts[1..4],
+                ["Sent", program, "working"],
+                "{default:?}: {}",
+                card.meta
+            );
+        }
+        let meta = &cards[0].meta;
         assert!(
             meta.split(" | ").any(|part| part == "Claude Code"),
             "{default:?}: {meta}"

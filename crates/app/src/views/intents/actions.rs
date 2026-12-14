@@ -10,10 +10,10 @@
 //!   limit).
 //! - The Program menu: `Default (…)`, naming the runtime's default program,
 //!   then every program, the intent's choice checked; one that cannot run
-//!   agents is disabled, with its line, and never sent. A choice asks the daemon to set the intent's
-//!   program, and the button reads the daemon's copy once it arrives. The
-//!   button is disabled while a command runs and while the programs status
-//!   is unknown.
+//!   agents is disabled, with its line, and never sent. A choice asks the
+//!   daemon to set the intent's program, and the button reads the daemon's
+//!   copy once it arrives. The button is disabled, its text and caret muted,
+//!   while a command runs and while the programs status is unknown.
 //! - Sent: "Open chat", which selects the intent's agent and opens its tab
 //!   (disabled, with the tooltip "The agent was closed", once the model no
 //!   longer has the agent), and "Mark resolved…", which asks first (in the
@@ -56,11 +56,11 @@ use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, AnyElement, App, ClipboardItem, Context, Entity, Hsla, InteractiveElement as _,
+    div, px, AnyElement, App, ClipboardItem, Context, Entity, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
@@ -86,6 +86,7 @@ use crate::secrets_vm::sends_to_secrets;
 use crate::shell_state::{ChromeState, ShellDispatcher};
 use crate::sign_ins_vm::where_of;
 use crate::view_models::NOT_CONNECTED_TEXT;
+use crate::views::input_form::menu_entry_with_line;
 use crate::views::model_text::opens_a_link;
 use crate::views::question::{self, Question};
 use crate::views::settings::open_secrets_button;
@@ -268,12 +269,16 @@ impl IntentsPane {
         // The choices are empty only while the status is unknown.
         let disabled = self.busy().is_some() || choices.is_empty();
         let muted = paint.muted_foreground;
+        // The kit draws its own caret in its normal tone even when disabled:
+        // the caret is drawn here, muted with the text while disabled.
+        let tone = if disabled { muted } else { paint.foreground };
         let pane = cx.entity().downgrade();
         let button = Button::new(INTENT_PROGRAM_ID)
             .label(intent_choice_text(current, default))
             .outline()
             .small()
-            .dropdown_caret(true)
+            .text_color(tone)
+            .child(Icon::new(IconName::ChevronDown).small().text_color(tone))
             .loading(self.busy() == Some(Busy::Program))
             .disabled(disabled);
         vec![
@@ -657,7 +662,8 @@ fn open_chat_button(agent: Option<AgentId>, cx: &Context<IntentsPane>) -> Button
 
 /// Intent `id`'s Program menu: `Default (…)` naming `default`, then each
 /// program of `choices`, `current` (the intent's choice) checked. A program
-/// that cannot run agents is disabled, with its line, and never sent.
+/// that cannot run agents is disabled, with its line under its name, muted,
+/// and at the end of its accessible label, and never sent.
 fn program_menu(
     mut menu: PopupMenu,
     choices: &[ProgramChoiceVm],
@@ -667,6 +673,7 @@ fn program_menu(
     muted: Hsla,
     pane: &WeakEntity<IntentsPane>,
 ) -> PopupMenu {
+    menu = menu.max_w(px(420.));
     // The default first: it can always be chosen, and has no line.
     let entries = std::iter::once((None, true, None)).chain(
         choices
@@ -674,9 +681,14 @@ fn program_menu(
             .map(|choice| (Some(choice.program), choice.usable, choice.line.clone())),
     );
     for (program, usable, line) in entries {
-        let item = program_entry(program, intent_choice_text(program, default), line, muted)
-            .checked(current == program)
-            .disabled(!usable);
+        let item = menu_entry_with_line(
+            intent_program_item_id(program),
+            intent_choice_text(program, default),
+            line,
+            muted,
+        )
+        .checked(current == program)
+        .disabled(!usable);
         menu = menu.item(if usable {
             let pane = pane.clone();
             item.on_click(move |_, window, cx| {
@@ -687,39 +699,6 @@ fn program_menu(
         });
     }
     menu
-}
-
-/// An entry of the Program menu: `text`, and for a program that cannot run
-/// agents its line under the text, muted, and at the end of its accessible
-/// label.
-fn program_entry(
-    choice: Option<AgentProgram>,
-    text: String,
-    line: Option<String>,
-    muted: Hsla,
-) -> PopupMenuItem {
-    let id = intent_program_item_id(choice);
-    let label = match &line {
-        Some(line) => format!("{text}, {line}"),
-        None => text.clone(),
-    };
-    // gpui-component gives an element item's menu-item node no name
-    // (`PopupMenuItem::a11y_label` is `None` for it), so the entry carries
-    // its own named node; its lines are plain text, so a screen reader does
-    // not read them a second time.
-    PopupMenuItem::element(move |_, _| {
-        v_flex()
-            .id(id.clone())
-            .role(Role::Group)
-            .test_support()
-            .aria_label(label.clone())
-            .text_sm()
-            .child(text.clone())
-            .children(
-                line.clone()
-                    .map(|line| div().text_xs().text_color(muted).child(line)),
-            )
-    })
 }
 
 /// "Not done: …" ([`not_done_text`]), a status in `muted-foreground`.
