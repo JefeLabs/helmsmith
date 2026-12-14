@@ -1,7 +1,8 @@
 # Runtime markers: the shape of an agent's status dot (Design)
 
-Status: written 2026-12-14 for decision 358. Small: one plan. Amends decision 313 and the
-Workspace-runtimes design's D26 (`2026-11-30-workspace-runtimes-design.md`).
+Status: written 2026-12-14 for decision 358; rulings in decision 367 (accepted, with 313's cue
+built here). Small: one plan, `docs/superpowers/plans/2026-12-14-runtime-markers.md`. Amends
+decision 313 and the Workspace-runtimes design's D26 (`2026-11-30-workspace-runtimes-design.md`).
 
 Legend: **[owner]** = the owner's words. **[my call]** = the designer's, collected at the end.
 
@@ -16,9 +17,10 @@ dot's color and fill keep saying the agent's state.
 ## Goals, non-goals, anti-goals
 
 - Goals: a shape per runtime that another's Add or removal never changes; every agent and
-  runtime status dot in its runtime's shape; one runtime looks exactly as today (circles); the
-  selector, its menu, the popover and the start page as the legend; the runtime spoken.
-- Non-goals: changing a shape in the app; B3 plans 3 and 4; decision 313's cue (section 6).
+  runtime status dot in its runtime's shape; one runtime keeps circles; done and stopped get a
+  fill of their own (decision 313, section 6); the selector, its menu, the popover and the start
+  page as the legend; the runtime spoken.
+- Non-goals: changing a shape in the app; B3 plans 3 and 4.
 - Anti-goals: a shape never says a state, a color never says a runtime; no daemon, wire or
   database change.
 
@@ -103,14 +105,15 @@ each row from its own runtime with `runtime_shape` and changes nothing else.
 ### 3. Drawing [my call]
 
 `status_dot(style: DotStyle, shape: RuntimeShape, size: f32, color: Hsla) -> Div` keeps its
-`Div`, its box and its callers' ids and layout. The **circle is drawn as today** (a quad), so
-one runtime is unchanged pixel for pixel. Every test that reads a dot's color through
-`painted_at` today opens one runtime; none reads the selector's dot (`RUNTIME_DOT_ID`), and the
-held-queue mark stays a circle. The other four shapes are a `canvas`, one path through
-`PathBuilder::fill()` and `paint_path` (a path that fails to build paints nothing; no `unwrap`).
-Each dot holds one child `div` that fills its box, with the new id `dot_shape_id(shape)`
-("dot-shape-triangle", "dot-shape-circle"): the canvas's holder, empty for the circle, and the
-tests' hook.
+`Div`, its box and its callers' ids and layout. The **circle is drawn with quads in every fill**
+(solid and ring exactly as today), so one runtime's idle, working and quiet dots are unchanged
+pixel for pixel; done and stopped change on every shape (section 6). Every test that reads a
+dot's color through `painted_at` today opens one runtime; none reads the selector's dot
+(`RUNTIME_DOT_ID`), and the held-queue mark stays a circle. The other four shapes are a
+`canvas`, one path through `PathBuilder::fill()` and `paint_path` (a path that fails to build
+paints nothing; no `unwrap`). Each dot holds one child `div` that fills its box, with the new id
+`dot_look_id(shape, fill)` ("dot-triangle-split", "dot-circle-ring"): the drawing's holder and
+the tests' hook.
 
 **Sizes** are in px, as today's dot is, so they do not follow the text size. A new module
 `crates/app/src/dot_shapes.rs` has the pure geometry: `outline(shape, size) -> Vec<[f32; 2]>`,
@@ -129,10 +132,10 @@ Every vertex is within 0.7 d (5.6 px) of the centre: inside the compact marker's
 the chat header ring's 12 px opening. A shape overhangs its 8 px box by at most 1.6 px, into the
 row's 6 px gap before the name; line 2's indent stays `ROW_DOT`.
 
-**Fill.** Filled: the outline. **Hollow (idle):** the outline and, inside it, the same shape at
-half the size as a hole (even-odd): today's ring is exactly that for the circle (r 4, hole 2).
-**Dimmed (quiet):** the div's `opacity(0.5)`, which `paint_path` applies. Color: the state's
-token, as today.
+**Fill** (section 6 gives each state's). Solid: the outline. **Ring:** the outline and, inside
+it, the same shape at half the size as a hole (even-odd): today's ring is exactly that for the
+circle (r 4, hole 2). **Dimmed:** the div's `opacity(0.5)`, which `paint_path` applies. Color:
+the state's token, as today.
 
 ### 4. Where it shows
 
@@ -162,12 +165,41 @@ follows the state:
 No log line takes a label: `AgentRowVm`'s `Debug` prints its length, and no log prints an
 `IntentCardVm`.
 
-### 6. Decision 313
+### 6. The state's fill, with decision 313's cue (decision 367)
 
-313 (unbuilt) gives done and stopped "dot shapes of their own". The outline is now the runtime's
-**[owner, 358]**, so 313 is amended [my call]: its branch gives them a cue **inside** the outline
-(a fill of their own, say a hole with a centre for done), never another outline. Until then
-filled, hollow and dimmed stay the second cue. Docs that call the fill the dot's "shape"
+313 gave done and stopped "dot shapes of their own"; the outline is now the runtime's
+**[owner, 358]**, so they get a fill of their own inside it, built in this plan **[decision 367]**.
+`DotStyle { token, fill: DotFill, dimmed }` replaces `filled: bool`:
+
+```rust
+// crates/app/src/view_models.rs
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DotFill { Solid, Ring, Half, Split } // as_str: "solid" | "ring" | "half" | "split"
+```
+
+| State | Token | Fill | Dimmed | What it looks like |
+|---|---|---|---|---|
+| idle | `muted-foreground` | Ring | no | hollow: the outline with a half-size hole (today) |
+| working | `status-info` | Solid | no | filled (today) |
+| quiet | `status-info` | Solid | yes | filled, at half opacity (today) |
+| done | `status-ok` | Half | no | filled below the middle of its height; above it, the ring |
+| stopped unexpectedly | `status-error` | Split | no | filled, cut across by an unpainted band 0.25 d tall (2 px) centred on the middle of its height |
+
+**The middle of its height** is halfway between the outline's top and bottom: the centre for the
+circle, square and star, 0.175 d above it for the triangle, 0.055 d for the pentagon. So no part is
+thin at 8 px: Split's two pieces are each at least 2.5 px tall (the square's), Half's filled part
+at least 3.5 px, and Ring's edges at least 1.35 px. Any two states differ in fill or dimming,
+never in color alone. Both themes: an unpainted part shows the surface under the dot (the row, a
+selected row, the compact disc), and a painted one is the state's token, as today, so the
+contrast is today's. `intent_dot` maps its `filled` to Solid or Ring; a Sent intent's dot is still
+its agent's; `card_dot` is Solid.
+
+**Drawing.** Paths: Half paints the ring's outlines with a content mask above the middle line and
+the solid outline with one below it (`window.with_content_mask`); Split paints the solid outline
+twice, masked to above and below the band. The circle stays quads: Half is the ring div and the
+disc div, each inside a box with `overflow_hidden` that keeps its half; Split is the disc in two
+such boxes, one each side of the band. A test reading a dot's color reads a quarter of the box
+below its centre, which is painted in every fill but Ring. Docs that call the fill a "shape"
 (`agents/mod.rs` ~24, `DotStyle`'s doc) say "fill".
 
 ## Approaches considered
@@ -186,7 +218,10 @@ of our own (the repo embeds no SVG copy; two files per shape).
 
 - `tests/dot_shapes.rs`: per shape, the vertex count (3, 4, 5, 12), every vertex within 0.7 d,
   the shoelace area within 80% to 101% of the circle's, the hole the outline halved, the
-  square's top edge horizontal.
+  square's top edge horizontal; the middle of each height; Split's band 0.25 d with two pieces at
+  least 0.3 d tall, and Half's filled part at least 0.4 d.
+- `tests/view_models.rs`: each state's fill (the table in section 6), and any two states differ in
+  fill or dimming; `tests/intent_vm.rs`: an intent's own dots are Solid or Ring.
 - `tests/workspace_runtimes.rs`, `tests/workspaces_older_app.rs`: `next_shape`; Add gives the
   next; a file without `shape` reads circle, triangle, square and writes them at the next save;
   removing the first keeps the second's shape; a pair's survivor becomes the circle; a sixth
@@ -195,9 +230,11 @@ of our own (the repo embeds no SVG copy; two files per shape).
 - `tests/workspace_vm.rs`, `tests/view_models.rs`, `tests/intent_vm.rs`: `runtime_shape`, the
   legend's `shape` fields, the labels with and without a runtime.
 - UI (`agents_pane.rs`, `intents_pane.rs`, `chat_ui.rs`, `several_runtimes.rs` and its two-runtime
-  fixture): `dot-shape-triangle` in the row, marker, header, card and selector with the second
-  runtime shown; `dot-shape-circle` and today's painted color with one. `text_scale.rs`, smallest
-  and largest text: a shape's extent (centre ± 0.7 d) lies inside its row, left of the name.
+  fixture): `dot-triangle-solid` in the row, marker, header, card and selector with the second
+  runtime shown; with one, `dot-circle-<fill>` per state, a done and a stopped dot painted in
+  their tokens a quarter of the box below the centre (the two tests that read the centre today,
+  `agents_pane.rs` ~740 and `intents_pane.rs` ~363, move there). `text_scale.rs`, smallest and
+  largest text: a shape's extent (centre ± 0.7 d) lies inside its row, left of the name.
 - A path's color is not read headlessly: it is the `color` argument the circle's quad gets.
 
 ## Compatibility
@@ -216,8 +253,10 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   in a chat's header, the intents' dots, and the Runtime selector's dot. The shapes are a circle,
   a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no
   other runtime of its Workspace has, and after five the one fewest have; it keeps it when others
-  are removed. With one runtime every dot is a circle. The dot's colour and fill still say the
-  agent's state. The Runtime selector's menu, the runtime's popover and the runtime's row on the
+  are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and
+  fill say the agent's state: filled while it works, faded while its turn is quiet, hollow while
+  idle, filled in its lower half when done, and cut across the middle when it stopped
+  unexpectedly. The Runtime selector's menu, the runtime's popover and the runtime's row on the
   start page show each runtime's shape before its name, and a screen reader hears the runtime
   with each agent and intent: "Mercury, working, on build box"."
 - The selector's first bullet: "Each row starts with the runtime's shape, then its name, and has
@@ -228,19 +267,18 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   save. Any other value is kept as it came, and the runtime is drawn with the shape it would be
   given. To change a shape, edit it while SmithAgents is closed."
 - "Not built / known gaps": "**A runtime's shape is changed only in the list's file.**" A manual
-  check: "At 100% and 200% scale, in both themes, the five shapes read apart filled, hollow and
-  faded (the pentagon from the circle too), and a hollow triangle and star still show their hole."
+  check: "At 100% and 200% scale, in both themes, the five shapes read apart filled, hollow,
+  faded, half-filled and cut (the pentagon from the circle too), and a hollow triangle and star
+  still show their hole."
 
 `docs/limits.md` ~131: the popover's first line is "drawn after the runtime's shape while the
 Workspace has two or more runtimes".
 
 ## The plan, and what is left to the builder
 
-One plan, six tasks: (1) `RuntimeShape`, `next_shape` and the file's key; (2) `dot_shapes.rs`;
-(3) `status_dot` with a shape, `runtime_shape`, `shown_shape`, the rows, markers, chat header and
-intent cards; (4) the card's selector dot, compact runtime marker, menu rows and popover, and the
-page's rows; (5) the spoken labels; (6) the guides. Left to the builder: names past those above,
-and the legend's gap after the shape (the menu's own item gap).
+One plan, seven tasks (the plan's file says them). Building waits for agent programs in the app
+to merge, since both edit `view_models.rs` and `agents/mod.rs` **[decision 367]**. Left to the
+builder: names past those above, and the legend's gap after the shape (the menu's own item gap).
 
 ## Risks
 
@@ -263,5 +301,7 @@ and the legend's gap after the shape (the menu's own item gap).
    shapes; the Workspace's own dot stays a circle.
 6. Sizes match the circle's area (the triangle 81%, capped to fit); hollow is a half-size hole.
 7. Spoken: "<name>, <state>, on <runtime>", and the same for intents.
-8. Decision 313 keeps its aim, not its shapes: done and stopped get a cue inside the outline.
-9. D26's text mark at the row's end is replaced by the shape; its accessible words stay.
+8. Decision 313 keeps its aim, not its shapes: done is filled in its lower half and stopped is
+   cut across the middle, on every shape (accepted and built here, decision 367).
+9. D26's text mark at the row's end is replaced by the shape; its accessible words stay
+   (accepted, decision 367).
