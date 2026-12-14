@@ -560,18 +560,23 @@ fn agys_shared_sign_in_sentence_follows_where_it_runs() {
     assert_eq!(agy_shared_text(&here(), true, Some(true)), None);
     assert_eq!(agy_shared_text(&here(), true, None), None);
     assert_eq!(
-        agy_uses_key(Some(&overview_with(&["GEMINI_API_KEY"]))),
+        agy_on_own_sign_in(Some(&overview_with(&["GEMINI_API_KEY"]))),
         Some(true)
     );
-    assert_eq!(agy_uses_key(Some(&overview_with(&[]))), Some(false));
     assert_eq!(
-        agy_uses_key(Some(&SignInsOverview {
+        agy_on_own_sign_in(Some(&overview_with(&["AGY_ADC_AUTH"]))),
+        Some(true),
+        "Google Cloud credentials are agy's own sign-in too"
+    );
+    assert_eq!(agy_on_own_sign_in(Some(&overview_with(&[]))), Some(false));
+    assert_eq!(
+        agy_on_own_sign_in(Some(&SignInsOverview {
             interval_mins: None,
             sign_ins: vec![]
         })),
         None
     );
-    assert_eq!(agy_uses_key(None), None);
+    assert_eq!(agy_on_own_sign_in(None), None);
 }
 
 #[test]
@@ -580,7 +585,7 @@ fn a_block_has_the_parts_its_state_allows() {
     let facts = BlockFacts {
         place: &place,
         others_here: false,
-        agy_uses_key: Some(false),
+        agy_on_own_sign_in: Some(false),
         defaults: None,
         limits: None,
         now: now(),
@@ -667,7 +672,7 @@ fn a_stored_model_or_level_the_list_lacks_is_kept_and_checked() {
     let facts = BlockFacts {
         place: &place,
         others_here: false,
-        agy_uses_key: None,
+        agy_on_own_sign_in: None,
         defaults: Some(&stored),
         limits: None,
         now: now(),
@@ -731,7 +736,7 @@ fn nothing_private_is_printed() {
     let facts = BlockFacts {
         place: &place,
         others_here: false,
-        agy_uses_key: Some(false),
+        agy_on_own_sign_in: Some(false),
         defaults: Some(&stored),
         limits: None,
         now: now(),

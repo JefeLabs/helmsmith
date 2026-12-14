@@ -41,7 +41,7 @@ use smithagents_theme::native::NativeTheme;
 
 use crate::link::{SignInAnswer, SignInCommands};
 use crate::model::Connection;
-use crate::programs_vm::{agy_shared_text, agy_uses_key};
+use crate::programs_vm::{agy_on_own_sign_in, agy_shared_text};
 use crate::secrets_vm::{
     secret_error_text, StateTone, CHECKING_LABEL, CHECK_NOW_LABEL, OPEN_SECRETS_LABEL,
 };
@@ -756,13 +756,14 @@ impl SignInRows {
     }
 
     /// agy's shared sign-in sentence, for agy's row: whose Google sign-in it
-    /// uses and who shares it, while the overview says agy uses no API key.
+    /// uses and who shares it, while the overview says agy runs on no
+    /// sign-in of its own (no API key, no Google Cloud credentials).
     fn agy_shared(&self, cx: &App) -> Option<String> {
         let meta = self.meta.read(cx);
         agy_shared_text(
             &where_of(meta.shown_runtime()),
             meta.others_here(),
-            agy_uses_key(self.sign_ins.read(cx).sign_ins()),
+            agy_on_own_sign_in(self.sign_ins.read(cx).sign_ins()),
         )
     }
 

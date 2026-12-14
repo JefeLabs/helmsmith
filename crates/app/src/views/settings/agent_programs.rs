@@ -67,7 +67,7 @@ use crate::intent_vm::body_link_opens;
 use crate::isolation_vm::EngineMark;
 use crate::link::LinkError;
 use crate::programs_vm::{
-    agy_uses_key, git_settings_line, install_question, installed_text, program_block,
+    agy_on_own_sign_in, git_settings_line, install_question, installed_text, program_block,
     program_choices, program_status, with_effort, with_model, with_program, BlockFacts, GitLineVm,
     InstallOfferVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm, AGENT_PROGRAMS_CAPTION,
     AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, EFFORT_CAPTION, INSTALLING_LABEL,
@@ -999,7 +999,7 @@ impl Render for AgentProgramsGroup {
         let facts = BlockFacts {
             place: &place,
             others_here: meta.others_here(),
-            agy_uses_key: agy_uses_key(self.services.sign_ins.read(cx).sign_ins()),
+            agy_on_own_sign_in: agy_on_own_sign_in(self.services.sign_ins.read(cx).sign_ins()),
             defaults,
             limits: intents.limits(),
             now: conn.now().with_timezone(&Utc),

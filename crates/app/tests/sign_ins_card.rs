@@ -762,7 +762,7 @@ fn claude_held_overview(reason: Option<SignInHoldReason>) -> SignInsOverview {
 }
 
 #[gpui_kit::test]
-fn a_held_program_marks_the_runtime_and_its_popover_says_why(cx: &mut TestAppContext) {
+fn a_held_sign_in_marks_the_runtime_and_its_popover_says_why(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_reduce_motion(true));
     let opened = open(cx, Value::Null);
     let window = opened.window;

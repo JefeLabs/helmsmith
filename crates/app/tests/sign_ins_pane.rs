@@ -2927,14 +2927,27 @@ fn agys_row_says_whose_google_sign_in_it_uses(cx: &mut TestAppContext) {
         .update(cx, |meta, cx| meta.set_others_here(true, cx));
     assert!(label_of(cx, window, id.clone())
         .is_some_and(|t| t.contains("the same as every runtime of yours here")));
-    let keyed = SignInsOverview {
-        interval_mins: Some(15),
-        sign_ins: vec![agy_row(&["GEMINI_API_KEY"])],
-    };
-    opened.state.update(cx, |state, cx| {
-        state.dispatch(Action::SignInsLoaded(keyed), cx)
-    });
-    assert!(!is_shown(cx, window, id));
+    for own in ["GEMINI_API_KEY", "AGY_ADC_AUTH"] {
+        let keyed = SignInsOverview {
+            interval_mins: Some(15),
+            sign_ins: vec![agy_row(&[own])],
+        };
+        opened.state.update(cx, |state, cx| {
+            state.dispatch(Action::SignInsLoaded(keyed), cx)
+        });
+        assert!(
+            is_shown(
+                cx,
+                window,
+                sign_in_row_id(SignInPlace::Settings, "agents:agy")
+            ),
+            "agy's row is drawn under {own}"
+        );
+        assert!(
+            !is_shown(cx, window, id.clone()),
+            "no shared sentence under {own}"
+        );
+    }
 }
 
 #[gpui_kit::test]

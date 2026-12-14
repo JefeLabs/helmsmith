@@ -1940,7 +1940,7 @@ New agent's click stays as built and sends `program: None` (the runtime's defaul
   pub const AGENT_CARD_WARNING_ID: &str = "agent-card-program-warning";
   ```
 
-The label is `NAME, PROGRAM, STATE`, then the marks and the title as built (Decision 12); a warned program's part is `PROGRAM is held` or `PROGRAM cannot run` (decision 368). `program` is `RowProgramVm { name, token: "status-warn" }` while `warnings` names the agent's program; else `"muted-foreground"` while `default` is `Some` and is not the agent's program; else `None`. Line 1 draws the dot (unchanged: `state_dot`), the name (its `Label` inside a `div` with the id `agent_name_id` and `test_support`, `min_w_0` so the name still truncates), then `program` (`agent_program_id`: a `flex_none` `div` holding a small `Label`, as a mark is drawn, its color `region_token_paint(native, Region::LeftPane, token, cx)` as the dot's is read), then the marks. Line 2 is unchanged. `AgentRowVm`'s `Debug` prints `program` and whether `program_warning` and `program_note` are there, never their text; `AgentCardVm`'s does the same for `note` and `warning`. The pane builds `RowPrograms` from `intents.agent_defaults().map(|defaults| defaults.program)`, `program_warnings(intents.programs(), &where_of(meta.shown_runtime()), intents.limits(), now, zone)` and `program_notes(intents.programs())`, with `now` and `zone` from the connection. `CardSources` gains `connection` for the same `now` and `zone`, and `card_of` gives the card its agent's program's note and warning, found the same way, after the details (D7 plan 2's Operation detail among them). The card draws the note (`AGENT_CARD_NOTE_ID`, plain) and then the warning (`AGENT_CARD_WARNING_ID`, `status-warn`) under the details, so it ends with the warning when there is one.
+The label is `NAME, PROGRAM, STATE`, then the marks and the title as built (Decision 12); a warned program's part is `PROGRAM is held` or `PROGRAM cannot run` (decision 368). `program` is `RowProgramVm { name, token: "status-warn" }` while `warnings` names the agent's program; else `"muted-foreground"` while `default` is `Some` and is not the agent's program; else `None`. Line 1 draws the dot (unchanged: `state_dot`), the name (its `Label` inside a `div` with the id `agent_name_id` and `test_support`, `min_w_0` so the name still truncates), then `program` (`agent_program_id`: a `flex_none` `div` holding a small `Label`, as a mark is drawn, its color `region_token_paint(native, Region::LeftPane, token, cx)` as the dot's is read), then the marks. Line 2 is unchanged. `AgentRowVm`'s `Debug` prints `program` and whether `program_warning` and `program_note` are there, never their text (both fields were removed by decision 368: see the note in `AgentRowVm` above); `AgentCardVm`'s does the same for `note` and `warning`. The pane builds `RowPrograms` from `intents.agent_defaults().map(|defaults| defaults.program)`, `program_warnings(intents.programs(), &where_of(meta.shown_runtime()), intents.limits(), now, zone)` and `program_notes(intents.programs())`, with `now` and `zone` from the connection. `CardSources` gains `connection` for the same `now` and `zone`, and `card_of` gives the card its agent's program's note and warning, found the same way, after the details (D7 plan 2's Operation detail among them). The card draws the note (`AGENT_CARD_NOTE_ID`, plain) and then the warning (`AGENT_CARD_WARNING_ID`, `status-warn`) under the details, so it ends with the warning when there is one.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1988,6 +1988,7 @@ The label is `NAME, PROGRAM, STATE`, then the marks and the title as built (Deci
       };
       let noted_row = row(&noted);
       assert_eq!(noted_row.program, None);
+      // (`program_warning` and `program_note` were removed by decision 368: see the note in `AgentRowVm` above.)
       assert_eq!(noted_row.program_warning, None);
       assert_eq!(noted_row.program_note.as_deref(), Some("agy did not say its version; SmithAgents runs it anyway."));
   }
@@ -2001,6 +2002,7 @@ The label is `NAME, PROGRAM, STATE`, then the marks and the title as built (Deci
           notes: vec![],
       };
       let row = agent_rows_with([&codex], None, &[], |_| None, &programs).remove(0);
+      // (`program_warning` was removed by decision 368: see the note in `AgentRowVm` above.)
       assert_eq!(row.program_warning.as_deref(), Some("This daemon cannot run Codex yet."));
       let printed = format!("{row:?} {programs:?}");
       assert!(!printed.contains("cannot run"), "{printed}");

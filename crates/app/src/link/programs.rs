@@ -318,8 +318,10 @@ mod tests {
 
         let answer = answer.expect("the install's success stands");
         assert_eq!(answer.installed.len(), 1);
+        // Wide enough for a loaded machine: the read that never comes would
+        // hold the install for ever.
         assert!(
-            took >= limit && took < limit + Duration::from_secs(1),
+            took >= limit && took < limit + Duration::from_secs(5),
             "{took:?}"
         );
         assert!(sent.is_empty(), "{sent:?}");

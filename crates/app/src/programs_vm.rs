@@ -59,8 +59,9 @@ pub const INTENT_PROGRAM_CAPTION: &str = "Program:";
 
 /// The end of an `unknown_version` program's status line.
 const VERSION_UNREAD: &str = "Its version could not be read; it runs anyway.";
-/// The variable that gives agy a sign-in of its own.
-const GEMINI_API_KEY: &str = "GEMINI_API_KEY";
+/// The variables that give agy a sign-in of its own: a Gemini API key, or
+/// the machine's Google Cloud credentials.
+const AGY_OWN_SIGN_INS: [&str; 2] = ["GEMINI_API_KEY", "AGY_ADC_AUTH"];
 /// The end of agy's shared sign-in sentence.
 const OWN_SIGN_IN: &str = "To give this runtime a sign-in of its own, give it a Gemini API key (GEMINI_API_KEY in Secrets).";
 /// The name the install route gives Node.js (`InstallItem::node`).
@@ -571,22 +572,35 @@ pub fn installed_text(installed: &[InstallItem]) -> Option<String> {
     Some(format!("Installed: {}.", said.join(", ")))
 }
 
-/// Whether agy's agents row in the sign-ins overview names a Gemini API
-/// key among its variables; `None` without an overview or an agy row.
-pub fn agy_uses_key(overview: Option<&SignInsOverview>) -> Option<bool> {
+/// Whether agy's agents row in the sign-ins overview names a sign-in of
+/// agy's own among its variables: a Gemini API key or Google Cloud
+/// credentials (`AGY_OWN_SIGN_INS`); `None` without an overview or an agy
+/// row. It reads only the names Secrets assign: a key or credentials the
+/// daemon inherited from its own environment are not among them.
+pub fn agy_on_own_sign_in(overview: Option<&SignInsOverview>) -> Option<bool> {
     let row = overview?
         .sign_ins
         .iter()
         .find(|row| row.kind == SignInKind::Agents && row.program == Some(AgentProgram::Agy))?;
     let agents = row.agents.as_ref()?;
-    Some(agents.variables.iter().any(|name| name == GEMINI_API_KEY))
+    Some(
+        agents
+            .variables
+            .iter()
+            .any(|name| AGY_OWN_SIGN_INS.contains(&name.as_str())),
+    )
 }
 
 /// Whose Google sign-in agy uses at `place`, and who shares it; `None`
-/// unless it is known that agy uses no API key there. `others_here`: another
-/// runtime of the app's list runs on this computer.
-pub fn agy_shared_text(place: &Where, others_here: bool, uses_key: Option<bool>) -> Option<String> {
-    if uses_key != Some(false) {
+/// unless it is known that agy runs on no sign-in of its own there
+/// ([`agy_on_own_sign_in`]). `others_here`: another runtime of the app's
+/// list runs on this computer.
+pub fn agy_shared_text(
+    place: &Where,
+    others_here: bool,
+    own_sign_in: Option<bool>,
+) -> Option<String> {
+    if own_sign_in != Some(false) {
         return None;
     }
     let shared = match place {
@@ -662,7 +676,7 @@ pub fn with_effort(
 pub struct BlockFacts<'a> {
     pub place: &'a Where,
     pub others_here: bool,
-    pub agy_uses_key: Option<bool>,
+    pub agy_on_own_sign_in: Option<bool>,
     pub defaults: Option<&'a AgentDefaults>,
     pub limits: Option<&'a LimitsStatus>,
     pub now: DateTime<Utc>,
@@ -733,7 +747,7 @@ impl fmt::Debug for ProgramBlockVm {
 pub fn program_block(entry: &ProgramStatus, facts: &BlockFacts<'_>) -> ProgramBlockVm {
     let program = entry.program;
     let agy_lines = if program == AgentProgram::Agy {
-        let shared = agy_shared_text(facts.place, facts.others_here, facts.agy_uses_key);
+        let shared = agy_shared_text(facts.place, facts.others_here, facts.agy_on_own_sign_in);
         [
             Some(AGY_FAQ_TEXT.to_owned()),
             shared,

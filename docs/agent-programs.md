@@ -408,7 +408,7 @@ Agent defaults opens with **Program** and the **Agent programs** group, above **
   | `ok` | `Version 2.1.332 · /path/to/claude` (without a path, `Version 2.1.332`; without a version, none) |
   | `missing` | `Not installed on this computer.`; for a runtime on another machine, `Not installed on build.example.` (the machine of its SSH destination) |
   | `unknown_version` | `Installed at /path/to/agy. Its version could not be read; it runs anyway.` (without a path, `Its version could not be read; it runs anyway.`), after the warning mark |
-  | `too_old` | `Version 2.1.200 is older than 2.1.331, the oldest SmithAgents works with. Update it, then Check again.` (the daemon's sentence when the status lacks a version) |
+  | `too_old` | `Version 2.1.200 is older than 2.1.331, the oldest SmithAgents works with. Update it, then Check again.` (the daemon's sentence when the status lacks the version or the minimum) |
   | `unsupported` | the daemon's sentence (`This daemon cannot run Codex yet.`, or agy's refusal of `--gemini_dir`, [every sentence](#every-sentence)); from a daemon that sends none, `This version of SmithAgents cannot run Codex yet.` |
   | `turned_off` | `Turned off on this runtime (its plugin is disabled).` |
   | `signed_out` | none of its own while the hold's line (below) says it; else `Claude Code's agents wait until its sign-in is fixed.`, after the warning mark |
@@ -451,7 +451,7 @@ An agent's row names its program after the agent's name: in the warning colour, 
 
 ### An intent's Program menu
 
-A Complete or Queued intent's action bar starts with `Program:` and a menu button that names the intent's program, or `Default (Claude Code)` (with the runtime's default program) while it names none. Its menu lists `Default (…)`, then Claude Code, agy and Codex, the intent's choice checked; a program that cannot run agents is disabled, with its status line under its name, and is never sent. A choice sends `PUT /v1/intents/{id}/program` ([an intent's program](#an-intents-program)); the button changes when the daemon's copy of the intent arrives, and a refusal shows on the pane's error line. It is disabled while a command of the pane runs and while the programs status is not read. A draft and a Sent intent have no Program menu.
+A Complete or Queued intent's action bar starts with `Program:` and a menu button that names the intent's program, or `Default (Claude Code)` (with the runtime's default program) while it names none. Its menu lists `Default (…)`, then Claude Code, agy and Codex, the intent's choice checked; a program that cannot run agents is disabled, with its status line under its name, and is never sent. A choice sends `PUT /v1/intents/{id}/program` ([an intent's program](#an-intents-program)); the button changes when the daemon's copy of the intent arrives, and a refusal shows on the pane's error line. It is disabled while a command of the pane runs and while the programs status is not read. A draft, Sent or Resolved intent has no Program menu.
 
 An intent's card names a program after its state: a Queued intent its own, when it is not the runtime's default (`Nov 26, 2026, 6:15 AM | Queued | agy | 5m`); a Sent intent whose agent the app has, that agent's, before the agent's state (`Nov 26, 2026, 6:15 AM | Sent | Claude Code | done | 4h`).
 
@@ -461,7 +461,7 @@ The Now block of Settings, Limits, names each plan window's program, and the gro
 
 ### agy's shared sign-in
 
-agy keeps one login for the whole user, in the system keyring, shared with the owner's own agy and Antigravity's app ([agy](#agy)). The app cannot tell which Google account it is: the daemon never reads the keyring, nor agy's log, which names the account. So agy's row in Sign-ins and agy's block here say whose sign-in it is and who else uses it, while the sign-ins overview says agy's agents use no Gemini API key (agy's agents row names no `GEMINI_API_KEY` among its variables):
+agy keeps one login for the whole user, in the system keyring, shared with the owner's own agy and Antigravity's app ([agy](#agy)). The app cannot tell which Google account it is: the daemon never reads the keyring, nor agy's log, which names the account. So agy's row in Sign-ins and agy's block here say whose sign-in it is and who else uses it, while the sign-ins overview says agy's agents run on no sign-in of their own (agy's agents row names neither `GEMINI_API_KEY` nor `AGY_ADC_AUTH` among its variables, [agy's variables](#agys-variables)):
 
 | Where the runtime is | Sentence |
 | --- | --- |
@@ -470,7 +470,7 @@ agy keeps one login for the whole user, in the system keyring, shared with the o
 | another machine, `dev@build.example` | `Uses the Google sign-in stored for dev on build.example, the same as every runtime that runs agy there as dev without an API key.` |
 | another machine, a destination with no user | `Uses the Google sign-in stored for the user it signs in as on build.example, the same as every runtime that runs agy there as that user without an API key.` |
 
-Each ends `To give this runtime a sign-in of its own, give it a Gemini API key (GEMINI_API_KEY in Secrets).` With the key named, or before the overview is read, nothing is said. The app works out whether another Workspace of its list has such a runtime whenever it builds the open Workspace's window contents, and again after every saved change of the list.
+Each ends `To give this runtime a sign-in of its own, give it a Gemini API key (GEMINI_API_KEY in Secrets).` With the key or the Google Cloud credentials named, or before the overview is read, nothing is said. The app reads only the names Secrets assign (the row's variables): with a key or credentials the daemon inherited from its own environment, the sentence may still show, though agy runs on them. The app works out whether another Workspace of its list has such a runtime whenever it builds the open Workspace's window contents, and again after every saved change of the list.
 
 ## Going back
 

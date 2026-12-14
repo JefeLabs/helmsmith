@@ -276,7 +276,12 @@ pub fn git_missing_text(name: &str) -> String {
 /// Agent defaults, with mise once the daemon runs: Codex is never offered.
 const INSTALLED_FROM_SETTINGS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
 
-/// None of the three agent programs is there.
+/// The agent programs this build runs agents with: Codex runs none yet, so
+/// the sentences below never name it as one agents can use.
+const RUNS_AGENTS: [Tool; 2] = [Tool::ClaudeCode, Tool::Agy];
+
+/// None of the agent programs this build runs agents with is there
+/// ([`RUNS_AGENTS`]), whether or not Codex is.
 pub fn no_agent_program_text(name: &str) -> String {
     let installed = INSTALLED_FROM_SETTINGS.map(Tool::shown).join(" or ");
     format!(
@@ -287,13 +292,18 @@ pub fn no_agent_program_text(name: &str) -> String {
 }
 
 /// What is missing of the agent programs, and what agents there can use
-/// meanwhile, then which of the missing Settings, Agent defaults, can install
-/// (left out when only Codex is missing); None when none is missing, or all
-/// three are (that is [`no_agent_program_text`]'s).
+/// meanwhile (never Codex: [`RUNS_AGENTS`]), then which of the missing
+/// Settings, Agent defaults, can install (left out when only Codex is
+/// missing); None when none is missing, or when no program agents can use
+/// is there (that is [`no_agent_program_text`]'s).
 pub fn missing_programs_text(name: &str, missing: &[Tool]) -> Option<String> {
     let (gone, there): (Vec<Tool>, Vec<Tool>) = Tool::AGENT_PROGRAMS
         .into_iter()
         .partition(|tool| missing.contains(tool));
+    let there: Vec<Tool> = there
+        .into_iter()
+        .filter(|tool| RUNS_AGENTS.contains(tool))
+        .collect();
     if gone.is_empty() || there.is_empty() {
         return None;
     }
@@ -634,7 +644,7 @@ fn tools_lines(c: &Lines) -> Vec<CheckLineVm> {
             None => lines.push(line(Severity::Fine, format!("{shown}: not found."))),
         }
     }
-    if missing.len() == Tool::AGENT_PROGRAMS.len() {
+    if RUNS_AGENTS.iter().all(|tool| missing.contains(tool)) {
         lines.push(line(Severity::Warning, no_agent_program_text(c.name)));
     } else if let Some(text) = missing_programs_text(c.name, &missing) {
         lines.push(line(Severity::Fine, text));
