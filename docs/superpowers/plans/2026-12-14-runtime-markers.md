@@ -97,11 +97,11 @@
 4. **The largest text and the compact pane.** A shape overhangs its box by up to 1.6 px. It never reaches the name, never leaves its row, and fits the compact marker's 12 px disc and the chat header's 12 px ring opening. Pinned in Task 4 (`every_vertex_is_within_seven_tenths_of_the_box_from_its_centre`) and Task 5 (`a_shape_lies_inside_its_row_at_every_text_size`).
 5. **A runtime's name in labels.** It never reaches a log or a `Debug` line. It is spoken only with two or more usable runtimes, and a kept runtime does not count toward the two. Pinned in Task 7 (`a_row_s_debug_line_holds_no_runtime_name`, `a_runtime_is_spoken_only_with_two_usable_runtimes`).
 6. **Blocked.**
-   - Only an idle or done agent whose program `RowPrograms` warns of is red. A working or quiet one stays green, a stopped one stays stopped, and nothing is blocked before the programs status is read.
+   - Only an idle or done agent, or a Queued intent, whose program `RowPrograms` warns of is red (a Queued intent's program is its own, else the default). A working or quiet agent stays green, a stopped one stays stopped, and nothing is blocked before the programs status is read.
    - The row, the marker, the chat header and a Sent intent's card agree, and follow the programs status as it changes. The chat's header follows it through its own observer, read with no frame drawn.
    - The state's words (line 2, the label, the card's meta) stay the daemon's.
    - No warning triangle is left on line 1. A warned program reads `agy (held)` or `Codex (cannot run)` there, and is cut before it pushes the dot or a mark out of a narrow row.
-   - Pinned in Task 3 (`a_blocked_agent_is_red_and_split_while_not_working`, `a_blocked_row_keeps_its_state_s_words`, `a_warned_program_s_line_1_text_says_why`, `a_warned_program_is_named_in_its_label_and_blocks_an_idle_agent`, `a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves`, `the_header_dot_follows_a_hold_with_no_frame_drawn`, `a_sent_card_of_a_blocked_agent_is_split`).
+   - Pinned in Task 3 (`a_blocked_agent_is_red_and_split_while_not_working`, `a_blocked_row_keeps_its_state_s_words`, `a_warned_program_s_line_1_text_says_why`, `a_warned_program_is_named_in_its_label_and_blocks_an_idle_agent`, `a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves`, `the_header_dot_follows_a_hold_with_no_frame_drawn`, `a_sent_card_of_a_blocked_agent_is_split`, `a_queued_intent_whose_program_is_held_is_blocked`, `a_queued_card_reads_its_program_s_warning`).
 
 ## Decisions made while planning
 
@@ -152,11 +152,12 @@ Each says what is built and what it costs if wrong.
     | Draft, Polish failed | failed | `status-error` | Split | no | the pass failed, and only the person's run again moves it on |
     | Complete | waiting on the person | `status-warn` | Half | no | it is ready and waits for the person's Send |
     | Queued | nothing happening | `muted-foreground` | Ring | no | sent, it waits its turn: nothing runs for it yet, and the queue starts it without the person |
+    | Queued, its program held or cannot run | blocked | `status-error` | Split | no | it cannot start until its program is fixed (Task 3) |
     | Sent, its agent in the app | its agent's | its agent's dot | | | the agent's state is the intent's (`state_dot` in Task 2, `agent_dot` from Task 3) |
     | Sent, its agent not in the app | nothing happening | `muted-foreground` | Ring | no | nothing the app can show runs for it (as built) |
     | Resolved | nothing happening | `muted-foreground` | Ring | yes | finished: nothing more happens, and faded, it stays out of the way |
 
-    - A Queued intent whose program is held stays clear: the table maps states, and only an agent is blocked by its program.
+    - **A Queued intent whose program is held or cannot run is blocked**, red Split, as an agent is (the coordinator's ruling: the owner's "red block"). Its program is its own, else the runtime's default (`intent.program.unwrap_or(programs.default.unwrap_or_default())`), read from `RowPrograms` as the card's meta reads it. Task 2 draws every Queued intent clear; Task 3, which brings `RowPrograms` to the cards, adds the red.
     - If wrong: one row of the table, and `dots_by_state`.
 15. **A warned program's words on line 1** come from the row's view model: `RowProgramVm` gains `warning: Option<ProgramWarning>` and `text()`, `"<name> (held)"`, `"<name> (cannot run)"` or the name alone (`ProgramWarning::word`: `"held"` or `"cannot run"`).
     - `warned()` reads `warning.is_some()`.
@@ -381,7 +382,7 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
   - `agent_program_warning_id` (~272) goes;
   - the module doc: line 1's program is "in `status-warn`, followed by "(held)" or "(cannot run)", while the program is held or cannot run" (no mark), and the dot's paragraph (~29-32: "It tells the agent's state alone: a held program is told by its name, never by the dot") says an idle or done agent whose program is held or cannot run is blocked, red and cut across as a stopped one, while a working one stays green.
 - Modify `crates/app/src/views/chat/mod.rs` (`ChatView`'s fields ~150-170, its observers ~340-368, `Paint::new` ~205-225, `render` ~685-711) and `views/chat/header.rs` (`header` ~23).
-- Modify `crates/app/src/intent_vm.rs`: `intent_dot` (~321), `card` (~360-400), `intent_cards` (~404), `intent_cards_for` (~417).
+- Modify `crates/app/src/intent_vm.rs`: `intent_dot` (~321: the agent's dot, and a Queued intent's program's warning), `card` (~360-400), `intent_cards` (~404), `intent_cards_for` (~417).
 - Modify `crates/app/src/views/intents/list.rs` (~52-62): passes `row_programs`.
 - Test: `crates/app/tests/view_models.rs` (`a_rows_program_name_is_warned_muted_or_left_out`'s `RowProgramVm` literals, ~747-772, gain `warning`), `crates/app/tests/intent_vm.rs` (its two `intent_cards_for` calls and three `intent_dot` calls), `crates/app/tests/agents_pane.rs` (the import of `agent_program_warning_id` goes), `crates/app/tests/intents_pane.rs`, `crates/app/tests/chat_ui.rs`.
 
@@ -414,8 +415,9 @@ impl ChatView {
 // crates/app/src/views/chat/header.rs
 pub(super) fn header(agent: &Agent, detail: &str, dot: DotStyle, paint: &Paint) -> impl IntoElement;
 // crates/app/src/intent_vm.rs
-/// A Sent intent's dot is `agent`, its agent's dot, when there is one.
-pub fn intent_dot(intent: &Intent, agent: Option<DotStyle>) -> DotStyle;
+/// A Sent intent's dot is `agent`, its agent's dot, when there is one. A Queued intent whose
+/// program `warning` says is held or cannot run is blocked (the stopped agent's dot).
+pub fn intent_dot(intent: &Intent, agent: Option<DotStyle>, warning: Option<ProgramWarning>) -> DotStyle;
 pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFilterChoice,
     now: DateTime<FixedOffset>, programs: &RowPrograms) -> Vec<IntentCardVm>;
 ```
@@ -435,7 +437,9 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
     - A row of agy, fine and not the default, has `"agy"` and `warning == None`.
     - The text is the same whatever the agent's state (working and done).
   - **In `intent_vm.rs`:**
-    - The three `intent_dot` calls pass the agent's dot (`Some(state_dot(StateKind::Done))`) or `None`, with Task 2's expectations.
+    - The three `intent_dot` calls pass the agent's dot (`Some(state_dot(StateKind::Done))`) or `None`, and `None` for the warning, with Task 2's expectations.
+    - `a_queued_intent_whose_program_is_held_is_blocked`, beside `dots_by_state`: a Queued intent with `Some(ProgramWarning::Held)` or `Some(ProgramWarning::CannotRun)` is `("status-error", Split)`, equal to `state_dot(StateKind::Dead)`; the same intent with `None` (its program fine) is `("muted-foreground", Ring)`. A warning changes no other state's dot (each of `one_of_each` but Queued keeps Task 2's).
+    - `a_queued_card_reads_its_program_s_warning`, through `intent_cards_for`: a Queued intent of agy, with `RowPrograms` warning of agy as held, has blocked's dot; with Claude Code held instead, clear Ring. A Queued intent with no program of its own takes the default's: `programs.default` `Some(Agy)` and agy held gives blocked's dot.
     - The two `intent_cards_for` calls pass `&RowPrograms { default: Some(<their default program>), ..RowPrograms::default() }`, with their expectations as they are.
     - `a_sent_card_s_dot_is_its_agent_s_blocked_too`: a Sent intent of a done agent whose program the given `RowPrograms` warns of has blocked's dot; with `RowPrograms::default()`, `state_dot(StateKind::Done)`.
     - `a_queued_card_names_its_program_against_the_programs_default`: a Queued intent of agy reads "agy" in its meta when `programs.default` is `Some(ClaudeCode)` or `None`, and not when it is `Some(Agy)` (what Task 9 of agent programs pinned with `default_program`).
@@ -474,7 +478,8 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
     - **Then see the red:** leave `dot` out of the intents observer's comparison (stored only when detail, offered or menus differ), run `the_header_dot_follows_a_hold_with_no_frame_drawn`, and quote its failure in the report. Put the comparison back.
   - **The intents:**
     - `card` takes `programs` where it took `default_program`, and begins `let default_program = programs.default.unwrap_or_default();`, which is `IntentsState::default_program()` (Decision 12). The meta's program part then reads as Task 9 of agent programs built it: a Queued intent names its own program when it is not that default, and a Sent intent names its agent's program and state words.
-    - It gives `intent_dot(intent, agent.map(|a| agent_dot(state_kind(a.state), programs.warning_kind_of(a.program))))`.
+    - It gives `intent_dot(intent, agent.map(|a| agent_dot(state_kind(a.state), programs.warning_kind_of(a.program))), programs.warning_kind_of(intent.program.unwrap_or(default_program)))`.
+    - **`intent_dot`:** a Queued intent with `Some(_)` gives `state_dot(StateKind::Dead)`; with `None`, Decision 14's clear Ring. Every other state ignores the warning.
     - `intent_cards` builds its `RowPrograms` from the model's agent defaults (Decision 12).
     - The list passes `row_programs(meta, intents_state, conn)` from its `services`.
 - [ ] **Step 4: Run** Step 2's binaries, then `nice -n 10 cargo test -p smithagents-app`.
@@ -728,7 +733,7 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
 - Consumes: what Tasks 1 to 7 built. The texts below are the design's.
 
 - [ ] **Step 1: Write the texts.**
-  - **In `docs/workspaces.md`, after the menu's paragraph** ("The menu is made as it opens…"), add `<a id="a-runtimes-shape"></a>**A runtime's shape.**` followed by: "While the Workspace has two or more runtimes this version can use, each runtime has a shape, and its status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot in a chat's header, the intents' dots, and the Runtime selector's dot. The shapes are a circle, a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no other runtime of its Workspace has, and after five the one fewest have; it keeps it when others are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and half filled while it waits for your next message, red and cut across the middle when it stopped unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays green while its program is held or cannot run. An intent's dot means the same: green while it is polished, yellow while it waits for your answers, your review or your Send, red when its polish failed, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is its agent's. The Runtime selector's menu, the runtime's popover and the runtime's row on the start page show each runtime's shape before its name, and a screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on build box"."
+  - **In `docs/workspaces.md`, after the menu's paragraph** ("The menu is made as it opens…"), add `<a id="a-runtimes-shape"></a>**A runtime's shape.**` followed by: "While the Workspace has two or more runtimes this version can use, each runtime has a shape, and its status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot in a chat's header, the intents' dots, and the Runtime selector's dot. The shapes are a circle, a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no other runtime of its Workspace has, and after five the one fewest have; it keeps it when others are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and half filled while it waits for your next message, red and cut across the middle when it stopped unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays green while its program is held or cannot run. An intent's dot means the same: green while it is polished, yellow while it waits for your answers, your review or your Send, red when its polish failed or, queued, its program is held or cannot run, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is its agent's. The Runtime selector's menu, the runtime's popover and the runtime's row on the start page show each runtime's shape before its name, and a screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on build box"."
   - **The menu's first bullet** keeps its first sentence. The sentence "A row has a name and nothing more: no dot, count or word, since only the runtime shown has a connection, and the dot, the mark and the popover are its alone." becomes: "Each row starts with the runtime's shape, then its name, and has nothing more: no count or word, since only the runtime shown has a connection."
   - **After the `isolation` bullet:** "`shape`: `"circle"`, `"triangle"`, `"square"`, `"pentagon"` or `"star"`, written only while its Workspace has two or more runtimes. A runtime without one is given one when the list is read, in the Workspace's order, written at the next save. Any other value is kept as it came, and the runtime is drawn with the shape it would be given. To change a shape, edit it while SmithAgents is closed."
   - **In "Not built / known gaps":** "**A runtime's shape is changed only in the list's file.**"

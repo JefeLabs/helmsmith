@@ -256,6 +256,7 @@ tables together never differ by colour alone.
 | Draft, Polish failed | failed | `status-error` | Split | no | the pass failed, and only the person's run again moves it on |
 | Complete | waiting on the person | `status-warn` | Half | no | it is ready and waits for the person's Send |
 | Queued | nothing happening | `muted-foreground` | Ring | no | sent, it waits its turn: nothing runs for it yet, and the queue starts it without the person |
+| Queued, its program held or cannot run | blocked | `status-error` | Split | no | it cannot start until its program is fixed; its program is its own, else the runtime's default, read from `RowPrograms` as the card's meta reads it |
 | Sent, its agent in the app | its agent's | its agent's `agent_dot` | | | the agent's state is the intent's |
 | Sent, its agent not in the app | nothing happening | `muted-foreground` | Ring | no | nothing the app can show runs for it (today's) |
 | Resolved | nothing happening | `muted-foreground` | Ring | yes | finished: nothing more happens, and faded, it stays out of the way |
@@ -378,8 +379,9 @@ agent at work stays green."
 
 `docs/workspaces.md`'s paragraph on a runtime's shape (above) adds, after "An agent at work stays
 green while its program is held or cannot run.": "An intent's dot means the same: green while it is polished, yellow while it waits for your answers,
-your review or your Send, red when its polish failed, hollow while it waits its turn, and hollow
-and faded once resolved; a sent intent's dot is its agent's."
+your review or your Send, red when its polish failed or, queued, its program is held or cannot
+run, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is
+its agent's."
 
 ## The plan, and what is left to the builder
 
@@ -398,8 +400,6 @@ builder: names past those above, and the legend's gap after the shape (the menu'
   runtimes apart across a switch, and in the legend, not yet row from row.
 - **Merges:** B3 plan 4 and the multi-repository app plan touch `agents/mod.rs`,
   `view_models.rs` and `workspaces.rs`; whichever merges second takes `main`.
-- **A Queued intent whose program is held** is drawn clear (waiting its turn), not red: the
-  intents' table maps states, and only agents are blocked by a program's hold.
 - **Yellow on the light theme:** half an 8 px dot in `status-warn` on a light row; the guide's
   manual check covers it.
 
@@ -423,4 +423,5 @@ builder: names past those above, and the legend's gap after the shape (the menu'
     cannot run, drawn so in the row, the compact marker, the chat header and a Sent intent's
     card; a working one stays green; line 2, the label and the card keep the state's word.
 11. An intent's own dots take the four meanings (the intents' table in section 6): Complete
-    is yellow, as it waits for your Send; Queued is clear, as nothing runs for it yet.
+    is yellow, as it waits for your Send; Queued is clear, as nothing runs for it yet, and red
+    while its program is held or cannot run, as it cannot start until that is fixed.
