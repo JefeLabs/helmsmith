@@ -22,7 +22,8 @@ use smithagents_core::plugin::{InstallAnswer, InstallPlan};
 use smithagents_core::program::ProgramsStatus;
 use tokio::sync::mpsc;
 
-use super::{logged_client_error, DaemonLink, LinkError};
+use super::sign_ins::send_read;
+use super::{logged_client_error, DaemonLink, LinkError, LIMITS_READ_TIMEOUT};
 use crate::model::Action;
 
 /// The answer of a program command. The model learns of the status through
@@ -54,8 +55,10 @@ pub trait ProgramCommands {
     /// install would install now.
     fn install_plan(&self, plugin_id: &str, command: &str) -> InstallPlanAnswer;
     /// `POST` of the same route. Once answered, the link reads `GET
-    /// /v1/programs` again and sends `Action::ProgramsLoaded` (a failed read
-    /// is logged at debug and sends nothing).
+    /// /v1/programs` again, waiting at most as long as for any read after a
+    /// change, then sends `Action::ProgramsLoaded` and marks the status known
+    /// (a read that fails or does not answer in time is logged at debug and
+    /// sends nothing).
     fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture;
 }
 
@@ -96,17 +99,41 @@ impl ProgramCommands for DaemonLink {
 
     fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture {
         let (plugin_id, command) = (plugin_id.to_owned(), command.to_owned());
+        let known = self.cmd.programs_known();
         self.cmd
             .clone()
             .run(move |c, tx| async move {
-                let answer = c.install_plugin_command(&plugin_id, &command).await?;
-                if let Some(status) = reread_status(c).await {
-                    let _ = tx.send(status).await;
-                }
-                Ok(answer)
+                installed(&c, &tx, LIMITS_READ_TIMEOUT, &known, &plugin_id, &command).await
             })
             .boxed_local()
     }
+}
+
+/// An install's end: the daemon's answer to `POST
+/// /v1/plugins/{plugin_id}/commands/{command}/install`, after the programs
+/// status is read again within `limit`, sent as `Action::ProgramsLoaded` and
+/// marked known (`known`). A read that fails or does not answer in time is
+/// logged once at debug, by its kind, and sends nothing: the install's answer
+/// stands. An install that was refused reads nothing.
+async fn installed(
+    client: &Client,
+    tx: &mpsc::Sender<Action>,
+    limit: Duration,
+    known: &AtomicBool,
+    plugin_id: &str,
+    command: &str,
+) -> Result<InstallAnswer, LinkError> {
+    let answer = client.install_plugin_command(plugin_id, command).await?;
+    send_read(
+        tx,
+        limit,
+        "programs status",
+        client.programs(),
+        Action::ProgramsLoaded,
+        known,
+    )
+    .await;
+    Ok(answer)
 }
 
 /// Marks the status known, so the limits ticks stop rereading it, sends it
@@ -161,5 +188,147 @@ pub(super) async fn reread_status(client: Client) -> Option<Action> {
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use smithagents_core::plugin::InstallItem;
+
+    use super::*;
+    use crate::link::secrets::tests::{stand_in, Answer, NO_ROUTE};
+
+    /// The route of agy's install.
+    const INSTALL: &str = "/v1/plugins/agy/commands/agy/install";
+
+    /// An install's answer: agy's plugin ready, and agy installed.
+    const INSTALLED: &str = r#"{"plugin": {"id": "agy", "name": "agy", "version": "1.0.0",
+        "host": "command", "builtin": true, "enabled": true, "state": {"kind": "ready"},
+        "hosts": [], "secrets": [], "settings": [], "resources": []},
+        "installed": [{"name": "agy", "spec": "npm:example-agy"}]}"#;
+
+    /// A programs status: no program, git `ok`.
+    const STATUS: &str = r#"{"programs": [], "git": {"state": "ok", "path": null,
+        "version": null, "message": null, "checked_at": null}}"#;
+
+    /// Installs agy's `agy` through `client`, reading the status again within
+    /// `limit`: the answer, what was sent by the time it came, and whether
+    /// the status is marked known.
+    async fn install_on(
+        client: &Client,
+        limit: Duration,
+    ) -> (Result<InstallAnswer, LinkError>, Vec<Action>, bool) {
+        let (tx, mut rx) = mpsc::channel(4);
+        let known = AtomicBool::new(false);
+        let install = installed(client, &tx, limit, &known, "agy", "agy");
+        let answer = tokio::time::timeout(Duration::from_secs(10), install)
+            .await
+            .expect("the install answers");
+        let mut sent = Vec::new();
+        while let Ok(action) = rx.try_recv() {
+            sent.push(action);
+        }
+        (answer, sent, known.load(Ordering::Acquire))
+    }
+
+    #[tokio::test]
+    async fn an_answered_install_sends_the_status_read_again_and_marks_it_known() {
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("POST", INSTALL) => Answer::Now(200, INSTALLED),
+            ("GET", "/v1/programs") => Answer::Now(200, STATUS),
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (answer, sent, known) = install_on(&client, LIMITS_READ_TIMEOUT).await;
+        server.abort();
+
+        let answer = answer.expect("the install's answer");
+        assert_eq!(
+            answer.installed,
+            [InstallItem::command("agy", "npm:example-agy")]
+        );
+        let status: ProgramsStatus = serde_json::from_str(STATUS).unwrap();
+        assert_eq!(sent, [Action::ProgramsLoaded(status)]);
+        assert!(known, "the status read again is not marked known");
+    }
+
+    #[tokio::test]
+    async fn a_refused_install_reads_and_sends_nothing() {
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("POST", INSTALL) => Answer::Now(
+                409,
+                r#"{"error": "command_overridden",
+                    "message": "this daemon was started with --agy-bin, so it runs that file"}"#,
+            ),
+            ("GET", "/v1/programs") => {
+                READS.fetch_add(1, Ordering::SeqCst);
+                Answer::Now(200, STATUS)
+            }
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (answer, sent, known) = install_on(&client, LIMITS_READ_TIMEOUT).await;
+        server.abort();
+
+        assert!(
+            matches!(&answer, Err(LinkError::Client(ClientError::Api { code, .. }))
+                if code == "command_overridden"),
+            "{answer:?}"
+        );
+        assert_eq!(READS.load(Ordering::SeqCst), 0, "a refused install read");
+        assert!(sent.is_empty(), "{sent:?}");
+        assert!(!known);
+    }
+
+    #[tokio::test]
+    async fn an_install_whose_read_fails_answers_and_sends_nothing() {
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("POST", INSTALL) => Answer::Now(200, INSTALLED),
+            ("GET", "/v1/programs") => Answer::Now(
+                500,
+                r#"{"error": "io_error", "message": "an a3 made-up reason"}"#,
+            ),
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (answer, sent, known) = install_on(&client, LIMITS_READ_TIMEOUT).await;
+        server.abort();
+
+        let answer = answer.expect("the install's success stands");
+        assert_eq!(answer.installed.len(), 1);
+        assert!(sent.is_empty(), "{sent:?}");
+        assert!(!known);
+    }
+
+    #[tokio::test]
+    async fn an_install_whose_read_never_comes_answers_within_the_limit() {
+        let (client, mut closed, server) = stand_in(|method, path| match (method, path) {
+            ("POST", INSTALL) => Answer::Now(200, INSTALLED),
+            ("GET", "/v1/programs") => Answer::Never,
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let limit = Duration::from_millis(100);
+        let start = std::time::Instant::now();
+        let (answer, sent, known) = install_on(&client, limit).await;
+        let took = start.elapsed();
+
+        let answer = answer.expect("the install's success stands");
+        assert_eq!(answer.installed.len(), 1);
+        assert!(
+            took >= limit && took < limit + Duration::from_secs(1),
+            "{took:?}"
+        );
+        assert!(sent.is_empty(), "{sent:?}");
+        assert!(!known);
+        // The read's connection is let go.
+        tokio::time::timeout(Duration::from_secs(10), closed.recv())
+            .await
+            .expect("the read's connection is closed")
+            .expect("the stand-in tells");
+        server.abort();
     }
 }

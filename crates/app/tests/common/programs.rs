@@ -43,7 +43,7 @@ pub struct FakePrograms {
 }
 
 impl FakePrograms {
-    /// The answer of the next call that has none yet.
+    /// The answer of the next check or build that has none yet.
     pub fn queue(&self, answer: Result<ProgramsStatus, LinkError>) {
         self.answers.borrow_mut().push_back(answer);
     }

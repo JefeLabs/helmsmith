@@ -3670,10 +3670,15 @@ mod tests {
 
     /// A link that is connected to `client`, with both overviews unknown.
     fn link_to(client: Client) -> DaemonLink {
+        link_and_actions(client).0
+    }
+
+    /// [`link_to`], and what the link sends.
+    fn link_and_actions(client: Client) -> (DaemonLink, mpsc::Receiver<Action>) {
         use smithagents_core::daemon::DaemonToken;
 
         let shared = Arc::new(Shared::default());
-        let (tx, _rx) = mpsc::channel(16);
+        let (tx, rx) = mpsc::channel(16);
         *lock(&shared.connected) = Some(Live {
             client,
             endpoint: Endpoint {
@@ -3685,7 +3690,7 @@ mod tests {
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
         });
-        DaemonLink {
+        let link = DaemonLink {
             cmd: Commander {
                 shared: Arc::clone(&shared),
                 handle: Handle::current(),
@@ -3694,7 +3699,8 @@ mod tests {
             shared,
             stop: Arc::new(Notify::new()),
             thread: Mutex::new(None),
-        }
+        };
+        (link, rx)
     }
 
     /// Whether the secrets overview and the sign-ins overview are known to
@@ -3830,5 +3836,39 @@ mod tests {
         connect(false, false, false);
         assert!(!cmd.sign_ins_known().load(Ordering::Acquire));
         assert!(!cmd.programs_known().load(Ordering::Acquire));
+    }
+
+    /// An intent's program is put on the intent's own route, and the
+    /// daemon's answer reaches the model as `IntentUpserted`.
+    #[tokio::test]
+    async fn an_intents_program_is_put_on_its_route_and_its_answer_sent() {
+        use super::secrets::tests::{stand_in, Answer, NO_ROUTE};
+
+        const ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
+        const INTENT: &str = r#"{"id": "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13",
+            "repo_id": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35", "slug": "t", "state": "draft",
+            "phase": {"kind": "questions"}, "seed": {"source": "text", "text": "s"},
+            "content": {"title": "T", "kind": "task", "current_behavior": "", "questions": [],
+                "preconditions": [], "criteria": [], "stories": [], "depends_on": []},
+            "agent_id": null, "created_at": "2026-11-24T09:00:00Z",
+            "updated_at": "2026-11-24T09:00:00Z", "queued_at": null, "sent_at": null,
+            "resolved_at": null, "last_start_error": null, "program": "agy"}"#;
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("PUT", "/v1/intents/4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13/program") => {
+                Answer::Now(200, INTENT)
+            }
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (link, mut rx) = link_and_actions(client);
+        let id: IntentId = ID.parse().unwrap();
+        let intent = link
+            .set_intent_program(id, Some(AgentProgram::Agy))
+            .await
+            .expect("the daemon's answer");
+        server.abort();
+
+        assert_eq!((intent.id, intent.program), (id, Some(AgentProgram::Agy)));
+        assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(intent)));
     }
 }

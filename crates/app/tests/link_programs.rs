@@ -1,6 +1,7 @@
-//! The program commands of the link: with no connection each answers "not
-//! connected" and runs nothing; a shell given commands uses them, and a shell
-//! with neither commands nor a link has none. The fake that stands in for the
+//! The program commands of the link, and its command that sets an intent's
+//! program: with no connection each answers "not connected" and runs
+//! nothing; a shell given program commands uses them, and a shell with
+//! neither commands nor a link has none. The fake that stands in for the
 //! link records what was sent and answers from its queue.
 //!
 //! The link never starts a real daemon here: its daemon's path does not exist.
