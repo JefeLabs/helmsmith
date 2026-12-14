@@ -1,8 +1,8 @@
 //! The Program menu and the Agent programs group of the Agent defaults
 //! section, above "Agents working at once": the default program, each
-//! program of the shown runtime with its status line (and agy's lines), its
-//! Model and Effort menus and a held program's line with Try again, git's
-//! line and Check again.
+//! program of the shown runtime with its status line, Install… or where to
+//! install it by hand (and agy's lines), its Model and Effort menus and a
+//! held program's line with Try again, git's line and Check again.
 //!
 //! - The menu offers every program, the stored default checked; one that
 //!   cannot run agents is drawn disabled, its status line under its name and
@@ -18,15 +18,32 @@
 //!   the view as `Action::ProgramsLoaded`, so only a failure is kept, under
 //!   its button, until a status other than the one it failed against
 //!   arrives.
+//! - Install… asks the daemon what an install of the program would install
+//!   (its plugin and command are the status's), and asks the person with
+//!   that; only the question's Install installs, waiting as long as the
+//!   client lets an install run. Meanwhile no program command of the group
+//!   can be pressed. Under the block, the install says what it installed, or
+//!   why it failed, until a status other than the one it stands against
+//!   arrives; an answered install stands against the status read again after
+//!   it, whichever reaches the view first. A program the daemon cannot
+//!   install has a link to where to install it by hand instead.
 //!
-//! The log holds the command's kind and a refusal's status and code, never
-//! a path, a model or the daemon's sentence.
+//! The log holds the command's kind, the program's word and a refusal's
+//! status and code, never a path, a model, an install's item or the daemon's
+//! sentence.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use chrono::Utc;
-use gpui_kit::component::button::Button;
+use futures::future::LocalBoxFuture;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex, Disableable as _, Sizable as _};
+use gpui_kit::component::{
+    h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla,
@@ -34,26 +51,32 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
+use smithagents_client::LONG_OP_TOTAL_TIMEOUT;
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::ProgramsStatus;
+use smithagents_core::plugin::{InstallAnswer, InstallItem, InstallPlan};
+use smithagents_core::program::{ProgramStatus, ProgramsStatus};
 
 use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::program_command::{failure_text, log_program_end};
 use super::radio_group::{mark_color, Paint};
 use crate::chat_vm::Menu;
+use crate::intent_vm::body_link_opens;
 use crate::isolation_vm::EngineMark;
+use crate::link::LinkError;
 use crate::programs_vm::{
-    agy_uses_key, git_settings_line, program_block, program_choices, program_status, with_effort,
-    with_model, with_program, BlockFacts, GitLineVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm,
-    AGENT_PROGRAMS_CAPTION, AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, EFFORT_CAPTION,
-    MODEL_CAPTION, PROGRAM_CAPTION, PROGRAM_HELP, TRY_AGAIN_LABEL,
+    agy_uses_key, git_settings_line, install_question, installed_text, program_block,
+    program_choices, program_status, with_effort, with_model, with_program, BlockFacts, GitLineVm,
+    InstallOfferVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm, AGENT_PROGRAMS_CAPTION,
+    AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, EFFORT_CAPTION, INSTALLING_LABEL,
+    INSTALL_CONFIRM_LABEL, INSTALL_LABEL, MODEL_CAPTION, PROGRAM_CAPTION, PROGRAM_HELP,
+    TRY_AGAIN_LABEL,
 };
-use crate::secrets_vm::secret_error_text;
-use crate::shell_state::{ConnectionEvent, ShellServices};
+use crate::shell_state::{ConnectionEvent, ConnectionState, ShellServices};
 use crate::sign_ins_vm::{where_of, Where};
 use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
+use crate::views::model_text::opens_a_link;
 
 /// The whole group, from the Program caption to Check again's error line.
 pub const AGENT_PROGRAMS_GROUP_ID: &str = "agent-programs-group";
@@ -65,6 +88,10 @@ pub const AGENT_PROGRAMS_ID: &str = "agent-programs";
 pub const PROGRAMS_GIT_ID: &str = "agent-programs-git";
 pub const PROGRAMS_CHECK_ID: &str = "agent-programs-check";
 pub const PROGRAMS_CHECK_ERROR_ID: &str = "agent-programs-check-error";
+/// The install's question: what the daemon will install.
+pub const INSTALL_QUESTION_ID: &str = "install-question";
+pub const INSTALL_CANCEL_ID: &str = "install-cancel";
+pub const INSTALL_CONFIRM_ID: &str = "install-confirm";
 
 /// "default-program-<adapter>".
 pub fn program_item_id(program: AgentProgram) -> ElementId {
@@ -140,6 +167,40 @@ enum ProgramsControl {
     Check,
     /// A held program's Try again.
     TryAgain(AgentProgram),
+    /// Install…: what an install of the program would install.
+    InstallPlan(AgentProgram),
+    /// The question's Install: the program's install.
+    Install(AgentProgram),
+}
+
+impl ProgramsControl {
+    /// The program whose install this asks about or makes; `None` for Check
+    /// again and Try again.
+    fn installs(self) -> Option<AgentProgram> {
+        match self {
+            ProgramsControl::InstallPlan(program) | ProgramsControl::Install(program) => {
+                Some(program)
+            }
+            ProgramsControl::Check | ProgramsControl::TryAgain(_) => None,
+        }
+    }
+}
+
+/// A command's answer, of whatever it answers with.
+type Command<T> = LocalBoxFuture<'static, Result<T, LinkError>>;
+
+/// What an install names: the program, and the plugin and the command its
+/// status gives.
+#[derive(Clone)]
+struct InstallTarget {
+    program: AgentProgram,
+    plugin_id: String,
+    command: String,
+}
+
+/// `program`'s entry in `status`, when there is one.
+fn entry_of(status: Option<&ProgramsStatus>, program: AgentProgram) -> Option<&ProgramStatus> {
+    status.and_then(|status| program_status(status, program))
 }
 
 /// What an item of a block's Model or Effort menu sets: a program's model,
@@ -234,23 +295,65 @@ impl SettingMenu {
     }
 }
 
-/// Why the group's last program command failed, and the programs status it
-/// failed against.
-struct ProgramsFailure {
+/// A line a program command left (why it failed, or what an install
+/// installed), and the programs status it stands against.
+struct ProgramsLine {
     control: ProgramsControl,
     text: String,
-    /// The status shown when it failed: a new one says more than the
-    /// failure, which then goes.
+    /// Whether it says why the command failed.
+    failed: bool,
+    /// The status shown when it was left: a new one says more than the line,
+    /// which then goes.
     status: Option<ProgramsStatus>,
+    /// An answered install's line, left before its program's entry showed
+    /// the install: it stands against the first status whose entry of the
+    /// program differs from `status`'s (the one read again after the
+    /// install), not against `status`.
+    reread_due: bool,
 }
 
-/// The sentence is the daemon's and the status holds paths: only the
-/// control and whether a status is held are printed.
-impl std::fmt::Debug for ProgramsFailure {
+impl ProgramsLine {
+    /// A failure of `control`, against `status`.
+    fn failure(control: ProgramsControl, text: String, status: Option<ProgramsStatus>) -> Self {
+        Self {
+            control,
+            text,
+            failed: true,
+            status,
+            reread_due: false,
+        }
+    }
+
+    /// The line once `status` is shown: kept while it is the status the
+    /// line stands against, else gone; a line whose install's status is due
+    /// stands against `status` when its entry of the program shows the
+    /// install, and is kept as it is when it does not.
+    fn seen(mut self, status: &ProgramsStatus) -> Option<Self> {
+        if self.status.as_ref() == Some(status) {
+            return Some(self);
+        }
+        if !self.reread_due {
+            return None;
+        }
+        let program = self.control.installs()?;
+        if entry_of(self.status.as_ref(), program) != program_status(status, program) {
+            self.status = Some(status.clone());
+            self.reread_due = false;
+        }
+        Some(self)
+    }
+}
+
+/// The sentence is the daemon's or names what was installed, and the status
+/// holds paths: only the control, whether it failed, whether a status is
+/// held and whether the install's status is due are printed.
+impl std::fmt::Debug for ProgramsLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramsFailure")
+        f.debug_struct("ProgramsLine")
             .field("control", &self.control)
+            .field("failed", &self.failed)
             .field("has_status", &self.status.is_some())
+            .field("reread_due", &self.reread_due)
             .finish_non_exhaustive()
     }
 }
@@ -260,8 +363,11 @@ pub struct AgentProgramsGroup {
     services: ShellServices,
     coordinator: Entity<DefaultsCoordinator>,
     slot: CommandSlot<ProgramsControl>,
-    /// Why the last program command failed, under its control.
-    error: Option<ProgramsFailure>,
+    /// Why the last Check again or Try again failed, under its button.
+    error: Option<ProgramsLine>,
+    /// What the last install said, under its program's block: what it
+    /// installed, or why it or its question failed.
+    install: Option<ProgramsLine>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -277,7 +383,7 @@ impl AgentProgramsGroup {
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.intents, |this, intents, cx| {
-                this.forget_an_outdated_failure(intents.read(cx).programs());
+                this.forget_outdated_lines(intents.read(cx).programs());
                 cx.notify();
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
@@ -299,6 +405,7 @@ impl AgentProgramsGroup {
             coordinator,
             slot: CommandSlot::new(),
             error: None,
+            install: None,
             _subscriptions: subscriptions,
         }
     }
@@ -341,56 +448,163 @@ impl AgentProgramsGroup {
         });
     }
 
-    /// Asks the daemon for `control`; a check's or a Try again's answer
+    /// Check again: asks the daemon to check its programs again. The answer
     /// reaches the view as `ProgramsLoaded`, so only a failure is kept here.
-    fn run(&mut self, control: ProgramsControl, window: &mut Window, cx: &mut Context<Self>) {
+    fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(
+            ProgramsControl::Check,
+            |conn| {
+                conn.program_commands()
+                    .map(|commands| commands.check_programs())
+            },
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
+    /// A held program's Try again: ends its hold and starts its probe. The
+    /// answer reaches the view as `ProgramsLoaded`, so only a failure is
+    /// kept here.
+    fn try_again(&mut self, program: AgentProgram, window: &mut Window, cx: &mut Context<Self>) {
+        self.start(
+            ProgramsControl::TryAgain(program),
+            move |conn| {
+                conn.sign_in_commands()
+                    .map(|commands| commands.try_again(program))
+            },
+            window,
+            cx,
+            |_, _, _, _| {},
+        );
+    }
+
+    /// Install…: asks the daemon what an install of `program` would install,
+    /// by the plugin and the command its status gives, then asks the person
+    /// with that.
+    fn ask_to_install(
+        &mut self,
+        program: AgentProgram,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.install_target(program, cx) else {
+            tracing::debug!(
+                program = program.adapter(),
+                "the status names no plugin or command to install"
+            );
+            return;
+        };
+        let (plugin_id, command) = (target.plugin_id.clone(), target.command.clone());
+        self.start(
+            ProgramsControl::InstallPlan(program),
+            move |conn| {
+                tracing::debug!(
+                    program = program.adapter(),
+                    "asking what an install would install"
+                );
+                conn.program_commands()
+                    .map(|commands| commands.install_plan(&plugin_id, &command))
+            },
+            window,
+            cx,
+            move |_, plan: InstallPlan, window, cx| {
+                let group = cx.entity().downgrade();
+                confirm_install(group, target, install_question(&plan), window, cx);
+            },
+        );
+    }
+
+    /// The question's Install: installs `target`; what it installed shows
+    /// under its block.
+    fn install(&mut self, target: InstallTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let program = target.program;
+        // The program's entry before the install: the answer tells by it
+        // whether the status read again after the install has been shown.
+        let before = entry_of(self.services.intents.read(cx).programs(), program).cloned();
+        self.start(
+            ProgramsControl::Install(program),
+            move |conn| {
+                tracing::debug!(program = program.adapter(), "installing a program");
+                conn.program_commands()
+                    .map(|commands| commands.install(&target.plugin_id, &target.command))
+            },
+            window,
+            cx,
+            move |this, answer: InstallAnswer, _, cx| {
+                this.keep_installed(program, &answer.installed, before.as_ref(), cx);
+            },
+        );
+    }
+
+    /// `program`'s plugin and command, as the status shown now gives them.
+    fn install_target(&self, program: AgentProgram, cx: &App) -> Option<InstallTarget> {
+        let entry = entry_of(self.services.intents.read(cx).programs(), program)?;
+        Some(InstallTarget {
+            program,
+            plugin_id: entry.plugin_id.clone()?,
+            command: entry.command.clone()?,
+        })
+    }
+
+    /// Sends `control`'s command, as `command` makes it, unless a program
+    /// command is out; `answered` takes its answer, and a failure is kept as
+    /// `control`'s line. An install waits as long as the client lets one
+    /// run; every other command, the shell's command timeout.
+    fn start<T: 'static>(
+        &mut self,
+        control: ProgramsControl,
+        command: impl FnOnce(&ConnectionState) -> Option<Command<T>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        answered: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         if self.slot.is_busy() {
             tracing::debug!(?control, "a program command is already in flight");
             return;
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
-            let command = match control {
-                ProgramsControl::Check => conn
-                    .program_commands()
-                    .map(|commands| commands.check_programs()),
-                ProgramsControl::TryAgain(program) => conn
-                    .sign_in_commands()
-                    .map(|commands| commands.try_again(program)),
-            };
-            (command, conn.command_timeout())
+            (command(conn), conn.command_timeout())
         };
+        *self.line_of(control) = None;
         let Some(command) = command else {
             self.keep_failure(control, NOT_CONNECTED_TEXT.to_owned(), cx);
             cx.notify();
             return;
         };
-        self.error = None;
+        let wait = match control {
+            ProgramsControl::Install(_) => LONG_OP_TOTAL_TIMEOUT.max(timeout),
+            _ => timeout,
+        };
         self.slot.spawn_in(
             |this| &mut this.slot,
             control,
-            timeout,
+            wait,
             command,
             window,
             cx,
-            |this, control, outcome, _, cx| {
-                this.ended(control, &outcome, cx);
+            move |this, control, outcome, window, cx| {
+                log_program_end(control, &outcome);
+                match outcome {
+                    CommandOutcome::Answered(answer) => answered(this, answer, window, cx),
+                    outcome => {
+                        if let Some(text) = failure_text(&outcome) {
+                            this.keep_failure(control, text, cx);
+                        }
+                    }
+                }
                 cx.notify();
             },
         );
     }
 
-    /// Keeps what a program command's end says: only a failure is kept.
-    fn ended<T>(&mut self, control: ProgramsControl, outcome: &CommandOutcome<T>, cx: &App) {
-        log_program_end(control, outcome);
-        let text = match (control, outcome) {
-            // Try again is a sign-in command: its refusal reads as on a
-            // Sign-ins row, the daemon's sentence as it is.
-            (ProgramsControl::TryAgain(_), CommandOutcome::Error(e)) => Some(secret_error_text(e)),
-            _ => failure_text(outcome),
-        };
-        if let Some(text) = text {
-            self.keep_failure(control, text, cx);
+    /// Where `control`'s line is kept: an install's under its block, Check
+    /// again's and Try again's under their buttons.
+    fn line_of(&mut self, control: ProgramsControl) -> &mut Option<ProgramsLine> {
+        match control.installs() {
+            Some(_) => &mut self.install,
+            None => &mut self.error,
         }
     }
 
@@ -398,23 +612,45 @@ impl AgentProgramsGroup {
     /// shown now.
     fn keep_failure(&mut self, control: ProgramsControl, text: String, cx: &App) {
         let status = self.services.intents.read(cx).programs().cloned();
-        self.error = Some(ProgramsFailure {
-            control,
+        *self.line_of(control) = Some(ProgramsLine::failure(control, text, status));
+    }
+
+    /// Keeps what an answered install of `program` installed, under its
+    /// block; nothing when the answer names nothing (an older daemon's). It
+    /// stands against the status read again after the install: the one shown
+    /// now when `program`'s entry in it differs from `before` (its entry
+    /// when the install was sent), else the first that brings such an
+    /// entry.
+    fn keep_installed(
+        &mut self,
+        program: AgentProgram,
+        installed: &[InstallItem],
+        before: Option<&ProgramStatus>,
+        cx: &App,
+    ) {
+        let Some(text) = installed_text(installed) else {
+            return;
+        };
+        let status = self.services.intents.read(cx).programs().cloned();
+        let reread_due = entry_of(status.as_ref(), program) == before;
+        self.install = Some(ProgramsLine {
+            control: ProgramsControl::Install(program),
             text,
+            failed: false,
             status,
+            reread_due,
         });
     }
 
-    /// Drops the last failure once a programs status other than the one it
-    /// failed against arrives. A status that is gone (the connection
-    /// dropped, say) says nothing new: the failure stays.
-    fn forget_an_outdated_failure(&mut self, programs: Option<&ProgramsStatus>) {
-        let outdated = self.error.as_ref().is_some_and(|failure| {
-            programs.is_some_and(|status| failure.status.as_ref() != Some(status))
-        });
-        if outdated {
-            self.error = None;
-        }
+    /// Drops each line once a programs status other than the one it stands
+    /// against arrives ([`ProgramsLine::seen`]). A status that is gone (the
+    /// connection dropped, say) says nothing new: the lines stay.
+    fn forget_outdated_lines(&mut self, programs: Option<&ProgramsStatus>) {
+        let Some(status) = programs else {
+            return;
+        };
+        self.error = self.error.take().and_then(|line| line.seen(status));
+        self.install = self.install.take().and_then(|line| line.seen(status));
     }
 
     /// The line under `control`'s button that says why it failed, if it is
@@ -429,17 +665,74 @@ impl AgentProgramsGroup {
             .error
             .as_ref()
             .filter(|failure| failure.control == control)?;
-        Some(
-            div()
-                .id(id)
-                .role(Role::Status)
-                .test_support()
-                .aria_label(failure.text.clone())
-                .text_xs()
-                .text_color(paint.destructive)
-                .child(failure.text.clone())
-                .into_any_element(),
-        )
+        Some(command_line(id, failure, paint))
+    }
+
+    /// The line `program`'s install left under its block, if the last
+    /// install was its.
+    fn install_line(&self, program: AgentProgram, paint: &Paint) -> Option<AnyElement> {
+        let line = self
+            .install
+            .as_ref()
+            .filter(|line| line.control.installs() == Some(program))?;
+        Some(command_line(
+            program_part_id(program, ProgramPart::InstallResult),
+            line,
+            paint,
+        ))
+    }
+
+    /// Install… with its note, or where to install the program by hand, as
+    /// a link.
+    fn install_offer(
+        &self,
+        vm: &ProgramBlockVm,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let program = vm.program;
+        match vm.install.as_ref()? {
+            InstallOfferVm::Install { note } => {
+                let key = self.slot.key();
+                let installing = key == Some(&ProgramsControl::Install(program));
+                let asking = key == Some(&ProgramsControl::InstallPlan(program));
+                Some(
+                    v_flex()
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            div().child(
+                                Button::new(program_part_id(program, ProgramPart::Install))
+                                    .label(if installing {
+                                        INSTALLING_LABEL
+                                    } else {
+                                        INSTALL_LABEL
+                                    })
+                                    .outline()
+                                    .small()
+                                    .loading(installing || asking)
+                                    .disabled(self.slot.is_busy())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.ask_to_install(program, window, cx);
+                                    })),
+                            ),
+                        )
+                        .child(
+                            Label::new(note.clone())
+                                .id(program_part_id(program, ProgramPart::InstallNote))
+                                .text_xs()
+                                .text_color(paint.muted_foreground),
+                        )
+                        .into_any_element(),
+                )
+            }
+            InstallOfferVm::ByHand { text, url } => Some(by_hand_link(
+                program_part_id(program, ProgramPart::ByHand),
+                text,
+                url,
+                paint,
+            )),
+        }
     }
 
     /// The Program caption, its menu button (the stored default's name), the
@@ -526,17 +819,16 @@ impl AgentProgramsGroup {
                         .small()
                         .loading(checking)
                         .disabled(self.slot.is_busy())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.run(ProgramsControl::Check, window, cx)
-                        })),
+                        .on_click(cx.listener(|this, _, window, cx| this.check(window, cx))),
                 ),
             )
             .children(self.failure_line(ProgramsControl::Check, PROGRAMS_CHECK_ERROR_ID, paint))
     }
 
-    /// A program's block: its name, its status line, agy's lines, its Model
-    /// menu (agy's note under it) and its Effort menu, then its hold. `read`:
-    /// whether the agent defaults are read.
+    /// A program's block: its name, its status line, Install… with its note
+    /// or where to install it by hand, the line its install left, agy's
+    /// lines, its Model menu (agy's note under it) and its Effort menu, then
+    /// its hold. `read`: whether the agent defaults are read.
     fn block(
         &self,
         vm: &ProgramBlockVm,
@@ -587,6 +879,8 @@ impl AgentProgramsGroup {
                     .text_color(paint.foreground),
             )
             .children(status)
+            .children(self.install_offer(vm, paint, cx))
+            .children(self.install_line(program, paint))
             .children(agy_lines)
             .children(model)
             .children(model_note)
@@ -649,7 +943,7 @@ impl AgentProgramsGroup {
                     .loading(self.slot.key() == Some(&control))
                     .disabled(self.slot.is_busy())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run(control, window, cx);
+                        this.try_again(program, window, cx);
                     })),
             )
         });
@@ -768,6 +1062,104 @@ fn git_line(vm: &GitLineVm, marks: &Marks) -> AnyElement {
     line(PROGRAMS_GIT_ID.into(), vm.text.clone(), vm.warning, marks)
 }
 
+/// The line a program command left, at `id`: in the destructive color when
+/// it says why the command failed.
+fn command_line(id: impl Into<ElementId>, line: &ProgramsLine, paint: &Paint) -> AnyElement {
+    div()
+        .id(id)
+        .role(Role::Status)
+        .test_support()
+        .aria_label(line.text.clone())
+        .text_xs()
+        .text_color(if line.failed {
+            paint.destructive
+        } else {
+            paint.foreground
+        })
+        .child(line.text.clone())
+        .into_any_element()
+}
+
+/// Where to install a program by hand: `text`, a link that opens `url` in
+/// the browser on the presses a link opens on ([`opens_a_link`]: not a right
+/// click), only when it is an `http` or `https` address
+/// ([`body_link_opens`]): the address is the daemon's.
+fn by_hand_link(id: ElementId, text: &str, url: &str, paint: &Paint) -> AnyElement {
+    let url = url.to_owned();
+    div()
+        .id(id)
+        .role(Role::Link)
+        .test_support()
+        .aria_label(text.to_owned())
+        .min_w_0()
+        .text_xs()
+        .underline()
+        .cursor_pointer()
+        .text_color(paint.foreground)
+        .child(text.to_owned())
+        .on_click(move |event, _, cx| {
+            if opens_a_link(event) && body_link_opens(&url) {
+                cx.open_url(&url);
+            }
+        })
+        .into_any_element()
+}
+
+/// Asks before installing, with `question` (what the daemon said it would
+/// install): Cancel is focused on the first build and is what Enter does;
+/// only Install installs.
+fn confirm_install(
+    group: WeakEntity<AgentProgramsGroup>,
+    target: InstallTarget,
+    question: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let cancel_focus = cx.focus_handle();
+    // The builder runs again whenever the dialog layer rebuilds; focus only
+    // on the first run, so a rebuild never steals the focus back.
+    let first_build = Rc::new(Cell::new(true));
+    crate::views::overlay::open_alert_dialog(window, cx, move |alert, window, cx| {
+        if first_build.replace(false) {
+            cancel_focus.focus(window, cx);
+        }
+        let group = group.clone();
+        let target = target.clone();
+        alert
+            .title(Label::new(INSTALL_CONFIRM_LABEL).text_color(cx.theme().popover_foreground))
+            .description(
+                Label::new(question.clone())
+                    .id(INSTALL_QUESTION_ID)
+                    .text_color(cx.theme().muted_foreground),
+            )
+            // Enter dispatches the dialog's `Confirm`: here it dismisses, like
+            // Cancel. Returning `true` closes the dialog.
+            .on_ok(|_, _, _| true)
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new(INSTALL_CANCEL_ID)
+                            .label("Cancel")
+                            .outline()
+                            .track_focus(&cancel_focus)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new(INSTALL_CONFIRM_ID)
+                            .label(INSTALL_CONFIRM_LABEL)
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                let target = target.clone();
+                                let _ = group.update(cx, |group, cx| {
+                                    group.install(target, window, cx);
+                                });
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
+}
+
 /// The Program menu: every program, the stored default checked; one that
 /// cannot run agents disabled, with its line, and never sent.
 fn program_menu(
@@ -843,20 +1235,20 @@ fn program_entry(choice: &ProgramChoiceVm, muted: Hsla) -> PopupMenuItem {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProgramsControl, ProgramsFailure};
+    use super::{ProgramsControl, ProgramsLine};
 
     #[test]
     fn a_failure_s_debug_says_its_control_and_never_its_sentence() {
-        let failure = ProgramsFailure {
-            control: ProgramsControl::Check,
-            text: "A refusal of the test's.".to_owned(),
-            status: None,
-        };
+        let failure = ProgramsLine::failure(
+            ProgramsControl::Check,
+            "A refusal of the test's.".to_owned(),
+            None,
+        );
         let shown = format!("{failure:?}");
         assert!(!shown.contains("refusal"), "the Debug prints the sentence");
         assert_eq!(
             shown,
-            "ProgramsFailure { control: Check, has_status: false, .. }"
+            "ProgramsLine { control: Check, failed: true, has_status: false, reread_due: false, .. }"
         );
     }
 }

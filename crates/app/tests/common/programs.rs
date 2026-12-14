@@ -3,13 +3,15 @@
 //! programs' texts (each entry as the daemon sends it), and
 //! [`FakePrograms`], which stands in
 //! for the link's program commands: it records each call and answers it with
-//! the next queued answer, else never. As a fake, it leaves the status's
-//! `Action::ProgramsLoaded` to the test. Every value is made up.
+//! the next queued answer, else never (an install: when the test answers
+//! it). As a fake, it leaves the status's `Action::ProgramsLoaded` to the
+//! test. Every value is made up.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use chrono::{DateTime, Utc};
+use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use smithagents_app::link::{
@@ -39,6 +41,9 @@ pub struct FakePrograms {
     answers: RefCell<VecDeque<Result<ProgramsStatus, LinkError>>>,
     plans: RefCell<VecDeque<Result<InstallPlan, LinkError>>>,
     installed: RefCell<VecDeque<Result<InstallAnswer, LinkError>>>,
+    /// The installs sent with no answer queued, oldest first, each waiting
+    /// for [`FakePrograms::answer_install`].
+    waiting: RefCell<VecDeque<oneshot::Sender<Result<InstallAnswer, LinkError>>>>,
     installs: RefCell<Vec<(String, String)>>,
 }
 
@@ -55,9 +60,20 @@ impl FakePrograms {
     }
 
     /// The answer of the next `install` that has none yet; without one, it
-    /// never answers.
+    /// waits until the test answers it ([`FakePrograms::answer_install`]),
+    /// or forever.
     pub fn queue_install(&self, answer: Result<InstallAnswer, LinkError>) {
         self.installed.borrow_mut().push_back(answer);
+    }
+
+    /// Answers the oldest `install` still waiting.
+    pub fn answer_install(&self, answer: Result<InstallAnswer, LinkError>) {
+        let waiting = self
+            .waiting
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or_else(|| panic!("no install waits for an answer"));
+        let _ = waiting.send(answer);
     }
 
     /// `(plugin_id, command)` of each `install_plan` and `install` call, in
@@ -97,7 +113,12 @@ impl ProgramCommands for FakePrograms {
 
     fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture {
         self.record_install(ProgramCall::Install, plugin_id, command);
-        answer_or_never(self.installed.borrow_mut().pop_front())
+        if let Some(answer) = self.installed.borrow_mut().pop_front() {
+            return async move { answer }.boxed_local();
+        }
+        let (tx, rx) = oneshot::channel();
+        self.waiting.borrow_mut().push_back(tx);
+        async move { rx.await.unwrap_or(Err(LinkError::Stopped)) }.boxed_local()
     }
 }
 

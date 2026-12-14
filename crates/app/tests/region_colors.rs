@@ -400,6 +400,18 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "Build image's question, a dialog",
     ),
     (
+        "views/settings/agent_programs.rs",
+        "cx.theme().popover_foreground",
+        1,
+        "Install…'s question, a dialog",
+    ),
+    (
+        "views/settings/agent_programs.rs",
+        "cx.theme().muted_foreground",
+        1,
+        "Install…'s question, a dialog",
+    ),
+    (
         "views/settings/repositories.rs",
         "cx.theme().popover_foreground",
         1,
