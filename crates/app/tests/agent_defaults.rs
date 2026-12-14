@@ -1080,8 +1080,9 @@ fn the_plan_notes_check_again_asks_the_daemon(cx: &mut TestAppContext) {
         "programs_unavailable",
         "the programs' status cannot be read on this runtime",
     )));
-    // The note's line is the pane's last, below the window: scrolled to the
-    // end (it stops there), its button is drawn and can be clicked.
+    // The note's line is the pane's last, inside this tall window: scrolled
+    // to the end (it stops there), its button is still drawn and can be
+    // clicked.
     with_window(cx, window, |window, cx| {
         window.scroll(
             "settings-scroll",
