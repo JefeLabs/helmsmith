@@ -614,15 +614,16 @@ fn command_how(facts: &AgentsFacts<'_>) -> (HowToSignIn, Option<HowToSignOut>) {
 }
 
 /// The state, the sentence and the check of an agents row before anything
-/// has looked: Claude Code is checked, a program this daemon cannot run
-/// says so and runs nothing, another program that can run is not checked
-/// by this build.
+/// has looked: Claude Code and agy are checked, a program this daemon
+/// cannot run says so and runs nothing.
 fn agents_start(program: AgentProgram) -> (SignInState, Option<String>, RowCheck) {
     if program == AgentProgram::ClaudeCode {
         (SignInState::Unchecked, None, RowCheck::ClaudeCode)
     } else if !can_run(program) {
         let message = Unusable::Unsupported { program }.for_message();
         (SignInState::Unknown, Some(message), RowCheck::None)
+    } else if program == AgentProgram::Agy {
+        (SignInState::Unchecked, None, RowCheck::Agy)
     } else {
         (SignInState::Unchecked, None, RowCheck::None)
     }
@@ -1752,12 +1753,12 @@ mod tests {
     }
 
     #[test]
-    fn agys_row_is_unchecked_and_runs_nothing() {
+    fn agys_row_starts_unchecked_and_is_checked() {
         let agy = agents_row(&assigned(AgentProgram::Agy, SignInChoice::Machine, None));
         assert_eq!(agy.row.id, "agents:agy");
         assert_eq!(
             (agy.row.state, agy.row.message.as_deref(), agy.check.clone()),
-            (SignInState::Unchecked, None, RowCheck::None)
+            (SignInState::Unchecked, None, RowCheck::Agy)
         );
         assert_eq!(
             agy.row.sign_in,
@@ -1790,6 +1791,15 @@ mod tests {
             (
                 SignInState::Refused,
                 Some("agy refused the agents' sign-in, so its agents wait. Sign it in again, then press Try again on its row in Sign-ins."),
+                RowCheck::Agy
+            )
+        );
+        let codex = agents_row(&assigned(AgentProgram::Codex, SignInChoice::Machine, None));
+        assert_eq!(
+            (codex.row.state, codex.row.message.as_deref(), codex.check),
+            (
+                SignInState::Unknown,
+                Some("This daemon cannot run Codex yet."),
                 RowCheck::None
             )
         );

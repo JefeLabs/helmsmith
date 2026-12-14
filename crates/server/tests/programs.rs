@@ -18,10 +18,14 @@ use futures::stream::BoxStream;
 use futures::StreamExt;
 use smithagents_core::agent::{AgentProgram, Effort, TurnMode, MODE_UNSUPPORTED};
 use smithagents_core::event::{Event, EventKind};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::limits::{PlanNote, PlanWindow};
 use smithagents_core::plugin::AGENT_COMMAND_LOOKED_UP;
-use smithagents_core::program::{GitState, ProgramState, ProgramStatus, ProgramsStatus};
+use smithagents_core::program::{
+    GitState, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
+};
 use smithagents_core::secrets::{PointerInput, CLAUDE_CODE_SIGN_IN_VARIABLES};
+use smithagents_core::sign_ins::{SignIn, SignInChoice, SignInState};
 use smithagents_plugin_host::{
     CallError, CallHandle, CommandFinder, CommandOverride, OverrideTo, PluginRuntime, Secret,
     StaticSecrets,
@@ -33,10 +37,11 @@ use smithagents_server::engine::container::{InFlight, Labels, Limits};
 use smithagents_server::engine::lookup::EngineLookup;
 use smithagents_server::engine::ContainerEngine;
 use smithagents_server::events::EventBus;
-use smithagents_server::harness::agy::AgyFolders;
+use smithagents_server::harness::agy::{AgyCredential, AgyFolders};
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
-    ContainerRun, Harness, HarnessError, HarnessEvent, StructuredRequest, TurnPlace, TurnRequest,
+    ContainerRun, Harness, HarnessError, HarnessEvent, Refusal, StructuredRequest, TurnPlace,
+    TurnRequest,
 };
 use smithagents_server::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use smithagents_server::paths::Paths;
@@ -44,12 +49,20 @@ use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
     AGY_PLUGIN_ID,
 };
-use smithagents_server::program_hold::RunEnd;
+use smithagents_server::program_hold::{HoldRecord, RunEnd};
 use smithagents_server::programs::{
     not_shown_to_polish, unknown_version_sentence, MissingWhy, PlanRunAnswer, ProgramService,
     Unusable, REFUSES_FOR, USABLE_FOR,
 };
 use smithagents_server::secrets::{AgentEnv, SecretsService};
+use smithagents_server::sign_ins::agy::{
+    ADC_ASSIGNED, KEY_ASSIGNED, PLAN_PINNED, PLAN_REFUSED, PLAN_UNREAD,
+};
+use smithagents_server::sign_ins::assignment::{under, Assignment, Origin as HoldOrigin};
+use smithagents_server::sign_ins::record::SignInsRecord;
+use smithagents_server::sign_ins::schedule::RECENT;
+use smithagents_server::sign_ins::sources::DaemonSources;
+use smithagents_server::sign_ins::{Checked, SignInOptions, SignInService, SignInSources};
 use smithagents_server::store::Store;
 use smithagents_server::tasks::TaskScope;
 use smithagents_test_support::{agy_fixture, fake_agy, shell_script, FakeDocker};
@@ -1981,22 +1994,27 @@ fn plan_start() -> DateTime<Utc> {
 
 /// The lines the plan run's wrapper runs first, for the temp folder `tmp`: a
 /// line in `records/runs` for each run but `--version` (counted here, since a
-/// run agy refuses for its folder exits before fake-agy logs it); `control/`
-/// read at each run (`version`, exported as `FAKE_AGY_VERSION`; `refuse`,
-/// which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1` while it is there; `sleep`,
-/// exported as `FAKE_AGY_USAGE_SLEEP`; `usage`, the file `/usage` prints); a
-/// run's pid in `records/pid`; then `extra`.
+/// run agy refuses for its folder exits before fake-agy logs it), and one in
+/// `records/versions` for each `--version`; `control/`
+/// read at each run (`hold`, while it is there a run but `--version` waits,
+/// 10 seconds at the most, before it goes on; `version`, exported as
+/// `FAKE_AGY_VERSION`; `refuse`, which sets `FAKE_AGY_REFUSE_GEMINI_DIR=1`
+/// while it is there; `sleep`, exported as `FAKE_AGY_USAGE_SLEEP`; `usage`,
+/// the file `/usage` prints); a run's pid in `records/pid`; then `extra`.
 fn plan_wrapper_lines(tmp: &Path, extra: &[(String, String)]) -> String {
     let at = |path: &str| sh_quoted(&tmp.join(path).to_string_lossy());
     let control = at("control");
     let mut lines = format!(
         "if [ \"$#\" -ne 1 ] || [ \"$1\" != --version ]; then echo run >> {runs}; fi\n\
+         if [ \"$#\" -ne 1 ] || [ \"$1\" != --version ]; then n=0; while [ -f {control}/hold ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; fi\n\
+         if [ \"$#\" -eq 1 ] && [ \"$1\" = --version ]; then echo version >> {versions}; fi\n\
          if [ -f {control}/version ]; then FAKE_AGY_VERSION=$(cat {control}/version); export FAKE_AGY_VERSION; fi\n\
          if [ -f {control}/refuse ]; then export FAKE_AGY_REFUSE_GEMINI_DIR=1; fi\n\
          if [ -f {control}/sleep ]; then FAKE_AGY_USAGE_SLEEP=$(cat {control}/sleep); export FAKE_AGY_USAGE_SLEEP; fi\n\
          export FAKE_AGY_CONTROL_DIR={control}\n\
          export FAKE_AGY_PID_FILE={pid}\n",
         runs = at("records/runs"),
+        versions = at("records/versions"),
         pid = at("records/pid"),
     );
     for (name, value) in extra {
@@ -2884,6 +2902,806 @@ async fn a_lagging_follower_reads_the_names_again() {
     own.publish(EventKind::SignInsUpdated {});
     own.publish(EventKind::SignInsUpdated {});
     fx.key_use_becomes(Some(true), "after the lag").await;
+}
+
+#[tokio::test]
+async fn agys_credential_is_read_from_the_names_now() {
+    assert_eq!(
+        PlanFx::new(&[]).await.service.agy_credential().await,
+        None,
+        "no names given"
+    );
+    let fx = PlanFx::with_names(&[], &[]).await;
+    assert_eq!(
+        fx.service.agy_credential().await,
+        Some(AgyCredential::Login)
+    );
+    fx.name_the_key().await;
+    assert_eq!(
+        fx.service.agy_credential().await,
+        Some(AgyCredential::Key),
+        "read now, with no event"
+    );
+    assert_eq!(
+        fx.service.agy_key_use().on_key(),
+        None,
+        "read, never written"
+    );
+    let fx = PlanFx::with_names(&[], &[("AGY_ADC_AUTH", "true")]).await;
+    assert_eq!(fx.service.agy_credential().await, Some(AgyCredential::Adc));
+    let fx = PlanFx::with_names(
+        &[],
+        &[
+            ("AGY_ADC_AUTH", "true"),
+            ("GEMINI_API_KEY", "made-up-inherited-key"),
+        ],
+    )
+    .await;
+    assert_eq!(
+        fx.service.agy_credential().await,
+        Some(AgyCredential::Key),
+        "a key wins"
+    );
+}
+
+#[tokio::test]
+async fn agys_credential_needs_agys_provider() {
+    let tmp = TempDir::new().unwrap_or_else(|e| panic!("no temp folder: {e}"));
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap_or_else(|e| panic!("no home: {e}"));
+    let plugins = embedded_plugins()
+        .into_iter()
+        .filter(|plugin| plugin.manifest.id().as_ref() != AGY_PLUGIN_ID)
+        .collect();
+    let manager = manager_of(plugins, CommandFinder::new(Vec::new())).await;
+    let secrets = SecretsService::new(
+        &Paths { home },
+        &[],
+        CommandFinder::new(Vec::new()),
+        EventBus::new(64),
+        None,
+    );
+    let inherited = vec![(
+        OsString::from("GEMINI_API_KEY"),
+        OsString::from("made-up-inherited-key"),
+    )];
+    let service = ProgramService::new(manager).with_agent_env_names(secrets, inherited);
+    assert_eq!(
+        service.agy_credential().await,
+        None,
+        "names given, but no provider of agy's"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// agy's sign-in check
+
+const AGY_ROW: &str = "agents:agy";
+const NOT_ASSIGNED: &str = "Not assigned: the agents use the agy sign-in of the machine the daemon runs on, which every daemon there without a sign-in of its own shares.";
+const REFUSED_ROW: &str = "agy refused the agents' sign-in.";
+const NOT_FOUND: &str = "agy was not found on the machine the daemon runs on.";
+const GONE: &str = "the sign-in assigned to agy cannot be found in Secrets, so its agents wait. Check that the secrets file can be read, assign one again in Sign-ins, or choose the machine's own sign-in there.";
+
+impl PlanFx {
+    /// The daemon's sources over this fixture's store, secrets, plugins and
+    /// program service.
+    fn sources(&self) -> DaemonSources {
+        DaemonSources::new(
+            self.store.clone(),
+            self.secrets.clone(),
+            self.manager.clone(),
+            self.service.clone(),
+            self.agy.dir("home"),
+        )
+    }
+
+    /// agy in use: the defaults' program.
+    async fn use_agy(&self) {
+        let defaults = AgentDefaults {
+            program: AgentProgram::Agy,
+            ..AgentDefaults::default()
+        };
+        self.store
+            .set_setting("agent_defaults", &defaults)
+            .await
+            .unwrap_or_else(|e| panic!("the defaults were not kept: {e}"));
+    }
+
+    /// agy in use, and a sign-in service over [`Self::sources`] on this
+    /// fixture's bus, not started.
+    async fn sign_ins(&self) -> SignInService {
+        self.use_agy().await;
+        SignInService::new(
+            Arc::new(self.sources()),
+            &self.bus,
+            CancellationToken::new(),
+        )
+    }
+
+    /// agy in use, and a check of its row nobody asked for (an interval's
+    /// or a change's): the sources' `check`, which the schedule calls for
+    /// them (the sign-in service's `only_a_persons_check_is_asked_as_a_persons`).
+    async fn check_agys_row(&self) -> Checked {
+        self.use_agy().await;
+        let sources = self.sources();
+        let record = sources.load().await;
+        let plan = sources
+            .rows(&record)
+            .await
+            .into_iter()
+            .find(|plan| plan.row.id == AGY_ROW)
+            .unwrap_or_else(|| panic!("no row of agy"));
+        sources
+            .check(&plan, &record, &SignInOptions::default())
+            .await
+            .unwrap_or_else(|| panic!("agy's row was not checked"))
+    }
+
+    /// How many times agy ran `--version` (`runs` leaves them out).
+    fn versions(&self) -> usize {
+        std::fs::read_to_string(self.agy.dir("records").join("versions"))
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    /// Forgets the held answer of agy's commands, as an install through SmithAgents does.
+    async fn forget_agys_commands(&self) {
+        let id = self.service.status().await.programs[1]
+            .plugin_id
+            .clone()
+            .unwrap_or_else(|| panic!("agy has no plugin"));
+        self.manager
+            .forget_commands(&id)
+            .unwrap_or_else(|e| panic!("not forgotten: {e}"));
+    }
+
+    /// The digest of what is assigned to agy now, as the daemon's sources work it out.
+    async fn agy_digest(&self) -> String {
+        let sources = self.sources();
+        let record = sources.load().await;
+        sources.assigned_digest(&record, AgentProgram::Agy).await
+    }
+
+    /// agy's choice kept in the sign-ins record, as `tests/sign_ins.rs`' `store_choice` keeps one.
+    async fn choose(&self, choice: SignInChoice) {
+        let mut record = SignInsRecord::default();
+        record.set_assignment(
+            AgentProgram::Agy,
+            &Assignment {
+                choice,
+                ..Assignment::default()
+            },
+        );
+        let record = serde_json::to_value(&record).unwrap_or_else(|e| panic!("the record: {e}"));
+        self.store
+            .set_setting("sign_ins", &record)
+            .await
+            .unwrap_or_else(|e| panic!("the record was not kept: {e}"));
+    }
+
+    /// agy's hold as the program service keeps it.
+    fn hold(&self) -> Option<HoldRecord> {
+        self.service.hold_record(AgentProgram::Agy)
+    }
+}
+
+/// agy's row in `svc`'s overview.
+async fn agy_row(svc: &SignInService) -> SignIn {
+    svc.overview()
+        .await
+        .sign_ins
+        .into_iter()
+        .find(|row| row.id == AGY_ROW)
+        .unwrap_or_else(|| panic!("no row of agy"))
+}
+
+/// A person's check of agy's row, then the row's state and sentence.
+async fn checked_now(svc: &SignInService) -> (SignInState, Option<String>) {
+    svc.check_now(Some(AGY_ROW))
+        .await
+        .unwrap_or_else(|e| panic!("Check now: {e:?}"));
+    let row = agy_row(svc).await;
+    (row.state, row.message)
+}
+
+/// Waits, at most 15 s, until agy's row is checked and not checking, then the row.
+async fn until_agy_checked(svc: &SignInService) -> SignIn {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let row = agy_row(svc).await;
+        if row.checked_at.is_some() && !row.checking {
+            return row;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "agy's row was never checked: {row:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Waits, at most 10 s, for a `sign_ins_updated` (a check marks its row
+/// `checking`, then ends: each is one), other events skipped.
+async fn sign_ins_updated(live: &mut tokio::sync::broadcast::Receiver<Event>, what: &str) {
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match live.recv().await {
+                Ok(Event {
+                    kind: EventKind::SignInsUpdated {},
+                    ..
+                }) => return,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(e) => panic!("the bus: {e}"),
+            }
+        }
+    })
+    .await;
+    heard.unwrap_or_else(|e| panic!("{what} said nothing: {e}"));
+}
+
+#[tokio::test]
+async fn agys_row_reads_signed_in_once_its_plan_run_reads() {
+    let fx = PlanFx::new(&[]).await;
+    let svc = fx.sign_ins().await;
+    let row = agy_row(&svc).await;
+    assert_eq!(
+        (row.state, row.message.as_deref(), row.checked_at),
+        (SignInState::Unchecked, None, None)
+    );
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    let row = agy_row(&svc).await;
+    assert!(row.checked_at.is_some());
+    assert_eq!(
+        row.agents.as_ref().and_then(|a| a.account.clone()),
+        None,
+        "agy names no account"
+    );
+}
+
+#[tokio::test]
+async fn the_checks_nobody_asked_for_run_no_usage_while_an_answer_is_kept() {
+    // Review Focus 5. The start's plan run, then a quarter of an hour.
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    let seen = fx.agy_windows().await;
+    assert_eq!(seen.len(), 4);
+    fx.later(15 * 60);
+    // The service's start check takes it.
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    let row = until_agy_checked(&svc).await;
+    assert_eq!(
+        (row.state, row.checked_at),
+        (SignInState::SignedIn, Some(seen[0].seen_at)),
+        "the kept run's end"
+    );
+    handle.shutdown().await;
+    // An interval's or a change's check.
+    let checked = fx.check_agys_row().await;
+    assert_eq!(
+        (checked.state, checked.at),
+        (SignInState::SignedIn, seen[0].seen_at)
+    );
+    assert_eq!(fx.runs(), 1, "no /usage run");
+    assert_eq!(
+        fx.agy_windows().await,
+        seen,
+        "the plan windows, and so the plan hold, do not move"
+    );
+}
+
+#[tokio::test]
+async fn the_checks_nobody_asked_for_take_a_pinned_answer_whatever_the_age_of_agys_version() {
+    // Review Focus 5. A pinned answer, then its version answer past the
+    // minute a message would use it for (the manager's clock) and the run
+    // past its own minute: a plan run takes the pin at any age, but checks
+    // agy's version again first; the start's check takes both as they are.
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    let (versions, runs) = (fx.versions(), fx.runs());
+    assert_eq!(runs, 1);
+    tokio::time::pause();
+    tokio::time::advance(USABLE_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    fx.later(61);
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    let row = until_agy_checked(&svc).await;
+    handle.shutdown().await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::Unknown, Some(PLAN_PINNED))
+    );
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions, runs),
+        "neither --version nor /usage"
+    );
+}
+
+#[tokio::test]
+async fn the_checks_nobody_asked_for_check_no_version_while_one_is_held() {
+    // Review Focus 5, `agy --version` counted too.
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    let (versions, runs) = (fx.versions(), fx.runs());
+    assert!(versions >= 1, "Check again checked agy's version");
+    // The held version answer, past any use `runnable` makes of it (the manager's clock).
+    tokio::time::pause();
+    tokio::time::advance(USABLE_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    fx.later(15 * 60);
+    // An interval's check: the schedule calls the sources' `check`, as this does.
+    assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
+    // The start's check, then a change's: the service hears
+    // `programs_updated` and checks the row once its last check is a minute
+    // old (the service's clock moved on) and the change two seconds old.
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    until_agy_checked(&svc).await;
+    let mut live = fx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("a subscription: {e}"))
+        .live;
+    tokio::time::pause();
+    tokio::time::advance(RECENT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    fx.bus.publish(EventKind::ProgramsUpdated {});
+    sign_ins_updated(&mut live, "the change's check").await;
+    assert_eq!(until_agy_checked(&svc).await.state, SignInState::SignedIn);
+    handle.shutdown().await;
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions, runs),
+        "neither --version nor /usage"
+    );
+    // An install through SmithAgents forgets the held answer. One of the same
+    // file and version runs `--version` alone: the kept plan run is still agy's.
+    fx.forget_agys_commands().await;
+    assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions + 1, runs),
+        "--version alone"
+    );
+    // A new agy installed: each once.
+    fx.control("version", "1.5.19");
+    fx.forget_agys_commands().await;
+    assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions + 2, runs + 1),
+        "each once"
+    );
+    assert_eq!(fx.check_agys_row().await.state, SignInState::SignedIn);
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (versions + 2, runs + 1),
+        "then neither"
+    );
+}
+
+#[tokio::test]
+async fn plan_run_kept_takes_any_age_and_plan_run_does_not() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    let first = fx.clock.now();
+    fx.later(15 * 60);
+    assert_eq!(
+        fx.service
+            .plan_run_kept(AgentProgram::Agy)
+            .await
+            .map(|run| run.at),
+        Some(first)
+    );
+    assert_eq!(fx.runs(), 1);
+    fx.answer().await;
+    assert_eq!(
+        fx.runs(),
+        2,
+        "plan_run runs an answer over a minute old, as on main"
+    );
+}
+
+#[tokio::test]
+async fn whatever_else_usage_prints_reads_unknown_never_signed_out() {
+    // Review Focus 2. Each case on a fixture of its own.
+    let failed = PlanFx::new(&[]).await; // the table, then exit 1
+    failed.control("usage_exit", "1");
+    let silent = PlanFx::new(&[]).await; // nothing, exit 0
+    silent.control("usage", "/dev/null");
+    let other = PlanFx::new(&[]).await; // an error naming neither refusal
+    other.control("usage", "/dev/null");
+    other.control("usage_exit", "1");
+    other.control("usage_stderr", "error: made-up failure");
+    let text = Pin::NoWindow.fixture().await; // other text, exit 0: pinned
+    let slow = Pin::PastTheLimit.fixture().await; // past the run's limit: pinned
+    let cases = [
+        (failed, PLAN_UNREAD),
+        (silent, PLAN_UNREAD),
+        (other, PLAN_UNREAD),
+        (text, PLAN_PINNED),
+        (slow, PLAN_PINNED),
+    ];
+    for (fx, sentence) in cases {
+        let svc = fx.sign_ins().await;
+        assert_eq!(
+            checked_now(&svc).await,
+            (SignInState::Unknown, Some(sentence.into()))
+        );
+        assert_eq!(fx.hold(), None, "holds nothing");
+    }
+}
+
+#[tokio::test]
+async fn agys_own_refusal_of_usage_reads_unknown_and_holds_nothing() {
+    for (stderr, exit) in [
+        ("error: authentication required", "1"),
+        (
+            "error: Error 400, Message: API key not valid. Please pass a valid API key.",
+            "3",
+        ),
+    ] {
+        let fx = PlanFx::new(&[]).await;
+        fx.control("usage", "/dev/null");
+        fx.control("usage_exit", exit);
+        fx.control("usage_stderr", stderr);
+        let svc = fx.sign_ins().await;
+        assert_eq!(
+            checked_now(&svc).await,
+            (SignInState::Unknown, Some(PLAN_REFUSED.into()))
+        );
+        assert_eq!(fx.hold(), None, "a refusal of /usage holds nothing");
+    }
+}
+
+#[tokio::test]
+async fn after_agy_refused_its_folder_each_check_of_its_row_says_so() {
+    let fx = PlanFx::new(&[]).await;
+    fx.control("refuse", "");
+    // Check again in Settings: its plan run, which agy refuses for its folder, is kept.
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    // A check nobody asked for, then a person's: each ends before any run.
+    let checked = fx.check_agys_row().await;
+    assert_eq!(
+        (checked.state, checked.message.as_deref()),
+        (SignInState::Unknown, Some(OWN_FOLDER))
+    );
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(OWN_FOLDER.into()))
+    );
+    assert_eq!((fx.runs(), fx.hold()), (1, None));
+}
+
+#[tokio::test]
+async fn a_named_key_or_cloud_credentials_run_no_usage() {
+    let fx = PlanFx::with_names(&[], &[]).await;
+    fx.name_the_key().await;
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(KEY_ASSIGNED.into()))
+    );
+    assert_eq!(fx.runs(), 0);
+    let fx = PlanFx::with_names(&[], &[("AGY_ADC_AUTH", "true")]).await;
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(ADC_ASSIGNED.into()))
+    );
+    assert_eq!(fx.runs(), 0);
+}
+
+#[tokio::test]
+async fn an_inherited_key_runs_no_usage_until_agent_env_assigns_agy() {
+    // Review Focus 3.
+    let fx = PlanFx::with_names(&[], &[("GEMINI_API_KEY", "made-up-inherited-key")]).await;
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(KEY_ASSIGNED.into()))
+    );
+    assert_eq!(fx.runs(), 0);
+    let pointer = PointerInput::Env {
+        name: "MADE_UP_BASE_SOURCE".into(),
+    };
+    fx.secrets
+        .set_variable("GOOGLE_GEMINI_BASE_URL", &pointer)
+        .await
+        .unwrap();
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, None),
+        "a variable of agy's is named"
+    );
+    assert_eq!(fx.runs(), 1);
+}
+
+#[tokio::test]
+async fn a_gone_sign_in_runs_nothing_and_naming_a_key_ends_it() {
+    let fx = PlanFx::with_names(&[], &[]).await;
+    fx.choose(SignInChoice::Secrets).await;
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    let row = until_agy_checked(&svc).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedOut, Some(GONE))
+    );
+    assert_eq!(fx.hold().map(|hold| hold.reason), Some(HoldReason::Gone));
+    fx.name_the_key().await;
+    // Secrets heard from: the pointer is back, and the hold ends at once.
+    wait_until("the gone hold to end", Duration::from_secs(15), || {
+        fx.hold().is_none()
+    })
+    .await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(KEY_ASSIGNED.into()))
+    );
+    assert_eq!(fx.runs(), 0);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_persons_check_that_reads_ends_a_turns_refusal_and_the_starts_does_not() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    let turn = under(HoldOrigin::Turn, &fx.agy_digest().await);
+    fx.service
+        .set_hold(AgentProgram::Agy, HoldReason::Refused, None, Some(turn))
+        .await
+        .unwrap();
+    let first = fx.sign_ins().await;
+    let handle = first.start(&fx.bus);
+    let row = until_agy_checked(&first).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::Refused, Some(REFUSED_ROW))
+    );
+    assert_eq!(
+        fx.hold().map(|hold| hold.reason),
+        Some(HoldReason::Refused),
+        "the start's check keeps it"
+    );
+    handle.shutdown().await;
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    assert_eq!(fx.hold(), None, "a person's check that reads ends it");
+}
+
+#[tokio::test]
+async fn with_a_key_only_try_again_ends_a_turns_refusal() {
+    let fx = PlanFx::with_names(&[], &[]).await;
+    fx.name_the_key().await;
+    let turn = under(HoldOrigin::Turn, &fx.agy_digest().await);
+    fx.service
+        .set_hold(AgentProgram::Agy, HoldReason::Refused, None, Some(turn))
+        .await
+        .unwrap();
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Refused, Some(REFUSED_ROW.into()))
+    );
+    let hold = fx.hold().unwrap();
+    assert_eq!((hold.reason, hold.probing), (HoldReason::Refused, false));
+    fx.service.try_again(AgentProgram::Agy).await.unwrap();
+    assert!(
+        fx.hold().is_some_and(|hold| hold.probing),
+        "Try again: probing"
+    );
+    // The intent it lets start answers: the refusal ends, and the row says
+    // the key's sentence again.
+    fx.turn_ended().await;
+    assert_eq!(fx.hold(), None, "the probe's answer ends it");
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(KEY_ASSIGNED.into()))
+    );
+}
+
+#[tokio::test]
+async fn a_persons_plan_run_skips_a_young_answer_and_takes_a_pinned_one() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    let now = fx
+        .service
+        .plan_run_now(AgentProgram::Agy)
+        .await
+        .map(|run| run.answer);
+    assert!(matches!(now, Some(PlanRunAnswer::Read(_))), "{now:?}");
+    assert_eq!(fx.runs(), 2);
+    fx.answer().await;
+    assert_eq!(fx.runs(), 2, "plan_run takes what plan_run_now kept");
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    // However old.
+    fx.later(61);
+    assert_eq!(
+        fx.service
+            .plan_run_now(AgentProgram::Agy)
+            .await
+            .map(|run| run.answer),
+        Some(PINNED)
+    );
+    assert_eq!(
+        fx.runs(),
+        1,
+        "a pinned answer is never run again by a press"
+    );
+}
+
+#[tokio::test]
+async fn check_now_after_signing_in_again_ends_a_turns_refusal() {
+    // Review Focus 1. The refused turn's plan run, kept for its minute (young, not pinned).
+    let fx = PlanFx::new(&[]).await;
+    fx.control("usage", "/dev/null");
+    fx.control("usage_exit", "1");
+    fx.control("usage_stderr", "error: authentication required");
+    fx.check().await;
+    assert_eq!(
+        fx.answer().await,
+        Some(PlanRunAnswer::Refused(Refusal::NotSignedIn))
+    );
+    let turn = under(HoldOrigin::Turn, &fx.agy_digest().await);
+    fx.service
+        .set_hold(AgentProgram::Agy, HoldReason::Refused, None, Some(turn))
+        .await
+        .unwrap();
+    // Signed in again in a terminal, within the minute.
+    for name in ["usage", "usage_exit", "usage_stderr"] {
+        fx.uncontrol(name);
+    }
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    assert_eq!((fx.runs(), fx.hold()), (2, None));
+}
+
+#[tokio::test]
+async fn a_pinned_answer_waits_for_check_again_then_check_now_reads() {
+    // Review Focus 4: the way out, followed to its end.
+    let fx = Pin::NoWindow.fixture().await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    let svc = fx.sign_ins().await;
+    // Check now runs nothing and names the way out.
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(PLAN_PINNED.into()))
+    );
+    assert_eq!(fx.runs(), 1);
+    // A turn's refusal stands through it.
+    let turn = under(HoldOrigin::Turn, &fx.agy_digest().await);
+    fx.service
+        .set_hold(AgentProgram::Agy, HoldReason::Refused, None, Some(turn))
+        .await
+        .unwrap();
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Refused, Some(REFUSED_ROW.into()))
+    );
+    assert_eq!(
+        (fx.runs(), fx.hold().map(|hold| hold.reason)),
+        (1, Some(HoldReason::Refused))
+    );
+    // agy fixed, then Check again beside agy's plan note in Settings, Limits: `/usage` runs once.
+    fx.uncontrol("usage");
+    fx.check().await;
+    assert_eq!(fx.runs(), 2);
+    // Then Check now here: it reads, and the turn's refusal ends.
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into()))
+    );
+    assert_eq!(fx.hold(), None);
+    assert_eq!(fx.runs(), 3, "Check now ran the young answer anew");
+}
+
+#[tokio::test]
+async fn check_now_during_the_start_check_joins_it() {
+    // Review Focus 5. Nothing kept: the start's check runs `/usage`, which
+    // waits while `control/hold` is there, so the press lands while it runs.
+    let fx = PlanFx::new(&[]).await;
+    fx.control("hold", "");
+    let svc = fx.sign_ins().await;
+    let handle = svc.start(&fx.bus);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !agy_row(&svc).await.checking {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "agy's start check never began"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Check now as the app sends it: it returns once the press has joined.
+    svc.request_check(Some(AGY_ROW))
+        .await
+        .unwrap_or_else(|e| panic!("Check now: {e}"));
+    fx.uncontrol("hold");
+    let row = until_agy_checked(&svc).await;
+    assert_eq!(
+        (row.state, row.message.as_deref()),
+        (SignInState::SignedIn, Some(NOT_ASSIGNED))
+    );
+    assert_eq!(fx.runs(), 1, "the press joined the running check");
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn check_now_finds_an_agy_put_in_place_by_hand_and_a_check_nobody_asked_for_does_not() {
+    let fx = PlanFx::new(&[]).await;
+    let away = fx.agy.dir("agy-away");
+    std::fs::rename(&fx.agy.agy, &away).unwrap_or_else(|e| panic!("agy not moved away: {e}"));
+    let svc = fx.sign_ins().await;
+    let not_found = (SignInState::Unknown, Some(NOT_FOUND.to_owned()));
+    assert_eq!(checked_now(&svc).await, not_found);
+    // agy put in place by hand.
+    std::fs::rename(&away, &fx.agy.agy).unwrap_or_else(|e| panic!("agy not put back: {e}"));
+    assert_eq!(
+        checked_now(&svc).await,
+        not_found,
+        "the refusal is 10 s fresh"
+    );
+    // The manager's clock (`tokio::time::Instant`) is what ages the answer.
+    tokio::time::pause();
+    tokio::time::advance(REFUSES_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    // First a check nobody asked for: it reads the held answer and runs
+    // nothing. (A person's check refreshes that answer, so it comes second.)
+    let checked = fx.check_agys_row().await;
+    assert_eq!(
+        (checked.state, checked.message.as_deref()),
+        (SignInState::Unknown, Some(NOT_FOUND))
+    );
+    assert_eq!(
+        (fx.versions(), fx.runs()),
+        (0, 0),
+        "neither --version nor /usage"
+    );
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::SignedIn, Some(NOT_ASSIGNED.into())),
+        "agy's commands checked again, then its plan run"
+    );
+    assert_eq!((fx.versions(), fx.runs()), (1, 1));
+}
+
+#[tokio::test]
+async fn check_now_reads_an_agy_removed_after_its_answer_was_held_as_not_found() {
+    let fx = PlanFx::new(&[]).await;
+    fx.check().await;
+    assert_eq!(fx.runs(), 1);
+    // The held answer, past any use `runnable` makes of it (the manager's clock).
+    tokio::time::pause();
+    tokio::time::advance(USABLE_FOR + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    // agy removed by hand.
+    std::fs::rename(&fx.agy.agy, fx.agy.dir("agy-away"))
+        .unwrap_or_else(|e| panic!("agy not moved away: {e}"));
+    let svc = fx.sign_ins().await;
+    assert_eq!(
+        checked_now(&svc).await,
+        (SignInState::Unknown, Some(NOT_FOUND.into())),
+        "agy's commands checked again, not the held answer"
+    );
+    assert_eq!(fx.runs(), 1, "no /usage");
 }
 
 // ---------------------------------------------------------------------------

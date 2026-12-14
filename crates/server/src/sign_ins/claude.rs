@@ -723,7 +723,7 @@ pub fn unusable_outcome(unusable: &Unusable, at: DateTime<Utc>) -> Checked {
         Unusable::Missing {
             why: MissingWhy::NotFound { .. } | MissingWhy::FlagFile { .. },
             ..
-        } => not_found_sentence(AgentProgram::ClaudeCode),
+        } => not_found_sentence(unusable.program()),
         Unusable::TurnedOff { plugin_id, program } => format!(
             "{} is turned off on this runtime (its plugin, {plugin_id}, is disabled), so this agent cannot run until it is turned on again.",
             program.name()
@@ -1546,5 +1546,34 @@ mod tests {
             smithagents_plugin_host::Secret::new("made-up-codex"),
         )]);
         assert!(in_effect(&given, &rules).is_empty());
+    }
+
+    #[test]
+    fn a_program_not_found_is_named() {
+        for (program, command, want) in [
+            (
+                AgentProgram::Agy,
+                "agy",
+                "agy was not found on the machine the daemon runs on.",
+            ),
+            (
+                AgentProgram::ClaudeCode,
+                "claude",
+                "Claude Code was not found on the machine the daemon runs on.",
+            ),
+        ] {
+            let missing = Unusable::Missing {
+                program,
+                why: MissingWhy::NotFound {
+                    command: command.into(),
+                    installable: true,
+                    install_url: None,
+                },
+            };
+            assert_eq!(
+                unusable_outcome(&missing, at()).message.as_deref(),
+                Some(want)
+            );
+        }
     }
 }

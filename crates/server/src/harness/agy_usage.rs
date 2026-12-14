@@ -13,8 +13,9 @@ use smithagents_plugin_host::set_check_env;
 use tokio::process::Command;
 
 use super::agy::{new_plan_log, AgyFolders};
+use super::agy_parser::refusal_of;
 use super::run::{self, Ended};
-use super::HarnessError;
+use super::{HarnessError, Refusal};
 use crate::paths::ensure_private_real_dir;
 use crate::programs::PlanRunAnswer;
 
@@ -224,8 +225,12 @@ async fn answer_of_end(ended: Result<Ended, HarnessError>) -> PlanRunAnswer {
     match ended {
         Ok(ended) if ended.status.success() => answer_of_output(&ended.stdout),
         Ok(ended) => {
-            if ended.tail().await.contains("gemini_dir") {
+            let on_output = refusal_of(kept(&ended.stdout));
+            let tail = ended.tail().await;
+            if tail.contains("gemini_dir") {
                 PlanRunAnswer::RefusesOwnFolder
+            } else if let Some(refusal) = refusal_of(&tail).or(on_output) {
+                PlanRunAnswer::Refused(refusal)
             } else {
                 PlanRunAnswer::Unknown { pinned: false }
             }
@@ -274,10 +279,16 @@ fn log_answer(answer: &PlanRunAnswer) {
         PlanRunAnswer::RefusesOwnFolder => {
             tracing::debug!("agy's plan run: agy refuses its own folder");
         }
+        PlanRunAnswer::Refused(refusal) => log_refused(*refusal),
         PlanRunAnswer::Unknown { pinned } => {
             tracing::debug!(pinned, "agy's plan run could not be read");
         }
     }
+}
+
+/// Logs agy's refusal of its sign-in by its kind alone.
+fn log_refused(refusal: Refusal) {
+    tracing::debug!(refusal = ?refusal, "agy's plan run: agy refused its sign-in");
 }
 
 #[cfg(test)]
