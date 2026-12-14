@@ -59,7 +59,7 @@ use smithagents_app::views::settings::{
 };
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, DeliverAnswer, Isolation, Repo, SourceControl,
+    AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
 };
 use smithagents_core::daemon::HostInfo;
 use smithagents_core::ids::{AgentId, RepoId};
@@ -102,6 +102,7 @@ impl AgentCommands for FakeRepos {
         _: RepoId,
         _: Option<Isolation>,
         _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("the settings pane created an agent")
     }

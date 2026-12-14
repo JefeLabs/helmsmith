@@ -137,7 +137,7 @@ impl AgentsPane {
             let conn = self.services.connection.read(cx);
             (
                 conn.agent_commands()
-                    .map(|commands| commands.create_agent(repo, isolation, sandbox)),
+                    .map(|commands| commands.create_agent(repo, isolation, sandbox, None)),
                 create_wait_placed(
                     isolation,
                     sandbox,

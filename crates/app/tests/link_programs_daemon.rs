@@ -2,7 +2,9 @@
 //! the fake container engine (`--docker-bin`; the real `docker` is never
 //! run): each program command reaches its own route, a `programs_updated`
 //! after the connect is read again, and the flag the connect leaves decides
-//! whether the limits ticks read the status again. A test that needs a read
+//! whether the limits ticks read the status again. An install of a command a
+//! daemon flag gives is refused before anything is installed, and a new
+//! agent under a program that is missing is refused. A test that needs a read
 //! that fails carries the link's requests through a small forwarder that
 //! turns the path of the one it names into a path the daemon does not know.
 
@@ -14,11 +16,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::remote::local_daemon;
-use common::{daemon_bin, fake_claude, TestHome};
-use smithagents_app::link::{DaemonLink, LinkConfig, ProgramCommands, SignInCommands};
+use common::{daemon_bin, fake_claude, init_repo, TestHome};
+use smithagents_app::link::{DaemonLink, LinkConfig, LinkError, ProgramCommands, SignInCommands};
 use smithagents_app::model::{Action, Connection};
-use smithagents_client::SpawnOptions;
-use smithagents_core::agent::{AgentProgram, Isolation};
+use smithagents_client::{ClientError, SpawnOptions};
+use smithagents_core::agent::{AddSourceControl, AgentProgram, Isolation};
 use smithagents_core::daemon::{lockfile_path, read_lockfile, DaemonInfo};
 use smithagents_core::event::EventKind;
 use smithagents_core::intent::{AgentDefaults, IsolationSettings};
@@ -457,4 +459,55 @@ async fn try_again_marks_the_programs_status_known() {
             .any(|action| matches!(action, Action::SignInsLoaded(_))),
         "Try again marked the sign-ins overview known, which it never read"
     );
+}
+
+#[tokio::test]
+async fn a_flagged_command_is_refused_before_anything_is_installed() {
+    // Each flag is a command override (`smithagentsd`'s `program_finder`), so
+    // the GET and the POST both refuse before mise is looked for
+    // (`CommandFinder::install_plan`, `install_all`).
+    let home = TestHome::new();
+    let (link, mut rx) = DaemonLink::start(config(&home)).unwrap_or_else(|e| panic!("{e}"));
+    connect(&mut rx).await;
+    for (id, command, flag) in [
+        ("claude-code", "claude", "--claude-bin"),
+        ("agy", "agy", "--agy-bin"),
+    ] {
+        let asked = link.install_plan(id, command).await;
+        assert!(
+            matches!(&asked, Err(LinkError::Client(ClientError::Api { code, .. })) if code == "command_overridden"),
+            "{asked:?}"
+        );
+        let installed = link.install(id, command).await;
+        assert!(
+            matches!(&installed, Err(LinkError::Client(ClientError::Api { code, message, .. }))
+                if code == "command_overridden" && message.contains(flag)),
+            "{installed:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_new_agent_under_a_missing_program_is_refused() {
+    let home = TestHome::new();
+    let repo_dir = home.scratch().join("repo");
+    init_repo(&repo_dir);
+    let (link, mut rx) = DaemonLink::start(config(&home)).unwrap_or_else(|e| panic!("{e}"));
+    connect(&mut rx).await;
+    let repo = link
+        .add_repo(&repo_dir, AddSourceControl::Git)
+        .await
+        .unwrap_or_else(|e| panic!("a repository: {e}"));
+    let refused = link
+        .create_agent_placed(repo.id, None, None, Some(AgentProgram::Agy))
+        .await;
+    assert!(
+        matches!(&refused, Err(LinkError::Client(ClientError::Api { code, .. })) if code == "program_unavailable"),
+        "{refused:?}"
+    );
+    let made = link
+        .create_agent_placed(repo.id, None, None, None)
+        .await
+        .unwrap_or_else(|e| panic!("an agent: {e}"));
+    assert_eq!(made.program, AgentProgram::ClaudeCode);
 }

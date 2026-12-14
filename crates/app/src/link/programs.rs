@@ -1,12 +1,15 @@
 //! What the link reads of the daemon's programs status (`GET /v1/programs`:
 //! each agent program's state, git's and the container engine's, with the
-//! agent image's), and the commands Settings sends that answer with it: a
-//! check of the programs and the build of the agent image.
+//! agent image's), and the commands Settings sends: a check of the programs
+//! and the build of the agent image, which answer with it, and a program's
+//! install, asked first (what it would install) and then made, after which
+//! the status is read again.
 //!
 //! The status holds a sentence the engine printed and the daemon's own, for
 //! a runtime on another machine that machine's: it is data in the model, and
-//! no log line here holds any of it, nor an image's name. A failure is logged
-//! by [`LinkError::logged`] or [`logged_client_error`] alone.
+//! no log line here holds any of it, nor an image's name, nor what an install
+//! names. A failure is logged by [`LinkError::logged`] or
+//! [`logged_client_error`] alone.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +18,7 @@ use std::time::Duration;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use smithagents_client::{Client, ClientError};
+use smithagents_core::plugin::{InstallAnswer, InstallPlan};
 use smithagents_core::program::ProgramsStatus;
 use tokio::sync::mpsc;
 
@@ -26,8 +30,17 @@ use crate::model::Action;
 /// to the test).
 pub type ProgramAnswer = LocalBoxFuture<'static, Result<ProgramsStatus, LinkError>>;
 
-/// What Settings asks of the daemon's programs. Each answer is also sent as
-/// `Action::ProgramsLoaded` by the link itself (a fake leaves that to the
+/// The answer of [`ProgramCommands::install_plan`]: what an install would
+/// install now.
+pub type InstallPlanAnswer = LocalBoxFuture<'static, Result<InstallPlan, LinkError>>;
+
+/// The answer of [`ProgramCommands::install`]: the plugin's status after the
+/// install, and what it installed.
+pub type InstallAnswerFuture = LocalBoxFuture<'static, Result<InstallAnswer, LinkError>>;
+
+/// What Settings asks of the daemon's programs. A check's and a build's
+/// answer is also sent as `Action::ProgramsLoaded` by the link itself, and an
+/// install's is followed by the status read again (a fake leaves both to the
 /// test). The futures are `'static` and need not be `Send`, as for
 /// [`SignInCommands`](super::SignInCommands).
 pub trait ProgramCommands {
@@ -37,11 +50,19 @@ pub trait ProgramCommands {
     /// `POST /v1/container-image/build`: the agent image's build starts in
     /// the daemon, and the status answers with the image `building`.
     fn build_container_image(&self) -> ProgramAnswer;
+    /// `GET /v1/plugins/{plugin_id}/commands/{command}/install`: what an
+    /// install would install now.
+    fn install_plan(&self, plugin_id: &str, command: &str) -> InstallPlanAnswer;
+    /// `POST` of the same route. Once answered, the link reads `GET
+    /// /v1/programs` again and sends `Action::ProgramsLoaded` (a failed read
+    /// is logged at debug and sends nothing).
+    fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture;
 }
 
-/// Each command runs on the link's runtime and sends its answer from there,
-/// so it is not lost when the caller drops the future; a command that failed
-/// sends nothing.
+/// Each command runs on the link's runtime and sends from there what it
+/// sends (a check's or a build's answer, the status an install reads again),
+/// so it is not lost when the caller drops the future; an install's plan
+/// sends nothing, and neither does a command that failed.
 impl ProgramCommands for DaemonLink {
     fn check_programs(&self) -> ProgramAnswer {
         let known = self.cmd.programs_known();
@@ -61,6 +82,28 @@ impl ProgramCommands for DaemonLink {
             .run(move |c, tx| async move {
                 let status = c.build_container_image().await?;
                 Ok(sent_answer(&tx, &known, status).await)
+            })
+            .boxed_local()
+    }
+
+    fn install_plan(&self, plugin_id: &str, command: &str) -> InstallPlanAnswer {
+        let (plugin_id, command) = (plugin_id.to_owned(), command.to_owned());
+        self.cmd
+            .clone()
+            .run(move |c, _| async move { Ok(c.install_plan(&plugin_id, &command).await?) })
+            .boxed_local()
+    }
+
+    fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture {
+        let (plugin_id, command) = (plugin_id.to_owned(), command.to_owned());
+        self.cmd
+            .clone()
+            .run(move |c, tx| async move {
+                let answer = c.install_plugin_command(&plugin_id, &command).await?;
+                if let Some(status) = reread_status(c).await {
+                    let _ = tx.send(status).await;
+                }
+                Ok(answer)
             })
             .boxed_local()
     }

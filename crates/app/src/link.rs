@@ -31,7 +31,7 @@ use smithagents_client::{
     ReplyChunk, SpawnOptions,
 };
 use smithagents_core::agent::{
-    AddSourceControl, Agent, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
+    AddSourceControl, Agent, AgentProgram, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
 };
 use smithagents_core::daemon::{read_lockfile, DaemonToken, DaemonVersion};
 use smithagents_core::event::{Event, EventKind};
@@ -68,7 +68,7 @@ pub use chat::{ChatCommands, ReplyChunks};
 pub use hosts::HostCommands;
 pub use monitors::MonitorCommands;
 pub use operations::OperationCommands;
-pub use programs::{ProgramAnswer, ProgramCommands};
+pub use programs::{InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands};
 pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands};
 pub use secrets::{SecretAnswer, SecretCommands};
 pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands};
@@ -689,22 +689,24 @@ impl DaemonLink {
         repo_id: RepoId,
         isolation: Option<Isolation>,
     ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
-        self.create_agent_placed(repo_id, isolation, None)
+        self.create_agent_placed(repo_id, isolation, None, None)
     }
 
     /// [`DaemonLink::create_agent_isolated`] with the sandbox the agent is to
-    /// be made in; `None` leaves it to the daemon's default.
+    /// be made in and the program it is to run under; `None` leaves each to
+    /// the daemon's default.
     pub fn create_agent_placed(
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
         self.cmd.clone().run(move |c, _| async move {
             Ok(c.create_agent_with(&CreateAgentRequest {
                 repo_id,
                 base: None,
-                program: None,
+                program,
                 isolation,
                 sandbox,
             })
@@ -982,13 +984,14 @@ impl DaemonLink {
 /// implementation) and need not be `Send`: the shell awaits them on GPUI's
 /// foreground executor.
 pub trait AgentCommands {
-    /// Creates an agent in `repo_id` with `isolation` and in `sandbox`; `None`
-    /// leaves each to the daemon's default.
+    /// Creates an agent in `repo_id` with `isolation`, in `sandbox` and under
+    /// `program`; `None` leaves each to the daemon's default.
     fn create_agent(
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
     fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>>;
     /// Closes `id`, discarding a container agent's work that was not delivered.
@@ -1024,8 +1027,9 @@ impl AgentCommands for DaemonLink {
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
-        DaemonLink::create_agent_placed(self, repo_id, isolation, sandbox).boxed_local()
+        DaemonLink::create_agent_placed(self, repo_id, isolation, sandbox, program).boxed_local()
     }
 
     fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
@@ -1092,6 +1096,9 @@ pub trait IntentCommands {
         &self,
         defaults: AgentDefaults,
     ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>>;
+    /// `PUT /v1/intents/{id}/program` (`None`: the runtime's default). The
+    /// answer is sent as `Action::IntentUpserted`, as `update_intent`'s is.
+    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer;
 }
 
 impl IntentCommands for DaemonLink {
@@ -1133,6 +1140,11 @@ impl IntentCommands for DaemonLink {
         defaults: AgentDefaults,
     ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>> {
         DaemonLink::set_agent_defaults(self, defaults).boxed_local()
+    }
+
+    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer {
+        self.intent_command(move |c| async move { c.set_intent_program(id, program).await })
+            .boxed_local()
     }
 }
 

@@ -40,7 +40,9 @@ use smithagents_app::views::record_pane::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
 use smithagents_app::views::settings::{
     ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_INPUT_ID,
 };
-use smithagents_core::agent::{AddSourceControl, Agent, DeliverAnswer, Isolation, Repo};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::sandbox::SandboxChoice;
@@ -83,6 +85,7 @@ impl AgentCommands for Refusing {
         repo_id: RepoId,
         _: Option<Isolation>,
         _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("an agent was created in {repo_id}")
     }

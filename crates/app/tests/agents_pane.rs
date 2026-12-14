@@ -58,7 +58,8 @@ use smithagents_app::workspace_vm::THIS_COMPUTER;
 use smithagents_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentState, DeliverAnswer, Isolation, Repo, SourceControl,
+    AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo,
+    SourceControl,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -82,6 +83,8 @@ struct FakeCommands {
     isolations: RefCell<Vec<Option<Isolation>>>,
     /// The sandbox each create sent, beside `creates`.
     sandboxes: RefCell<Vec<Option<SandboxChoice>>>,
+    /// The program each create sent, beside `creates`.
+    programs: RefCell<Vec<Option<AgentProgram>>>,
     closes: RefCell<Vec<AgentId>>,
     discards: RefCell<Vec<AgentId>>,
     delivers: RefCell<Vec<AgentId>>,
@@ -106,10 +109,12 @@ impl AgentCommands for FakeCommands {
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         self.creates.borrow_mut().push(repo_id);
         self.isolations.borrow_mut().push(isolation);
         self.sandboxes.borrow_mut().push(sandbox);
+        self.programs.borrow_mut().push(program);
         if let Some(result) = self.create_results.borrow_mut().pop_front() {
             return async move { result }.boxed_local();
         }

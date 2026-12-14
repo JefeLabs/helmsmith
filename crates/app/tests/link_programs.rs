@@ -15,9 +15,12 @@ use std::time::Duration;
 use common::programs::{programs_status, FakePrograms, ProgramCall};
 use common::ui::open_shell_options;
 use common::{fake_claude, TestHome};
-use smithagents_app::link::{DaemonLink, LinkConfig, LinkError, ProgramCommands};
+use smithagents_app::link::{DaemonLink, IntentCommands, LinkConfig, LinkError, ProgramCommands};
 use smithagents_app::shell::ShellOptions;
 use smithagents_client::SpawnOptions;
+use smithagents_core::agent::AgentProgram;
+use smithagents_core::ids::IntentId;
+use smithagents_core::plugin::{InstallItem, InstallPlan};
 use smithagents_core::program::EngineState;
 
 /// The config of `tests/link_sign_ins.rs`' `config_with_bin`, stand-in flags
@@ -63,10 +66,34 @@ async fn program_commands_need_a_connection() {
     ));
 }
 
+#[tokio::test]
+async fn install_and_an_intents_program_need_a_connection() {
+    let home = TestHome::new();
+    let cfg = config_with_bin(&home, &home.scratch().join("no-such-daemon"));
+    let (link, _rx) = DaemonLink::start(cfg).unwrap_or_else(|e| panic!("the link: {e}"));
+    assert!(matches!(
+        link.install_plan("claude-code", "claude").await,
+        Err(LinkError::NotConnected)
+    ));
+    assert!(matches!(
+        link.install("claude-code", "claude").await,
+        Err(LinkError::NotConnected)
+    ));
+    assert!(matches!(
+        link.set_intent_program(IntentId::new(), Some(AgentProgram::Agy))
+            .await,
+        Err(LinkError::NotConnected)
+    ));
+}
+
 #[gpui_kit::test]
 fn a_shell_given_program_commands_uses_them(cx: &mut gpui_kit::TestAppContext) {
     let fake = Rc::new(FakePrograms::default());
     fake.queue(Ok(programs_status(EngineState::Ready)));
+    let plan = InstallPlan {
+        will_install: vec![InstallItem::command("agy", "npm:example-agy")],
+    };
+    fake.queue_plan(Ok(plan.clone()));
     let (_window, shell) = open_shell_options(
         cx,
         ShellOptions {
@@ -85,7 +112,17 @@ fn a_shell_given_program_commands_uses_them(cx: &mut gpui_kit::TestAppContext) {
         answer.map(|status| status.container_engine.state).ok(),
         Some(EngineState::Ready)
     );
-    assert_eq!(*fake.calls.borrow(), [ProgramCall::Check]);
+    let asked = connection.read_with(cx, |conn, _| {
+        conn.program_commands()
+            .map(|commands| commands.install_plan("agy", "agy"))
+    });
+    let asked = asked.unwrap_or_else(|| panic!("no program commands"));
+    assert_eq!(
+        *fake.calls.borrow(),
+        [ProgramCall::Check, ProgramCall::InstallPlan]
+    );
+    assert_eq!(fake.installs(), [("agy".to_owned(), "agy".to_owned())]);
+    assert_eq!(cx.foreground_executor().block_on(asked).ok(), Some(plan));
 }
 
 /// With a link and no commands of its own, a shell asks the link: the

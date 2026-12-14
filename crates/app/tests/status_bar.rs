@@ -37,7 +37,7 @@ use smithagents_app::views::title_bar::{
 };
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, DeliverAnswer, Isolation, Repo, SourceControl,
+    AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo, SourceControl,
 };
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
@@ -464,6 +464,7 @@ impl AgentCommands for FakeCommands {
         _: RepoId,
         _: Option<Isolation>,
         _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         let agent = self.created.borrow().clone().unwrap();
         async move { Ok(agent) }.boxed_local()

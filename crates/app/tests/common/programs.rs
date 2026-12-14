@@ -10,10 +10,14 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use chrono::{DateTime, Utc};
+use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
-use smithagents_app::link::{LinkError, ProgramAnswer, ProgramCommands};
+use smithagents_app::link::{
+    InstallAnswerFuture, InstallPlanAnswer, LinkError, ProgramAnswer, ProgramCommands,
+};
 use smithagents_core::agent::{AgentProgram, Effort, TurnMode};
 use smithagents_core::limits::LimitsStatus;
+use smithagents_core::plugin::{InstallAnswer, InstallPlan};
 use smithagents_core::program::{
     EngineState, GitState, GitStatus, HoldReason, ModelOption, ProgramHold, ProgramState,
     ProgramStatus, ProgramsStatus,
@@ -24,6 +28,8 @@ use smithagents_core::program::{
 pub enum ProgramCall {
     Check,
     Build,
+    InstallPlan,
+    Install,
 }
 
 /// The program commands' stand-in.
@@ -31,6 +37,9 @@ pub enum ProgramCall {
 pub struct FakePrograms {
     pub calls: RefCell<Vec<ProgramCall>>,
     answers: RefCell<VecDeque<Result<ProgramsStatus, LinkError>>>,
+    plans: RefCell<VecDeque<Result<InstallPlan, LinkError>>>,
+    installed: RefCell<VecDeque<Result<InstallAnswer, LinkError>>>,
+    installs: RefCell<Vec<(String, String)>>,
 }
 
 impl FakePrograms {
@@ -39,13 +48,36 @@ impl FakePrograms {
         self.answers.borrow_mut().push_back(answer);
     }
 
+    /// The answer of the next `install_plan` that has none yet; without one,
+    /// it never answers.
+    pub fn queue_plan(&self, answer: Result<InstallPlan, LinkError>) {
+        self.plans.borrow_mut().push_back(answer);
+    }
+
+    /// The answer of the next `install` that has none yet; without one, it
+    /// never answers.
+    pub fn queue_install(&self, answer: Result<InstallAnswer, LinkError>) {
+        self.installed.borrow_mut().push_back(answer);
+    }
+
+    /// `(plugin_id, command)` of each `install_plan` and `install` call, in
+    /// order.
+    pub fn installs(&self) -> Vec<(String, String)> {
+        self.installs.borrow().clone()
+    }
+
     /// Records `call`, then answers with the next queued answer, or never.
     fn reply(&self, call: ProgramCall) -> ProgramAnswer {
         self.calls.borrow_mut().push(call);
-        match self.answers.borrow_mut().pop_front() {
-            Some(answer) => async move { answer }.boxed_local(),
-            None => std::future::pending().boxed_local(),
-        }
+        answer_or_never(self.answers.borrow_mut().pop_front())
+    }
+
+    /// Records `call` and what it names.
+    fn record_install(&self, call: ProgramCall, plugin_id: &str, command: &str) {
+        self.calls.borrow_mut().push(call);
+        self.installs
+            .borrow_mut()
+            .push((plugin_id.to_owned(), command.to_owned()));
     }
 }
 
@@ -56,6 +88,26 @@ impl ProgramCommands for FakePrograms {
 
     fn build_container_image(&self) -> ProgramAnswer {
         self.reply(ProgramCall::Build)
+    }
+
+    fn install_plan(&self, plugin_id: &str, command: &str) -> InstallPlanAnswer {
+        self.record_install(ProgramCall::InstallPlan, plugin_id, command);
+        answer_or_never(self.plans.borrow_mut().pop_front())
+    }
+
+    fn install(&self, plugin_id: &str, command: &str) -> InstallAnswerFuture {
+        self.record_install(ProgramCall::Install, plugin_id, command);
+        answer_or_never(self.installed.borrow_mut().pop_front())
+    }
+}
+
+/// `answer` as a future, or one that never answers.
+fn answer_or_never<T: 'static>(
+    answer: Option<Result<T, LinkError>>,
+) -> LocalBoxFuture<'static, Result<T, LinkError>> {
+    match answer {
+        Some(answer) => async move { answer }.boxed_local(),
+        None => std::future::pending().boxed_local(),
     }
 }
 
