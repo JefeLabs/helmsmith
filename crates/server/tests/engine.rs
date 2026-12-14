@@ -522,6 +522,9 @@ async fn an_open_container_agent_wants_the_engine_and_a_closed_one_does_not() {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     };
     store.insert_agent(&agent).await.unwrap();
     assert!(engine.settle().await);

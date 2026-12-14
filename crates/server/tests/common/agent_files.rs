@@ -191,6 +191,15 @@ pub fn changes(id: AgentId) -> String {
     format!("/v1/agents/{id}/changes")
 }
 
+/// A changes answer with its first copy's listing in place of its body (the one copy of an
+/// agent with no set); any answer but a 200 as it is.
+pub fn first_copy(answer: (u16, Value)) -> (u16, Value) {
+    match answer {
+        (200, body) => (200, body["copies"][0].clone()),
+        other => other,
+    }
+}
+
 /// Writes `text` to `<dir>/<name>`.
 pub fn write(dir: &Path, name: &str, text: impl AsRef<[u8]>) {
     std::fs::write(dir.join(name), text).unwrap_or_else(|e| panic!("no file: {e}"));

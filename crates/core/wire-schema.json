@@ -1,5 +1,5 @@
 {
-  "protocol": 23,
+  "protocol": 24,
   "routes": [
     {
       "method": "POST",
@@ -1458,6 +1458,37 @@
           ],
           "type": "object"
         },
+        "AgentCopy": {
+          "description": "One working copy of an agent as the wire gives it: never its path.",
+          "properties": {
+            "base": {
+              "description": "The branch its changes are counted against; `None` for a folder\nagent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "The branch it works on; `None` for a folder agent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Its folder's name in the unit's `worktree/` folder; for an agent with\nno set, its repository folder's last name.",
+              "type": "string"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/RepoId"
+            }
+          },
+          "required": [
+            "repo_id",
+            "name"
+          ],
+          "type": "object"
+        },
         "AgentId": {
           "description": "Identifies an agent.",
           "type": "string"
@@ -1608,6 +1639,10 @@
               "type": "string"
             }
           ]
+        },
+        "WorkSessionId": {
+          "description": "Identifies a work session: the unit of work of an agent with no intent.",
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1663,6 +1698,11 @@
             "null"
           ]
         },
+        "has_set": {
+          "default": false,
+          "description": "Whether the agent works in its unit's working copies, in the folders\nof `worktree_path` named by `working_copies`.",
+          "type": "boolean"
+        },
         "id": {
           "$ref": "#/$defs/AgentId"
         },
@@ -1717,6 +1757,26 @@
         "state": {
           "$ref": "#/$defs/AgentState"
         },
+        "work_session_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkSessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The session of an agent with no intent: its unit of work. `None` for\nan intent's agent and for an agent made before sessions were kept."
+        },
+        "working_copies": {
+          "default": [],
+          "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+          "items": {
+            "$ref": "#/$defs/AgentCopy"
+          },
+          "type": "array"
+        },
         "worktree_path": {
           "description": "The folder the agent works in: its worktree, or for an agent on a\nplain repository the repository's own folder. For an agent in a\ncontainer, `<home>/containers/<id>/`: an empty folder on this\nmachine, with no worktree; its work is in the container's volume.",
           "type": "string"
@@ -1733,6 +1793,135 @@
         "closed_at"
       ],
       "title": "Agent",
+      "type": "object"
+    },
+    "AgentChanges": {
+      "$defs": {
+        "ChangeStatus": {
+          "description": "How a file changed since the point the agent's branch left its base.",
+          "enum": [
+            "added",
+            "modified",
+            "deleted",
+            "renamed"
+          ],
+          "type": "string"
+        },
+        "ChangedFile": {
+          "description": "One changed file: its path from the agent's folder, exactly as on disk, how it changed,\nand its lines added and removed.",
+          "properties": {
+            "added": {
+              "description": "Lines added; left out for a binary file and a nested repository.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "binary": {
+              "type": "boolean"
+            },
+            "from": {
+              "description": "A renamed file's path before.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "removed": {
+              "description": "Lines removed; left out as `added` is.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/ChangeStatus"
+            }
+          },
+          "required": [
+            "path",
+            "status",
+            "binary"
+          ],
+          "type": "object"
+        },
+        "CopyChanges": {
+          "description": "What one working copy's branch changes since it left its base, as [`ChangesListing`]\ngives it, with the copy's folder name, its repository and whether it was read. Paths are\nfrom the copy's folder.",
+          "properties": {
+            "base": {
+              "description": "The branch the changes are counted against, as [`ChangesListing::base`] names it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/ChangedFile"
+              },
+              "type": "array"
+            },
+            "git": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/RepoId"
+            },
+            "state": {
+              "$ref": "#/$defs/CopyState"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "repo_id",
+            "git",
+            "files",
+            "truncated",
+            "state"
+          ],
+          "type": "object"
+        },
+        "CopyState": {
+          "description": "Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its\nfolder is not there, and no git ran.",
+          "enum": [
+            "read",
+            "timed_out",
+            "gone"
+          ],
+          "type": "string"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What an agent's working copies change, as `GET /v1/agents/{id}/changes` answers it: each\ncopy in the order of the agent's `working_copies`.",
+      "properties": {
+        "copies": {
+          "items": {
+            "$ref": "#/$defs/CopyChanges"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "copies"
+      ],
+      "title": "AgentChanges",
       "type": "object"
     },
     "AgentColor": {
@@ -1758,6 +1947,45 @@
         "h"
       ],
       "title": "AgentColor",
+      "type": "object"
+    },
+    "AgentCopy": {
+      "$defs": {
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "One working copy of an agent as the wire gives it: never its path.",
+      "properties": {
+        "base": {
+          "description": "The branch its changes are counted against; `None` for a folder\nagent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "description": "The branch it works on; `None` for a folder agent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its folder's name in the unit's `worktree/` folder; for an agent with\nno set, its repository folder's last name.",
+          "type": "string"
+        },
+        "repo_id": {
+          "$ref": "#/$defs/RepoId"
+        }
+      },
+      "required": [
+        "repo_id",
+        "name"
+      ],
+      "title": "AgentCopy",
       "type": "object"
     },
     "AgentDefaults": {
@@ -4811,6 +5039,131 @@
       "title": "ContainerSettings",
       "type": "object"
     },
+    "CopyChanges": {
+      "$defs": {
+        "ChangeStatus": {
+          "description": "How a file changed since the point the agent's branch left its base.",
+          "enum": [
+            "added",
+            "modified",
+            "deleted",
+            "renamed"
+          ],
+          "type": "string"
+        },
+        "ChangedFile": {
+          "description": "One changed file: its path from the agent's folder, exactly as on disk, how it changed,\nand its lines added and removed.",
+          "properties": {
+            "added": {
+              "description": "Lines added; left out for a binary file and a nested repository.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "binary": {
+              "type": "boolean"
+            },
+            "from": {
+              "description": "A renamed file's path before.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "removed": {
+              "description": "Lines removed; left out as `added` is.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "$ref": "#/$defs/ChangeStatus"
+            }
+          },
+          "required": [
+            "path",
+            "status",
+            "binary"
+          ],
+          "type": "object"
+        },
+        "CopyState": {
+          "description": "Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its\nfolder is not there, and no git ran.",
+          "enum": [
+            "read",
+            "timed_out",
+            "gone"
+          ],
+          "type": "string"
+        },
+        "RepoId": {
+          "description": "Identifies a registered repository.",
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "What one working copy's branch changes since it left its base, as [`ChangesListing`]\ngives it, with the copy's folder name, its repository and whether it was read. Paths are\nfrom the copy's folder.",
+      "properties": {
+        "base": {
+          "description": "The branch the changes are counted against, as [`ChangesListing::base`] names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "git": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "repo_id": {
+          "$ref": "#/$defs/RepoId"
+        },
+        "state": {
+          "$ref": "#/$defs/CopyState"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "repo_id",
+        "git",
+        "files",
+        "truncated",
+        "state"
+      ],
+      "title": "CopyChanges",
+      "type": "object"
+    },
+    "CopyState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its\nfolder is not there, and no git ran.",
+      "enum": [
+        "read",
+        "timed_out",
+        "gone"
+      ],
+      "title": "CopyState",
+      "type": "string"
+    },
     "CreateAgentRequest": {
       "$defs": {
         "AgentProgram": {
@@ -5153,6 +5506,11 @@
                 "null"
               ]
             },
+            "has_set": {
+              "default": false,
+              "description": "Whether the agent works in its unit's working copies, in the folders\nof `worktree_path` named by `working_copies`.",
+              "type": "boolean"
+            },
             "id": {
               "$ref": "#/$defs/AgentId"
             },
@@ -5207,6 +5565,26 @@
             "state": {
               "$ref": "#/$defs/AgentState"
             },
+            "work_session_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkSessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The session of an agent with no intent: its unit of work. `None` for\nan intent's agent and for an agent made before sessions were kept."
+            },
+            "working_copies": {
+              "default": [],
+              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+              "items": {
+                "$ref": "#/$defs/AgentCopy"
+              },
+              "type": "array"
+            },
             "worktree_path": {
               "description": "The folder the agent works in: its worktree, or for an agent on a\nplain repository the repository's own folder. For an agent in a\ncontainer, `<home>/containers/<id>/`: an empty folder on this\nmachine, with no worktree; its work is in the container's volume.",
               "type": "string"
@@ -5244,6 +5622,37 @@
             "l",
             "c",
             "h"
+          ],
+          "type": "object"
+        },
+        "AgentCopy": {
+          "description": "One working copy of an agent as the wire gives it: never its path.",
+          "properties": {
+            "base": {
+              "description": "The branch its changes are counted against; `None` for a folder\nagent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "The branch it works on; `None` for a folder agent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Its folder's name in the unit's `worktree/` folder; for an agent with\nno set, its repository folder's last name.",
+              "type": "string"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/RepoId"
+            }
+          },
+          "required": [
+            "repo_id",
+            "name"
           ],
           "type": "object"
         },
@@ -5397,6 +5806,10 @@
               "type": "string"
             }
           ]
+        },
+        "WorkSessionId": {
+          "description": "Identifies a work session: the unit of work of an agent with no intent.",
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5807,6 +6220,11 @@
                 "null"
               ]
             },
+            "has_set": {
+              "default": false,
+              "description": "Whether the agent works in its unit's working copies, in the folders\nof `worktree_path` named by `working_copies`.",
+              "type": "boolean"
+            },
             "id": {
               "$ref": "#/$defs/AgentId"
             },
@@ -5861,6 +6279,26 @@
             "state": {
               "$ref": "#/$defs/AgentState"
             },
+            "work_session_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkSessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The session of an agent with no intent: its unit of work. `None` for\nan intent's agent and for an agent made before sessions were kept."
+            },
+            "working_copies": {
+              "default": [],
+              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+              "items": {
+                "$ref": "#/$defs/AgentCopy"
+              },
+              "type": "array"
+            },
             "worktree_path": {
               "description": "The folder the agent works in: its worktree, or for an agent on a\nplain repository the repository's own folder. For an agent in a\ncontainer, `<home>/containers/<id>/`: an empty folder on this\nmachine, with no worktree; its work is in the container's volume.",
               "type": "string"
@@ -5898,6 +6336,37 @@
             "l",
             "c",
             "h"
+          ],
+          "type": "object"
+        },
+        "AgentCopy": {
+          "description": "One working copy of an agent as the wire gives it: never its path.",
+          "properties": {
+            "base": {
+              "description": "The branch its changes are counted against; `None` for a folder\nagent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "The branch it works on; `None` for a folder agent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Its folder's name in the unit's `worktree/` folder; for an agent with\nno set, its repository folder's last name.",
+              "type": "string"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/RepoId"
+            }
+          },
+          "required": [
+            "repo_id",
+            "name"
           ],
           "type": "object"
         },
@@ -9227,6 +9696,10 @@
             "filters"
           ],
           "type": "object"
+        },
+        "WorkSessionId": {
+          "description": "Identifies a work session: the unit of work of an agent with no intent.",
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -9513,6 +9986,11 @@
                 "null"
               ]
             },
+            "has_set": {
+              "default": false,
+              "description": "Whether the agent works in its unit's working copies, in the folders\nof `worktree_path` named by `working_copies`.",
+              "type": "boolean"
+            },
             "id": {
               "$ref": "#/$defs/AgentId"
             },
@@ -9567,6 +10045,26 @@
             "state": {
               "$ref": "#/$defs/AgentState"
             },
+            "work_session_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkSessionId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The session of an agent with no intent: its unit of work. `None` for\nan intent's agent and for an agent made before sessions were kept."
+            },
+            "working_copies": {
+              "default": [],
+              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+              "items": {
+                "$ref": "#/$defs/AgentCopy"
+              },
+              "type": "array"
+            },
             "worktree_path": {
               "description": "The folder the agent works in: its worktree, or for an agent on a\nplain repository the repository's own folder. For an agent in a\ncontainer, `<home>/containers/<id>/`: an empty folder on this\nmachine, with no worktree; its work is in the container's volume.",
               "type": "string"
@@ -9604,6 +10102,37 @@
             "l",
             "c",
             "h"
+          ],
+          "type": "object"
+        },
+        "AgentCopy": {
+          "description": "One working copy of an agent as the wire gives it: never its path.",
+          "properties": {
+            "base": {
+              "description": "The branch its changes are counted against; `None` for a folder\nagent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "branch": {
+              "description": "The branch it works on; `None` for a folder agent.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Its folder's name in the unit's `worktree/` folder; for an agent with\nno set, its repository folder's last name.",
+              "type": "string"
+            },
+            "repo_id": {
+              "$ref": "#/$defs/RepoId"
+            }
+          },
+          "required": [
+            "repo_id",
+            "name"
           ],
           "type": "object"
         },
@@ -12547,6 +13076,10 @@
             "filters"
           ],
           "type": "object"
+        },
+        "WorkSessionId": {
+          "description": "Identifies a work session: the unit of work of an agent with no intent.",
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",

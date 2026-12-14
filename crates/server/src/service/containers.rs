@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use smithagents_core::agent::{AgentProgram, DeliverAnswer, Delivery, CONTAINER_CLONE_TIMEOUT};
+use smithagents_core::ids::WorkSessionId;
 use smithagents_core::program::ImageState;
 use smithagents_plugin_protocol::is_host_name;
 
@@ -611,6 +612,10 @@ impl AgentService {
             sandbox: None,
             model: None,
             effort: None,
+            // An agent with no intent works in a session of its own.
+            work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
+            working_copies: Vec::new(),
+            has_set: false,
         };
         // Source control can be switched off while the clone ran (no row
         // held the repository then): read the repository again under the
@@ -637,6 +642,9 @@ impl AgentService {
             return Err(e);
         }
         drop(making);
+        // Read back, so the answer, the event and a read agree. The row is
+        // saved: a failure here takes nothing back.
+        let agent = self.inner.store.agent_with_copies(agent).await?;
         self.inner
             .bus
             .publish(EventKind::AgentCreated(agent.clone()));

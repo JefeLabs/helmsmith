@@ -18,7 +18,7 @@ use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, Role, SourceControl,
     TurnMode, MODE_UNAVAILABLE, MODE_UNSUPPORTED,
 };
-use smithagents_core::agent_files::{ChangesListing, EntryKind};
+use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState, EntryKind};
 use smithagents_core::daemon::{
     lockfile_path, read_lockfile, DaemonInfo, Fingerprint, TlsEndpoint, LISTEN_IN_USE,
 };
@@ -1546,6 +1546,9 @@ fn a_working_agent(tmp: &Path) -> (Repo, Agent) {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     };
     (repo, agent)
 }
@@ -1707,6 +1710,9 @@ fn idle_agent(
         sandbox,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     }
 }
 
@@ -2045,11 +2051,16 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
     // Nor does what its branch changes: a plain folder has none to tell.
     assert_eq!(
         client.agent_changes(agent.id).await.unwrap(),
-        ChangesListing {
-            git: false,
-            base: None,
-            files: vec![],
-            truncated: false
+        AgentChanges {
+            copies: vec![CopyChanges {
+                name: "folder".into(),
+                repo_id: plain.id,
+                git: false,
+                base: None,
+                files: vec![],
+                truncated: false,
+                state: CopyState::Read,
+            }]
         }
     );
     assert!(
@@ -2278,6 +2289,9 @@ async fn the_turn_end_after_a_message_is_not_an_earlier_turns_end() {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     };
     let sent = ChatMessage {
         id: MessageId::new(),

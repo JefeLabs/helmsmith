@@ -10,7 +10,7 @@ use sqlx::Row;
 
 use super::{corrupt, parse_id, parse_ts, ts, Store, StoreError};
 
-fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
+pub(super) fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
     Ok(Repo {
         id: parse_id(r.try_get("id")?)?,
         path: r.try_get::<String, _>("path")?.into(),

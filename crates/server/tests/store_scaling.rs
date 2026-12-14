@@ -79,6 +79,9 @@ fn make_agent(repo_id: RepoId, name: &str, created_at: DateTime<Utc>) -> Agent {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     }
 }
 

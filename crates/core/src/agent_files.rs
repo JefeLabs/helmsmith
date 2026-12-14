@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ids::RepoId;
+
 /// The most entries one folder answers; the rest are cut, with `truncated`.
 pub const MAX_FOLDER_ENTRIES: usize = 2_000;
 
@@ -97,6 +99,41 @@ impl ChangesListing {
             truncated: false,
         }
     }
+}
+
+/// Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its
+/// folder is not there, and no git ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CopyState {
+    Read,
+    TimedOut,
+    Gone,
+}
+
+/// What one working copy's branch changes since it left its base, as [`ChangesListing`]
+/// gives it, with the copy's folder name, its repository and whether it was read. Paths are
+/// from the copy's folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CopyChanges {
+    pub name: String,
+    pub repo_id: RepoId,
+    pub git: bool,
+    /// The branch the changes are counted against, as [`ChangesListing::base`] names it.
+    pub base: Option<String>,
+    pub files: Vec<ChangedFile>,
+    pub truncated: bool,
+    pub state: CopyState,
+}
+
+/// What an agent's working copies change, as `GET /v1/agents/{id}/changes` answers it: each
+/// copy in the order of the agent's `working_copies`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentChanges {
+    pub copies: Vec<CopyChanges>,
 }
 
 #[cfg(test)]

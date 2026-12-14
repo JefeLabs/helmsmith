@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::agent_files::{
-    changes, entry, files, kinds, mkdir, names, paths, refusal, write, World,
+    changes, entry, files, first_copy, kinds, mkdir, names, paths, refusal, write, World,
 };
 use common::hosts::{agent_with, intent_on};
 use rustix::fs::{Mode, OFlags};
@@ -371,7 +371,7 @@ async fn changes_count_committed_uncommitted_and_untracked_files_since_the_branc
     write(&dir, "skip.log", "s\n");
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         (&listing["git"], &listing["base"], &listing["truncated"]),
@@ -401,7 +401,7 @@ async fn a_binary_file_says_binary_and_has_no_counts() {
     write(&dir, "new.bin", b"some text first\n\0then more\n");
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -425,9 +425,9 @@ async fn the_intent_s_base_branch_is_the_base() {
     let on_intent = agent_with(&w.store, &repo, &dir, Some("work"), Some(intent.id), |_| {}).await;
     let on_none = agent_with(&w.store, &repo, &dir, Some("work"), None, |_| {}).await;
 
-    let (status, listing) = w.get(&changes(on_intent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(on_intent.id)).await);
     assert_eq!((status, &listing["base"]), (200, &json!("release")));
-    let (status, listing) = w.get(&changes(on_none.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(on_none.id)).await);
     assert_eq!((status, &listing["base"]), (200, &json!("main")));
 }
 
@@ -447,7 +447,7 @@ async fn a_base_that_does_not_resolve_counts_from_head() {
     let intent = intent_on(&w.store, &repo, "Gone", vec![], Some("gone-branch"), None).await;
     let agent = agent_with(&w.store, &repo, &dir, Some("work"), Some(intent.id), |_| {}).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(listing["base"], "gone-branch");
     assert_eq!(
@@ -469,11 +469,12 @@ async fn a_plain_folder_answers_no_git_and_runs_none() {
     write(&dir, "fresh.txt", "f\n");
     let agent = w.agent(&dir, false).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing,
-        json!({"git": false, "base": null, "files": [], "truncated": false})
+        json!({"name": "work", "repo_id": agent.repo_id.to_string(), "git": false,
+            "base": null, "files": [], "truncated": false, "state": "read"})
     );
     assert!(
         !w.git_dir.join("calls").exists(),
@@ -492,7 +493,7 @@ async fn more_than_1000_changed_files_answers_the_first_1000() {
     }
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200);
     let paths = paths(&listing);
     assert_eq!(paths.len(), 1000);
@@ -530,7 +531,7 @@ async fn the_changes_read_takes_no_lock_and_leaves_the_index_as_it_was() {
     };
     let before = read_index();
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -558,7 +559,7 @@ async fn odd_names_keep_their_paths_in_the_changes() {
     }
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         paths(&listing),
@@ -588,7 +589,7 @@ async fn a_nested_repository_is_a_folder_with_its_own_ignores_and_one_change() {
         (status, names(&inside)),
         (200, vec![".gitignore".to_owned(), "b.rs".to_owned()])
     );
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -759,7 +760,7 @@ async fn a_parent_folder_swapped_for_a_link_is_never_read() {
     );
     let git = w.stand_in_around("ls-files", "", &swap);
 
-    let (status, listing) = w.get_with(&git, &changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get_with(&git, &changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert!(d.is_symlink(), "the folder was not swapped");
     assert_eq!(
@@ -801,8 +802,9 @@ async fn a_named_pipe_answers_at_once_twice_in_a_row() {
     let _release = Release(pipe.clone());
 
     for read in ["first", "second"] {
-        let (status, listing) =
-            with_git_timeout(Duration::from_secs(5), w.get_with(&git, &changes(agent.id))).await;
+        let (status, listing) = first_copy(
+            with_git_timeout(Duration::from_secs(5), w.get_with(&git, &changes(agent.id))).await,
+        );
         assert_eq!(status, 200, "{read}: {listing}");
         assert_eq!(
             listing["files"],
@@ -846,7 +848,7 @@ async fn a_file_over_16_mib_has_no_counts() {
         .unwrap_or_else(|e| panic!("not lengthened: {e}"));
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -872,7 +874,7 @@ async fn files_past_64_mib_in_one_answer_have_no_counts() {
     write(&dir, "r4.txt", "x\n");
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     let counted =
         json!({"status": "added", "added": LONG_TEXT_LINES, "removed": 0, "binary": false});
@@ -967,7 +969,7 @@ async fn a_file_named_as_the_start_commit_is_listed_as_added() {
     write(&dir, &head, "x\n");
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -994,7 +996,7 @@ async fn an_untracked_file_that_cannot_be_read_is_added_with_no_counts() {
     .unwrap_or_else(|e| panic!("not locked: {e}"));
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -1014,7 +1016,7 @@ async fn an_untracked_link_adds_one_line_and_is_never_opened() {
     symlink(outside.join("seven.txt"), dir.join("l")).unwrap_or_else(|e| panic!("no link: {e}"));
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -1031,7 +1033,7 @@ async fn a_last_line_without_its_newline_counts() {
     write(&dir, "two.txt", "a\nb");
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         listing["files"],
@@ -1052,7 +1054,7 @@ async fn a_branch_with_no_commit_counts_every_file_as_added() {
     write(&dir, "loose.txt", "l\n");
     let agent = w.agent(&dir, true).await;
 
-    let (status, listing) = w.get(&changes(agent.id)).await;
+    let (status, listing) = first_copy(w.get(&changes(agent.id)).await);
     assert_eq!(status, 200, "{listing}");
     assert_eq!(
         (&listing["base"], &listing["files"]),

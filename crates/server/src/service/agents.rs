@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use smithagents_core::agent::{is_model_name, AgentPatch};
+use smithagents_core::ids::WorkSessionId;
 use smithagents_core::sandbox::SandboxChoice;
 
 use super::sandboxes::new_agent_sandbox;
@@ -242,6 +243,10 @@ impl AgentService {
                     sandbox: None,
                     model: None,
                     effort: None,
+                    // An agent with no intent works in a session of its own.
+                    work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
+                    working_copies: Vec::new(),
+                    has_set: false,
                 };
                 let inserted = store
                     .insert_agent_with_append(&agent, opts.system_prompt_append.as_deref())
@@ -252,6 +257,9 @@ impl AgentService {
                     }
                     return Err(e.into());
                 }
+                // Read back, so the answer, the event and a read agree. The
+                // row is saved: a failure here takes nothing back.
+                let agent = store.agent_with_copies(agent).await?;
                 self.inner
                     .bus
                     .publish(EventKind::AgentCreated(agent.clone()));

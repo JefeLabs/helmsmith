@@ -392,7 +392,7 @@ pub(super) mod tests {
     use super::repos::source_control_json;
     use super::*;
     use smithagents_core::agent::{
-        Agent, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
+        Agent, AgentCopy, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
         SourceControl,
     };
     use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
@@ -439,6 +439,27 @@ pub(super) mod tests {
             sandbox: None,
             model: None,
             effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set: false,
+        }
+    }
+
+    /// `agent` as the store reads it back: with the one working copy the store fills for an
+    /// agent with no set, of `repo`, counted against `intent_base` (its intent's base branch),
+    /// else the repository's default branch; no base for a plain repository.
+    pub(crate) fn expected_copies(agent: &Agent, repo: &Repo, intent_base: Option<&str>) -> Agent {
+        let base = repo
+            .default_branch()
+            .map(|default| intent_base.unwrap_or(default).to_owned());
+        Agent {
+            working_copies: vec![AgentCopy {
+                repo_id: repo.id,
+                name: crate::paths::repo_folder_name(&repo.path),
+                branch: agent.branch.clone(),
+                base,
+            }],
+            ..agent.clone()
         }
     }
 
@@ -554,7 +575,10 @@ pub(super) mod tests {
             store.insert_agent(&a).await.unwrap();
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r.clone()));
         assert_eq!(store.repo_by_path(&r.path).await.unwrap(), Some(r.clone()));
         assert_eq!(store.list_repos().await.unwrap(), vec![r]);
@@ -687,7 +711,7 @@ pub(super) mod tests {
         }
         let store = Store::open(&db).await.unwrap();
         let got = store.get_agent(a.id).await.unwrap().unwrap();
-        assert_eq!(got, a);
+        assert_eq!(got, expected_copies(&a, &r, None));
         assert_eq!(got.intent_id, None);
         assert_eq!(store.agent_system_prompt_append(a.id).await.unwrap(), None);
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
@@ -806,7 +830,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap().unwrap(),
+            expected_copies(&a, &r, None)
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         for (table, count) in [
             ("monitors", "SELECT COUNT(*) FROM monitors"),
@@ -853,7 +880,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap().unwrap(),
+            expected_copies(&a, &r, None)
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM plugin_vocabulary")
             .fetch_one(store.state.reader())
@@ -926,8 +956,14 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(worktree.id).await.unwrap(), Some(worktree));
-        assert_eq!(store.get_agent(folder.id).await.unwrap(), Some(folder));
+        assert_eq!(
+            store.get_agent(worktree.id).await.unwrap(),
+            Some(expected_copies(&worktree, &r, None))
+        );
+        assert_eq!(
+            store.get_agent(folder.id).await.unwrap(),
+            Some(expected_copies(&folder, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         let defaults = store.agent_defaults().await.unwrap();
         assert_eq!(defaults.queue_limit, Some(3));
@@ -1086,7 +1122,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap().unwrap(),
+            expected_copies(&a, &r, None)
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         assert_eq!(
             store.list_messages(a.id, 0, 10).await.unwrap(),
@@ -1145,7 +1184,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         assert_eq!(
             store.agent_turn_settings(a.id).await.unwrap(),
@@ -1194,7 +1236,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         for (table, count_sql) in [
             (
@@ -1269,7 +1314,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_intent(i.id).await.unwrap(), Some(i.clone()));
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         let agent_columns: Result<(Option<String>, i64), _> =
@@ -1307,6 +1355,49 @@ pub(super) mod tests {
             store.live_copies(UnitKey::Intent(i.id)).await.unwrap(),
             Vec::new()
         );
+    }
+
+    #[tokio::test]
+    async fn an_agent_made_before_answers_one_copy_from_its_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0024.db");
+        let r = repo("/repos/before-working-copies");
+        let a = agent(r.id, "Before working copies");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below 0024, which kept the first sessions and sets.
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 24)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+
+        let read = store.get_agent(a.id).await.unwrap().unwrap();
+        assert_eq!(
+            read.working_copies,
+            [AgentCopy {
+                repo_id: r.id,
+                name: "before-working-copies".into(),
+                branch: a.branch.clone(),
+                base: Some("main".into()),
+            }]
+        );
+        assert_eq!(read.work_session_id, None);
+        assert!(!read.has_set);
+        assert_eq!(read, expected_copies(&a, &r, None));
     }
 
     #[tokio::test]
@@ -1602,7 +1693,7 @@ pub(super) mod tests {
         store.insert_agent(&container).await.unwrap();
         assert_eq!(
             store.get_agent(container.id).await.unwrap(),
-            Some(container.clone())
+            Some(expected_copies(&container, &r, None))
         );
         assert!(store.has_open_container_agent().await.unwrap());
         store

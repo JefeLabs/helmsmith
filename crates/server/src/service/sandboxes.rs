@@ -13,7 +13,7 @@ use smithagents_core::agent::{
     MAX_BRANCH_BYTES, PLANETS,
 };
 use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, MessageId, RepoId};
+use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
 use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
@@ -400,6 +400,9 @@ impl AgentService {
                 .await;
             return Err(e);
         }
+        // Read back, so the answer, the event and a read agree. The row is
+        // saved: a failure here takes nothing back.
+        let agent = self.inner.store.agent_with_copies(agent).await?;
         self.inner
             .bus
             .publish(EventKind::AgentCreated(agent.clone()));
@@ -470,6 +473,10 @@ impl AgentService {
                     sandbox: Some(new.sandbox),
                     model: None,
                     effort: None,
+                    // An agent with no intent works in a session of its own.
+                    work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
+                    working_copies: Vec::new(),
+                    has_set: false,
                 };
                 Ok(Made {
                     agent,

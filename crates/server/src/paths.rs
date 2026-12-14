@@ -5,6 +5,14 @@ use std::path::{Path, PathBuf};
 
 use smithagents_core::agent::Repo;
 
+/// A repository folder's last name, "repo" when its path has none.
+pub fn repo_folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || "repo".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
 /// The state root (`~/.smithagents` unless `SMITHAGENTS_HOME` is set) and
 /// everything placed under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,10 +65,7 @@ impl Paths {
     /// `<repository folder name>/` and stay where they are: an agent's row
     /// holds its own path.
     pub fn repo_worktrees_dir(&self, repo: &Repo) -> PathBuf {
-        let name = repo
-            .path
-            .file_name()
-            .map_or_else(|| "repo".into(), |name| name.to_string_lossy());
+        let name = repo_folder_name(&repo.path);
         let id = repo.id.0.simple().to_string();
         self.worktrees_dir().join(format!("{name}-{}", &id[..8]))
     }

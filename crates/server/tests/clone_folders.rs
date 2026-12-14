@@ -585,6 +585,9 @@ async fn a_sandboxed_folder_agent_in(fx: &Fx, name: &str) -> PathBuf {
         }),
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     };
     fx.store
         .insert_agent(&agent)

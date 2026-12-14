@@ -1,8 +1,11 @@
-use smithagents_core::agent_files::{ChangesListing, FolderListing};
+use smithagents_core::agent_files::{
+    AgentChanges, ChangesListing, CopyChanges, CopyState, FolderListing,
+};
 
 use super::*;
 use crate::agent_files::{list_changes_of, list_folder_of, FilesRefusal};
 use crate::git::GitError;
+use crate::paths::repo_folder_name;
 
 // ------------------------------------------------------- the agent's folder
 //
@@ -27,26 +30,42 @@ pub(super) async fn agent_files(
         .map(Json)
 }
 
-/// `GET /v1/agents/{id}/changes`: what the agent's branch changes since it left its base (its
-/// intent's base branch, else the repository's default branch). A repository added without
-/// source control answers `git: false` and runs no git. In time as [`agent_files`].
+/// `GET /v1/agents/{id}/changes`: what each of the agent's working copies changes since it
+/// left its base, in the order of its `working_copies`. The one copy of an agent with no set
+/// is its folder, counted against its intent's base branch, else the repository's default
+/// branch. A repository added without source control answers `git: false` and runs no git. In
+/// time as [`agent_files`].
 pub(super) async fn agent_changes(
     State(s): State<AppState>,
     ApiPath(id): ApiPath<String>,
-) -> Result<Json<ChangesListing>, ApiError> {
+) -> Result<Json<AgentChanges>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
-    if repo.is_plain() {
-        return Ok(Json(ChangesListing::plain()));
-    }
-    // An intent the store no longer has reads as no intent.
-    let intent = match agent.intent_id {
-        Some(intent) => s.store.get_intent(intent).await?,
-        None => None,
+    let listing = if repo.is_plain() {
+        ChangesListing::plain()
+    } else {
+        // An intent the store no longer has reads as no intent.
+        let intent = match agent.intent_id {
+            Some(intent) => s.store.get_intent(intent).await?,
+            None => None,
+        };
+        let base = crate::hosts::base_branch(intent.as_ref(), &repo);
+        in_time(list_changes_of(&agent, &repo, &base)).await?
     };
-    let base = crate::hosts::base_branch(intent.as_ref(), &repo);
-    in_time(list_changes_of(&agent, &repo, &base))
-        .await
-        .map(Json)
+    let name = agent
+        .working_copies
+        .first()
+        .map_or_else(|| repo_folder_name(&repo.path), |copy| copy.name.clone());
+    Ok(Json(AgentChanges {
+        copies: vec![CopyChanges {
+            name,
+            repo_id: agent.repo_id,
+            git: listing.git,
+            base: listing.base,
+            files: listing.files,
+            truncated: listing.truncated,
+            state: CopyState::Read,
+        }],
+    }))
 }
 
 /// Open agent `id`, whose folder the daemon reads, and its repository: an unknown agent is

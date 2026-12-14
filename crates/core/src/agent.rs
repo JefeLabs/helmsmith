@@ -7,7 +7,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::ids::{AgentId, IntentId, MessageId, RepoId};
+use crate::ids::{AgentId, IntentId, MessageId, RepoId, WorkSessionId};
 pub use crate::palette::next_color;
 use crate::palette::AgentColor;
 use crate::parts::{Part, PartError, PartKind};
@@ -137,6 +137,36 @@ pub struct Agent {
     /// runtime's for its program.
     #[serde(default)]
     pub effort: Option<Effort>,
+    /// The session of an agent with no intent: its unit of work. `None` for
+    /// an intent's agent and for an agent made before sessions were kept.
+    #[serde(default)]
+    pub work_session_id: Option<WorkSessionId>,
+    /// Its working copies: for an agent with a set, the live copies of its
+    /// unit in the set's order; for any other, one entry built from its row.
+    #[serde(default)]
+    pub working_copies: Vec<AgentCopy>,
+    /// Whether the agent works in its unit's working copies, in the folders
+    /// of `worktree_path` named by `working_copies`.
+    #[serde(default)]
+    pub has_set: bool,
+}
+
+/// The most working copies in one set.
+pub const MAX_SET_COPIES: usize = 32;
+
+/// One working copy of an agent as the wire gives it: never its path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentCopy {
+    pub repo_id: RepoId,
+    /// Its folder's name in the unit's `worktree/` folder; for an agent with
+    /// no set, its repository folder's last name.
+    pub name: String,
+    /// The branch it works on; `None` for a folder agent.
+    pub branch: Option<String>,
+    /// The branch its changes are counted against; `None` for a folder
+    /// agent.
+    pub base: Option<String>,
 }
 
 /// The answer of an agent's last delivery (`POST /v1/agents/{id}/deliver`).
@@ -199,6 +229,34 @@ impl Agent {
     /// this computer, [`Agent::works_on_host`]), true for every other.
     pub fn folder_is_readable(&self) -> bool {
         self.isolation != Isolation::Container && self.sandbox.is_none()
+    }
+
+    /// The folders of its copies (`worktree_path` joined with each name) for
+    /// an agent with a set; `[worktree_path]` otherwise.
+    pub fn copy_folders(&self) -> Vec<PathBuf> {
+        if !self.has_set {
+            return vec![self.worktree_path.clone()];
+        }
+        self.working_copies
+            .iter()
+            .map(|copy| self.worktree_path.join(&copy.name))
+            .collect()
+    }
+
+    /// The folder of the copy of the agent's own repository (`repo_id`),
+    /// found by its repository and not by its place; `worktree_path` for an
+    /// agent with no set, and for one with no live copy of its repository.
+    pub fn primary_copy_folder(&self) -> PathBuf {
+        if !self.has_set {
+            return self.worktree_path.clone();
+        }
+        self.working_copies
+            .iter()
+            .find(|copy| copy.repo_id == self.repo_id)
+            .map_or_else(
+                || self.worktree_path.clone(),
+                |copy| self.worktree_path.join(&copy.name),
+            )
     }
 }
 
@@ -703,6 +761,9 @@ mod tests {
             sandbox: None,
             model: None,
             effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set: false,
         };
         let json = serde_json::to_string(&agent).unwrap();
         assert!(json.contains("\"working\""));
@@ -742,6 +803,9 @@ mod tests {
             sandbox: None,
             model: None,
             effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set: false,
         }
     }
 

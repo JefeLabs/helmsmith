@@ -63,7 +63,73 @@ fn agent_from_row(r: &SqliteRow) -> Result<Agent, StoreError> {
         effort: r
             .try_get::<Option<String>, _>("effort")?
             .and_then(|word| enum_from_str::<Effort>(&word).ok()),
+        work_session_id: r
+            .try_get::<Option<String>, _>("work_session_id")?
+            .as_deref()
+            .map(parse_id)
+            .transpose()?,
+        // Filled by `Store::agents_with_copies`.
+        working_copies: Vec::new(),
+        has_set: r.try_get("has_set")?,
     })
+}
+
+/// Writes `agent`'s row with its append on `conn`, which is in a
+/// transaction: its session's row first, when it has one and that row is not
+/// there yet. The agent's own `model` and `effort` are not written.
+pub(super) async fn insert_agent_in(
+    conn: &mut sqlx::SqliteConnection,
+    agent: &Agent,
+    system_prompt_append: Option<&str>,
+) -> Result<(), StoreError> {
+    if let Some(session) = agent.work_session_id {
+        sqlx::query("INSERT OR IGNORE INTO work_sessions (id, created_at) VALUES (?, ?)")
+            .bind(session.to_string())
+            .bind(ts(agent.created_at))
+            .execute(&mut *conn)
+            .await?;
+    }
+    sqlx::query(
+        "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, \
+         harness_session_id, state, created_at, closed_at, intent_id, system_prompt_append, \
+         program, isolation, delivery_json, sandbox_json, work_session_id, has_set) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(agent.id.to_string())
+    .bind(&agent.name)
+    .bind(serde_json::to_string(&agent.color).map_err(corrupt)?)
+    .bind(agent.repo_id.to_string())
+    .bind(agent.worktree_path.to_string_lossy().into_owned())
+    .bind(branch_column(agent.branch.as_deref()))
+    .bind(agent.harness_session_id.as_deref())
+    .bind(enum_to_str(&agent.state)?)
+    .bind(ts(agent.created_at))
+    .bind(agent.closed_at.map(ts))
+    .bind(agent.intent_id.map(|i| i.to_string()))
+    .bind(system_prompt_append)
+    .bind(enum_to_str(&agent.program)?)
+    .bind(enum_to_str(&agent.isolation)?)
+    .bind(
+        agent
+            .delivery
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(corrupt)?,
+    )
+    .bind(
+        agent
+            .sandbox
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(corrupt)?,
+    )
+    .bind(agent.work_session_id.map(|s| s.to_string()))
+    .bind(agent.has_set)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// The container agents' ids (`isolation = 'container'`): open
@@ -236,59 +302,28 @@ impl Store {
         self.insert_agent_with_append(agent, None).await
     }
 
-    /// Inserts the agent row together with its system prompt append, atomically.
-    /// As in [`Store::insert_agent`], the agent's own `model` and `effort` are
-    /// not written.
+    /// Inserts the agent row together with its system prompt append, and its
+    /// session's row when it has a session, in one transaction. As in
+    /// [`Store::insert_agent`], the agent's own `model` and `effort` are not
+    /// written.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure.
+    /// Returns [`StoreError::Corrupt`] or [`StoreError::Sqlx`] on failure;
+    /// nothing is written then.
     pub async fn insert_agent_with_append(
         &self,
         agent: &Agent,
         system_prompt_append: Option<&str>,
     ) -> Result<(), StoreError> {
-        sqlx::query(
-            "INSERT INTO agents (id, name, color_json, repo_id, worktree_path, branch, \
-             harness_session_id, state, created_at, closed_at, intent_id, system_prompt_append, \
-             program, isolation, delivery_json, sandbox_json) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(agent.id.to_string())
-        .bind(&agent.name)
-        .bind(serde_json::to_string(&agent.color).map_err(corrupt)?)
-        .bind(agent.repo_id.to_string())
-        .bind(agent.worktree_path.to_string_lossy().into_owned())
-        .bind(branch_column(agent.branch.as_deref()))
-        .bind(agent.harness_session_id.as_deref())
-        .bind(enum_to_str(&agent.state)?)
-        .bind(ts(agent.created_at))
-        .bind(agent.closed_at.map(ts))
-        .bind(agent.intent_id.map(|i| i.to_string()))
-        .bind(system_prompt_append)
-        .bind(enum_to_str(&agent.program)?)
-        .bind(enum_to_str(&agent.isolation)?)
-        .bind(
-            agent
-                .delivery
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .map_err(corrupt)?,
-        )
-        .bind(
-            agent
-                .sandbox
-                .as_ref()
-                .map(serde_json::to_string)
-                .transpose()
-                .map_err(corrupt)?,
-        )
-        .execute(self.state.writer())
-        .await?;
+        let mut tx = self.state.begin_write().await?;
+        insert_agent_in(&mut tx, agent, system_prompt_append).await?;
+        tx.commit().await?;
         Ok(())
     }
 
+    /// The agent `id`, with its working copies.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
@@ -297,9 +332,14 @@ impl Store {
             .bind(id.to_string())
             .fetch_optional(self.state.reader())
             .await?;
-        row.as_ref().map(agent_from_row).transpose()
+        match row.as_ref().map(agent_from_row).transpose()? {
+            Some(agent) => Ok(Some(self.agent_with_copies(agent).await?)),
+            None => Ok(None),
+        }
     }
 
+    /// The open agents, or every agent, with their working copies.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
@@ -310,10 +350,12 @@ impl Store {
             "SELECT * FROM agents WHERE closed_at IS NULL ORDER BY created_at, id"
         };
         let rows = sqlx::query(sql).fetch_all(self.state.reader()).await?;
-        rows.iter().map(agent_from_row).collect()
+        let agents = rows.iter().map(agent_from_row).collect::<Result<_, _>>()?;
+        self.agents_with_copies(agents).await
     }
 
-    /// Keyset-paginated listing of agents ordered by `(created_at, id)`.
+    /// Keyset-paginated listing of agents ordered by `(created_at, id)`, with
+    /// their working copies.
     ///
     /// # Errors
     ///
@@ -359,14 +401,15 @@ impl Store {
                 .fetch_all(self.state.reader())
                 .await?,
             };
-        rows.iter().map(agent_from_row).collect()
+        let agents = rows.iter().map(agent_from_row).collect::<Result<_, _>>()?;
+        self.agents_with_copies(agents).await
     }
 
     /// The open host agents of `program`, oldest first. A container agent
     /// is left out: its session lives in its own home volume, so a change of
     /// this machine's sign-in folder never concerns it. A sandboxed agent is
     /// left out too: its sign-in is a variable the tool carries and its
-    /// session is the tool's.
+    /// session is the tool's. Each with its working copies.
     ///
     /// # Errors
     ///
@@ -379,7 +422,8 @@ impl Store {
         .bind(enum_to_str(&program)?)
         .fetch_all(self.state.reader())
         .await?;
-        rows.iter().map(agent_from_row).collect()
+        let agents = rows.iter().map(agent_from_row).collect::<Result<_, _>>()?;
+        self.agents_with_copies(agents).await
     }
 
     /// [`Self::set_setting`] and the forgetting of the CLI session of each
@@ -642,7 +686,9 @@ mod tests {
     use smithagents_core::ids::AgentId;
     use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
-    use super::super::tests::{agent, git, intent, repo, seeded, store_with_repo, version};
+    use super::super::tests::{
+        agent, expected_copies, git, intent, repo, seeded, store_with_repo, version,
+    };
     use super::*;
 
     #[tokio::test]
@@ -774,7 +820,10 @@ mod tests {
         let mut a = agent(r.id, "Earth");
         a.intent_id = Some(i.id);
         store.insert_agent(&a).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(
             store.list_agents(true).await.unwrap()[0].intent_id,
             Some(i.id)
@@ -820,7 +869,10 @@ mod tests {
             store.get_agent(agent_id).await.unwrap().unwrap().branch,
             None
         );
-        assert_eq!(store.get_agent(agent_id).await.unwrap(), Some(a));
+        assert_eq!(
+            store.get_agent(agent_id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
 
         store
             .set_repo_source_control(id, Some(&git("main")))
@@ -946,6 +998,11 @@ mod tests {
         for a in [&boxed, &docker, &bare] {
             store.insert_agent(a).await.unwrap();
         }
+        let (boxed, docker, bare) = (
+            expected_copies(&boxed, &r, None),
+            expected_copies(&docker, &r, None),
+            expected_copies(&bare, &r, None),
+        );
         assert_eq!(
             store.get_agent(boxed.id).await.unwrap(),
             Some(boxed.clone())
@@ -1112,6 +1169,7 @@ mod tests {
             effort: Some(Effort::High),
         };
         store.set_agent_turn_settings(a.id, &own).await.unwrap();
+        let a = expected_copies(&a, &r, None);
         let with_own = Agent {
             model: Some("sonnet".into()),
             effort: Some(Effort::High),
@@ -1154,7 +1212,7 @@ mod tests {
         let stored = Agent {
             model: Some("opus".into()),
             effort: None,
-            ..a.clone()
+            ..expected_copies(&a, &r, None)
         };
         let read = store.get_agent(a.id).await;
         assert!(

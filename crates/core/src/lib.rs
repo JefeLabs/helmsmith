@@ -77,7 +77,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// with its reason) and `said`; the programs status's `sign_in_variables` and
 /// `sign_in_folder`; a save of the agent defaults refuses a route it adds or
 /// changes that no sandbox tool can place.
-pub const PROTOCOL: u32 = 23;
+/// 24: an agent's `working_copies`, `work_session_id` and `has_set`; an
+/// intent's `more_repo_ids`; `GET /v1/agents/{id}/changes` answers each
+/// working copy.
+pub const PROTOCOL: u32 = 24;
 
 include!(concat!(env!("OUT_DIR"), "/wire_schema_hash.rs"));
 

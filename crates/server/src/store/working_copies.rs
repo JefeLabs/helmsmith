@@ -1,14 +1,20 @@
 //! The working copies of a unit of work (an intent or a session), the
 //! sessions, and an intent's unit branch.
 
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use smithagents_core::agent::{Agent, AgentCopy, Repo};
 use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
 
+use super::agents::insert_agent_in;
+use super::repos::repo_from_row;
 use super::{corrupt, opt_ts, parse_id, parse_ts, ts, Store, StoreError};
+use crate::hosts::base_branch_of;
+use crate::paths::repo_folder_name;
 
 /// A unit of work: an intent, or a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -121,6 +127,82 @@ macro_rules! live_rows {
             " = ? AND removed_at IS NULL ORDER BY ord, created_at, id"
         )
     };
+}
+
+/// The live rows of every unit of two JSON arrays of ids, intents' (`?1`)
+/// and sessions' (`?2`), in the set's order: each kind's own column compared
+/// with `IN`, so SQLite answers from that column's index of live copies as
+/// in `live_rows!`, whatever the number of units.
+const LIVE_ROWS_OF_UNITS: &str = concat!(
+    "SELECT ",
+    copy_columns!(),
+    " FROM working_copies WHERE intent_id IN (SELECT value FROM json_each(?1))",
+    " AND removed_at IS NULL UNION ALL SELECT ",
+    copy_columns!(),
+    " FROM working_copies WHERE work_session_id IN (SELECT value FROM json_each(?2))",
+    " AND removed_at IS NULL ORDER BY ord, created_at, id"
+);
+
+/// The unit of `agent`'s copies: its intent's, else its session's; `None`
+/// for an agent with neither.
+fn unit_of(agent: &Agent) -> Option<UnitKey> {
+    match (agent.intent_id, agent.work_session_id) {
+        (Some(intent), _) => Some(UnitKey::Intent(intent)),
+        (None, Some(session)) => Some(UnitKey::Session(session)),
+        (None, None) => None,
+    }
+}
+
+/// `ids` as one JSON array, bound as one parameter and read with
+/// `json_each`: never more parameters than SQLite takes.
+fn json_ids(ids: &BTreeSet<String>) -> Result<String, StoreError> {
+    serde_json::to_string(ids).map_err(corrupt)
+}
+
+/// What the one working copy of an agent with no set is built from.
+#[derive(Default)]
+struct RowSources {
+    repos: HashMap<RepoId, Repo>,
+    /// Each intent's own base branch; `None` when it has none.
+    intent_bases: HashMap<IntentId, Option<String>>,
+}
+
+impl RowSources {
+    /// The one copy of `agent`, which has no set: its repository's folder
+    /// name, its branch, and its base (its intent's base branch, else the
+    /// repository's default; none for a plain repository); `None` when its
+    /// repository is not stored. An intent that is not stored reads as none.
+    fn copy_of(&self, agent: &Agent) -> Option<AgentCopy> {
+        let repo = self.repos.get(&agent.repo_id)?;
+        let intent_base = agent
+            .intent_id
+            .and_then(|id| self.intent_bases.get(&id))
+            .and_then(Option::as_deref);
+        Some(AgentCopy {
+            repo_id: agent.repo_id,
+            name: repo_folder_name(&repo.path),
+            branch: agent.branch.clone(),
+            base: (!repo.is_plain()).then(|| base_branch_of(intent_base, repo)),
+        })
+    }
+}
+
+/// Marks the copies `ids` removed at `at` on `conn`, which is in a
+/// transaction. A copy marked already keeps its first time.
+async fn mark_removed_in(
+    conn: &mut SqliteConnection,
+    ids: &[WorkingCopyId],
+    at: DateTime<Utc>,
+) -> Result<(), StoreError> {
+    let at = ts(at);
+    for id in ids {
+        sqlx::query("UPDATE working_copies SET removed_at = ? WHERE id = ? AND removed_at IS NULL")
+            .bind(&at)
+            .bind(id.to_string())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
 }
 
 fn unit_from_row(r: &SqliteRow) -> Result<UnitKey, StoreError> {
@@ -267,17 +349,8 @@ impl Store {
         if ids.is_empty() {
             return Ok(());
         }
-        let at = ts(at);
         let mut tx = self.state.begin_write().await?;
-        for id in ids {
-            sqlx::query(
-                "UPDATE working_copies SET removed_at = ? WHERE id = ? AND removed_at IS NULL",
-            )
-            .bind(&at)
-            .bind(id.to_string())
-            .execute(&mut *tx)
-            .await?;
-        }
+        mark_removed_in(&mut tx, ids, at).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -365,6 +438,152 @@ impl Store {
                 .await?;
         tx.commit().await?;
         Ok(stored.flatten())
+    }
+
+    /// `agents`, each with its working copies filled, in a fixed number of
+    /// reads whatever their number: an agent with a set gets the live copies
+    /// of its unit in the set's order (none when it has no unit); any other
+    /// gets one entry built from its row (its repository's folder name, its
+    /// branch, and its base, none for a plain repository), or none when its
+    /// repository is not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    pub async fn agents_with_copies(
+        &self,
+        mut agents: Vec<Agent>,
+    ) -> Result<Vec<Agent>, StoreError> {
+        let sets = self.live_copies_of_sets(&agents).await?;
+        let sources = self.row_sources(&agents).await?;
+        for agent in &mut agents {
+            agent.working_copies = if agent.has_set {
+                unit_of(agent)
+                    .and_then(|unit| sets.get(&unit))
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                sources.copy_of(agent).into_iter().collect()
+            };
+        }
+        Ok(agents)
+    }
+
+    /// `agent` with its working copies filled, as [`Self::agents_with_copies`]
+    /// fills them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
+    pub async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError> {
+        let mut filled = self.agents_with_copies(vec![agent]).await?;
+        filled
+            .pop()
+            .ok_or_else(|| corrupt("an agent was lost while its copies were read"))
+    }
+
+    /// Inserts the agent row with its append, as
+    /// [`Self::insert_agent_with_append`] does, and in the same transaction
+    /// marks the copies `removed` removed and stores `copies` in the agent's
+    /// unit (its intent's, else its session's), each made and last used when
+    /// the agent was made: all of it, or nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Corrupt`] for copies of an agent with neither an
+    /// intent nor a session, and [`StoreError::Sqlx`] on failure: a second
+    /// live copy of a repository in the unit or at a path included.
+    pub async fn insert_agent_with_copies(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+    ) -> Result<(), StoreError> {
+        let unit = unit_of(agent);
+        if unit.is_none() && !copies.is_empty() {
+            return Err(corrupt("working copies of an agent with no unit"));
+        }
+        let mut tx = self.state.begin_write().await?;
+        insert_agent_in(&mut tx, agent, system_prompt_append).await?;
+        mark_removed_in(&mut tx, removed, agent.created_at).await?;
+        if let Some(unit) = unit {
+            insert_copies_in(&mut tx, unit, copies, agent.created_at).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The live copies of the unit of each agent of `agents` with a set, in
+    /// one read, each unit's in the set's order.
+    async fn live_copies_of_sets(
+        &self,
+        agents: &[Agent],
+    ) -> Result<HashMap<UnitKey, Vec<AgentCopy>>, StoreError> {
+        let mut intents = BTreeSet::new();
+        let mut sessions = BTreeSet::new();
+        for unit in agents.iter().filter(|a| a.has_set).filter_map(unit_of) {
+            match unit {
+                UnitKey::Intent(id) => intents.insert(id.to_string()),
+                UnitKey::Session(id) => sessions.insert(id.to_string()),
+            };
+        }
+        let mut sets: HashMap<UnitKey, Vec<AgentCopy>> = HashMap::new();
+        if intents.is_empty() && sessions.is_empty() {
+            return Ok(sets);
+        }
+        let rows = sqlx::query(LIVE_ROWS_OF_UNITS)
+            .bind(json_ids(&intents)?)
+            .bind(json_ids(&sessions)?)
+            .fetch_all(self.state.reader())
+            .await?;
+        for row in &rows {
+            let copy = copy_from_row(row)?;
+            sets.entry(copy.unit).or_default().push(AgentCopy {
+                repo_id: copy.repo_id,
+                name: copy.name,
+                branch: Some(copy.branch),
+                base: Some(copy.base),
+            });
+        }
+        Ok(sets)
+    }
+
+    /// What the one copy of each agent of `agents` with no set is built
+    /// from: their repositories in one read, and their intents' base
+    /// branches in another. Only the base branch of an intent is read, so an
+    /// intent whose other columns cannot be read fails no agent's read.
+    async fn row_sources(&self, agents: &[Agent]) -> Result<RowSources, StoreError> {
+        let others = || agents.iter().filter(|a| !a.has_set);
+        let repo_ids: BTreeSet<String> = others().map(|a| a.repo_id.to_string()).collect();
+        let intent_ids: BTreeSet<String> = others()
+            .filter_map(|a| a.intent_id)
+            .map(|id| id.to_string())
+            .collect();
+        let mut sources = RowSources::default();
+        if !repo_ids.is_empty() {
+            let rows =
+                sqlx::query("SELECT * FROM repos WHERE id IN (SELECT value FROM json_each(?))")
+                    .bind(json_ids(&repo_ids)?)
+                    .fetch_all(self.state.reader())
+                    .await?;
+            for row in &rows {
+                let repo = repo_from_row(row)?;
+                sources.repos.insert(repo.id, repo);
+            }
+        }
+        if !intent_ids.is_empty() {
+            let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+                "SELECT id, base_branch FROM intents WHERE id IN (SELECT value FROM json_each(?))",
+            )
+            .bind(json_ids(&intent_ids)?)
+            .fetch_all(self.state.reader())
+            .await?;
+            for (id, base) in rows {
+                sources.intent_bases.insert(parse_id(&id)?, base);
+            }
+        }
+        Ok(sources)
     }
 
     /// The session's `created_at`; `None` when there is no such session.
