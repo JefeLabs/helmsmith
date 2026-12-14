@@ -1,0 +1,393 @@
+//! The working copies of a unit of work in the store: the order they are read in, a removed
+//! copy, one live copy of a repository in a unit, touching a unit, an intent's unit branch,
+//! and the live copies' branches of a repository. No git runs.
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc};
+use smithagents_core::agent::{Repo, SourceControl};
+use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use smithagents_core::intent::{
+    Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
+};
+use smithagents_server::store::{CopyRow, NewCopy, Store, StoreError, UnitKey};
+
+/// The branch every copy of these tests is on, unless a test says otherwise.
+const BRANCH: &str = "agent/mercury-1a2b3c4d";
+
+fn time(s: &str) -> DateTime<Utc> {
+    s.parse()
+        .unwrap_or_else(|e| panic!("a time of these tests: {e}"))
+}
+
+fn repo(path: &str) -> Repo {
+    Repo {
+        id: RepoId::new(),
+        path: path.into(),
+        source_control: Some(SourceControl::Git {
+            default_branch: "main".into(),
+        }),
+        created_at: Utc::now(),
+    }
+}
+
+fn intent_of(repo_id: RepoId) -> Intent {
+    let now = Utc::now();
+    Intent {
+        id: IntentId::new(),
+        repo_id,
+        slug: "fix-login".into(),
+        state: IntentState::Draft,
+        phase: Phase::Review,
+        seed: Seed {
+            source: SeedSource::Text,
+            text: "seed".into(),
+            kind: None,
+        },
+        content: Content {
+            title: "Fix login".into(),
+            kind: IntentKind::Bug,
+            current_behavior: String::new(),
+            questions: vec![],
+            preconditions: vec![],
+            criteria: vec![],
+            stories: vec![],
+            depends_on: vec![],
+        },
+        agent_id: None,
+        created_at: now,
+        updated_at: now,
+        queued_at: None,
+        sent_at: None,
+        resolved_at: None,
+        last_start_error: None,
+        base_branch: None,
+        origin: None,
+        program: None,
+    }
+}
+
+fn first_version(i: &Intent) -> IntentVersion {
+    IntentVersion {
+        intent_id: i.id,
+        version: 1,
+        author: VersionAuthor::Seed,
+        content: i.content.clone(),
+        at: Utc::now(),
+    }
+}
+
+/// A copy of `repo` named `name` at `path`, at its place `ord` in its set.
+fn copy_at(repo: &Repo, name: &str, path: &Path, ord: i64) -> NewCopy {
+    NewCopy {
+        id: WorkingCopyId::new(),
+        repo_id: repo.id,
+        name: name.into(),
+        path: path.to_path_buf(),
+        branch: BRANCH.into(),
+        base: "main".into(),
+        git_entry: None,
+        ord,
+    }
+}
+
+/// A copy of `repo` named `name` in `unit`'s folder under the daemon's home.
+fn copy_in(unit: UnitKey, repo: &Repo, name: &str, ord: i64) -> NewCopy {
+    let path: PathBuf = [
+        "/path/to/home/worktrees",
+        &unit.folder_name(),
+        "worktree",
+        name,
+    ]
+    .iter()
+    .collect();
+    copy_at(repo, name, &path, ord)
+}
+
+/// The row `copy` reads back as, stored in `unit` at `at` and never removed.
+fn row_of(copy: &NewCopy, unit: UnitKey, at: DateTime<Utc>) -> CopyRow {
+    CopyRow {
+        id: copy.id,
+        unit,
+        repo_id: copy.repo_id,
+        name: copy.name.clone(),
+        path: Some(copy.path.clone()),
+        branch: copy.branch.clone(),
+        base: copy.base.clone(),
+        created_at: at,
+        last_used_at: at,
+        git_entry: copy.git_entry.clone(),
+        ord: copy.ord,
+        removed_at: None,
+    }
+}
+
+fn names(rows: Vec<CopyRow>) -> Vec<String> {
+    rows.into_iter().map(|c| c.name).collect()
+}
+
+struct World {
+    store: Store,
+    web_repo: Repo,
+    api_repo: Repo,
+    intent: Intent,
+    ws: WorkSessionId,
+    unit: UnitKey,
+    other_unit: UnitKey,
+    at: DateTime<Utc>,
+    later: DateTime<Utc>,
+    web: NewCopy,
+    api: NewCopy,
+}
+
+impl World {
+    /// The two repositories and the intent, and no copy stored.
+    async fn empty() -> Result<World, StoreError> {
+        let store = Store::open_in_memory().await?;
+        let web_repo = repo("/path/to/shop-web");
+        let api_repo = repo("/path/to/shop-api");
+        store.insert_repo(&web_repo).await?;
+        store.insert_repo(&api_repo).await?;
+        let intent = intent_of(web_repo.id);
+        store
+            .insert_intent(&intent, &first_version(&intent))
+            .await?;
+        let ws = WorkSessionId::new();
+        let unit = UnitKey::Session(ws);
+        let web = copy_in(unit, &web_repo, "shop-web", 0);
+        let api = copy_in(unit, &api_repo, "shop-api", 1);
+        Ok(World {
+            store,
+            web_repo,
+            api_repo,
+            intent,
+            ws,
+            unit,
+            other_unit: UnitKey::Session(WorkSessionId::new()),
+            at: time("2026-12-14T10:00:00Z"),
+            later: time("2026-12-14T10:01:00Z"),
+            web,
+            api,
+        })
+    }
+
+    /// `web` and `api` stored in `unit` at `at`, and one copy of `web_repo` in `other_unit`.
+    async fn stored() -> Result<World, StoreError> {
+        let w = World::empty().await?;
+        w.store
+            .insert_copies(w.unit, &[w.web.clone(), w.api.clone()], w.at)
+            .await?;
+        let other = copy_in(w.other_unit, &w.web_repo, "shop-web", 0);
+        w.store.insert_copies(w.other_unit, &[other], w.at).await?;
+        Ok(w)
+    }
+
+    /// A copy of `repo` in `unit`'s folder.
+    fn copy_of(&self, repo: &Repo, name: &str, ord: i64) -> NewCopy {
+        copy_in(self.unit, repo, name, ord)
+    }
+}
+
+#[tokio::test]
+async fn copies_are_stored_and_read_in_their_order() {
+    let w = World::empty().await.unwrap();
+    let mut api = w.api.clone();
+    api.git_entry = Some("/path/to/shop-api/.git/worktrees/shop-api".into());
+    // Stored in the other order: the order read is ord's; insert_copies made the session row too.
+    w.store
+        .insert_copies(UnitKey::Session(w.ws), &[api.clone(), w.web.clone()], w.at)
+        .await
+        .unwrap();
+    let live = w.store.live_copies(UnitKey::Session(w.ws)).await.unwrap();
+    assert_eq!(
+        live.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+        ["shop-web", "shop-api"]
+    );
+    assert_eq!(live[0].last_used_at, w.at);
+    assert_eq!(live[0].removed_at, None);
+    assert_eq!(
+        live,
+        [row_of(&w.web, w.unit, w.at), row_of(&api, w.unit, w.at)]
+    );
+    assert_eq!(w.store.get_work_session(w.ws).await.unwrap(), Some(w.at));
+    assert_eq!(
+        w.store
+            .get_work_session(WorkSessionId::new())
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_removed_copy_leaves_the_live_ones_and_frees_its_place() {
+    let w = World::stored().await.unwrap();
+    w.store
+        .mark_copies_removed(&[w.web.id], w.later)
+        .await
+        .unwrap();
+    assert_eq!(
+        names(w.store.live_copies(w.unit).await.unwrap()),
+        ["shop-api"]
+    );
+    let all = w.store.copies_of_unit(w.unit).await.unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].removed_at, Some(w.later));
+    // A copy removed already keeps the time it was first marked.
+    w.store
+        .mark_copies_removed(&[w.web.id], time("2026-12-14T11:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(
+        w.store.copies_of_unit(w.unit).await.unwrap()[0].removed_at,
+        Some(w.later)
+    );
+    // Its repository and path may hold a live copy again.
+    let same_path = w.web.path.clone();
+    w.store
+        .insert_copies(
+            w.unit,
+            &[copy_at(&w.web_repo, "shop-web", &same_path, 2)],
+            w.later,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        names(w.store.live_copies(w.unit).await.unwrap()),
+        ["shop-api", "shop-web"]
+    );
+}
+
+#[tokio::test]
+async fn two_live_copies_of_one_repository_in_a_unit_are_refused() {
+    let w = World::stored().await.unwrap();
+    let second = w
+        .store
+        .insert_copies(w.unit, &[w.copy_of(&w.web_repo, "shop-web-2", 1)], w.at)
+        .await;
+    assert!(matches!(second, Err(StoreError::Sqlx(_))), "{second:?}");
+    // Refused for its unit and repository, not for its path, which is free.
+    let refusal = format!("{second:?}");
+    assert!(
+        refusal.contains("working_copies.work_session_id, working_copies.repo_id"),
+        "{refusal}"
+    );
+    assert_eq!(
+        names(w.store.live_copies(w.unit).await.unwrap()),
+        ["shop-web", "shop-api"]
+    );
+}
+
+#[tokio::test]
+async fn touching_a_unit_moves_every_live_copy_and_no_other() {
+    let w = World::stored().await.unwrap();
+    assert_eq!(w.store.touch_copies(w.unit, w.later).await.unwrap(), 2);
+    let touched = w.store.live_copies(w.unit).await.unwrap();
+    assert_eq!(touched.len(), 2);
+    assert!(touched.iter().all(|c| c.last_used_at == w.later));
+    let others = w.store.live_copies(w.other_unit).await.unwrap();
+    assert_eq!(others.len(), 1);
+    assert!(others.iter().all(|c| c.last_used_at == w.at));
+}
+
+#[tokio::test]
+async fn the_unit_branch_is_fixed_by_the_first_writer() {
+    let w = World::empty().await.unwrap();
+    let store = &w.store;
+    assert_eq!(store.intent_work_branch(w.intent.id).await.unwrap(), None);
+    assert_eq!(
+        store
+            .fix_intent_work_branch(w.intent.id, "intent/fix-login")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("intent/fix-login")
+    );
+    assert_eq!(
+        store
+            .fix_intent_work_branch(w.intent.id, "intent/other")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("intent/fix-login")
+    );
+    assert_eq!(
+        store
+            .intent_work_branch(w.intent.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("intent/fix-login")
+    );
+    assert_eq!(
+        store
+            .fix_intent_work_branch(IntentId::new(), "intent/x")
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn saving_an_intent_keeps_its_unit_branch() {
+    let w = World::empty().await.unwrap();
+    w.store
+        .fix_intent_work_branch(w.intent.id, "intent/fix-login")
+        .await
+        .unwrap();
+    // The struct was read before the branch was fixed.
+    w.store.save_intent(&w.intent).await.unwrap();
+    assert_eq!(
+        w.store
+            .intent_work_branch(w.intent.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("intent/fix-login")
+    );
+}
+
+#[tokio::test]
+async fn live_copy_branches_of_a_repository() {
+    let w = World::stored().await.unwrap();
+    // web_repo's live copies: unit's and other_unit's on BRANCH, and one on intent/fix-login in
+    // the intent's unit; a removed one on intent/gone in a third unit, beside a live copy of
+    // api_repo on a branch of its own.
+    let intent_unit = UnitKey::Intent(w.intent.id);
+    let mut on_intent = copy_in(intent_unit, &w.web_repo, "shop-web", 0);
+    on_intent.branch = "intent/fix-login".into();
+    w.store
+        .insert_copies(intent_unit, &[on_intent], w.at)
+        .await
+        .unwrap();
+    let third = UnitKey::Session(WorkSessionId::new());
+    let mut gone = copy_in(third, &w.web_repo, "shop-web", 0);
+    gone.branch = "intent/gone".into();
+    let mut elsewhere = copy_in(third, &w.api_repo, "shop-api", 1);
+    elsewhere.branch = "intent/elsewhere".into();
+    w.store
+        .insert_copies(third, &[gone.clone(), elsewhere], w.at)
+        .await
+        .unwrap();
+    w.store
+        .mark_copies_removed(&[gone.id], w.later)
+        .await
+        .unwrap();
+    let mut got = w.store.live_copy_branches(w.web_repo.id).await.unwrap();
+    got.sort();
+    assert_eq!(got, [BRANCH, "intent/fix-login"]);
+}
+
+#[test]
+fn a_unit_s_folder_name_writes_its_id_with_hyphens() {
+    let id: IntentId = "6f1c2d3e-0000-4000-8000-000000000001".parse().unwrap();
+    assert_eq!(
+        UnitKey::Intent(id).folder_name(),
+        "intent-6f1c2d3e-0000-4000-8000-000000000001"
+    );
+    let id: WorkSessionId = "6f1c2d3e-0000-4000-8000-000000000002".parse().unwrap();
+    assert_eq!(
+        UnitKey::Session(id).folder_name(),
+        "session-6f1c2d3e-0000-4000-8000-000000000002"
+    );
+}

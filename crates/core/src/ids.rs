@@ -63,6 +63,14 @@ id_type!(
     IntentId
 );
 id_type!(
+    /// Identifies a work session: the unit of work of an agent with no intent.
+    WorkSessionId
+);
+id_type!(
+    /// Identifies one working copy of a unit of work.
+    WorkingCopyId
+);
+id_type!(
     /// Identifies a question inside an intent.
     QuestionId
 );

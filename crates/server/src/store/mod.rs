@@ -14,6 +14,7 @@ mod program_holds;
 mod repos;
 mod sandbox_records;
 mod settings;
+mod working_copies;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -39,6 +40,7 @@ pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
+pub use working_copies::{CopyRow, NewCopy, UnitKey};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -1226,6 +1228,85 @@ pub(super) mod tests {
             .unwrap();
             assert_eq!(found, 1, "{index} exists");
         }
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0024_gains_the_tables_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0024.db");
+        let r = repo("/repos/before-working-copies");
+        let a = agent(r.id, "Before working copies");
+        let i = intent(r.id, "before-working-copies");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 24)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            insert_intent_as_before(&pool, &i).await;
+            // The filter held: this migration's columns are not there yet.
+            let missing = sqlx::query("SELECT has_set FROM agents")
+                .fetch_all(&pool)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                missing.contains("no such column: has_set"),
+                "the has_set column is not there yet: {missing}"
+            );
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(store.get_intent(i.id).await.unwrap(), Some(i.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        let agent_columns: Result<(Option<String>, i64), _> =
+            sqlx::query_as("SELECT work_session_id, has_set FROM agents WHERE id = ?")
+                .bind(a.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(agent_columns, Ok((None, 0))),
+            "the agent's columns are there, with no session and no set: {agent_columns:?}"
+        );
+        let intent_columns: Result<(String, Option<String>), _> =
+            sqlx::query_as("SELECT more_repo_ids_json, work_branch FROM intents WHERE id = ?")
+                .bind(i.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(&intent_columns, Ok((more, None)) if more == "[]"),
+            "the intent's columns are there, with no other repository and no branch: \
+             {intent_columns:?}"
+        );
+        for (table, count_sql) in [
+            ("work_sessions", "SELECT COUNT(*) FROM work_sessions"),
+            ("working_copies", "SELECT COUNT(*) FROM working_copies"),
+        ] {
+            let count: Result<i64, _> = sqlx::query_scalar(count_sql)
+                .fetch_one(store.state.reader())
+                .await;
+            assert!(
+                matches!(count, Ok(0)),
+                "{table} is there and empty: {count:?}"
+            );
+        }
+        assert_eq!(
+            store.live_copies(UnitKey::Intent(i.id)).await.unwrap(),
+            Vec::new()
+        );
     }
 
     #[tokio::test]
