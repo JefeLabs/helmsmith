@@ -1192,14 +1192,16 @@ With no programs status, the group draws the Program caption, the disabled menu 
   /// The tallest window `agent_defaults.rs` opens, and this group's room.
   const WINDOW_HEIGHT: f32 = 5350. + AGENT_PROGRAMS_ROOM;
 
-  /// The open menu's entry `id`: its accessible label, and whether its menu item is checked and disabled.
-  fn menu_entry(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> Option<(String, bool, bool)> {
+  /// The open menu's entry `id`: its accessible label, and whether its menu item is checked. (The kit's menu item
+  /// never tells assistive technology it is disabled, so a disabled item is pinned by a click on it that leaves the
+  /// menu open and sends nothing.)
+  fn menu_entry(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) -> Option<(String, bool)> {
       let id = id.into();
       with_window(cx, window, |window, _| {
           let menu = window.within("popup-menu");
           let entry = menu.try_find(id)?;
           let item = menu.find_all_by_role(Role::MenuItem).into_iter().find(|item| entry.path().starts_with(item.path()))?;
-          Some((entry.label().unwrap_or_default().to_owned(), item.checked() == Some(true), item.disabled() == Some(true)))
+          Some((entry.label().unwrap_or_default().to_owned(), item.checked() == Some(true)))
       })
   }
 
@@ -1259,8 +1261,8 @@ With no programs status, the group draws the Program caption, the disabled menu 
       assert_eq!(label_of(cx, window, PROGRAM_MENU_ID).as_deref(), Some("Claude Code"));
       assert_eq!(label_of(cx, window, PROGRAM_HELP_ID).as_deref(), Some(PROGRAM_HELP));
       click(cx, window, PROGRAM_MENU_ID);
-      assert_eq!(menu_entry(cx, window, program_item_id(AgentProgram::ClaudeCode)), Some(("Claude Code".into(), true, false)));
-      assert_eq!(menu_entry(cx, window, program_item_id(AgentProgram::Agy)), Some(("agy".into(), false, false)));
+      assert_eq!(menu_entry(cx, window, program_item_id(AgentProgram::ClaudeCode)), Some(("Claude Code".into(), true)));
+      assert_eq!(menu_entry(cx, window, program_item_id(AgentProgram::Agy)), Some(("agy".into(), false)));
       click(cx, window, program_item_id(AgentProgram::Agy));
       assert_eq!(set_defaults(&opened), [AgentDefaults { program: AgentProgram::Agy, ..stored }]);
   }
@@ -1272,13 +1274,14 @@ With no programs status, the group draws the Program caption, the disabled menu 
       click(cx, window, PROGRAM_MENU_ID);
       assert_eq!(
           menu_entry(cx, window, program_item_id(AgentProgram::Codex)),
-          Some(("Codex, This daemon cannot run Codex yet.".into(), false, true))
+          Some(("Codex, This daemon cannot run Codex yet.".into(), false))
       );
       assert_eq!(
           menu_entry(cx, window, program_item_id(AgentProgram::Agy)),
-          Some(("agy, Not installed on this computer.".into(), false, true))
+          Some(("agy, Not installed on this computer.".into(), false))
       );
       click(cx, window, program_item_id(AgentProgram::Codex));
+      assert!(menu_entry(cx, window, program_item_id(AgentProgram::Codex)).is_some(), "the menu stays open");
       assert!(set_defaults(&opened).is_empty());
   }
 
@@ -1500,7 +1503,7 @@ A block with `held` draws it in `status-warn` (`ProgramPart::Held`) and, when `t
       click(cx, window, part(ProgramPart::Model));
       assert_eq!(
           menu_entry(cx, window, model_item_id(AgentProgram::Agy, 2)),
-          Some(("Gemini 4 Carbon (High)".into(), false, false))
+          Some(("Gemini 4 Carbon (High)".into(), false))
       );
   }
 
@@ -1841,9 +1844,10 @@ New agent's click stays as built and sends `program: None` (the runtime's defaul
       click(cx, window, NEW_AGENT_PROGRAM_ID);
       assert_eq!(
           menu_entry(cx, window, new_agent_program_item_id(AgentProgram::Codex)),
-          Some(("New agent with Codex, This daemon cannot run Codex yet.".into(), false, true))
+          Some(("New agent with Codex, This daemon cannot run Codex yet.".into(), false))
       );
       click(cx, window, new_agent_program_item_id(AgentProgram::Codex));
+      assert!(menu_entry(cx, window, new_agent_program_item_id(AgentProgram::Codex)).is_some(), "the menu stays open");
       assert!(fake.creates.borrow().is_empty());
   }
 
@@ -2126,8 +2130,9 @@ While the intent is Complete (before Send) or Queued (before why it waits), the 
       let opened = open_with_programs(cx, vec![queued.clone()], vec![], three_programs());
       show(cx, &opened, queued.id);
       click(cx, opened.window, INTENT_PROGRAM_ID);
-      assert_eq!(menu_entry(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex))).map(|e| e.2), Some(true));
+      assert!(menu_entry(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex))).is_some());
       click(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex)));
+      assert!(menu_entry(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex))).is_some(), "the menu stays open");
       assert!(!calls(&opened).iter().any(|call| matches!(call, IntentCall::SetProgram(..))));
   }
 
