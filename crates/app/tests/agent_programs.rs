@@ -1,8 +1,9 @@
 //! Headless checks of Settings -> Agent defaults' Program menu and its Agent
 //! programs group: the default program and what the menu offers, each
-//! program's block with its status line and agy's lines, git's line, and
-//! Check again. Commands go to `FakeIntents`, `FakePrograms` and
-//! `FakeSignIns`, so no daemon runs, and the shell's clock is fixed.
+//! program's block with its status line, agy's lines, its Model and Effort
+//! menus and a held program's line with Try again, git's line, and Check
+//! again. Commands go to `FakeIntents`, `FakePrograms` and `FakeSignIns`, so
+//! no daemon runs, and the shell's clock is fixed.
 //!
 //! Kit names are imported one by one: with `test-support` on, a glob import
 //! would bring in GPUI's `test` attribute and shadow the built-in `#[test]`.
@@ -11,9 +12,13 @@ mod common;
 
 use std::rc::Rc;
 
-use common::intents::{fixed_clock, model_with, FakeIntents, IntentCall};
-use common::programs::{git_missing, program_entry, status_of, FakePrograms, ProgramCall};
-use common::sign_ins::{agy_row, FakeSignIns};
+use chrono::{DateTime, Utc};
+use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
+use common::programs::{
+    git_missing, held, limits_with_window, probing, program_entry, status_of, FakePrograms,
+    ProgramCall,
+};
+use common::sign_ins::{agy_row, FakeSignIns, SignInCall, SignInReply};
 use common::steps::{click, disabled, frame, label_of, with_window};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
@@ -22,18 +27,21 @@ use gpui_kit::{ElementId, Entity, Pixels, Role, TestAppContext, WindowHandle};
 use smithagents_app::app_state::AppStateStore;
 use smithagents_app::model::Action;
 use smithagents_app::programs_vm::{
-    AGY_DEFAULT_NOTE, AGY_OWN_FOLDER_TEXT, CHECKING_LABEL, CHECK_AGAIN_LABEL, PROGRAM_HELP,
+    AGY_DEFAULT_NOTE, AGY_MODEL_NOTE, AGY_OWN_FOLDER_TEXT, CHECKING_LABEL, CHECK_AGAIN_LABEL,
+    PROGRAM_HELP,
 };
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::sign_ins_vm::AGY_FAQ_TEXT;
 use smithagents_app::views::settings::{
-    program_item_id, program_part_id, ProgramPart, AGENT_PROGRAMS_GROUP_ID, AGY_DEFAULT_NOTE_ID,
-    PROGRAMS_CHECK_ERROR_ID, PROGRAMS_CHECK_ID, PROGRAMS_GIT_ID, PROGRAM_HELP_ID, PROGRAM_MENU_ID,
+    effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
+    AGENT_PROGRAMS_GROUP_ID, AGY_DEFAULT_NOTE_ID, PROGRAMS_CHECK_ERROR_ID, PROGRAMS_CHECK_ID,
+    PROGRAMS_GIT_ID, PROGRAM_HELP_ID, PROGRAM_MENU_ID,
 };
-use smithagents_core::agent::AgentProgram;
-use smithagents_core::intent::AgentDefaults;
-use smithagents_core::program::{ProgramState, ProgramsStatus};
+use smithagents_core::agent::{AgentProgram, Effort};
+use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
+use smithagents_core::limits::LimitsStatus;
+use smithagents_core::program::{HoldReason, ProgramState, ProgramsStatus};
 use smithagents_core::sign_ins::SignInsOverview;
 
 /// The design's moment: Saturday 2026-11-28, on a machine five hours behind
@@ -53,6 +61,7 @@ struct Opened {
     state: Entity<ShellState>,
     intents: Rc<FakeIntents>,
     programs: Rc<FakePrograms>,
+    sign_ins: Rc<FakeSignIns>,
     _home: tempfile::TempDir,
 }
 
@@ -64,6 +73,27 @@ fn open(
     defaults: AgentDefaults,
     status: Option<ProgramsStatus>,
     overview: Option<SignInsOverview>,
+) -> Opened {
+    open_on(cx, defaults, status, overview, None)
+}
+
+/// [`open`] with `limits` loaded too, and no sign-ins overview.
+fn open_with_limits(
+    cx: &mut TestAppContext,
+    defaults: AgentDefaults,
+    status: Option<ProgramsStatus>,
+    limits: LimitsStatus,
+) -> Opened {
+    open_on(cx, defaults, status, None, Some(limits))
+}
+
+/// [`open`], with `limits` loaded too when given.
+fn open_on(
+    cx: &mut TestAppContext,
+    defaults: AgentDefaults,
+    status: Option<ProgramsStatus>,
+    overview: Option<SignInsOverview>,
+    limits: Option<LimitsStatus>,
 ) -> Opened {
     let intents = Rc::new(FakeIntents::default());
     let programs = Rc::new(FakePrograms::default());
@@ -77,13 +107,16 @@ fn open(
     if let Some(overview) = overview {
         model.apply(Action::SignInsLoaded(overview));
     }
+    if let Some(limits) = limits {
+        model.apply(Action::LimitsLoaded(limits));
+    }
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
             model,
             intent_commands: Some(intents.clone()),
             program_commands: Some(programs.clone()),
-            sign_in_commands: Some(sign_ins),
+            sign_in_commands: Some(sign_ins.clone()),
             app_state: Some(AppStateStore::new(home.path())),
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
@@ -97,6 +130,7 @@ fn open(
         state,
         intents,
         programs,
+        sign_ins,
         _home: home,
     }
 }
@@ -159,15 +193,43 @@ fn agy_overview() -> SignInsOverview {
 }
 
 /// The group at its tallest so far: agy the default (its note), Claude Code and agy missing (Install… and its
-/// note each), Codex, git missing, and a refused check's line.
+/// note each), each with its Model menu, Claude Code's Effort menu and agy's note under its Model, Claude Code
+/// gone while held for failing runs (its line and Try again), Codex, git missing, and a refused press's line.
 fn tallest() -> ProgramsStatus {
     let mut status = status_of(vec![
-        program_entry(AgentProgram::ClaudeCode, ProgramState::Missing),
+        held(
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Missing),
+            HoldReason::Failing,
+            Some(utc("2026-11-28T19:40:00Z")),
+        ),
         program_entry(AgentProgram::Agy, ProgramState::Missing),
         program_entry(AgentProgram::Codex, ProgramState::Unsupported),
     ]);
     status.git = git_missing();
     status
+}
+
+/// Claude Code and agy, each `ok`.
+fn ready_programs() -> ProgramsStatus {
+    status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+    ])
+}
+
+/// `text` (RFC 3339) as a time.
+fn utc(text: &str) -> DateTime<Utc> {
+    text.parse()
+        .unwrap_or_else(|e| panic!("{text} is not a time: {e}"))
+}
+
+/// The daemon stores `defaults`: the change in flight is answered, and the
+/// stored record reaches the model through the link.
+fn store(cx: &mut TestAppContext, opened: &Opened, defaults: AgentDefaults) {
+    opened
+        .intents
+        .answer(Ok(intent("x", IntentState::Draft, Phase::Review)));
+    dispatch(cx, opened, Action::AgentDefaultsLoaded(defaults));
 }
 
 fn set_defaults(opened: &Opened) -> Vec<AgentDefaults> {
@@ -197,6 +259,17 @@ fn the_group_fits_its_room(cx: &mut TestAppContext) {
         "A check is running.",
     )));
     click(cx, window, PROGRAMS_CHECK_ID);
+    // Only the last press's failure is kept: Try again's takes the check's place.
+    opened
+        .sign_ins
+        .queue(SignInReply::Failed(FakeIntents::api_error(
+            409,
+            "not_held",
+            "Claude Code is not held.",
+        )));
+    let claude = |part| program_part_id(AgentProgram::ClaudeCode, part);
+    click(cx, window, claude(ProgramPart::TryAgain));
+    assert!(is_shown(cx, window, claude(ProgramPart::TryAgainError)));
     let height = with_window(cx, window, |window, _| {
         window.find(AGENT_PROGRAMS_GROUP_ID).bounds().size.height
     });
@@ -372,5 +445,236 @@ fn a_refused_check_says_so_until_the_status_changes(cx: &mut TestAppContext) {
     assert!(
         !is_shown(cx, window, PROGRAMS_CHECK_ERROR_ID),
         "a new status drops it"
+    );
+}
+
+#[gpui_kit::test]
+fn a_model_chosen_is_saved_for_its_program_alone_and_the_first_item_clears_it(
+    cx: &mut TestAppContext,
+) {
+    let mut stored = AgentDefaults::default();
+    stored.programs.agy.model = Some("gemini-4-carbon-high".into());
+    let opened = open(cx, stored.clone(), Some(ready_programs()), None);
+    let window = opened.window;
+    let part = |part| program_part_id(AgentProgram::ClaudeCode, part);
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::Model)).as_deref(),
+        Some("Default")
+    );
+    click(cx, window, part(ProgramPart::Model));
+    let labels: Vec<String> = (0..6)
+        .filter_map(|ix| {
+            menu_entry(cx, window, model_item_id(AgentProgram::ClaudeCode, ix)).map(|entry| entry.0)
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Default",
+            "Claude Opus",
+            "Claude Sonnet",
+            "Claude Haiku",
+            "Claude Opus · 1M context",
+            "Claude Sonnet · 1M context"
+        ]
+    );
+    click(cx, window, model_item_id(AgentProgram::ClaudeCode, 2));
+    let mut want = stored.clone();
+    want.programs.claude_code.model = Some("sonnet".into());
+    assert_eq!(set_defaults(&opened), [want.clone()]);
+    store(cx, &opened, want);
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::Model)).as_deref(),
+        Some("Claude Sonnet")
+    );
+
+    // A refusal shows under its own menu.
+    opened.intents.queue(Err(FakeIntents::api_error(
+        400,
+        "invalid_model",
+        "That model is not one this runtime knows.",
+    )));
+    click(cx, window, part(ProgramPart::Model));
+    click(cx, window, model_item_id(AgentProgram::ClaudeCode, 3));
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::ModelError)).as_deref(),
+        Some("That model is not one this runtime knows.")
+    );
+    assert!(!is_shown(
+        cx,
+        window,
+        program_part_id(AgentProgram::Agy, ProgramPart::ModelError)
+    ));
+
+    // The first item clears it.
+    click(cx, window, part(ProgramPart::Model));
+    click(cx, window, model_item_id(AgentProgram::ClaudeCode, 0));
+    assert_eq!(
+        set_defaults(&opened)
+            .last()
+            .map(|defaults| defaults.programs.claude_code.model.clone()),
+        Some(None)
+    );
+    assert_eq!(
+        set_defaults(&opened)
+            .last()
+            .and_then(|defaults| defaults.programs.agy.model.clone())
+            .as_deref(),
+        Some("gemini-4-carbon-high"),
+        "agy's is kept"
+    );
+}
+
+#[gpui_kit::test]
+fn agys_model_menu_names_its_default_and_it_has_a_note_and_no_effort(cx: &mut TestAppContext) {
+    let opened = open(cx, AgentDefaults::default(), Some(ready_programs()), None);
+    let window = opened.window;
+    let part = |part| program_part_id(AgentProgram::Agy, part);
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::Model)).as_deref(),
+        Some("Default (Gemini 4 Carbon (Medium))")
+    );
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::ModelNote)).as_deref(),
+        Some(AGY_MODEL_NOTE)
+    );
+    assert!(!is_shown(cx, window, part(ProgramPart::Effort)));
+    click(cx, window, part(ProgramPart::Model));
+    assert_eq!(
+        menu_entry(cx, window, model_item_id(AgentProgram::Agy, 2)),
+        Some(("Gemini 4 Carbon (High)".into(), false))
+    );
+}
+
+#[gpui_kit::test]
+fn an_effort_chosen_is_saved_and_the_default_clears_it(cx: &mut TestAppContext) {
+    let opened = open(cx, AgentDefaults::default(), Some(ready_programs()), None);
+    let window = opened.window;
+    let effort = program_part_id(AgentProgram::ClaudeCode, ProgramPart::Effort);
+    click(cx, window, effort.clone());
+    let labels: Vec<String> = std::iter::once(None)
+        .chain(Effort::ALL.map(Some))
+        .filter_map(|level| {
+            menu_entry(cx, window, effort_item_id(AgentProgram::ClaudeCode, level))
+                .map(|entry| entry.0)
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Default thinking",
+            "Low thinking",
+            "Medium thinking",
+            "High thinking",
+            "Extra high thinking",
+            "Max thinking"
+        ]
+    );
+    click(
+        cx,
+        window,
+        effort_item_id(AgentProgram::ClaudeCode, Some(Effort::Xhigh)),
+    );
+    let mut want = AgentDefaults::default();
+    want.programs.claude_code.effort = Some(Effort::Xhigh);
+    assert_eq!(set_defaults(&opened), [want.clone()]);
+    store(cx, &opened, want);
+    assert_eq!(
+        label_of(cx, window, effort.clone()).as_deref(),
+        Some("Extra high thinking")
+    );
+    click(cx, window, effort);
+    click(cx, window, effort_item_id(AgentProgram::ClaudeCode, None));
+    assert_eq!(
+        set_defaults(&opened)
+            .last()
+            .map(|defaults| defaults.programs.claude_code.effort),
+        Some(None)
+    );
+}
+
+#[gpui_kit::test]
+fn a_held_program_says_until_when_and_try_again_lifts_it(cx: &mut TestAppContext) {
+    // The shell's clock is agent_defaults.rs' `NOW` (10:04 AM, five hours west of UTC).
+    let mut status = ready_programs();
+    status.programs[0] = held(
+        status.programs[0].clone(),
+        HoldReason::Limit,
+        Some(utc("2026-11-28T17:40:00Z")),
+    );
+    let its_window = limits_with_window(
+        AgentProgram::ClaudeCode,
+        "five_hour",
+        Some("2026-11-28T17:40:00Z"),
+    );
+    let opened = open_with_limits(
+        cx,
+        AgentDefaults::default(),
+        Some(status.clone()),
+        its_window,
+    );
+    let window = opened.window;
+    let part = |part| program_part_id(AgentProgram::ClaudeCode, part);
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::Held)).as_deref(),
+        Some("Claude Code is held: its usage limit is reached, until it resets at 12:40 PM.")
+    );
+    let mut trying = status;
+    trying.programs[0] = probing(trying.programs[0].clone());
+    opened
+        .sign_ins
+        .queue(SignInReply::Programs(Box::new(trying.clone())));
+    click(cx, window, part(ProgramPart::TryAgain));
+    assert_eq!(
+        *opened.sign_ins.calls.borrow(),
+        [SignInCall::TryAgain(AgentProgram::ClaudeCode)]
+    );
+    // The link sends the answered status; the fake leaves that to the test.
+    dispatch(cx, &opened, Action::ProgramsLoaded(trying));
+    assert_eq!(
+        label_of(cx, window, part(ProgramPart::Held)).as_deref(),
+        Some("Claude Code is being tried again with one intent.")
+    );
+    assert!(!is_shown(cx, window, part(ProgramPart::TryAgain)));
+}
+
+#[gpui_kit::test]
+fn a_failing_hold_has_try_again_and_a_gone_one_has_not(cx: &mut TestAppContext) {
+    let mut status = ready_programs();
+    status.programs[1] = held(
+        status.programs[1].clone(),
+        HoldReason::Failing,
+        Some(utc("2026-11-28T19:40:00Z")),
+    );
+    status.programs[0] = held(status.programs[0].clone(), HoldReason::Gone, None);
+    let opened = open(cx, AgentDefaults::default(), Some(status), None);
+    let window = opened.window;
+    assert_eq!(
+        label_of(
+            cx,
+            window,
+            program_part_id(AgentProgram::ClaudeCode, ProgramPart::Held)
+        )
+        .as_deref(),
+        Some("Claude Code's agents wait until its sign-in is fixed.")
+    );
+    assert!(!is_shown(
+        cx,
+        window,
+        program_part_id(AgentProgram::ClaudeCode, ProgramPart::TryAgain)
+    ));
+    let agy = |part| program_part_id(AgentProgram::Agy, part);
+    assert!(is_shown(cx, window, agy(ProgramPart::TryAgain)));
+    opened
+        .sign_ins
+        .queue(SignInReply::Failed(FakeIntents::api_error(
+            409,
+            "not_held",
+            "agy is not held.",
+        )));
+    click(cx, window, agy(ProgramPart::TryAgain));
+    assert_eq!(
+        label_of(cx, window, agy(ProgramPart::TryAgainError)).as_deref(),
+        Some("agy is not held.")
     );
 }

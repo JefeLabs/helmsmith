@@ -1,6 +1,7 @@
 //! The Program menu and the Agent programs group of the Agent defaults
 //! section, above "Agents working at once": the default program, each
-//! program of the shown runtime with its status line (and agy's lines), git's
+//! program of the shown runtime with its status line (and agy's lines), its
+//! Model and Effort menus and a held program's line with Try again, git's
 //! line and Check again.
 //!
 //! - The menu offers every program, the stored default checked; one that
@@ -9,13 +10,17 @@
 //!   programs status is not read there is no choice: the menu is disabled
 //!   and no block is drawn. A choice saves the whole record through
 //!   [`DefaultsCoordinator`], under which its refusal shows.
-//! - Check again asks the daemon to check its programs again; its answer
-//!   reaches the view as `Action::ProgramsLoaded`, so only a failure is kept,
-//!   under the button, until a status other than the one it failed against
+//! - A block's Model and Effort menus save the whole record the same way,
+//!   with that program's model or effort changed, each refusal under its own
+//!   menu. Both are disabled while the agent defaults are not read.
+//! - Check again asks the daemon to check its programs again, and Try again
+//!   ends a held program's hold and starts its probe; either answer reaches
+//!   the view as `Action::ProgramsLoaded`, so only a failure is kept, under
+//!   its button, until a status other than the one it failed against
 //!   arrives.
 //!
 //! The log holds the command's kind and a refusal's status and code, never
-//! a path or the daemon's sentence.
+//! a path, a model or the daemon's sentence.
 
 use chrono::Utc;
 use gpui_kit::component::button::Button;
@@ -29,19 +34,22 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
-use smithagents_core::agent::AgentProgram;
+use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::program::ProgramsStatus;
 
-use super::agent_defaults::{DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
+use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
 use super::program_command::{failure_text, log_program_end};
 use super::radio_group::{mark_color, Paint};
+use crate::chat_vm::Menu;
 use crate::isolation_vm::EngineMark;
 use crate::programs_vm::{
-    agy_uses_key, git_settings_line, program_block, program_choices, program_status, with_program,
-    BlockFacts, GitLineVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm, AGENT_PROGRAMS_CAPTION,
-    AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, PROGRAM_CAPTION, PROGRAM_HELP,
+    agy_uses_key, git_settings_line, program_block, program_choices, program_status, with_effort,
+    with_model, with_program, BlockFacts, GitLineVm, ProgramBlockVm, ProgramChoiceVm, StatusLineVm,
+    AGENT_PROGRAMS_CAPTION, AGY_DEFAULT_NOTE, CHECKING_LABEL, CHECK_AGAIN_LABEL, EFFORT_CAPTION,
+    MODEL_CAPTION, PROGRAM_CAPTION, PROGRAM_HELP, TRY_AGAIN_LABEL,
 };
+use crate::secrets_vm::secret_error_text;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::sign_ins_vm::{where_of, Where};
 use crate::view_models::NOT_CONNECTED_TEXT;
@@ -111,6 +119,18 @@ pub fn program_part_id(program: AgentProgram, part: ProgramPart) -> ElementId {
     ElementId::Name(format!("program-{}-{}", program.adapter(), part.word()).into())
 }
 
+/// "program-<adapter>-model-<ix>": the Model menu's item at `ix` of
+/// `Menu::items` (0 is the first, `None`'s).
+pub fn model_item_id(program: AgentProgram, ix: usize) -> ElementId {
+    ElementId::Name(format!("program-{}-model-{ix}", program.adapter()).into())
+}
+
+/// "program-<adapter>-effort-<word>", `default` for `None`.
+pub fn effort_item_id(program: AgentProgram, effort: Option<Effort>) -> ElementId {
+    let word = effort.map_or("default", Effort::word);
+    ElementId::Name(format!("program-{}-effort-{word}", program.adapter()).into())
+}
+
 /// The size of a warning line's mark.
 const MARK_SIZE: f32 = 8.0;
 
@@ -118,6 +138,100 @@ const MARK_SIZE: f32 = 8.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProgramsControl {
     Check,
+    /// A held program's Try again.
+    TryAgain(AgentProgram),
+}
+
+/// What an item of a block's Model or Effort menu sets: a program's model,
+/// or its effort (`None`: cleared).
+#[derive(Clone)]
+enum Setting {
+    Model(AgentProgram, Option<String>),
+    Effort(AgentProgram, Option<Effort>),
+}
+
+impl Setting {
+    /// The control a choice of this is sent as, under which its refusal
+    /// shows.
+    fn control(&self) -> DefaultsControl {
+        match self {
+            Setting::Model(program, _) => DefaultsControl::Model(*program),
+            Setting::Effort(program, _) => DefaultsControl::Effort(*program),
+        }
+    }
+
+    /// `stored` with this set, the rest kept.
+    fn applied(self, stored: AgentDefaults) -> AgentDefaults {
+        match self {
+            Setting::Model(program, model) => with_model(stored, program, model),
+            Setting::Effort(program, effort) => with_effort(stored, program, effort),
+        }
+    }
+}
+
+/// An item of a block's Model or Effort menu: its id and text, whether it is
+/// the one chosen, and what it sets.
+#[derive(Clone)]
+struct SettingItem {
+    id: ElementId,
+    text: String,
+    checked: bool,
+    setting: Setting,
+}
+
+/// A block's Model or Effort menu, both drawn alike: the control a choice is
+/// sent as, the caption, the button's id and text, and the items.
+struct SettingMenu {
+    control: DefaultsControl,
+    caption: &'static str,
+    button: ElementId,
+    shown: String,
+    items: Vec<SettingItem>,
+}
+
+impl SettingMenu {
+    /// `program`'s Model menu, each item by its place in `menu`.
+    fn model(program: AgentProgram, menu: &Menu<String>) -> Self {
+        let items = menu
+            .items
+            .iter()
+            .enumerate()
+            .map(|(ix, (model, text))| SettingItem {
+                id: model_item_id(program, ix),
+                text: text.clone(),
+                checked: *model == menu.chosen,
+                setting: Setting::Model(program, model.clone()),
+            })
+            .collect();
+        Self {
+            control: DefaultsControl::Model(program),
+            caption: MODEL_CAPTION,
+            button: program_part_id(program, ProgramPart::Model),
+            shown: menu.shown.clone(),
+            items,
+        }
+    }
+
+    /// `program`'s Effort menu, each item by its level's word.
+    fn effort(program: AgentProgram, menu: &Menu<Effort>) -> Self {
+        let items = menu
+            .items
+            .iter()
+            .map(|(effort, text)| SettingItem {
+                id: effort_item_id(program, *effort),
+                text: text.clone(),
+                checked: *effort == menu.chosen,
+                setting: Setting::Effort(program, *effort),
+            })
+            .collect();
+        Self {
+            control: DefaultsControl::Effort(program),
+            caption: EFFORT_CAPTION,
+            button: program_part_id(program, ProgramPart::Effort),
+            shown: menu.shown.clone(),
+            items,
+        }
+    }
 }
 
 /// Why the group's last program command failed, and the programs status it
@@ -192,21 +306,43 @@ impl AgentProgramsGroup {
     /// Sends the stored record with `program` the default program.
     fn choose(&mut self, program: AgentProgram, window: &mut Window, cx: &mut Context<Self>) {
         tracing::debug!(program = program.adapter(), "default program chosen");
+        self.save(
+            DefaultsControl::Program,
+            |stored| with_program(stored, program),
+            window,
+            cx,
+        );
+    }
+
+    /// Sends the stored record with what `setting` sets.
+    fn set(&mut self, setting: Setting, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(
+            setting.control(),
+            |stored| setting.applied(stored),
+            window,
+            cx,
+        );
+    }
+
+    /// Sends the stored record as `change` makes it, as `control`; nothing
+    /// while the record is not read.
+    fn save(
+        &mut self,
+        control: DefaultsControl,
+        change: impl FnOnce(AgentDefaults) -> AgentDefaults,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.coordinator.update(cx, |coordinator, cx| {
             let Some(stored) = coordinator.stored_defaults(cx) else {
                 return;
             };
-            coordinator.set_defaults(
-                DefaultsControl::Program,
-                with_program(stored, program),
-                window,
-                cx,
-            );
+            coordinator.set_defaults(control, change(stored), window, cx);
         });
     }
 
-    /// Asks the daemon for `control`; a check's answer reaches the view as
-    /// `ProgramsLoaded`, so only a failure is kept here.
+    /// Asks the daemon for `control`; a check's or a Try again's answer
+    /// reaches the view as `ProgramsLoaded`, so only a failure is kept here.
     fn run(&mut self, control: ProgramsControl, window: &mut Window, cx: &mut Context<Self>) {
         if self.slot.is_busy() {
             tracing::debug!(?control, "a program command is already in flight");
@@ -214,9 +350,14 @@ impl AgentProgramsGroup {
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
-            let command = conn.program_commands().map(|commands| match control {
-                ProgramsControl::Check => commands.check_programs(),
-            });
+            let command = match control {
+                ProgramsControl::Check => conn
+                    .program_commands()
+                    .map(|commands| commands.check_programs()),
+                ProgramsControl::TryAgain(program) => conn
+                    .sign_in_commands()
+                    .map(|commands| commands.try_again(program)),
+            };
             (command, conn.command_timeout())
         };
         let Some(command) = command else {
@@ -242,7 +383,13 @@ impl AgentProgramsGroup {
     /// Keeps what a program command's end says: only a failure is kept.
     fn ended<T>(&mut self, control: ProgramsControl, outcome: &CommandOutcome<T>, cx: &App) {
         log_program_end(control, outcome);
-        if let Some(text) = failure_text(outcome) {
+        let text = match (control, outcome) {
+            // Try again is a sign-in command: its refusal reads as on a
+            // Sign-ins row, the daemon's sentence as it is.
+            (ProgramsControl::TryAgain(_), CommandOutcome::Error(e)) => Some(secret_error_text(e)),
+            _ => failure_text(outcome),
+        };
+        if let Some(text) = text {
             self.keep_failure(control, text, cx);
         }
     }
@@ -348,10 +495,11 @@ impl AgentProgramsGroup {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let paint = &marks.paint;
+        let read = facts.defaults.is_some();
         let blocks = AgentProgram::ALL
             .into_iter()
             .filter_map(|program| program_status(status, program))
-            .map(|entry| block(&program_block(entry, facts), marks));
+            .map(|entry| self.block(&program_block(entry, facts), read, marks, cx));
         let checking = self.slot.key() == Some(&ProgramsControl::Check);
         v_flex()
             .w_full()
@@ -384,6 +532,146 @@ impl AgentProgramsGroup {
                 ),
             )
             .children(self.failure_line(ProgramsControl::Check, PROGRAMS_CHECK_ERROR_ID, paint))
+    }
+
+    /// A program's block: its name, its status line, agy's lines, its Model
+    /// menu (agy's note under it) and its Effort menu, then its hold. `read`:
+    /// whether the agent defaults are read.
+    fn block(
+        &self,
+        vm: &ProgramBlockVm,
+        read: bool,
+        marks: &Marks,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let program = vm.program;
+        let paint = &marks.paint;
+        let status = vm.status.clone().map(|StatusLineVm { text, warning }| {
+            line(
+                program_part_id(program, ProgramPart::Status),
+                text,
+                warning,
+                marks,
+            )
+        });
+        let agy_lines = vm.agy_lines.iter().enumerate().map(|(n, text)| {
+            Label::new(text.clone())
+                .id(program_part_id(program, ProgramPart::AgyLine(n)))
+                .text_xs()
+                .text_color(paint.muted_foreground)
+        });
+        let model = vm
+            .model
+            .as_ref()
+            .map(|menu| self.setting_menu(SettingMenu::model(program, menu), read, paint, cx));
+        let model_note = vm.model_note.clone().map(|note| {
+            Label::new(note)
+                .id(program_part_id(program, ProgramPart::ModelNote))
+                .text_xs()
+                .text_color(paint.muted_foreground)
+        });
+        let effort = vm
+            .effort
+            .as_ref()
+            .map(|menu| self.setting_menu(SettingMenu::effort(program, menu), read, paint, cx));
+        v_flex()
+            .id(program_part_id(program, ProgramPart::Block))
+            .test_support()
+            .w_full()
+            .gap_1()
+            .mt_1()
+            .child(
+                Label::new(vm.name.clone())
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(paint.foreground),
+            )
+            .children(status)
+            .children(agy_lines)
+            .children(model)
+            .children(model_note)
+            .children(effort)
+            .children(self.hold(vm, marks, cx))
+    }
+
+    /// A block's Model or Effort: its caption over its menu button, and the
+    /// line that says why a choice failed. The button is disabled while the
+    /// agent defaults are not read, and while any change of them is out.
+    fn setting_menu(
+        &self,
+        menu: SettingMenu,
+        read: bool,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let coordinator = self.coordinator.read(cx);
+        let busy = coordinator.busy();
+        let error = coordinator.error_line(menu.control, paint);
+        let group = cx.entity().downgrade();
+        let SettingMenu {
+            control,
+            caption: text,
+            button,
+            shown,
+            items,
+        } = menu;
+        v_flex()
+            .w_full()
+            .gap_1()
+            .child(caption(text, paint))
+            .child(
+                div().child(crate::views::overlay::dropdown_menu(
+                    Button::new(button)
+                        .label(shown)
+                        .outline()
+                        .small()
+                        .dropdown_caret(true)
+                        .loading(busy == Some(control))
+                        .disabled(busy.is_some() || !read),
+                    move |menu, _, _| setting_items(menu, &items, &group),
+                )),
+            )
+            .children(error)
+    }
+
+    /// A held program's line, in the warning's color; Try again when it
+    /// lifts the hold, and the line that says why it failed.
+    fn hold(&self, vm: &ProgramBlockVm, marks: &Marks, cx: &Context<Self>) -> Option<AnyElement> {
+        let text = vm.held.clone()?;
+        let program = vm.program;
+        let control = ProgramsControl::TryAgain(program);
+        let try_again = vm.try_again.then(|| {
+            div().child(
+                Button::new(program_part_id(program, ProgramPart::TryAgain))
+                    .label(TRY_AGAIN_LABEL)
+                    .outline()
+                    .small()
+                    .loading(self.slot.key() == Some(&control))
+                    .disabled(self.slot.is_busy())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run(control, window, cx);
+                    })),
+            )
+        });
+        let error = self.failure_line(
+            control,
+            program_part_id(program, ProgramPart::TryAgainError),
+            &marks.paint,
+        );
+        Some(
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(
+                    Label::new(text)
+                        .id(program_part_id(program, ProgramPart::Held))
+                        .text_xs()
+                        .text_color(marks.warn),
+                )
+                .children(try_again)
+                .children(error)
+                .into_any_element(),
+        )
     }
 }
 
@@ -475,39 +763,6 @@ fn line(id: ElementId, text: String, warning: bool, marks: &Marks) -> AnyElement
         .into_any_element()
 }
 
-/// A program's block: its name, its status line and agy's lines.
-fn block(vm: &ProgramBlockVm, marks: &Marks) -> impl IntoElement {
-    let program = vm.program;
-    let status = vm.status.clone().map(|StatusLineVm { text, warning }| {
-        line(
-            program_part_id(program, ProgramPart::Status),
-            text,
-            warning,
-            marks,
-        )
-    });
-    let agy_lines = vm.agy_lines.iter().enumerate().map(|(n, text)| {
-        Label::new(text.clone())
-            .id(program_part_id(program, ProgramPart::AgyLine(n)))
-            .text_xs()
-            .text_color(marks.paint.muted_foreground)
-    });
-    v_flex()
-        .id(program_part_id(program, ProgramPart::Block))
-        .test_support()
-        .w_full()
-        .gap_1()
-        .mt_1()
-        .child(
-            Label::new(vm.name.clone())
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(marks.paint.foreground),
-        )
-        .children(status)
-        .children(agy_lines)
-}
-
 /// git's line at the group's foot, with the warning mark when it warns.
 fn git_line(vm: &GitLineVm, marks: &Marks) -> AnyElement {
     line(PROGRAMS_GIT_ID.into(), vm.text.clone(), vm.warning, marks)
@@ -535,6 +790,28 @@ fn program_menu(
         } else {
             item
         });
+    }
+    menu
+}
+
+/// A block's Model or Effort menu: each item by its text, the chosen one
+/// checked; a choice saves what it sets.
+fn setting_items(
+    mut menu: PopupMenu,
+    items: &[SettingItem],
+    group: &WeakEntity<AgentProgramsGroup>,
+) -> PopupMenu {
+    for item in items {
+        let group = group.clone();
+        let setting = item.setting.clone();
+        menu = menu.item(
+            menu_entry(item.id.clone(), item.text.clone())
+                .checked(item.checked)
+                .on_click(move |_, window, cx| {
+                    let setting = setting.clone();
+                    let _ = group.update(cx, |group, cx| group.set(setting, window, cx));
+                }),
+        );
     }
     menu
 }

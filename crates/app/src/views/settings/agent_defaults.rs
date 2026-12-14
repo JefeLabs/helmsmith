@@ -10,9 +10,10 @@ use gpui_kit::{
     Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     WeakEntity, Window,
 };
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::intent::AgentDefaults;
 
-use super::agent_programs::{AgentProgramsGroup, PROGRAM_ERROR_ID};
+use super::agent_programs::{program_part_id, AgentProgramsGroup, ProgramPart, PROGRAM_ERROR_ID};
 use super::isolation::{
     IsolationGroup, CPUS_ERROR_ID, ISOLATION_ERROR_ID, MEMORY_ERROR_ID, OWN_IMAGE_ERROR_ID,
 };
@@ -59,6 +60,10 @@ pub fn queue_limit_item_id(limit: Option<u32>) -> ElementId {
 pub(super) enum DefaultsControl {
     /// The default program's menu.
     Program,
+    /// A program's Model menu, in its block.
+    Model(AgentProgram),
+    /// A program's Effort menu, in its block.
+    Effort(AgentProgram),
     QueueLimit,
     Limit(LimitField),
     /// The Isolation radio.
@@ -83,6 +88,8 @@ impl DefaultsControl {
     fn error_id(self) -> ElementId {
         match self {
             DefaultsControl::Program => PROGRAM_ERROR_ID.into(),
+            DefaultsControl::Model(program) => program_part_id(program, ProgramPart::ModelError),
+            DefaultsControl::Effort(program) => program_part_id(program, ProgramPart::EffortError),
             DefaultsControl::QueueLimit => QUEUE_LIMIT_ERROR_ID.into(),
             DefaultsControl::Limit(field) => limit_error_id(field),
             DefaultsControl::Isolation => ISOLATION_ERROR_ID.into(),

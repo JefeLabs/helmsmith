@@ -52,9 +52,9 @@ pub use agent_defaults::{
     QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID, UNAVAILABLE_LABEL,
 };
 pub use agent_programs::{
-    program_item_id, program_part_id, ProgramPart, AGENT_PROGRAMS_GROUP_ID, AGENT_PROGRAMS_ID,
-    AGY_DEFAULT_NOTE_ID, PROGRAMS_CHECK_ERROR_ID, PROGRAMS_CHECK_ID, PROGRAMS_GIT_ID,
-    PROGRAM_ERROR_ID, PROGRAM_HELP_ID, PROGRAM_MENU_ID,
+    effort_item_id, model_item_id, program_item_id, program_part_id, ProgramPart,
+    AGENT_PROGRAMS_GROUP_ID, AGENT_PROGRAMS_ID, AGY_DEFAULT_NOTE_ID, PROGRAMS_CHECK_ERROR_ID,
+    PROGRAMS_CHECK_ID, PROGRAMS_GIT_ID, PROGRAM_ERROR_ID, PROGRAM_HELP_ID, PROGRAM_MENU_ID,
 };
 pub use appearance::{
     init, SelectNextOption, SelectPreviousOption, FONT_LABEL, FONT_OPTIONS_ID, RADIO_KEY_CONTEXT,
