@@ -346,8 +346,13 @@ impl OnAlertSheet {
         }
     }
 
-    /// Reads what the monitor runs; one read at a time.
+    /// Reads what the monitor runs; one read at a time. What was said of an
+    /// earlier save's silence or refusal goes: the read says what it finds,
+    /// `Loading…`, its failure or nothing.
     fn read_follow_up(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.note, Some(Note::Saved(_))) {
+            self.note = None;
+        }
         self.read = Read::Reading;
         let (future, timeout) = {
             let conn = self.services.connection.read(cx);
@@ -399,8 +404,7 @@ impl OnAlertSheet {
         cx.notify();
     }
 
-    /// What a read answered: it is chosen and goes to the model, and what was
-    /// said of an earlier save's silence or refusal goes.
+    /// What a read answered: it is chosen and goes to the model.
     fn answered_read(
         &mut self,
         follow_up: Option<MonitorFollowUp>,
@@ -408,9 +412,6 @@ impl OnAlertSheet {
     ) -> Read {
         let monitor = self.monitor.id.clone();
         tracing::debug!(%monitor, set = follow_up.is_some(), "a monitor's operation read");
-        if !matches!(self.note, Some(Note::Saved(_))) {
-            self.note = None;
-        }
         let on_alert = follow_up.as_ref().map(|f| f.on_alert.clone());
         self.chosen = on_alert.as_ref().map(|read| read.operation_id.clone());
         self.run_cap = on_alert

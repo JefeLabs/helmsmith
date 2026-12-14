@@ -1129,6 +1129,26 @@ fn a_drop_during_a_save_says_to_look_and_lets_the_sheet_close(cx: &mut TestAppCo
         drawn(cx, window, ON_ALERT_TRY_AGAIN_ID),
         "no Try again beside the silence"
     );
+    // The read speaks for itself from its start: loading, then its refusal.
+    opened.fake.hold_answers();
+    opened.fake.answer_on_alert(Err(FakeOperations::api_error(
+        500,
+        "internal",
+        "internal error",
+    )));
+    click(cx, window, ON_ALERT_TRY_AGAIN_ID);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID).as_deref(),
+        Some(LOADING_TEXT),
+        "the silence is said over the read that is out"
+    );
+    opened.fake.release();
+    frame(cx, window);
+    assert_eq!(
+        text(cx, window, ON_ALERT_SAID_ID),
+        Some(unread_text("internal error")),
+        "the silence is said over the read's refusal"
+    );
     opened
         .fake
         .answer_on_alert(Ok(Some(follow_up("m1", "triage"))));
