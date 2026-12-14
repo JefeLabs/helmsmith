@@ -1,7 +1,7 @@
 # Working copies across repositories: design (project 1 of 4)
 
 Status: written 2026-12-14 against `main` `a336d024`, for the owner's approval. Inputs: the owner's words in the
-roadmap ledger (2026-12-13 20:21 to 2026-12-14 00:07), decisions 349, 350, 355, 358, 360, 362, 363 and 364
+roadmap ledger (2026-12-13 20:21 to 2026-12-14 00:07), decisions 349, 350, 355, 358, 360, 362, 363, 364 and 366
 (`.superpowers/roadmap/decisions.md`), and the designs named where they are used.
 
 Marks: **[owner]** is the owner's decision, as they made it. "(coordinator's call)" is a call the owner has not
@@ -710,12 +710,16 @@ decision 355 must treat a set this way.
     `GIT_WORK_TREE` set from the rows, so nothing the agent wrote is read as configuration. `work retire` runs git in
     the copy without this guard, so decision 355's removal keeps such copies, and reports them, until workbrokr runs
     its git the same way.
-  - **Files and Changed files stay unavailable** for these agents in project 1, as for a Strands Box agent today
-    (coordinator's call). The Files design left out sandboxed agents whose folder is on this computer because git's
-    filters and diff drivers "would need turning off first" (`2026-12-11-agent-tools-files-and-changes-design.md`
-    ~206), and an agent can choose them through a `.gitattributes` in its copy, which the guard above does not stop.
-    Decision 363 told the owner the Files panel can show a mounted agent's edits, so this was question 8, ruled for
-    now as closed in project 1 (decision 364).
+  - **Files and Changed files open for these agents, on the agent's whole set** [owner, decision 366: "Files panel:
+    should be agent context aware: and include the browsing of the set of repos"]. They read the selected agent's
+    set, as for a worktree agent (section 8.10), and so do a Strands Box agent's. The Files design left out sandboxed
+    agents whose folder is on this computer because git's filters and diff drivers "would need turning off first"
+    (`2026-12-11-agent-tools-files-and-changes-design.md` ~206): an agent can name them through a `.gitattributes`
+    in its copy, which the guard above does not stop. So, in a copy any container or Strands Box agent has worked in,
+    the daemon's git for Files and Changed files reads no attributes from the copy and runs no filter, diff driver or
+    text conversion (how is the builder's), with a test that a driver planted through the copy's `.gitattributes`
+    never runs. The guard is built with the first of the two kinds' sets (plan 3, Strands Box), and plan 4 opens
+    the panels for container agents on it (coordinator's call on the placing).
   - **Container agents made before this change** keep their volumes, clone, Deliver and status, as today.
   - **The plan's container part waits on R-M6;** every other part of project 1 goes ahead (coordinator's call).
   - **If R-M6 fails,** the fallback is not a clone of each remote. It is a read-only mount of each repository's main
@@ -860,7 +864,8 @@ never by a test.
 Most important first; each has the coordinator's recommendation. The coordinator ruled 1 to 5 for now as
 recommended (decision 360), so the build can go ahead; the owner may overturn any of them. The owner then answered
 question 1 (decision 362), question 6 (decision 363) and question 7 (2026-12-14, from Docker's own table, which the
-owner sent). The coordinator ruled question 8 for now as recommended (decision 364). None is open.
+owner sent). The coordinator ruled question 8 for now (decision 364); the owner then answered it the other way
+(decision 366). None is open.
 
 1. **Container and sandboxed agents keep one repository, with no META, until a later part.** Each needs its own runs
    (a clone per repository with its credential; Strands Box's grants; Docker Sandboxes' clone). An intent with
@@ -917,8 +922,10 @@ owner sent). The coordinator ruled question 8 for now as recommended (decision 3
    Box agent alike, with a test that a planted driver never runs. *Recommended: keep them closed in project 1 and
    open them in the Files design's own later part, for both kinds at once; the other way adds that work to project
    1's container part.*
-   Ruled for now (decision 364): closed in project 1; they open in the Files design's own later part, for mounted
-   container agents and Strands Box agents at once.
+   Ruled for now (decision 364): closed in project 1. **Answered by the owner (decision 366): open.** "Files panel:
+   should be agent context aware: and include the browsing of the set of repos." Both panels follow the selected
+   agent and browse its whole set, for mounted container agents and Strands Box agents too, with the guard of
+   section 8.12 and its test.
 
 ## 11. Left to the builder
 
@@ -939,7 +946,8 @@ owner sent). The coordinator ruled question 8 for now as recommended (decision 3
   Changed files per copy with one timed out and one gone; `repo_in_use` through a copy; agents made before the
   change answering one copy; a container set's turn and one-shot arguments (every mount from the rows, nothing from
   a `.git` file); the folder-form branch and its refusal; the guarded git in a copy whose `.git` file and entry an
-  agent rewrote; a Docker Sandboxes set's create words (each other repository `:ro` at its target), the thin
-  bundle's verify, fetch and branch move, a lost inside clone made again from its waiting ref or its branch, and the
-  removal deleting `refs/sandboxes/<name>/` in every repository of the set. Each test runs git in
-  temporary repositories only, and no test runs docker, box or sbx.
+  agent rewrote; Files and Changed files of a container or Strands Box agent's copy, where a driver planted through
+  its `.gitattributes` never runs; a Docker Sandboxes set's create words (each other repository `:ro` at its
+  target), the thin bundle's verify, fetch and branch move, a lost inside clone made again from its waiting ref or
+  its branch, and the removal deleting `refs/sandboxes/<name>/` in every repository of the set. Each test runs git
+  in temporary repositories only, and no test runs docker, box or sbx.
