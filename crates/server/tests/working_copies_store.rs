@@ -126,6 +126,19 @@ fn names(rows: Vec<CopyRow>) -> Vec<String> {
     rows.into_iter().map(|c| c.name).collect()
 }
 
+/// SQLite's message for the unique index that refused `result`, which names the index's
+/// columns (sqlx gives no constraint name for SQLite). Fails the test when `result` was not
+/// refused by a unique index.
+fn unique_refusal(result: &Result<(), StoreError>) -> String {
+    match result {
+        Err(StoreError::Sqlx(e)) => match e.as_database_error() {
+            Some(db) if db.is_unique_violation() => db.message().to_owned(),
+            _ => panic!("refused, but not by a unique index: {e}"),
+        },
+        other => panic!("not refused by the database: {other:?}"),
+    }
+}
+
 struct World {
     store: Store,
     web_repo: Repo,
@@ -185,6 +198,21 @@ impl World {
     /// A copy of `repo` in `unit`'s folder.
     fn copy_of(&self, repo: &Repo, name: &str, ord: i64) -> NewCopy {
         copy_in(self.unit, repo, name, ord)
+    }
+
+    /// The intent's unit.
+    fn intent_unit(&self) -> UnitKey {
+        UnitKey::Intent(self.intent.id)
+    }
+
+    /// A copy of `web_repo` and one of `api_repo` in the intent's unit, on its branch.
+    fn intent_copies(&self) -> [NewCopy; 2] {
+        let unit = self.intent_unit();
+        let mut web = copy_in(unit, &self.web_repo, "shop-web", 0);
+        let mut api = copy_in(unit, &self.api_repo, "shop-api", 1);
+        web.branch = "intent/fix-login".into();
+        api.branch = "intent/fix-login".into();
+        [web, api]
     }
 }
 
@@ -266,8 +294,8 @@ async fn two_live_copies_of_one_repository_in_a_unit_are_refused() {
         .insert_copies(w.unit, &[w.copy_of(&w.web_repo, "shop-web-2", 1)], w.at)
         .await;
     assert!(matches!(second, Err(StoreError::Sqlx(_))), "{second:?}");
-    // Refused for its unit and repository, not for its path, which is free.
-    let refusal = format!("{second:?}");
+    // Refused by the index of its unit and repository, not by the path's: its path is free.
+    let refusal = unique_refusal(&second);
     assert!(
         refusal.contains("working_copies.work_session_id, working_copies.repo_id"),
         "{refusal}"
@@ -275,6 +303,66 @@ async fn two_live_copies_of_one_repository_in_a_unit_are_refused() {
     assert_eq!(
         names(w.store.live_copies(w.unit).await.unwrap()),
         ["shop-web", "shop-api"]
+    );
+}
+
+#[tokio::test]
+async fn an_intent_s_copies_are_stored_and_read_in_their_order() {
+    let w = World::empty().await.unwrap();
+    let unit = w.intent_unit();
+    let [web, api] = w.intent_copies();
+    // Stored in the other order: the order read is ord's.
+    w.store
+        .insert_copies(unit, &[api.clone(), web.clone()], w.at)
+        .await
+        .unwrap();
+    assert_eq!(
+        w.store.live_copies(unit).await.unwrap(),
+        [row_of(&web, unit, w.at), row_of(&api, unit, w.at)]
+    );
+}
+
+#[tokio::test]
+async fn touching_an_intent_moves_its_copies_and_no_session_s() {
+    let w = World::stored().await.unwrap();
+    let unit = w.intent_unit();
+    w.store
+        .insert_copies(unit, &w.intent_copies(), w.at)
+        .await
+        .unwrap();
+    assert_eq!(w.store.touch_copies(unit, w.later).await.unwrap(), 2);
+    let touched = w.store.live_copies(unit).await.unwrap();
+    assert_eq!(touched.len(), 2);
+    assert!(touched.iter().all(|c| c.last_used_at == w.later));
+    for session in [w.unit, w.other_unit] {
+        let untouched = w.store.live_copies(session).await.unwrap();
+        assert!(!untouched.is_empty(), "{session:?}");
+        assert!(
+            untouched.iter().all(|c| c.last_used_at == w.at),
+            "{session:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_live_copies_of_one_repository_in_an_intent_are_refused() {
+    let w = World::empty().await.unwrap();
+    let unit = w.intent_unit();
+    let [web, _] = w.intent_copies();
+    w.store.insert_copies(unit, &[web], w.at).await.unwrap();
+    let second = w
+        .store
+        .insert_copies(unit, &[copy_in(unit, &w.web_repo, "shop-web-2", 1)], w.at)
+        .await;
+    // Refused by the index of its unit and repository, not by the path's: its path is free.
+    let refusal = unique_refusal(&second);
+    assert!(
+        refusal.contains("working_copies.intent_id, working_copies.repo_id"),
+        "{refusal}"
+    );
+    assert_eq!(
+        names(w.store.live_copies(unit).await.unwrap()),
+        ["shop-web"]
     );
 }
 

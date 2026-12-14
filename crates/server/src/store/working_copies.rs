@@ -35,6 +35,14 @@ impl UnitKey {
             UnitKey::Session(id) => (None, Some(id.to_string())),
         }
     }
+
+    /// The unit's id, as its own column of `working_copies` holds it.
+    fn id(self) -> String {
+        match self {
+            UnitKey::Intent(id) => id.to_string(),
+            UnitKey::Session(id) => id.to_string(),
+        }
+    }
 }
 
 /// A copy to be stored.
@@ -86,16 +94,31 @@ macro_rules! copy_columns {
     };
 }
 
-/// The rows of one unit, `intent_id` and `work_session_id` bound in that
+/// Every row of one unit, `intent_id` and `work_session_id` bound in that
 /// order as [`UnitKey::columns`] gives them, in the set's order.
 macro_rules! unit_rows {
-    ($live:literal) => {
+    () => {
         concat!(
             "SELECT ",
             copy_columns!(),
             " FROM working_copies WHERE intent_id IS ? AND work_session_id IS ?",
-            $live,
             " ORDER BY ord, created_at, id"
+        )
+    };
+}
+
+/// The live rows of one unit in the set's order, its id bound to `$column`
+/// (`intent_id` or `work_session_id`): a comparison with `=` lets SQLite
+/// answer from that column's index of live copies, where `IS` would read the
+/// whole table. The table's check keeps the other column null.
+macro_rules! live_rows {
+    ($column:literal) => {
+        concat!(
+            "SELECT ",
+            copy_columns!(),
+            " FROM working_copies WHERE ",
+            $column,
+            " = ? AND removed_at IS NULL ORDER BY ord, created_at, id"
         )
     };
 }
@@ -203,10 +226,12 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
     pub async fn live_copies(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError> {
-        let (intent_id, session_id) = unit.columns();
-        let rows = sqlx::query(unit_rows!(" AND removed_at IS NULL"))
-            .bind(intent_id)
-            .bind(session_id)
+        let sql = match unit {
+            UnitKey::Intent(_) => live_rows!("intent_id"),
+            UnitKey::Session(_) => live_rows!("work_session_id"),
+        };
+        let rows = sqlx::query(sql)
+            .bind(unit.id())
             .fetch_all(self.state.reader())
             .await?;
         rows.iter().map(copy_from_row).collect()
@@ -220,7 +245,7 @@ impl Store {
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
     pub async fn copies_of_unit(&self, unit: UnitKey) -> Result<Vec<CopyRow>, StoreError> {
         let (intent_id, session_id) = unit.columns();
-        let rows = sqlx::query(unit_rows!(""))
+        let rows = sqlx::query(unit_rows!())
             .bind(intent_id)
             .bind(session_id)
             .fetch_all(self.state.reader())
@@ -264,17 +289,24 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlx`] on failure.
     pub async fn touch_copies(&self, unit: UnitKey, at: DateTime<Utc>) -> Result<u64, StoreError> {
-        let (intent_id, session_id) = unit.columns();
-        let touched = sqlx::query(
-            "UPDATE working_copies SET last_used_at = ? \
-             WHERE intent_id IS ? AND work_session_id IS ? AND removed_at IS NULL",
-        )
-        .bind(ts(at))
-        .bind(intent_id)
-        .bind(session_id)
-        .execute(self.state.writer())
-        .await?
-        .rows_affected();
+        // Each kind's own column with `=`, so its index of live copies is
+        // used, as in `live_rows!`.
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "UPDATE working_copies SET last_used_at = ? \
+                 WHERE intent_id = ? AND removed_at IS NULL"
+            }
+            UnitKey::Session(_) => {
+                "UPDATE working_copies SET last_used_at = ? \
+                 WHERE work_session_id = ? AND removed_at IS NULL"
+            }
+        };
+        let touched = sqlx::query(sql)
+            .bind(ts(at))
+            .bind(unit.id())
+            .execute(self.state.writer())
+            .await?
+            .rows_affected();
         Ok(touched)
     }
 
