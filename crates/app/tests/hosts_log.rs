@@ -40,7 +40,9 @@ use smithagents_app::views::record_pane::{CLONE_CONFIRM_ID, CLONE_FOLDER_ID};
 use smithagents_app::views::settings::{
     ADDRESS_INPUT_ID, ADD_CHOICES_ID, ADD_REPO_ID, REPO_PATH_INPUT_ID,
 };
-use smithagents_core::agent::{AddSourceControl, Agent, DeliverAnswer, Isolation, Repo};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentProgram, DeliverAnswer, Isolation, Repo,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::sandbox::SandboxChoice;
@@ -83,6 +85,7 @@ impl AgentCommands for Refusing {
         repo_id: RepoId,
         _: Option<Isolation>,
         _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("an agent was created in {repo_id}")
     }
@@ -265,10 +268,11 @@ fn the_hosts_paths_log_no_identity_no_address_and_no_sentence(cx: &mut TestAppCo
             runtime_name: Some("build box".to_owned()),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups of Agent defaults and the Prompt-based
+        // Tall enough for every section, with the room the Program menu and
+        // the Agent programs, caps, Isolation and Sandbox groups of Agent
+        // defaults, agy's shared sign-in sentence and the Prompt-based
         // operations section take.
-        (1200., 5250.),
+        (1200., 7050.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

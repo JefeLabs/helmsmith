@@ -47,7 +47,7 @@ use smithagents_app::views::pull_request_form::{
 };
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentState, DeliverAnswer, Delivery, Isolation, Repo,
+    AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Delivery, Isolation, Repo,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -85,6 +85,7 @@ impl AgentCommands for FakeDeliveries {
         repo_id: RepoId,
         _: Option<Isolation>,
         _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         panic!("the agent bar created an agent in {repo_id}")
     }

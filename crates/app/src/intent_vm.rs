@@ -11,12 +11,14 @@ use smithagents_core::intent::{
     Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Phase, Question,
 };
 use smithagents_core::limits::LimitsStatus;
+use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sign_ins::SignInsOverview;
 use smithagents_core::text;
 
 use crate::limits_vm::{hold_for, hold_reason, LocalZone};
 use crate::link::LinkError;
 use crate::model::{Connection, ShellModel};
+use crate::programs_vm::{program_status, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text};
 use crate::tools_vm::MAX_SHOWN_MESSAGE_CHARS;
 use crate::view_models::{
@@ -352,7 +354,15 @@ pub struct IntentCardVm {
     pub a11y_label: String,
 }
 
-fn card(agents: &[&Agent], intent: &Intent, now: DateTime<FixedOffset>) -> IntentCardVm {
+/// A card. Its meta names a program after the intent's state word: a Sent
+/// intent's agent's, before the agent's state, and a Queued intent's own
+/// when it is not `default_program`.
+fn card(
+    agents: &[&Agent],
+    intent: &Intent,
+    now: DateTime<FixedOffset>,
+    default_program: AgentProgram,
+) -> IntentCardVm {
     let agent = intent
         .agent_id
         .filter(|_| intent.state == IntentState::Sent)
@@ -363,7 +373,13 @@ fn card(agents: &[&Agent], intent: &Intent, now: DateTime<FixedOffset>) -> Inten
         state.to_owned(),
     ];
     if let Some(agent) = agent {
+        meta.push(agent.program.name().to_owned());
         meta.push(state_label(state_kind(agent.state)).to_owned());
+    } else if let Some(program) = intent
+        .program
+        .filter(|program| intent.state == IntentState::Queued && *program != default_program)
+    {
+        meta.push(program.name().to_owned());
     }
     let since = match intent.state {
         IntentState::Sent => intent.sent_at.unwrap_or(intent.updated_at),
@@ -383,7 +399,8 @@ fn card(agents: &[&Agent], intent: &Intent, now: DateTime<FixedOffset>) -> Inten
     }
 }
 
-/// The cards the list draws, in the model's order, for `filter`.
+/// The cards the list draws, in the model's order, for `filter`, against
+/// the model's default program.
 pub fn intent_cards(
     model: &ShellModel,
     filter: IntentFilterChoice,
@@ -391,21 +408,24 @@ pub fn intent_cards(
 ) -> Vec<IntentCardVm> {
     let intents = model.intents();
     let agents = model.agents();
-    intent_cards_for(&intents, &agents, filter, now)
+    intent_cards_for(&intents, &agents, filter, now, model.default_program())
 }
 
-/// The cards the list draws from pre-fetched `intents` and `agents`.
+/// The cards the list draws from pre-fetched `intents` and `agents`; a
+/// Queued intent's card names its own program when it is not
+/// `default_program`, the runtime's.
 pub fn intent_cards_for(
     intents: &[&Intent],
     agents: &[&Agent],
     filter: IntentFilterChoice,
     now: DateTime<FixedOffset>,
+    default_program: AgentProgram,
 ) -> Vec<IntentCardVm> {
     intents
         .iter()
         .copied()
         .filter(|intent| filter.matches(intent))
-        .map(|intent| card(agents, intent, now))
+        .map(|intent| card(agents, intent, now, default_program))
         .collect()
 }
 
@@ -646,9 +666,11 @@ pub fn dependency_vm_for(target: Option<&Intent>, item: &Item) -> DependencyVm {
 /// else, on a plain folder (one intent works in it at a time), the intent
 /// that holds the folder ([`folder_holder`]), or that another agent is
 /// working in it; else its program's sign-in hold
-/// ([`waiting_sign_in_text`]); else the first hold of the model's limits
-/// status that applies to it and its program ([`hold_for`]), as
-/// [`hold_reason`] reads it at `now` in `zone`; else that it waits for a
+/// ([`waiting_sign_in_text`]); else its program's hold for its usage limit
+/// or for failing runs in the programs status ([`waiting_text`]), which
+/// comes before a plan hold of the same program; else the first hold of the
+/// model's limits status that applies to it and its program ([`hold_for`]),
+/// as [`hold_reason`] reads it at `now` in `zone`; else that it waits for a
 /// free agent slot.
 ///
 /// The status is the last one the model has, also while the app is not
@@ -670,6 +692,7 @@ pub fn queued_reason(
         Holds {
             limits: model.limits(),
             sign_ins: model.sign_ins(),
+            programs: model.programs(),
             default_program: model.default_program(),
         },
         intent,
@@ -679,13 +702,14 @@ pub fn queued_reason(
 }
 
 /// What may hold a queued intent besides its dependencies and its folder:
-/// the limits status, the sign-ins overview and the program an intent with
-/// none of its own uses (the defaults', while unknown the default
-/// program's).
+/// the limits status, the sign-ins overview, the programs status and the
+/// program an intent with none of its own uses (the defaults', while unknown
+/// the default program's).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Holds<'a> {
     pub limits: Option<&'a LimitsStatus>,
     pub sign_ins: Option<&'a SignInsOverview>,
+    pub programs: Option<&'a ProgramsStatus>,
     pub default_program: AgentProgram,
 }
 
@@ -739,13 +763,18 @@ pub fn queued_reason_for(
     {
         return text;
     }
-    if let Some(hold) = holds.limits.and_then(|status| {
-        hold_for(
-            status,
-            intent.repo_id,
-            intent.program.unwrap_or(holds.default_program),
-        )
-    }) {
+    let program = intent.program.unwrap_or(holds.default_program);
+    if let Some(text) = holds
+        .programs
+        .and_then(|status| program_status(status, program))
+        .and_then(|entry| waiting_text(entry, holds.limits, now, zone))
+    {
+        return text;
+    }
+    if let Some(hold) = holds
+        .limits
+        .and_then(|status| hold_for(status, intent.repo_id, program))
+    {
         return hold_reason(hold, now, zone);
     }
     "Waiting for a free agent slot.".to_owned()

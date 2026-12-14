@@ -1165,3 +1165,18 @@ fn a_list_prints_counts_ids_and_kinds_never_what_the_file_held() {
         assert!(printed.contains("notice: true"), "{printed}");
     }
 }
+
+#[test]
+fn a_local_runtime_elsewhere_is_known() {
+    let list = load(file(vec![local(), build_box()]));
+    assert!(!list.local_runtime_elsewhere(&WorkspaceId::local()));
+    assert!(
+        list.local_runtime_elsewhere(&id(B)),
+        "Local is on this computer"
+    );
+    let list = load(file(vec![local(), studio(), build_box()]));
+    assert!(
+        list.local_runtime_elsewhere(&WorkspaceId::local()),
+        "Studio is on this computer"
+    );
+}

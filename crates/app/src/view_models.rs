@@ -7,7 +7,7 @@ use std::time::Duration;
 use smithagents_center_host::PixelRect;
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
+    AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
 };
 use smithagents_core::feedback::{effective_meta_repo, FeedbackSettings};
 use smithagents_core::hosts::RepoHost;
@@ -391,9 +391,11 @@ pub struct AgentRowVm {
     pub accent_hue: f32,
     pub selected: bool,
     pub has_open_tab: bool,
-    /// "<name>, <state label>", then ", <mark>" for each mark and ", <intent
-    /// title>" when there is one: the accessibility label of the row and of
-    /// the compact marker, so colliding initials are told apart.
+    /// "<name>, <program>, <state label>", then ", <mark>" for each mark and
+    /// ", <intent title>" when there is one: the accessibility label of the
+    /// row and of the compact marker, so colliding initials are told apart.
+    /// It names the program whether or not line 1 draws it, as "<program> is
+    /// held" or "<program> cannot run" while it is warned of.
     pub a11y_label: String,
     /// The marks the row draws after the name ([`agent_marks`]).
     pub marks: Vec<AgentMark>,
@@ -401,6 +403,125 @@ pub struct AgentRowVm {
     /// has no intent, the app does not have it, or its title is blank once
     /// cleaned. Line 2 shows it, else `state_label`.
     pub intent_title: Option<String>,
+    /// The program's name on line 1; `None`: not drawn.
+    pub program: Option<RowProgramVm>,
+}
+
+/// The program's name as line 1 draws it, after the agent's name and before the marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowProgramVm {
+    pub name: &'static str,
+    /// The theme token it is drawn in: "status-warn" or "muted-foreground".
+    pub token: &'static str,
+}
+
+impl RowProgramVm {
+    /// Whether the program is warned of: drawn in `status-warn`, after the
+    /// warning mark, so its colour is not the only cue.
+    pub fn warned(&self) -> bool {
+        self.token == PROGRAM_WARN_TOKEN
+    }
+}
+
+/// Why a program is warned of: what its line in [`RowPrograms::warnings`]
+/// is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramWarning {
+    /// It is held: the line is its hold's.
+    Held,
+    /// It is not usable and not held: the line is its status line.
+    CannotRun,
+}
+
+impl ProgramWarning {
+    /// The words after the program's name in a row's accessible label: "is
+    /// held", "cannot run".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Held => "is held",
+            Self::CannotRun => "cannot run",
+        }
+    }
+}
+
+/// What the rows know of the programs.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RowPrograms {
+    /// The runtime's default program; `None` while the agent defaults are not read.
+    pub default: Option<AgentProgram>,
+    /// `program_warnings`: each program held or not usable, why, and its line.
+    pub warnings: Vec<(AgentProgram, ProgramWarning, String)>,
+    /// `program_notes`: each `unknown_version` program's sentence.
+    pub notes: Vec<(AgentProgram, String)>,
+}
+
+/// A warning or a note can be the daemon's sentence or name a machine: only
+/// the programs they are of, and why each is warned of, are printed.
+impl std::fmt::Debug for RowPrograms {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let warnings: Vec<(AgentProgram, ProgramWarning)> = self
+            .warnings
+            .iter()
+            .map(|(program, kind, _)| (*program, *kind))
+            .collect();
+        let notes: Vec<AgentProgram> = self.notes.iter().map(|(program, _)| *program).collect();
+        f.debug_struct("RowPrograms")
+            .field("default", &self.default)
+            .field("warnings", &warnings)
+            .field("notes", &notes)
+            .finish()
+    }
+}
+
+impl RowPrograms {
+    /// `program`'s line in `warnings`, if it has one.
+    pub fn warning_of(&self, program: AgentProgram) -> Option<&str> {
+        self.warning(program).map(|(_, line)| line.as_str())
+    }
+
+    /// Why `program` is in `warnings`, if it is.
+    pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
+        self.warning(program).map(|(kind, _)| *kind)
+    }
+
+    /// `program`'s sentence in `notes`, if it has one.
+    pub fn note_of(&self, program: AgentProgram) -> Option<&str> {
+        self.notes
+            .iter()
+            .find(|(listed, _)| *listed == program)
+            .map(|(_, line)| line.as_str())
+    }
+
+    /// `program`'s entry in `warnings`, without the program.
+    fn warning(&self, program: AgentProgram) -> Option<(&ProgramWarning, &String)> {
+        self.warnings
+            .iter()
+            .find(|(listed, _, _)| *listed == program)
+            .map(|(_, kind, line)| (kind, line))
+    }
+}
+
+/// The token line 1 draws a warned program's name in.
+const PROGRAM_WARN_TOKEN: &str = "status-warn";
+/// The token line 1 draws the name of a program other than the default in.
+const PROGRAM_MUTED_TOKEN: &str = "muted-foreground";
+
+/// How line 1 draws `program`'s name: in [`PROGRAM_WARN_TOKEN`] while
+/// `programs` warns of it, whether or not it is the default; else in
+/// [`PROGRAM_MUTED_TOKEN`] while the defaults are read and name another
+/// program; else not at all.
+fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgramVm> {
+    let token = if programs.warning_of(program).is_some() {
+        PROGRAM_WARN_TOKEN
+    } else if programs.default.is_some_and(|default| default != program) {
+        PROGRAM_MUTED_TOKEN
+    } else {
+        return None;
+    };
+    Some(RowProgramVm {
+        name: program.name(),
+        token,
+    })
 }
 
 /// The intent's title is the person's own text, and the label ends with it:
@@ -422,6 +543,7 @@ impl std::fmt::Debug for AgentRowVm {
                 "intent_title_len",
                 &self.intent_title.as_ref().map(String::len),
             )
+            .field("program", &self.program)
             .finish_non_exhaustive()
     }
 }
@@ -480,12 +602,32 @@ pub fn agent_rows(model: &ShellModel) -> Vec<AgentRowVm> {
 
 /// Every open agent in `agents`'s order. `intent_title` gives the title of
 /// the intent an agent was started for, `None` when the app does not have
-/// that intent; it is asked only for an agent with an intent.
+/// that intent; it is asked only for an agent with an intent. Nothing is
+/// known of the programs: line 1 draws no program's name.
 pub fn agent_rows_from<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
     tabs: &[AgentId],
     intent_title: impl Fn(IntentId) -> Option<String>,
+) -> Vec<AgentRowVm> {
+    agent_rows_with(
+        agents,
+        selected,
+        tabs,
+        intent_title,
+        &RowPrograms::default(),
+    )
+}
+
+/// [`agent_rows_from`], each row with what `programs` says of its agent's
+/// program: its name on line 1 ([`AgentRowVm::program`]), and whether its
+/// label says it is held or cannot run.
+pub fn agent_rows_with<'a>(
+    agents: impl IntoIterator<Item = &'a Agent>,
+    selected: Option<AgentId>,
+    tabs: &[AgentId],
+    intent_title: impl Fn(IntentId) -> Option<String>,
+    programs: &RowPrograms,
 ) -> Vec<AgentRowVm> {
     agents
         .into_iter()
@@ -508,9 +650,17 @@ pub fn agent_rows_from<'a>(
                 accent_hue: agent.color.h,
                 selected: selected == Some(agent.id),
                 has_open_tab: tabs.contains(&agent.id),
-                a11y_label: agent_label(&agent.name, kind, &marks, title.as_deref()),
+                a11y_label: agent_label(
+                    &agent.name,
+                    agent.program,
+                    programs.warning_kind_of(agent.program),
+                    kind,
+                    &marks,
+                    title.as_deref(),
+                ),
                 marks,
                 intent_title: title,
+                program: row_program(agent.program, programs),
             }
         })
         .collect()
@@ -519,15 +669,30 @@ pub fn agent_rows_from<'a>(
 /// What a blank name reads as in labels.
 const UNNAMED: &str = "Unnamed agent";
 
-/// "<name>, <state label>", then ", <mark>" for each mark, then ", <title>"
-/// when there is an intent title.
-fn agent_label(name: &str, kind: StateKind, marks: &[AgentMark], title: Option<&str>) -> String {
+/// "<name>, <program>, <state label>", then ", <mark>" for each mark, then
+/// ", <title>" when there is an intent title. A warned program reads
+/// "<program> is held" or "<program> cannot run" ([`ProgramWarning::words`]),
+/// never its warning's sentence.
+fn agent_label(
+    name: &str,
+    program: AgentProgram,
+    warning: Option<ProgramWarning>,
+    kind: StateKind,
+    marks: &[AgentMark],
+    title: Option<&str>,
+) -> String {
     let name = if name.trim().is_empty() {
         UNNAMED
     } else {
         name
     };
-    let mut label = format!("{name}, {}", state_label(kind));
+    let mut label = format!("{name}, {}", program.name());
+    if let Some(warning) = warning {
+        label.push(' ');
+        label.push_str(warning.words());
+    }
+    label.push_str(", ");
+    label.push_str(state_label(kind));
     for mark in marks {
         label.push_str(", ");
         label.push_str(mark.label());

@@ -231,10 +231,11 @@ fn open_shell(
             clock: Some(fixed_clock("2026-12-07T10:00:00Z")),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups of Agent defaults and the Prompt-based
+        // Tall enough for every section, with the room the Program menu and
+        // the Agent programs, caps, Isolation and Sandbox groups of Agent
+        // defaults, agy's shared sign-in sentence and the Prompt-based
         // operations section take.
-        (1200., 5850.),
+        (1200., 7650.),
     );
     let state = shell.read_with(cx, |shell: &Shell, _| shell.state().clone());
     frame(cx, window);

@@ -801,6 +801,15 @@ impl WorkspaceList {
             .filter(|workspace| workspace.first_usable().is_some())
     }
 
+    /// Whether a Workspace other than `open` has a usable runtime on this computer.
+    pub fn local_runtime_elsewhere(&self, open: &WorkspaceId) -> bool {
+        self.workspaces
+            .iter()
+            .filter(|workspace| &workspace.id != open)
+            .flat_map(Workspace::usable)
+            .any(|runtime| runtime.place == Place::ThisComputer)
+    }
+
     /// `last_opened` when it is a Workspace this version opens, else local.
     pub fn at_launch(&self) -> &Workspace {
         static FALLBACK_LOCAL: OnceLock<Workspace> = OnceLock::new();

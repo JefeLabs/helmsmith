@@ -471,6 +471,36 @@ pub(crate) fn menu_entry(id: ElementId, text: String) -> PopupMenuItem {
     })
 }
 
+/// A menu entry that reads `text`, with `line` (a program menu's reason a
+/// program cannot run agents) under it in `muted` and at the end of its
+/// accessible label: a named node, as [`menu_entry`]'s is. The kit gives an
+/// element item's menu-item node no name, so the entry carries its own; its
+/// lines are plain text, so a screen reader does not read them twice.
+pub(crate) fn menu_entry_with_line(
+    id: ElementId,
+    text: String,
+    line: Option<String>,
+    muted: Hsla,
+) -> PopupMenuItem {
+    let label = match &line {
+        Some(line) => format!("{text}, {line}"),
+        None => text.clone(),
+    };
+    PopupMenuItem::element(move |_, _| {
+        v_flex()
+            .id(id.clone())
+            .role(Role::Group)
+            .test_support()
+            .aria_label(label.clone())
+            .text_sm()
+            .child(text.clone())
+            .children(
+                line.clone()
+                    .map(|line| div().text_xs().text_color(muted).child(line)),
+            )
+    })
+}
+
 /// The menu of the field `index`: `None` first when it is optional, then
 /// `choices`, the one `chosen` checked.
 fn choice_menu(

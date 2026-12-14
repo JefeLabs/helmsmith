@@ -264,3 +264,25 @@ fn the_card_shows_the_agent_s_own_model_and_thinking() {
         "the runtime's model where the agent names none"
     );
 }
+
+#[test]
+fn the_card_ends_with_the_programs_note_then_its_warning() {
+    let mercury = agent("Mercury");
+    let card = agent_card(&mercury, None, "Studio", None).with_program_lines(
+        Some("agy did not say its version; SmithAgents runs it anyway.".into()),
+        Some("agy is held: it refused its sign-in.".into()),
+    );
+    assert_eq!(
+        card.note.as_deref(),
+        Some("agy did not say its version; SmithAgents runs it anyway.")
+    );
+    assert_eq!(
+        card.warning.as_deref(),
+        Some("agy is held: it refused its sign-in.")
+    );
+    let printed = format!("{card:?}");
+    assert!(
+        !printed.contains("did not say") && !printed.contains("refused"),
+        "{printed}"
+    );
+}

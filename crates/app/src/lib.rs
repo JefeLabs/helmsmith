@@ -49,6 +49,7 @@ pub mod operations;
 pub mod operations_vm;
 pub mod persistence;
 pub mod plugins_model;
+pub mod programs_vm;
 pub mod pull_request_vm;
 pub mod record_actions_vm;
 pub mod record_vm;

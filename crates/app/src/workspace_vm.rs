@@ -1140,6 +1140,11 @@ pub struct CardVm {
     /// The runtime's queue is held: the card carries a mark, and the
     /// runtime's names say so.
     pub held: bool,
+    /// A program of the runtime is held
+    /// ([`RuntimeInfoVm::programs`](crate::limits_vm::RuntimeInfoVm::programs)
+    /// is not empty): the card carries the mark, and while the queue is not
+    /// held the runtime's names say so ([`PROGRAM_HELD_TEXT`]).
+    pub program_held: bool,
     /// The runtime's line, drawn as it is: "Runtime: <shown name>"
     /// ([`shown_runtime_line`] of [`runtime_shown_name`]), and ` · {label}`
     /// after it while the default program's agents row has a label
@@ -1169,14 +1174,16 @@ pub struct CardVm {
     /// connecting | not connected}".
     pub a11y_label: String,
     /// The expanded card's runtime line: "Runtime: {shown name}, {state}",
-    /// and ", queue held" while [`Self::held`]; the line may end with ` ·
-    /// {label}`. It carries no count of signed-out sign-ins: the expanded
-    /// card's Sign-ins button says it.
+    /// and ", queue held" while [`Self::held`], else ", a program held"
+    /// while [`Self::program_held`]; the line may end with ` · {label}`. It
+    /// carries no count of signed-out sign-ins: the expanded card's Sign-ins
+    /// button says it.
     pub runtime_a11y_label: String,
     /// The compact card, whose one node is its marker (no runtime line
     /// beside it): "Workspace {name}, Runtime: {shown name}, {state}", and
-    /// ", queue held" while [`Self::held`]; the line may end with ` ·
-    /// {label}`, and the name may end with `, {n} signed out`.
+    /// ", queue held" while [`Self::held`], else ", a program held" while
+    /// [`Self::program_held`]; the line may end with ` · {label}`, and the
+    /// name may end with `, {n} signed out`.
     pub compact_a11y_label: String,
     /// The name of the compact card's runtime marker when the card has two
     /// runtimes or more: [`Self::runtime_a11y_label`], which may end with
@@ -1368,6 +1375,7 @@ pub fn card_vm(
         name,
         status,
         held,
+        program_held: false,
         plain_runtime_line: runtime_line.clone(),
         runtime_line: String::new(),
         default_name,
@@ -1378,13 +1386,39 @@ pub fn card_vm(
 
 /// What the card's names add while the runtime's queue is held.
 const HELD_TEXT: &str = ", queue held";
+/// What the card's names add while a program is held and the queue is not.
+pub const PROGRAM_HELD_TEXT: &str = ", a program held";
+
+impl CardVm {
+    /// Whether the runtime's line carries the mark: its queue or a program
+    /// is held.
+    pub fn marked(&self) -> bool {
+        self.held || self.program_held
+    }
+}
+
+/// `card` with [`CardVm::program_held`] set to `held` and its names said
+/// again. Called before [`card_with_sign_ins`], whose names read it too.
+pub fn with_held_program(mut card: CardVm, held: bool) -> CardVm {
+    card.program_held = held;
+    let line = card.plain_runtime_line.clone();
+    with_runtime_line(card, line, 0)
+}
 
 /// `card` with the runtime's line `line` and the names that say it: the
 /// tooltip, the expanded card's runtime name, and the compact card's names,
 /// which end with `, {signed_out} signed out` while `signed_out` is not 0.
+/// The names end with [`HELD_TEXT`] while the queue is held, else with
+/// [`PROGRAM_HELD_TEXT`] while a program is.
 fn with_runtime_line(mut card: CardVm, line: String, signed_out: usize) -> CardVm {
     let state = card_status_text(card.status);
-    let held_text = if card.held { HELD_TEXT } else { "" };
+    let held_text = if card.held {
+        HELD_TEXT
+    } else if card.program_held {
+        PROGRAM_HELD_TEXT
+    } else {
+        ""
+    };
     let count = if signed_out > 0 {
         format!(", {signed_out} signed out")
     } else {

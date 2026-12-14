@@ -1131,9 +1131,10 @@ fn a_switch_closes_an_open_assign_form_and_its_late_answer_changes_nothing(
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no home: {e}"));
     let (Opened { window, root, .. }, sign_ins) = open_two_with_sign_ins(cx, dir.path());
     // Tall enough for every section, so the rows' buttons are drawn, with the
-    // room the caps, Isolation and Sandbox groups of Agent defaults and the
+    // room the Program menu and the Agent programs, caps, Isolation and
+    // Sandbox groups of Agent defaults, agy's shared sign-in sentence and the
     // Prompt-based operations section take.
-    cx.simulate_window_resize(window.into(), size(px(1200.), px(5450.)));
+    cx.simulate_window_resize(window.into(), size(px(1200.), px(7250.)));
     // Local's daemon has said how it is signed in; Settings shows the
     // Assign form of Claude Code's row, and its Save waits for the daemon.
     shell_state(cx, &root).update(cx, |state, cx| {
@@ -9708,4 +9709,29 @@ fn an_isolation_choice_sent_from_settings_forgets_only_its_own_runtime_s_key(
             IntentCall::SetDefaults(pushed)
         ]
     );
+}
+
+/// Whether the root's shell knows of a runtime on this computer in another
+/// Workspace of the list.
+fn others_here(cx: &mut TestAppContext, root: &Entity<AppRoot>) -> bool {
+    root.read_with(cx, |root, cx| {
+        root.shell().read(cx).services().meta.read(cx).others_here()
+    })
+}
+
+#[gpui_kit::test]
+fn the_shell_learns_of_another_runtime_on_this_computer_when_the_list_changes(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let TwoOpened { window, root, .. } = open_two(cx, dir.path());
+    assert!(others_here(cx, &root), "Studio is on this computer too");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    activate(cx, window);
+    press(cx, window, "cmd-shift-o");
+    ask_to_remove(cx, window, &studio());
+    click(cx, window, REMOVE_CONFIRM_ID);
+    cx.run_until_parked();
+    assert_eq!(listed_names(cx, &root), ["Local"]);
+    assert!(!others_here(cx, &root), "told without a reopen");
 }

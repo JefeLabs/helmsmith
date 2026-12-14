@@ -92,9 +92,10 @@ fn open_with(
 }
 
 /// Tall enough for every section, so each row of Secrets is painted, with
-/// the room the caps, Isolation and Sandbox groups of Agent defaults and the
+/// the room the Program menu and the Agent programs, caps, Isolation and
+/// Sandbox groups of Agent defaults, agy's shared sign-in sentence and the
 /// Prompt-based operations section take.
-const TALL: f32 = 5950.;
+const TALL: f32 = 7750.;
 
 /// [`open_with`], remembering its state in `home`, and its dock layout in
 /// `layout` when there is one, in a window `height` high; its tools'

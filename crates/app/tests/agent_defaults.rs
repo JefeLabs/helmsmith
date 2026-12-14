@@ -162,10 +162,11 @@ fn open_given(
             ..Default::default()
         },
         // Tall enough for every section, so each limit can be clicked (the
-        // theme gallery and the caps, Isolation and Sandbox groups above them
-        // need the room they take, and the Prompt-based operations section
-        // below them its own).
-        (1200., 5350.),
+        // theme gallery, the Program menu and the Agent programs, caps,
+        // Isolation and Sandbox groups above them need the room they take,
+        // and agy's shared sign-in sentence and the Prompt-based operations
+        // section below them their own).
+        (1200., 7150.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -991,7 +992,7 @@ fn the_now_block_draws_the_status_while_connected(cx: &mut TestAppContext) {
         ),
         (
             "limits-now-plan-five_hour",
-            "5-hour window: 82% used, resets at 12:40 PM, read 12m ago",
+            "Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m ago",
         ),
     ]);
     assert_eq!(now_block(cx, window), expected);
@@ -1046,7 +1047,7 @@ fn the_now_block_reads_times_in_the_apps_zone(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, opened.window, "limits-now-plan-five_hour").as_deref(),
-        Some("5-hour window: 82% used, resets at 11:25 PM, read 12m ago")
+        Some("Claude Code, 5-hour window: 82% used, resets at 11:25 PM, read 12m ago")
     );
 }
 
@@ -1234,9 +1235,10 @@ fn open_isolation_with(
             clock: Some(fixed_clock(NOW)),
             ..Default::default()
         },
-        // Tall enough for every section, with the room the caps, Isolation
-        // and Sandbox groups and the Prompt-based operations section take.
-        (1200., 5250.),
+        // Tall enough for every section, with the room the Program menu, the
+        // Agent programs, caps, Isolation and Sandbox groups, agy's shared
+        // sign-in sentence and the Prompt-based operations section take.
+        (1200., 7050.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

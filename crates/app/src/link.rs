@@ -31,7 +31,7 @@ use smithagents_client::{
     ReplyChunk, SpawnOptions,
 };
 use smithagents_core::agent::{
-    AddSourceControl, Agent, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
+    AddSourceControl, Agent, AgentProgram, CreateAgentRequest, DeliverAnswer, Isolation, Repo,
 };
 use smithagents_core::daemon::{read_lockfile, DaemonToken, DaemonVersion};
 use smithagents_core::event::{Event, EventKind};
@@ -68,7 +68,7 @@ pub use chat::{ChatCommands, ReplyChunks};
 pub use hosts::HostCommands;
 pub use monitors::MonitorCommands;
 pub use operations::OperationCommands;
-pub use programs::{ProgramAnswer, ProgramCommands};
+pub use programs::{InstallAnswerFuture, InstallPlanAnswer, ProgramAnswer, ProgramCommands};
 pub use sandboxes::{RecordAnswer, RecordsAnswer, SandboxCommands};
 pub use secrets::{SecretAnswer, SecretCommands};
 pub use sign_ins::{AssignError, AssignStep, SignInAnswer, SignInCommands};
@@ -689,22 +689,24 @@ impl DaemonLink {
         repo_id: RepoId,
         isolation: Option<Isolation>,
     ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
-        self.create_agent_placed(repo_id, isolation, None)
+        self.create_agent_placed(repo_id, isolation, None, None)
     }
 
     /// [`DaemonLink::create_agent_isolated`] with the sandbox the agent is to
-    /// be made in; `None` leaves it to the daemon's default.
+    /// be made in and the program it is to run under; `None` leaves each to
+    /// the daemon's default.
     pub fn create_agent_placed(
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> impl Future<Output = Result<Agent, LinkError>> + Send + 'static {
         self.cmd.clone().run(move |c, _| async move {
             Ok(c.create_agent_with(&CreateAgentRequest {
                 repo_id,
                 base: None,
-                program: None,
+                program,
                 isolation,
                 sandbox,
             })
@@ -982,13 +984,14 @@ impl DaemonLink {
 /// implementation) and need not be `Send`: the shell awaits them on GPUI's
 /// foreground executor.
 pub trait AgentCommands {
-    /// Creates an agent in `repo_id` with `isolation` and in `sandbox`; `None`
-    /// leaves each to the daemon's default.
+    /// Creates an agent in `repo_id` with `isolation`, in `sandbox` and under
+    /// `program`; `None` leaves each to the daemon's default.
     fn create_agent(
         &self,
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>>;
     fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>>;
     /// Closes `id`, discarding a container agent's work that was not delivered.
@@ -1024,8 +1027,9 @@ impl AgentCommands for DaemonLink {
         repo_id: RepoId,
         isolation: Option<Isolation>,
         sandbox: Option<SandboxChoice>,
+        program: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
-        DaemonLink::create_agent_placed(self, repo_id, isolation, sandbox).boxed_local()
+        DaemonLink::create_agent_placed(self, repo_id, isolation, sandbox, program).boxed_local()
     }
 
     fn close_agent(&self, id: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
@@ -1092,6 +1096,9 @@ pub trait IntentCommands {
         &self,
         defaults: AgentDefaults,
     ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>>;
+    /// `PUT /v1/intents/{id}/program` (`None`: the runtime's default). The
+    /// answer is sent as `Action::IntentUpserted`, as `update_intent`'s is.
+    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer;
 }
 
 impl IntentCommands for DaemonLink {
@@ -1133,6 +1140,11 @@ impl IntentCommands for DaemonLink {
         defaults: AgentDefaults,
     ) -> LocalBoxFuture<'static, Result<AgentDefaults, LinkError>> {
         DaemonLink::set_agent_defaults(self, defaults).boxed_local()
+    }
+
+    fn set_intent_program(&self, id: IntentId, program: Option<AgentProgram>) -> IntentAnswer {
+        self.intent_command(move |c| async move { c.set_intent_program(id, program).await })
+            .boxed_local()
     }
 }
 
@@ -3658,10 +3670,15 @@ mod tests {
 
     /// A link that is connected to `client`, with both overviews unknown.
     fn link_to(client: Client) -> DaemonLink {
+        link_and_actions(client).0
+    }
+
+    /// [`link_to`], and what the link sends.
+    fn link_and_actions(client: Client) -> (DaemonLink, mpsc::Receiver<Action>) {
         use smithagents_core::daemon::DaemonToken;
 
         let shared = Arc::new(Shared::default());
-        let (tx, _rx) = mpsc::channel(16);
+        let (tx, rx) = mpsc::channel(16);
         *lock(&shared.connected) = Some(Live {
             client,
             endpoint: Endpoint {
@@ -3673,7 +3690,7 @@ mod tests {
             sign_ins_known: Arc::new(AtomicBool::new(false)),
             programs_known: Arc::new(AtomicBool::new(false)),
         });
-        DaemonLink {
+        let link = DaemonLink {
             cmd: Commander {
                 shared: Arc::clone(&shared),
                 handle: Handle::current(),
@@ -3682,7 +3699,8 @@ mod tests {
             shared,
             stop: Arc::new(Notify::new()),
             thread: Mutex::new(None),
-        }
+        };
+        (link, rx)
     }
 
     /// Whether the secrets overview and the sign-ins overview are known to
@@ -3818,5 +3836,39 @@ mod tests {
         connect(false, false, false);
         assert!(!cmd.sign_ins_known().load(Ordering::Acquire));
         assert!(!cmd.programs_known().load(Ordering::Acquire));
+    }
+
+    /// An intent's program is put on the intent's own route, and the
+    /// daemon's answer reaches the model as `IntentUpserted`.
+    #[tokio::test]
+    async fn an_intents_program_is_put_on_its_route_and_its_answer_sent() {
+        use super::secrets::tests::{stand_in, Answer, NO_ROUTE};
+
+        const ID: &str = "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13";
+        const INTENT: &str = r#"{"id": "4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13",
+            "repo_id": "2b7e9c41-5d3a-4f68-8a1c-7e4b0d9f2c35", "slug": "t", "state": "draft",
+            "phase": {"kind": "questions"}, "seed": {"source": "text", "text": "s"},
+            "content": {"title": "T", "kind": "task", "current_behavior": "", "questions": [],
+                "preconditions": [], "criteria": [], "stories": [], "depends_on": []},
+            "agent_id": null, "created_at": "2026-11-24T09:00:00Z",
+            "updated_at": "2026-11-24T09:00:00Z", "queued_at": null, "sent_at": null,
+            "resolved_at": null, "last_start_error": null, "program": "agy"}"#;
+        let (client, _closed, server) = stand_in(|method, path| match (method, path) {
+            ("PUT", "/v1/intents/4a8d2f60-1b3c-4e57-b9d4-6c0e8a2f7d13/program") => {
+                Answer::Now(200, INTENT)
+            }
+            _ => Answer::Now(404, NO_ROUTE),
+        })
+        .await;
+        let (link, mut rx) = link_and_actions(client);
+        let id: IntentId = ID.parse().unwrap();
+        let intent = link
+            .set_intent_program(id, Some(AgentProgram::Agy))
+            .await
+            .expect("the daemon's answer");
+        server.abort();
+
+        assert_eq!((intent.id, intent.program), (id, Some(AgentProgram::Agy)));
+        assert_eq!(rx.try_recv().ok(), Some(Action::IntentUpserted(intent)));
     }
 }

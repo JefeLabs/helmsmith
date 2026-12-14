@@ -126,8 +126,9 @@ struct Opened {
 /// An offline shell, connected when `connected`, whose operation commands
 /// are `fake` (none at all for `None`) and whose runtime is `build box`, with
 /// GitHub's plugin held and Settings shown, in a window as tall as the
-/// Settings windows with the section's room and the caps group's; the agent
-/// defaults are left unread.
+/// Settings windows with the section's room, the caps group's, the room the
+/// Program menu and the Agent programs group take and agy's shared sign-in
+/// sentence's; the agent defaults are left unread.
 fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool) -> Opened {
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut options = ShellOptions {
@@ -146,7 +147,7 @@ fn open(cx: &mut TestAppContext, fake: Option<&FakeOperations>, connected: bool)
         plugins: vec![github_status()],
         tools: Vec::new(),
     });
-    let (window, shell) = open_shell_options(cx, options, (1200., 5250.));
+    let (window, shell) = open_shell_options(cx, options, (1200., 7050.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
     state.update(cx, |state, cx| state.reveal(RailEntry::Settings, cx));

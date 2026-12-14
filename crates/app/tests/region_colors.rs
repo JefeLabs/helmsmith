@@ -324,7 +324,7 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "views/agents/new_agent.rs",
         "cx.theme().muted_foreground",
         1,
-        "the New agent picker, a menu",
+        "the New agent picker and New agent's program menu, both menus",
     ),
     (
         "views/tab_strip.rs",
@@ -398,6 +398,18 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "cx.theme().muted_foreground",
         1,
         "Build image's question, a dialog",
+    ),
+    (
+        "views/settings/agent_programs.rs",
+        "cx.theme().popover_foreground",
+        1,
+        "Install…'s question, a dialog",
+    ),
+    (
+        "views/settings/agent_programs.rs",
+        "cx.theme().muted_foreground",
+        1,
+        "Install…'s question, a dialog",
     ),
     (
         "views/settings/repositories.rs",

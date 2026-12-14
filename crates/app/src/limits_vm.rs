@@ -6,6 +6,8 @@
 //! never reads as zero, and a reading beside its limit never reads on the
 //! other side of it. A time reads in the [`LocalZone`] it is given.
 
+use std::fmt;
+
 use chrono::{DateTime, FixedOffset, NaiveTime, Utc};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::RepoId;
@@ -16,7 +18,12 @@ use smithagents_core::limits::{
 
 use crate::intent_vm::age_text;
 use crate::model::{Connection, ShellModel};
+use crate::programs_vm::{
+    self, git_info_line, program_notes, program_status, queue_held_program_text,
+    try_again_where_text, GitLineVm,
+};
 use crate::sign_ins_vm::{intent_sign_in_hold, queue_held_sign_in_text};
+use crate::view_models::capitalized;
 
 // ---- Settings ----------------------------------------------------------------
 
@@ -527,9 +534,26 @@ fn period_text(name: &str, period: &PeriodUsage, budget: Option<u64>) -> String 
     parts.join(", ")
 }
 
-/// "5-hour window: 82% used, resets at 12:40 PM, read 12m ago"; a rejected
-/// one reads "limit reached" in place of its share. The share and the reset
-/// only when known; when it was read, always.
+/// A plan window's name after its program's: "Claude Code, 5-hour window".
+/// A name with a group, as agy's are, says its group between them, `_` read
+/// as a space and its first letter upper-cased: "agy, Gemini models, 5-hour
+/// window" for `gemini_models.five_hour`.
+pub fn window_title(program: AgentProgram, window: &str) -> String {
+    match window.split_once('.') {
+        Some((group, window)) => format!(
+            "{}, {}, {}",
+            program.name(),
+            capitalized(&group.replace('_', " ")),
+            window_name(window)
+        ),
+        None => format!("{}, {}", program.name(), window_name(window)),
+    }
+}
+
+/// "Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m
+/// ago" ([`window_title`]); a rejected one reads "limit reached" in place of
+/// its share. The share and the reset only when known; when it was read,
+/// always.
 fn window_text(window: &PlanWindow, now: DateTime<Utc>, zone: &dyn LocalZone) -> String {
     let mut parts = Vec::new();
     match (window.status, window.utilization) {
@@ -543,34 +567,75 @@ fn window_text(window: &PlanWindow, now: DateTime<Utc>, zone: &dyn LocalZone) ->
             .map(|at| format!("resets {}", at_text(at, now, zone))),
     );
     parts.push(read_text(window.seen_at, now));
-    format!("{}: {}", window_name(&window.window), parts.join(", "))
+    format!(
+        "{}: {}",
+        window_title(window.program, &window.window),
+        parts.join(", ")
+    )
 }
 
 // ---- A runtime's popover ------------------------------------------------------
 
 /// What a runtime's popover says, while connected with a status
 /// ([`runtime_info`]). The Workspace card shows it on the runtime's line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RuntimeInfoVm {
-    /// While an intent is Queued and a hold on every intent other than
-    /// `spacing` exists: the first such hold ("Queue held: CPU use is at
-    /// 91%"), drawn in `status-warn`. A plan hold counts only while an
-    /// intent of its program is Queued.
+    /// While an intent is Queued: the first hold on it, drawn in
+    /// `status-warn`: its program's sign-in hold ("Queue held: Claude Code
+    /// is not signed in"), else its program's hold for its usage limit or
+    /// for failing runs ("Queue held: agy's runs fail before they begin"),
+    /// else a hold on every intent other than `spacing` ("Queue held: CPU
+    /// use is at 91%"). A plan hold counts only while an intent of its
+    /// program is Queued.
     pub held: Option<String>,
+    /// Each held program's line ([`programs_vm::held_text`], a hold being
+    /// tried again included), in [`AgentProgram::ALL`]'s order, drawn in
+    /// `status-warn`, whether or not an intent of it waits.
+    pub programs: Vec<String>,
+    /// Where Try again is ([`programs_vm::try_again_where_text`]), while a
+    /// held program's line shows here without it.
+    pub try_again: Option<&'static str>,
+    /// Each program that did not say its version, by the daemon's sentence
+    /// ([`programs_vm::program_notes`]): it runs, so it is no warning.
+    pub notes: Vec<String>,
+    /// git's line ([`programs_vm::git_info_line`]).
+    pub git: Option<GitLineVm>,
     /// The machine's numbers that are known, in this order: "CPU 91%",
     /// "Memory 6.1 GB free", "Disk 80 GB free". A number that is not
     /// available is left out.
     pub readings: Vec<String>,
 }
 
+/// A note is the daemon's sentence, and git's line may hold a path or the
+/// daemon's sentence: of the programs' lines and the notes only how many is
+/// printed, of `try_again` whether it is there, and of git's line its length
+/// ([`GitLineVm`]'s own `Debug`).
+impl fmt::Debug for RuntimeInfoVm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RuntimeInfoVm")
+            .field("held", &self.held)
+            .field("programs", &self.programs.len())
+            .field("try_again", &self.try_again.is_some())
+            .field("notes", &self.notes.len())
+            .field("git", &self.git)
+            .field("readings", &self.readings)
+            .finish()
+    }
+}
+
 impl RuntimeInfoVm {
-    /// One line for a screen reader: the hold, then the readings, joined
-    /// with ", ".
+    /// One line for a screen reader: every line the popover draws from it,
+    /// in its order (the hold, the held programs, where Try again is, the
+    /// notes, git, then the readings), joined with ", ".
     pub fn text(&self) -> String {
         self.held
             .iter()
-            .chain(&self.readings)
+            .chain(&self.programs)
             .map(String::as_str)
+            .chain(self.try_again)
+            .chain(self.notes.iter().map(String::as_str))
+            .chain(self.git.iter().map(|git| git.text.as_str()))
+            .chain(self.readings.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -581,16 +646,19 @@ impl RuntimeInfoVm {
 pub const NO_READINGS_TEXT: &str = "No readings yet.";
 
 /// What a runtime's popover says: `None` unless connected with the limits'
-/// status or the sign-in overview known.
+/// status, the sign-in overview or the programs status known.
 ///
 /// The hold is, while an intent is Queued, first a program's sign-in hold
 /// (the first program of [`AgentProgram::ALL`] that is held for its sign-in
-/// and has a Queued intent), then the first limits hold on every intent
-/// other than `spacing` (a plan hold only while an intent of its program is
-/// Queued, an intent with no program being the defaults' program's); the
-/// readings are the machine's numbers that are known (none without the
-/// limits' status), read against the model's limits as the `Now` block
-/// reads them.
+/// and has a Queued intent), then a program's own hold (the first program
+/// of [`AgentProgram::ALL`] with a Queued intent whose
+/// [`programs_vm::queue_held_program_text`] says one), then the first limits
+/// hold on every intent other than `spacing` (a plan hold only while an
+/// intent of its program is Queued, an intent with no program being the
+/// defaults' program's). The programs' lines, the notes and git's line come
+/// from the programs status (none without it); the readings are the
+/// machine's numbers that are known (none without the limits' status), read
+/// against the model's limits as the `Now` block reads them.
 pub fn runtime_info(
     model: &ShellModel,
     now: DateTime<Utc>,
@@ -599,34 +667,75 @@ pub fn runtime_info(
     if model.connection() != Connection::Connected {
         return None;
     }
-    if model.limits().is_none() && model.sign_ins().is_none() {
+    let programs = model.programs();
+    if model.limits().is_none() && model.sign_ins().is_none() && programs.is_none() {
         return None;
     }
+    Some(RuntimeInfoVm {
+        held: queue_hold(model, now, zone),
+        programs: AgentProgram::ALL
+            .into_iter()
+            .filter_map(|program| programs.and_then(|status| program_status(status, program)))
+            .filter_map(|entry| programs_vm::held_text(entry, model.limits(), now, zone))
+            .collect(),
+        try_again: try_again_where_text(programs),
+        notes: program_notes(programs)
+            .into_iter()
+            .map(|(_, note)| note)
+            .collect(),
+        git: programs.and_then(|status| git_info_line(&status.git)),
+        readings: machine_readings(model),
+    })
+}
+
+/// [`RuntimeInfoVm::held`]: `None` while no intent is Queued.
+fn queue_hold(model: &ShellModel, now: DateTime<Utc>, zone: &dyn LocalZone) -> Option<String> {
     let queued = queued_programs(model);
-    let held = (!queued.is_empty())
-        .then(|| {
-            sign_in_queue_hold(model).or_else(|| {
-                model.limits()?.holds.iter().find_map(|hold| {
-                    let shown = match hold {
-                        Hold::Plan { program, .. } => queued.contains(program),
-                        _ => hold.on_every_intent(),
-                    };
-                    shown.then(|| queue_held_text(hold, now, zone)).flatten()
-                })
+    if queued.is_empty() {
+        return None;
+    }
+    sign_in_queue_hold(model)
+        .or_else(|| program_queue_hold(model, &queued, now, zone))
+        .or_else(|| {
+            model.limits()?.holds.iter().find_map(|hold| {
+                let shown = match hold {
+                    Hold::Plan { program, .. } => queued.contains(program),
+                    _ => hold.on_every_intent(),
+                };
+                shown.then(|| queue_held_text(hold, now, zone)).flatten()
             })
         })
-        .flatten();
+}
+
+/// The popover's sentence for the first program, in [`AgentProgram::ALL`]
+/// order, of `queued` that the programs status holds for its usage limit or
+/// for failing runs ([`programs_vm::queue_held_program_text`]).
+fn program_queue_hold(
+    model: &ShellModel,
+    queued: &[AgentProgram],
+    now: DateTime<Utc>,
+    zone: &dyn LocalZone,
+) -> Option<String> {
+    let status = model.programs()?;
+    AgentProgram::ALL
+        .into_iter()
+        .filter(|program| queued.contains(program))
+        .find_map(|program| {
+            queue_held_program_text(program_status(status, program)?, model.limits(), now, zone)
+        })
+}
+
+/// The machine's numbers that are known, as [`RuntimeInfoVm::readings`]
+/// says; none without the limits' status.
+fn machine_readings(model: &ShellModel) -> Vec<String> {
     let Some(status) = model.limits() else {
-        return Some(RuntimeInfoVm {
-            held,
-            readings: Vec::new(),
-        });
+        return Vec::new();
     };
     let machine = &status.machine;
     let max_percent = model
         .agent_defaults()
         .and_then(|defaults| defaults.limits.cpu_max_percent);
-    let readings = [
+    [
         machine
             .cpu_percent
             .map(|percent| format!("CPU {}", cpu_text(percent, max_percent))),
@@ -637,8 +746,7 @@ pub fn runtime_info(
     ]
     .into_iter()
     .flatten()
-    .collect();
-    Some(RuntimeInfoVm { held, readings })
+    .collect()
 }
 
 /// The program of each Queued intent of `model` (an intent with no program

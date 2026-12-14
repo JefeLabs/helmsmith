@@ -37,8 +37,8 @@ use smithagents_app::views::chat::COMPOSER_INPUT_ID;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::{ClientError, ReplyChunk};
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentPatch, AgentState, ChatMessage, DeliverAnswer, Isolation, Repo,
-    Role, TurnMode, INVALID_MODEL,
+    AddSourceControl, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, DeliverAnswer,
+    Isolation, Repo, Role, TurnMode, INVALID_MODEL,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -113,6 +113,7 @@ impl AgentCommands for Closes {
         _: RepoId,
         _: Option<Isolation>,
         _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
     ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
         async { Err(LinkError::Stopped) }.boxed_local()
     }
