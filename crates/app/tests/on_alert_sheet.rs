@@ -1330,10 +1330,12 @@ fn a_monitor_s_buttons_fit_its_row_in_the_narrowest_window(cx: &mut TestAppConte
 fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut TestAppContext) {
     let mut held = both_monitors();
     held.push(issue_monitor("c1", "Open issues", MonitorKind::Count));
-    let opened = open_sized(cx, Vec::new(), held, WINDOW);
+    // The count runs `sum`, and its read says so.
+    let runs = follow_up("c1", "sum");
+    let opened = open_sized(cx, vec![runs.clone()], held, WINDOW);
     let window = opened.window;
     dispatch(cx, &opened, Action::PluginsUnknown);
-    open_sheet(cx, &opened, "c1", None);
+    open_sheet(cx, &opened, "c1", Some(runs));
     for control in [ON_ALERT_OPERATION_ID, ON_ALERT_RUN_CAP_ID, ON_ALERT_SAVE_ID] {
         assert!(!enabled(cx, window, control), "{control} is on");
     }
@@ -1348,9 +1350,19 @@ fn a_count_monitor_is_offered_nothing_while_the_plugins_are_unknown(cx: &mut Tes
     );
     click(cx, window, ON_ALERT_SAVE_ID);
     assert!(writes(&opened.fake).is_empty());
-    assert!(
-        !drawn(cx, window, monitor_follow_up_line_id("c1", 0)),
-        "the row claims an operation"
+    // The row says what the daemon holds, and only that: it reads the
+    // follow-ups and the operations, never the plugins.
+    let row: Vec<Option<String>> = (0..3)
+        .map(|n| text(cx, window, monitor_follow_up_line_id("c1", n)))
+        .collect();
+    assert_eq!(
+        row,
+        [
+            Some("When it alerts: Triage sum".to_owned()),
+            Some("Run cap: Default (5). Automatic runs in the last 24 hours: 0.".to_owned()),
+            None,
+        ],
+        "the row does not say what the count runs"
     );
     // The plugins read, the count's own operations are offered.
     dispatch(
