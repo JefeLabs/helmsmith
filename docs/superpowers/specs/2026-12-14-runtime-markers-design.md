@@ -59,25 +59,26 @@ impl RuntimeShape {
     pub fn parse(text: &str) -> Option<Self>;
 }
 /// The first shape of ORDER that no shape in `held` is; when all five are held, the one held
-/// fewest times, ties in ORDER.
+/// fewest times, ties in ORDER (as agent colors are given, architecture decision 23).
 pub fn next_shape(held: impl IntoIterator<Item = RuntimeShape>) -> RuntimeShape;
-pub struct Runtime { /* as today, and */ pub shape: Option<RuntimeShape> }
+pub struct Runtime { /* as today, and */ pub shape: RuntimeShape } // the shape it is drawn in
 ```
 
 - **Stored** as the key `"shape"` of a runtime object in `app-workspaces.json`:
   `{ "id": "0d3f…", "name": "build box", "kind": "ssh", …, "shape": "triangle" }`, at the end of
   an object that lacked it.
-- **Given at Add.** `add_runtime` gives `Some(next_shape(held))`: `held` is the Workspace's
-  runtimes' shapes, a kept runtime's raw `shape` included when it is one of the five texts.
-  `WorkspaceList::add` gives the first runtime `Some(Circle)`.
-- **Read.** One of the five texts: `Some`. Absent: given at read, in the Workspace's order,
-  `next_shape` of what is held so far (stored shapes first), and written at the list's next save;
-  the same file always reads the same shapes. Any other value (`"hexagon"`, `3`): `None`, kept as
-  it came, as `isolation`'s other values are, never written over.
+- **Given at Add.** `add_runtime` gives `next_shape(held)`: `held` is the shape of every runtime
+  of the Workspace, a kept runtime's raw `shape` included when it is one of the five texts.
+  `WorkspaceList::add` gives the first runtime `Circle`.
+- **Read.** One of the five texts is the runtime's shape. Absent, or any other value
+  (`"hexagon"`, `3`): given at read, in the Workspace's order, `next_shape` of what is held so far
+  (the readable values first), so the same file always reads the same shapes and a later Add
+  counts it as held. An absent one is written at the list's next save; another value is kept as
+  it came, as `isolation`'s are, and never written over.
 - **Written** only while the Workspace has two or more runtimes (kept ones count): a Workspace
   nobody added a runtime to is written byte for byte as today.
 - **Kept.** A removal changes no other runtime's shape, also when the next moves into `runtime`:
-  the key travels with its object. A removal that leaves one runtime makes its `Some` the
+  the key travels with its object. A removal that leaves one runtime makes its shape the
   `Circle` (not written while alone; the next read would give the circle too), so a runtime added
   later never changes the look of the one already there.
 - **Past five** (6 to 16): shapes repeat, fewest first (the sixth is a circle). Two runtimes with
@@ -88,8 +89,8 @@ pub struct Runtime { /* as today, and */ pub shape: Option<RuntimeShape> }
 
 ```rust
 // crates/app/src/workspace_vm.rs
-/// Circle while `workspace` has fewer than two usable runtimes (the test of `selector_vm`); else
-/// the runtime's own shape; else (its `shape` unreadable) `next_shape` of every other runtime's.
+/// Circle while `workspace` has fewer than two usable runtimes (the test of `selector_vm`);
+/// else the runtime's `shape`.
 pub fn runtime_shape(workspace: &Workspace, id: &RuntimeId) -> RuntimeShape;
 // shell_state/domains.rs
 impl WorkspaceMeta { pub fn shown_shape(&self) -> RuntimeShape } // Circle before set_workspace
@@ -103,22 +104,26 @@ each row from its own runtime with `runtime_shape` and changes nothing else.
 
 `status_dot(style: DotStyle, shape: RuntimeShape, size: f32, color: Hsla) -> Div` keeps its
 `Div`, its box and its callers' ids and layout. The **circle is drawn as today** (a quad), so
-one runtime is unchanged pixel for pixel and every `painted_at` test holds. The other four are a
-`canvas` filling the box, one path through `PathBuilder::fill()` and `paint_path` (a path that
-fails to build paints nothing; no `unwrap`). Each dot holds an empty child with the id
-`dot_shape_id(shape)` ("dot-shape-triangle", "dot-shape-circle") for tests.
+one runtime is unchanged pixel for pixel. Every test that reads a dot's color through
+`painted_at` today opens one runtime; none reads the selector's dot (`RUNTIME_DOT_ID`), and the
+held-queue mark stays a circle. The other four shapes are a `canvas`, one path through
+`PathBuilder::fill()` and `paint_path` (a path that fails to build paints nothing; no `unwrap`).
+Each dot holds one child `div` that fills its box, with the new id `dot_shape_id(shape)`
+("dot-shape-triangle", "dot-shape-circle"): the canvas's holder, empty for the circle, and the
+tests' hook.
 
-**Sizes.** A new module `crates/app/src/dot_shapes.rs` has the pure geometry: `outline(shape,
-size) -> Vec<[f32; 2]>`, vertices about the box's centre, point up. With `d` the box (8 px), each
-shape is regular, set by its circumradius `R` so its area matches the circle's where it fits:
+**Sizes** are in px, as today's dot is, so they do not follow the text size. A new module
+`crates/app/src/dot_shapes.rs` has the pure geometry: `outline(shape, size) -> Vec<[f32; 2]>`,
+one closed outline about the box's centre. With `d` the box (8 px), each shape is regular, set
+by its circumradius `R` so its area matches the circle's where it fits:
 
 | Shape | R | At 8 px | Area / circle's | Hollow edge |
 |---|---|---|---|---|
 | circle | 0.5 d | r 4 | 100% | 2 px (today) |
-| triangle | 0.7 d (capped) | side 9.7 | 81% | 1.4 px |
-| square | 0.625 d | side 7.07 | 99% | 1.77 px |
-| pentagon | 0.575 d | R 4.6 | 100% | 1.86 px |
-| star (two triangles) | 0.675 d | R 5.4 | 100% | 1.35 px |
+| triangle, point up | 0.7 d (capped) | side 9.7 | 81% | 1.4 px |
+| square, top edge flat | 0.625 d | side 7.07 | 99% | 1.77 px |
+| pentagon, point up | 0.575 d | R 4.6 | 100% | 1.86 px |
+| six-point star, point up, one 12-vertex outline | 0.675 d | R 5.4 | 100% | 1.35 px |
 
 Every vertex is within 0.7 d (5.6 px) of the centre: inside the compact marker's 12 px disc and
 the chat header ring's 12 px opening. A shape overhangs its 8 px box by at most 1.6 px, into the
@@ -180,12 +185,13 @@ of our own (the repo embeds no SVG copy; two files per shape).
 ## How it is tested (no real tools, no screen)
 
 - `tests/dot_shapes.rs`: per shape, the vertex count (3, 4, 5, 12), every vertex within 0.7 d,
-  the shoelace area within 80% to 101% of the circle's, the hole the outline halved.
+  the shoelace area within 80% to 101% of the circle's, the hole the outline halved, the
+  square's top edge horizontal.
 - `tests/workspace_runtimes.rs`, `tests/workspaces_older_app.rs`: `next_shape`; Add gives the
   next; a file without `shape` reads circle, triangle, square and writes them at the next save;
   removing the first keeps the second's shape; a pair's survivor becomes the circle; a sixth
-  runtime is a circle; `"hexagon"` is kept and drawn as `next_shape`; a one-runtime Workspace's
-  bytes are unchanged; a kept runtime's raw shape counts as held.
+  runtime is a circle; `"hexagon"` is kept, drawn as given at read and held by a later Add; a
+  one-runtime Workspace's bytes are unchanged; a kept runtime's raw shape counts as held.
 - `tests/workspace_vm.rs`, `tests/view_models.rs`, `tests/intent_vm.rs`: `runtime_shape`, the
   legend's `shape` fields, the labels with and without a runtime.
 - UI (`agents_pane.rs`, `intents_pane.rs`, `chat_ui.rs`, `several_runtimes.rs` and its two-runtime
@@ -223,7 +229,7 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   given. To change a shape, edit it while SmithAgents is closed."
 - "Not built / known gaps": "**A runtime's shape is changed only in the list's file.**" A manual
   check: "At 100% and 200% scale, in both themes, the five shapes read apart filled, hollow and
-  faded, and a hollow triangle and star still show their hole."
+  faded (the pentagon from the circle too), and a hollow triangle and star still show their hole."
 
 `docs/limits.md` ~131: the popover's first line is "drawn after the runtime's shape while the
 Workspace has two or more runtimes".
@@ -238,8 +244,9 @@ and the legend's gap after the shape (the menu's own item gap).
 
 ## Risks
 
-- **1x displays:** the hollow star's 1.35 px and triangle's 1.4 px edges may smear. Nobody can
-  see it headlessly: the guide's manual check, run by the coordinator on the first bundle.
+- **Legibility at 8 px:** the hollow star's 1.35 px and triangle's 1.4 px edges may smear at 1x,
+  and the pentagon (R 4.6) is within a pixel of the circle (r 4). Nothing headless sees it: the
+  guide's manual check, run by the coordinator on the first bundle.
 - **Path colors are not tested headlessly** (above).
 - **Until B3 plan 4, every row of a shell shares the shown runtime's shape:** the shape tells
   runtimes apart across a switch, and in the legend, not yet row from row.
