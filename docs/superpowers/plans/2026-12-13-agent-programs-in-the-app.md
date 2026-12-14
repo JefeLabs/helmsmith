@@ -78,7 +78,7 @@
 8. **agy's default model is a constant**, `gemini-4-carbon-medium`, its manifest's `default_model` (the design names an older model). `ProgramStatus` carries no default model and the wire does not change, so the constant is the app's only source. The Model menu's first item names it (Decision 9), and so does agy's note `agy's model names carry their effort, as gemini-4-carbon-medium does.` A test reads `crates/server/src/plugins/embedded/agy.toml` and fails when its `default_model` changes, and reads `claude-code.toml` to hold that Claude Code's names none. *Cost if wrong:* none while the test holds.
 9. **Model and Effort are menus, built by D7 plan 2's `chat_vm::program_model_menu` and `program_effort_menu`**: the composer's own lists and rules. Model: the first item (`None`: the program's own model), then the status's `models` as the composer shows each, then a stored model the list lacks, by its id, checked. Effort: `Default thinking`, then the status's `efforts` (`Low thinking` … `Max thinking`), then a stored level the list lacks, checked. The first item names what clearing the setting runs. `program_model_menu` names in its parenthesis the model its `defaults` give the program, by that model's listed words (`model_item`: its label, and its note after ` · `), or by its id when the list lacks it, and reads `Default` alone with none. So it is never given the stored record (its first item would name the very model it clears); it is given `cleared_defaults(program)`: for agy a record whose agy model is `AGY_DEFAULT_MODEL`, which reads `Default (Gemini 4 Carbon (Medium))` with agy's manifest's list (`agy.toml:26`); `None` for Claude Code, whose manifest names no default model, which reads `Default`. Effort's defaults are `None` (no manifest names a default level): `Default thinking`. A program that lists no model and stores none has no Model menu, and one that lists no level has no Effort menu (agy has its note instead; Codex is Decision 6's). The daemon's refusal of a change shows under its menu. Both menus are disabled while the agent defaults are not read. *Cost if wrong:* a model the status does not list is set through the API only, as in the composer.
 10. **Install's wait and ends.** It waits `LONG_OP_TOTAL_TIMEOUT` or the command timeout, whichever is longer (as `hosts_vm::CLONE_WAIT` does). Its plugin id and command come from the program's status (`plugin_id`, `command`), never a table. A refused `GET` shows the daemon's sentence under the block and asks nothing. A refused `POST` shows its sentence there. No answer in time, or a dropped connection: `DAEMON_SILENT_TEXT` there, and the block's status line tells the rest once the daemon publishes it. An answer with an empty `installed` (an older daemon) shows no `Installed:` line. After an answered install the link reads the programs status again, so the block changes without waiting for the event. Closing Settings or switching runtime drops the wait, never the daemon's install. *Cost if wrong:* a few minutes of not knowing; nothing is installed twice (the daemon runs one install at a time).
-11. **New agent's program menu, with several repositories.** With none or one, each item creates as New agent's click does, under that program. With several, the menu shows each usable program as a heading followed by that program's own repository entries (as New agent's picker lists them), rather than a submenu: the Kit's submenu row is not a node a headless test can name and press. *Cost if wrong:* a longer menu.
+11. **New agent's program menu, when New agent is a picker.** When New agent's click does not ask (`NewAgentPlan` is not `Pick`), each item creates as that click does, under that program. When it is a picker (`NewAgentPlan::Pick`: several repositories, or one with a sandbox or the other isolation offered), the menu shows each usable program as a heading followed by that program's own repository entries (as New agent's picker lists them), rather than a submenu: the Kit's submenu row is not a node a headless test can name and press. *Cost if wrong:* a longer menu.
 12. **An agent's row** always names its program in its accessible label, after the name, in the app's built lower-case state words: `Mercury, Codex, working` (the design writes `Working`). Line 1 is the intent design's (the dot, the name, the marks); the program's name goes after the agent's name and before the marks: in `status-warn` while the program is not usable or is held, whether or not it is the default program; else in the muted tone when it is not this runtime's default program; else not drawn. While the agent defaults are not yet read, only the warning case draws it. The status dot keeps meaning the agent's state alone (`state_dot`: idle a ring, working blue, done green, dead red): a warning tone there would hide a done or dead state. The hover card ends with the program's line (the warning in `status-warn`; Decision 21's note plain). Line 2 (the intent's title) is unchanged. *Cost if wrong:* every row's label grows by one word, and every test that pins a row's label changes.
 13. **The intent's Program menu** shows while the intent is Complete (before Send) and Queued (before why it waits). The design says "while the intent is not Sent"; a draft has no action bar today and gets none. *Cost if wrong:* a draft's program is chosen once it is complete.
 14. **The Now block's window names**: `PROGRAM, WINDOW` (`Claude Code, 5-hour window: …`); a name with a group (agy's `gemini_models.five_hour`) reads `PROGRAM, Group, WINDOW`, the group with `_` as spaces and its first letter upper-cased, the window through the built `window_name` (`agy, Gemini models, 5-hour window: …`). *Cost if wrong:* one function's words.
@@ -1192,6 +1192,7 @@ With no programs status, the group draws the Program caption, the disabled menu 
   /// The tallest window `agent_defaults.rs` opens, and this group's room.
   const WINDOW_HEIGHT: f32 = 5350. + AGENT_PROGRAMS_ROOM;
 
+  // Since Task 7's fixes, `menu_entry` and `menu_open` live in `tests/common/steps.rs`, shared by every test file.
   /// The open menu's entry `id`: its accessible label, and whether its menu item is checked. (The kit's menu item
   /// never tells assistive technology it is disabled, so a disabled item is pinned by a click on it that leaves the
   /// menu open and sends nothing.)
@@ -1281,7 +1282,7 @@ With no programs status, the group draws the Program caption, the disabled menu 
           Some(("agy, Not installed on this computer.".into(), false))
       );
       click(cx, window, program_item_id(AgentProgram::Codex));
-      assert!(menu_entry(cx, window, program_item_id(AgentProgram::Codex)).is_some(), "the menu stays open");
+      assert!(menu_open(cx, window), "the menu stays open");
       assert!(set_defaults(&opened).is_empty());
   }
 
@@ -1787,9 +1788,9 @@ A block whose `install` is `Install { note }` draws **Install…** (`ProgramPart
   pub fn program_repo_choice_id(program: AgentProgram, ix: usize) -> ElementId;
   ```
 
-New agent's click stays as built and sends `program: None` (the runtime's default). Beside it, a small ghost menu button (`NEW_AGENT_PROGRAM_ID`, a caret icon, accessible label `NEW_AGENT_PROGRAM_LABEL`) opens a menu of `program_choices`; it is disabled while creating or while the programs status is unknown. With no repository or one, each item reads `new_agent_item_text(program, default)` and runs `on_new_agent_with(Some(program))`, which follows the repositories' plan as `on_new_agent` does. With several, each usable program reads as a heading (`menu.label`) followed by that program's entries from `new_agent_entries_with` (ids `program_repo_choice_id`), each running `pick_repo(repo, isolation, sandbox, Some(program))` (Decision 11). A program that is not usable is one disabled item with its line under its name and in its label. Compact, the menu button is drawn under New agent's marker.
+New agent's click stays as built and sends `program: None` (the runtime's default). Beside it, a small ghost menu button (`NEW_AGENT_PROGRAM_ID`, a caret icon, accessible label `NEW_AGENT_PROGRAM_LABEL`) opens a menu of `program_choices`; it is disabled while creating or while the programs status is unknown. When `NewAgentPlan` is not `Pick`, each item reads `new_agent_item_text(program, default)` and runs `on_new_agent_with(Some(program))`, which follows the repositories' plan as `on_new_agent` does. When it is `Pick` (several repositories, or one with a sandbox or the other isolation offered), each usable program reads as a heading (`menu.label`) followed by that program's entries from `new_agent_entries_with` (ids `program_repo_choice_id`), each running `pick_repo(repo, isolation, sandbox, Some(program))` (Decision 11). A program that is not usable is one disabled item with its line under its name and in its label. Compact, the menu button is drawn under New agent's marker.
 
-- [ ] **Step 1: Write the failing tests** (`crates/app/tests/agents_pane.rs`; `FakeCommands` gained `programs: RefCell<Vec<Option<AgentProgram>>>` in Task 3; `menu_entry` is `tests/agent_programs.rs`' own, copied; it and the tests call `click`, `with_window` and `frame` from `common::steps`, which `agents_pane.rs` imports: it has none of the three)
+- [ ] **Step 1: Write the failing tests** (`crates/app/tests/agents_pane.rs`; `FakeCommands` gained `programs: RefCell<Vec<Option<AgentProgram>>>` in Task 3; `menu_entry` and `menu_open` are `common::steps`'; the tests call `click`, `with_window` and `frame` from `common::steps`, which `agents_pane.rs` imports: it has none of the three)
 
   ```rust
   fn with_programs(mut model: ShellModel) -> ShellModel {
@@ -1847,7 +1848,7 @@ New agent's click stays as built and sends `program: None` (the runtime's defaul
           Some(("New agent with Codex, This daemon cannot run Codex yet.".into(), false))
       );
       click(cx, window, new_agent_program_item_id(AgentProgram::Codex));
-      assert!(menu_entry(cx, window, new_agent_program_item_id(AgentProgram::Codex)).is_some(), "the menu stays open");
+      assert!(menu_open(cx, window), "the menu stays open");
       assert!(fake.creates.borrow().is_empty());
   }
 
@@ -2102,7 +2103,7 @@ While the intent is Complete (before Send) or Queued (before why it waits), the 
   ```rust
   // crates/app/tests/intent_actions.rs, with its `intent`, `show`, `click`, `label_of`, `calls` and `no_bar`;
   // `open_with_programs(cx, intents, agents, status)` is `open_detail` with `ProgramsLoaded(status)` applied to the model;
-  // `menu_entry` is `tests/agent_programs.rs`' own, copied.
+  // `menu_entry` and `menu_open` are `common::steps`' (import them).
   fn three_programs() -> ProgramsStatus {
       status_of(vec![
           program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
@@ -2132,7 +2133,7 @@ While the intent is Complete (before Send) or Queued (before why it waits), the 
       click(cx, opened.window, INTENT_PROGRAM_ID);
       assert!(menu_entry(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex))).is_some());
       click(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex)));
-      assert!(menu_entry(cx, opened.window, intent_program_item_id(Some(AgentProgram::Codex))).is_some(), "the menu stays open");
+      assert!(menu_open(cx, opened.window), "the menu stays open");
       assert!(!calls(&opened).iter().any(|call| matches!(call, IntentCall::SetProgram(..))));
   }
 
