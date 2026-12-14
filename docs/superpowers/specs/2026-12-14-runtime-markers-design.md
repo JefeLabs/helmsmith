@@ -1,8 +1,10 @@
 # Runtime markers: the shape of an agent's status dot (Design)
 
 Status: written 2026-12-14 for decision 358; rulings in decision 367 (accepted, with 313's cue
-built here). Small: one plan, `docs/superpowers/plans/2026-12-14-runtime-markers.md`. Amends
-decision 313 and the Workspace-runtimes design's D26 (`2026-11-30-workspace-runtimes-design.md`).
+built here); the fill's colours revised to the owner's four, with blocked and without decision
+368's warning triangle (decision 371 and its addendum). Small: one plan,
+`docs/superpowers/plans/2026-12-14-runtime-markers.md`. Amends decisions 313 and 368 and the
+Workspace-runtimes design's D26 (`2026-11-30-workspace-runtimes-design.md`).
 
 Legend: **[owner]** = the owner's words. **[my call]** = the designer's, collected at the end.
 
@@ -11,15 +13,19 @@ Legend: **[owner]** = the owner's words. **[my call]** = the designer's, collect
 The owner: "an agent should have its own color (already supported) but also think a marker for
 each runtime should be reflected (maybe the shape of status icon?) circle, triangle, square, 5
 side polygon, 6 star" **[owner, decision 358; 356 draws the color as an outline]**. So the **shape
-of the status dot** is the runtime's, in that order, and no other mark is added to a row; the
-dot's color and fill keep saying the agent's state.
+of the status dot** is the runtime's, in that order, and no other mark is added to a row. The
+dot's fill says the agent's state: "color of fill should show green active, yellow need human
+feedback, red block or system, clear idle, the shape should display the runtime agent is on"
+**[owner, decision 371]**.
 
 ## Goals, non-goals, anti-goals
 
 - Goals: a shape per runtime that another's Add or removal never changes; every agent and
-  runtime status dot in its runtime's shape; one runtime keeps circles; done and stopped get a
-  fill of their own (decision 313, section 6); the selector, its menu, the popover and the start
-  page as the legend; the runtime spoken.
+  runtime status dot in its runtime's shape; one runtime keeps circles; the fill's colour in the
+  owner's four, with a fill per state as the second cue (decisions 313 and 371, section 6); an
+  idle or done agent whose program is held or cannot run drawn blocked; decision 368's warning
+  triangle removed; the selector, its menu, the popover and the start page as the legend; the
+  runtime spoken.
 - Non-goals: changing a shape in the app; B3 plans 3 and 4.
 - Anti-goals: a shape never says a state, a color never says a runtime; no daemon, wire or
   database change.
@@ -33,6 +39,14 @@ dot's color and fill keep saying the agent's state.
   the agent's hue, `views/chat/header.rs`), the intent cards (`views/intents/list.rs` ~206), and
   `views/workspaces/card.rs` (the Workspace's button ~907, the selector ~1205, the compact runtime
   marker ~1145, all `card_dot`).
+- **Programs** (merged with agent programs in the app, before this is built; decision 368). The
+  agents pane builds `RowPrograms` (`view_models.rs`: the runtime's default program, and each
+  program held or not usable with its `ProgramWarning`, `Held` or `CannotRun`) in its private
+  `row_programs`, from the programs status, the agent defaults and the connection's clock. Line 1
+  draws a warned program's name in `status-warn` after a `TriangleAlert` icon. The label is
+  `"<name>, <program>, <state>"`, its program part `"<program> is held"` or `"<program> cannot
+  run"` while warned (`agent_rows_with`, `agent_label`). The chat header and a Sent intent's card
+  draw the agent's `state_dot` and read no programs.
 - **Runtimes.** `workspaces.rs`: runtimes in order (`runtime`, then `more_runtimes`), unique ids,
   at most `MAX_RUNTIMES` (16) added; removing the first promotes the next. Unknown keys are kept
   in place; `isolation` is the model of a per-runtime key (`read` ~1827, `runtime_value` ~2137,
@@ -108,8 +122,9 @@ runtime added to or removed from the open Workspace changes their dots and label
 
 `status_dot(style: DotStyle, shape: RuntimeShape, size: f32, color: Hsla) -> Div` keeps its
 `Div`, its box and its callers' ids and layout. The **circle is drawn with quads in every fill**
-(solid and ring exactly as today), so one runtime's idle, working and quiet dots are unchanged
-pixel for pixel; done and stopped change on every shape (section 6). Every test that reads a
+(solid and ring exactly as today), so one runtime's idle dot is unchanged pixel for pixel and its
+working and quiet dots change in colour only; done, stopped and blocked change on every shape
+(section 6). Every test that reads a
 dot's color through `painted_at` today opens one runtime; none reads the selector's dot
 (`RUNTIME_DOT_ID`), and the held-queue mark stays a circle. The other four shapes are a
 `canvas`, one path through `PathBuilder::fill()` and `paint_path` (a path that fails to build
@@ -137,7 +152,7 @@ row's 6 px gap before the name; line 2's indent stays `ROW_DOT`.
 **Fill** (section 6 gives each state's). Solid: the outline. **Ring:** the outline and, inside
 it, the same shape at half the size as a hole (even-odd): today's ring is exactly that for the
 circle (r 4, hole 2). **Dimmed:** the div's `opacity(0.5)`, which `paint_path` applies. Color:
-the state's token, as today.
+the state's token (section 6).
 
 ### 4. Where it shows
 
@@ -157,9 +172,11 @@ the state's token, as today.
 Only while the Workspace has two or more usable runtimes, `runtime_in_sentence` of the runtime
 follows the state:
 
-- An agent's row and compact marker: `"<name>, <state label>, on <runtime>"`, then the marks and
-  the intent's title as today: "Mercury, working, on build box, Fix the zoom"; "Venus, idle, on
-  this computer". `agent_label` and `agent_rows_from` take `runtime: Option<&str>`.
+- An agent's row and compact marker: the label as built with agent programs (`"<name>, <program>,
+  <state label>"`, its program part `"<program> is held"` or `"<program> cannot run"` while
+  warned), then `", on <runtime>"`, then the marks and the intent's title as today: "Mercury,
+  Claude Code, working, on build box, Fix the zoom"; "Venus, Codex cannot run, idle, on this
+  computer". `agent_label` and `agent_rows_with` take `runtime: Option<&str>`.
 - An intent card: `"<title>, <state>, on <runtime>"`: "Fix the zoom, Sent, on build box".
 - The chat header's dot, as today, is not in the tree; the agent's card (hover) already names
   the runtime in words ("Runtime"), and the selector names the runtime shown.
@@ -167,11 +184,15 @@ follows the state:
 No log line takes a label: `AgentRowVm`'s `Debug` prints its length, and no log prints an
 `IntentCardVm`.
 
-### 6. The state's fill, with decision 313's cue (decision 367)
+### 6. The state's fill colour, with decision 313's cue (decisions 367 and 371)
 
-313 gave done and stopped "dot shapes of their own"; the outline is now the runtime's
-**[owner, 358]**, so they get a fill of their own inside it, built in this plan **[decision 367]**.
-`DotStyle { token, fill: DotFill, dimmed }` replaces `filled: bool`:
+The fill's colour says the state in the owner's four: green while the agent works, yellow while
+it waits for the person's input, red when it is blocked or the system failed, clear (the outline
+only) when idle **[owner, 371]**. 313 gave done and stopped "dot shapes of their own"; the
+outline is the runtime's **[owner, 358]**, so each state keeps a fill of its own inside it as the
+second cue, built in this plan **[decision 367]**: green, yellow and red differ by hue alone for
+people who cannot tell red from green. `DotStyle { token, fill: DotFill, dimmed }` replaces
+`filled: bool`:
 
 ```rust
 // crates/app/src/view_models.rs
@@ -181,11 +202,38 @@ pub enum DotFill { Solid, Ring, Half, Split } // as_str: "solid" | "ring" | "hal
 
 | State | Token | Fill | Dimmed | What it looks like |
 |---|---|---|---|---|
-| idle | `muted-foreground` | Ring | no | hollow: the outline with a half-size hole (today) |
-| working | `status-info` | Solid | no | filled (today) |
-| quiet | `status-info` | Solid | yes | filled, at half opacity (today) |
-| done | `status-ok` | Half | no | filled below the box's centre; above it, the ring with its hole |
-| stopped unexpectedly | `status-error` | Split | no | filled, cut across by an unpainted band 0.25 d tall (2 px) centred on the middle of its height |
+| idle | `muted-foreground` | Ring | no | clear: the outline with a half-size hole (today's ring) |
+| working | `status-ok` | Solid | no | green, filled |
+| quiet | `status-ok` | Solid | yes | green, filled, at half opacity |
+| done (waiting for the person's input) | `status-warn` | Half | no | yellow, filled below the box's centre; above it, the ring with its hole |
+| blocked: not working, and its program is held or cannot run | `status-error` | Split | no | red, filled, cut across by an unpainted band 0.25 d tall (2 px) centred on the middle of its height |
+| stopped unexpectedly (dead) | `status-error` | Split | no | as blocked |
+
+- **Done stays yellow until the next message starts a turn** **[owner, 371 addendum]**. The
+  daemon leaves an agent `done` after every turn that ends normally, so yellow is that state's
+  own colour; the next message makes the agent working (green). No "seen" mark is kept, and
+  opening the agent's chat changes nothing.
+- **Blocked is the app's, with no wire change.** An agent is blocked while its state is idle or
+  done and `RowPrograms` warns of its program (`Held` or `CannotRun`): the same status that makes
+  the label say "is held" or "cannot run", so the dot and the words never disagree, and nothing
+  is blocked before the programs status is read. A working or quiet agent stays green while its
+  program is warned of, since its turn is running; a stopped one stays stopped. The daemon's
+  `Blocked`, `Waiting` and `Stopped` still read as idle, as today. Yellow for a question or an
+  approval in the middle of a turn needs a signal the daemon does not send: not this design.
+- **Blocked is the dot's, not a state of its own.** `agent_dot(kind, warning)` (`view_models.rs`)
+  gives stopped's style to an idle or done kind with a warning, else `state_dot(kind)`. The
+  state's kind and words stay the daemon's ("idle", "done"), on line 2, in the label and on the
+  card; only the dot changes. It is drawn wherever an agent's dot is: the row and the compact
+  marker, the chat header (which draws the agent's state as the agents pane draws it) and a Sent
+  intent's card (whose dot is its agent's). The plan's "Decisions made while planning" says why.
+- **Red twice, on purpose.** Blocked and stopped are one dot. A screen reader tells them apart by
+  the label ("Venus, Codex cannot run, idle" against "Earth, Claude Code, stopped
+  unexpectedly"), and the agent's card by its words: a blocked agent's card ends with its
+  program's warning.
+- **Decision 368's warning triangle goes.** The `TriangleAlert` icon before a warned program's
+  name on line 1 is removed: a triangle is a runtime's shape, and the red fill says blocked. Its
+  words stay: the label keeps "<program> is held" and "<program> cannot run", and the card its
+  sentence. The program's name keeps its `status-warn` tone.
 
 **Half is cut at the box's centre**, where the ring's half-size hole is centred, so the hole's
 upper half always shows (cut at the middle of the triangle's height, about 1 px² of hole would be
@@ -194,10 +242,11 @@ height**, halfway between the outline's top and bottom: the centre for the circl
 star, 0.175 d above it for the triangle, 0.055 d for the pentagon. So no part is thin at 8 px:
 Split's two pieces are each at least 2.5 px tall (the square's), Half's filled part at least
 2.8 px (0.35 d, the triangle's base), and Ring's edges at least 1.35 px. Any two states differ in
-fill or dimming, never in color alone. Both themes: an unpainted part shows the surface under the dot (the row, a
-selected row, the compact disc), and a painted one is the state's token, as today, so the
-contrast is today's. `intent_dot` maps its `filled` to Solid or Ring; a Sent intent's dot is still
-its agent's; `card_dot` is Solid.
+fill or dimming, never in color alone, but blocked and stopped, which are one dot. Both themes:
+an unpainted part shows the surface under the dot (the row, a selected row, the compact disc),
+and a painted one is the state's token, as the theme gives it. `intent_dot` maps its `filled` to
+Solid or Ring and keeps an intent's own tokens; a Sent intent's dot is its agent's `agent_dot`;
+`card_dot` is Solid.
 
 **Drawing.** Paths: Half paints the ring's outlines with a content mask above the box's centre and
 the solid outline with one below it (`window.with_content_mask`); Split paints the solid outline
@@ -205,7 +254,8 @@ twice, masked to above and below the band. The circle stays quads: Half is the r
 disc div, each inside a box with `overflow_hidden` that keeps its half; Split is the disc in two
 such boxes, one each side of the band. A test reading a dot's color reads a quarter of the box
 below its centre, which is painted in every fill but Ring. Docs that call the fill a "shape"
-(`agents/mod.rs` ~24, `DotStyle`'s doc) say "fill".
+(`agents/mod.rs` ~24, `DotStyle`'s doc) say "fill", and the agents pane's "a held program is told
+by its name, never by the dot" says when an agent is blocked.
 
 ## Approaches considered
 
@@ -225,8 +275,11 @@ of our own (the repo embeds no SVG copy; two files per shape).
   the shoelace area within 80% to 101% of the circle's, the hole the outline halved, the
   square's top edge horizontal; the middle of each height; Split's band 0.25 d with two pieces at
   least 0.3 d tall, and Half's filled part at least 0.35 d with the hole's upper half above the cut.
-- `tests/view_models.rs`: each state's fill (the table in section 6), and any two states differ in
-  fill or dimming; `tests/intent_vm.rs`: an intent's own dots are Solid or Ring.
+- `tests/view_models.rs`: each state's token and fill (the table in section 6); any two of the
+  five state kinds differ in fill or dimming; `agent_dot` gives stopped's dot to an idle or done
+  agent whose program is warned of and the state's own dot to every other, and a blocked row
+  keeps its state's kind and words. `tests/intent_vm.rs`: an intent's own dots are Solid or Ring,
+  and a Sent intent's dot is its agent's `agent_dot`.
 - `tests/workspace_runtimes.rs`, `tests/workspaces_older_app.rs`: `next_shape`; Add gives the
   next; a file without `shape` reads circle, triangle, square and writes them at the next save;
   removing the first keeps the second's shape; a pair's survivor becomes the circle; a sixth
@@ -237,12 +290,17 @@ of our own (the repo embeds no SVG copy; two files per shape).
 - UI (`agents_pane.rs`, `intents_pane.rs`, `chat_ui.rs`, `several_runtimes.rs` and its two-runtime
   fixture): `dot-triangle-solid` in the row, marker, header, card and selector with the second
   runtime shown; with one, `dot-circle-<fill>` per state, a done and a stopped dot painted in
-  their tokens a quarter of the box below the centre (the three tests that read a done or stopped
-  dot's centre today move there: `agents_pane.rs`'s `a_row_paints_its_agent_color_and_its_status_token`
-  and `the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it`, `intents_pane.rs`'s
-  `a_card_shows_slug_title_meta_and_preview`). An Add or a removal on the open Workspace redraws
-  the open shell's dots and labels. `text_scale.rs`, smallest and
-  largest text: a shape's extent (centre ± 0.7 d) lies inside its row, left of the name.
+  their tokens a quarter of the box below the centre (the four tests that read a done or stopped
+  dot's centre today move there: `agents_pane.rs`'s `a_row_paints_its_agent_color_and_its_status_token`,
+  `the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it` and
+  `a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state`, `intents_pane.rs`'s
+  `a_card_shows_slug_title_meta_and_preview`; the tests that pin `status-info` for working take
+  `status-ok`). An idle agent whose program cannot run and a done one whose program is held draw
+  `dot-circle-split` in `status-error` in the row, the marker, the chat header and a Sent card; a
+  working one stays `dot-circle-solid` in `status-ok`; nothing stands between the agent's name and
+  its program's. An Add or a removal on the open Workspace redraws the open shell's dots and
+  labels. `text_scale.rs`, smallest and largest text: a shape's extent (centre ± 0.7 d) lies
+  inside its row, left of the name.
 - A path's color is not read headlessly: it is the `color` argument the circle's quad gets.
 
 ## Compatibility
@@ -262,11 +320,13 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no
   other runtime of its Workspace has, and after five the one fewest have; it keeps it when others
   are removed. With one runtime every dot is a circle. Whatever its shape, the dot's colour and
-  fill say the agent's state: filled while it works, faded while its turn is quiet, hollow while
-  idle, filled below its centre and hollow above when done, and cut across the middle when it stopped
-  unexpectedly. The Runtime selector's menu, the runtime's popover and the runtime's row on the
-  start page show each runtime's shape before its name, and a screen reader hears the runtime
-  with each agent and intent: "Mercury, working, on build box"."
+  fill say the agent's state: green while it works, faded while its turn is quiet, yellow and
+  half filled while it waits for your next message, red and cut across the middle when it stopped
+  unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays
+  green while its program is held or cannot run. The Runtime selector's menu, the runtime's
+  popover and the runtime's row on the start page show each runtime's shape before its name, and
+  a screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on
+  build box"."
 - The selector's first bullet: "Each row starts with the runtime's shape, then its name, and has
   nothing more: no count or word, since only the runtime shown has a connection."
 - "The list's file", after `isolation`: "`shape`: `"circle"`, `"triangle"`, `"square"`,
@@ -276,16 +336,22 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   given. To change a shape, edit it while SmithAgents is closed."
 - "Not built / known gaps": "**A runtime's shape is changed only in the list's file.**" A manual
   check: "At 100% and 200% scale, in both themes, the five shapes read apart filled, hollow,
-  faded, half-filled and cut (the pentagon from the circle too), and a hollow triangle and star
-  still show their hole."
+  faded, half-filled and cut (the pentagon from the circle too), a hollow triangle and star
+  still show their hole, and a yellow half-filled dot reads on a row and on a selected row."
 
 `docs/limits.md` ~131: the popover's first line is "drawn after the runtime's shape while the
 Workspace has two or more runtimes".
 
+`docs/agent-programs.md`, the app's part (written with agent programs in the app): the row's
+sentence loses its warning mark, and where it says the dot keeps the agent's state it says: "An
+idle or done agent's dot is red and cut across the middle while its program is held or cannot
+run; an agent at work stays green."
+
 ## The plan, and what is left to the builder
 
-One plan, seven tasks (the plan's file says them). Building waits for agent programs in the app
-to merge, since both edit `view_models.rs` and `agents/mod.rs` **[decision 367]**. Left to the
+One plan, eight tasks (the plan's file says them). Building waits for agent programs in the app
+to merge, since both edit `view_models.rs` and `agents/mod.rs`, and blocked reads its
+`RowPrograms` **[decisions 367, 371]**. Left to the
 builder: names past those above, and the legend's gap after the shape (the menu's own item gap).
 
 ## Risks
@@ -298,6 +364,12 @@ builder: names past those above, and the legend's gap after the shape (the menu'
   runtimes apart across a switch, and in the legend, not yet row from row.
 - **Merges:** B3 plan 4 and the multi-repository app plan touch `agents/mod.rs`,
   `view_models.rs` and `workspaces.rs`; whichever merges second takes `main`.
+- **A working agent whose program is warned of** stays green, and with the triangle gone its
+  line 1 tells the warning by the program name's `status-warn` tone against a non-default
+  program's muted tone: colour alone on the row, as decision 368 found (the label and the card
+  say it in words). For the coordinator to rule on.
+- **Yellow on the light theme:** half an 8 px dot in `status-warn` on a light row; the guide's
+  manual check covers it.
 
 ## Calls made for the owner (to verify)
 
@@ -308,8 +380,13 @@ builder: names past those above, and the legend's gap after the shape (the menu'
 5. Intent cards, the selector's dot, its menu, the popover and the start page's rows carry
    shapes; the Workspace's own dot stays a circle.
 6. Sizes match the circle's area (the triangle 81%, capped to fit); hollow is a half-size hole.
-7. Spoken: "<name>, <state>, on <runtime>", and the same for intents.
-8. Decision 313 keeps its aim, not its shapes: done is filled below its centre and hollow above,
-   and stopped is cut across the middle, on every shape (accepted and built here, decision 367).
+7. Spoken: "<name>, <program>, <state>, on <runtime>", and "<title>, <state>, on <runtime>" for
+   intents.
+8. Decision 313 keeps its aim, not its shapes: the fill's colour is your four (decision 371), and
+   done is yellow and half filled, blocked and stopped red and cut across the middle, on every
+   shape (decision 367, revised by 371).
 9. D26's text mark at the row's end is replaced by the shape; its accessible words stay
    (accepted, decision 367).
+10. Blocked is the dot's, not a state of its own: an idle or done agent whose program is held or
+    cannot run, drawn so in the row, the compact marker, the chat header and a Sent intent's
+    card; a working one stays green; line 2, the label and the card keep the state's word.
