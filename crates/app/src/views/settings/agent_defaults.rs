@@ -16,6 +16,7 @@ use super::isolation::{
     IsolationGroup, CPUS_ERROR_ID, ISOLATION_ERROR_ID, MEMORY_ERROR_ID, OWN_IMAGE_ERROR_ID,
 };
 use super::limits::limit_error_id;
+use super::operation_caps::OperationCapsGroup;
 use super::radio_group::Paint;
 use super::sandbox::{SandboxGroup, BOX_POLICY_ERROR_ID, BOX_TOOLS_ERROR_ID, SANDBOX_ERROR_ID};
 use super::sandbox_routes::ROUTE_ERROR_ID;
@@ -40,7 +41,7 @@ pub const QUEUE_LIMIT_HELP_ID: &str = "queue-limit-help";
 pub const QUEUE_LIMIT_ERROR_ID: &str = "queue-limit-error";
 
 /// What a button says while the model has no defaults to show.
-pub(super) const UNAVAILABLE_LABEL: &str = "Unavailable";
+pub const UNAVAILABLE_LABEL: &str = "Unavailable";
 
 /// Element id of `limit`'s entry in the menu ("queue-limit-none" or
 /// "queue-limit-<n>").
@@ -258,6 +259,7 @@ pub(super) struct AgentDefaultsSection {
     appearance: Entity<AppearanceState>,
     intents: Entity<IntentsState>,
     coordinator: Entity<DefaultsCoordinator>,
+    caps: Entity<OperationCapsGroup>,
     isolation: Entity<IsolationGroup>,
     sandbox: Entity<SandboxGroup>,
     _subscriptions: Vec<Subscription>,
@@ -268,6 +270,7 @@ impl AgentDefaultsSection {
         appearance: Entity<AppearanceState>,
         intents: Entity<IntentsState>,
         coordinator: Entity<DefaultsCoordinator>,
+        caps: Entity<OperationCapsGroup>,
         isolation: Entity<IsolationGroup>,
         sandbox: Entity<SandboxGroup>,
         cx: &mut Context<Self>,
@@ -276,6 +279,7 @@ impl AgentDefaultsSection {
             cx.observe(&appearance, |_, _, cx| cx.notify()),
             cx.observe(&intents, |_, _, cx| cx.notify()),
             cx.observe(&coordinator, |_, _, cx| cx.notify()),
+            cx.observe(&caps, |_, _, cx| cx.notify()),
             cx.observe(&isolation, |_, _, cx| cx.notify()),
             cx.observe(&sandbox, |_, _, cx| cx.notify()),
         ];
@@ -283,6 +287,7 @@ impl AgentDefaultsSection {
             appearance,
             intents,
             coordinator,
+            caps,
             isolation,
             sandbox,
             _subscriptions: subscriptions,
@@ -336,6 +341,7 @@ impl Render for AgentDefaultsSection {
                 .text_xs()
                 .text_color(paint.muted_foreground),
             )
+            .child(self.caps.clone())
             .child(self.isolation.clone())
             .child(self.sandbox.clone())
     }

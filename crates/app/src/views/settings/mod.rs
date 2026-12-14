@@ -5,6 +5,8 @@ mod agent_defaults;
 mod appearance;
 mod isolation;
 mod limits;
+mod operation_caps;
+mod operations;
 mod program_command;
 mod radio_group;
 mod repositories;
@@ -30,19 +32,22 @@ use crate::secrets_vm::OPEN_SECRETS_LABEL;
 use crate::shell::SETTINGS_PANEL;
 use crate::shell_state::{AppearanceState, ChromeEvent, ChromeState, RightView, ShellServices};
 use crate::view_models::SettingsSection;
+use crate::views::operations_watch::OperationsWatch;
 use crate::views::pane_heading;
 use crate::views::rail::RailEntry;
 
 use agent_defaults::{AgentDefaultsSection, DefaultsCoordinator};
 use appearance::AppearanceSection;
 use limits::LimitsSection;
+use operation_caps::OperationCapsGroup;
+use operations::OperationsSection;
 use radio_group::Paint;
 use repositories::RepositoriesSection;
 use sign_ins::SignInsSection;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,
-    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
+    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID, UNAVAILABLE_LABEL,
 };
 pub use appearance::{
     init, SelectNextOption, SelectPreviousOption, FONT_LABEL, FONT_OPTIONS_ID, RADIO_KEY_CONTEXT,
@@ -59,6 +64,17 @@ pub use isolation::{
 pub use limits::{
     limit_error_id, limit_item_id, BUDGETS_HELP_ID, LIMITS_CAPTION_ID, LIMITS_HELP_ID,
     LIMITS_NOW_ID,
+};
+pub use operation_caps::{
+    cap_default_item_id, CAPS_CEILING_ID, CAPS_ERROR_ID, CAPS_NOTE_ID, CAPS_TRY_AGAIN_ID,
+    OPERATION_CAPS_GROUP_ID, RECORD_CAP_DEFAULT_HELP_ID, RECORD_CAP_DEFAULT_ID,
+    RUN_CAP_DEFAULT_HELP_ID, RUN_CAP_DEFAULT_ID,
+};
+pub use operations::{
+    operation_delete_id, operation_edit_id, operation_failure_id, operation_row_id,
+    OPERATIONS_LINE_ID, OPERATIONS_NOTE_ID, OPERATIONS_TRY_AGAIN_ID, OPERATION_DELETE_CANCEL_ID,
+    OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_LABEL, OPERATION_DELETE_TEXT_ID,
+    OPERATION_DELETE_TITLE_ID, OPERATION_EDIT_LABEL,
 };
 pub use repositories::{
     repo_host_id, repo_meta_tag_id, repo_row_id, repo_source_control_id, repo_switch_error_id,
@@ -135,11 +151,17 @@ pub struct SettingsPane {
     secrets: Entity<SecretsSection>,
     repositories: Entity<RepositoriesSection>,
     limits: Entity<LimitsSection>,
+    operations: Entity<OperationsSection>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsPane {
-    pub fn new(services: ShellServices, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        services: ShellServices,
+        operations_watch: Entity<OperationsWatch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         let secrets_header_focus = cx.focus_handle();
         let sign_ins_header_focus = cx.focus_handle();
@@ -150,11 +172,14 @@ impl SettingsPane {
         let isolation =
             cx.new(|cx| IsolationGroup::new(&services, coordinator.clone(), window, cx));
         let sandbox = cx.new(|cx| SandboxGroup::new(&services, coordinator.clone(), window, cx));
+        let caps =
+            cx.new(|cx| OperationCapsGroup::new(&services, operations_watch.clone(), window, cx));
         let agent_defaults = cx.new(|cx| {
             AgentDefaultsSection::new(
                 services.appearance.clone(),
                 services.intents.clone(),
                 coordinator.clone(),
+                caps,
                 isolation,
                 sandbox,
                 cx,
@@ -172,6 +197,8 @@ impl SettingsPane {
                 cx,
             )
         });
+        let operations =
+            cx.new(|cx| OperationsSection::new(services.clone(), operations_watch, cx));
 
         let subscriptions = vec![
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
@@ -200,6 +227,7 @@ impl SettingsPane {
             secrets,
             repositories,
             limits,
+            operations,
             _subscriptions: subscriptions,
         }
     }
@@ -208,9 +236,9 @@ impl SettingsPane {
         &self.secrets
     }
 
-    /// Observes all 6 child section entities (`appearance`, `agent_defaults`,
-    /// `sign_ins`, `secrets`, `repositories`, `limits`) to verify pure-render
-    /// isolation.
+    /// Observes all 7 child section entities (`appearance`, `agent_defaults`,
+    /// `sign_ins`, `secrets`, `repositories`, `limits`, `operations`) to
+    /// verify pure-render isolation.
     pub fn observe_child_sections(
         &self,
         on_notify: impl Fn() + Clone + 'static,
@@ -229,7 +257,8 @@ impl SettingsPane {
             watch(&self.sign_ins, on_notify.clone(), cx),
             watch(&self.secrets, on_notify.clone(), cx),
             watch(&self.repositories, on_notify.clone(), cx),
-            watch(&self.limits, on_notify, cx),
+            watch(&self.limits, on_notify.clone(), cx),
+            watch(&self.operations, on_notify, cx),
         ]
     }
 
@@ -379,6 +408,7 @@ impl Render for SettingsPane {
                     SettingsSection::Secrets => self.secrets.clone().into_any_element(),
                     SettingsSection::Repositories => self.repositories.clone().into_any_element(),
                     SettingsSection::Limits => self.limits.clone().into_any_element(),
+                    SettingsSection::PromptOperations => self.operations.clone().into_any_element(),
                 };
                 self.section(section, content, &paint, cx)
             })

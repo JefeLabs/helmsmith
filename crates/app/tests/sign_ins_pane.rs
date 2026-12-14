@@ -74,8 +74,9 @@ use smithagents_core::sign_ins::{
 /// How long a command may go unanswered in these tests.
 const TIMEOUT: Duration = Duration::from_millis(200);
 /// Tall enough for every section, so each row of Sign-ins is painted, with
-/// the room the Isolation and Sandbox groups of Agent defaults take.
-const TALL: f32 = 4800.;
+/// the room the caps, Isolation and Sandbox groups of Agent defaults and the
+/// Prompt-based operations section take.
+const TALL: f32 = 5850.;
 
 const CLAUDE: &str = "agents:claude_code";
 const VAULT: &str = "provider:fake-vault";
@@ -283,6 +284,7 @@ fn the_section_sits_before_secrets_and_shows_each_row(cx: &mut TestAppContext) {
             SettingsSection::Secrets,
             SettingsSection::Repositories,
             SettingsSection::Limits,
+            SettingsSection::PromptOperations,
         ]
     );
     let opened = open(cx);

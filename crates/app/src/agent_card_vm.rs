@@ -4,9 +4,13 @@
 
 use smithagents_core::agent::Agent;
 use smithagents_core::intent::{AgentDefaults, Intent};
+use smithagents_core::prompt_operation::OperationCall;
 
+use crate::call_vm::{records_text, started_automatically};
 use crate::chat_vm::run_settings;
 use crate::intent_vm::{body_text, plain_text};
+use crate::plugins_model::PluginsModel;
+use crate::tools_vm::{shown_text, MAX_SHOWN_LABEL_CHARS};
 use crate::view_models::{capitalized, state_kind, state_label};
 use crate::workspace_vm::clean_line;
 
@@ -20,6 +24,27 @@ pub const MODEL_LABEL: &str = "Model";
 pub const THINKING_LABEL: &str = "Thinking";
 /// The detail that says how the agent's work is kept apart, and its branch.
 pub const FOLDER_LABEL: &str = "Folder";
+/// The detail that names the prompt-based operation that made the agent.
+pub const OPERATION_LABEL: &str = "Operation";
+
+/// `("Operation", "<label>[, on <records>][, when an alert opened]")` for the
+/// call that made the agent: its label as one clean line, what it was given
+/// ([`records_text`]) when it was given a record, and whether an alert
+/// started it when it opened.
+pub fn operation_detail(call: &OperationCall, plugins: &PluginsModel) -> (&'static str, String) {
+    let label = shown_text(&call.label, MAX_SHOWN_LABEL_CHARS);
+    let on = if call.record_count == 0 {
+        String::new()
+    } else {
+        format!(", on {}", records_text(call, plugins))
+    };
+    let when = if started_automatically(call) {
+        ", when an alert opened"
+    } else {
+        ""
+    };
+    (OPERATION_LABEL, format!("{label}{on}{when}"))
+}
 
 /// What the card shows of an agent.
 #[derive(Clone, PartialEq, Eq)]
@@ -38,7 +63,8 @@ pub struct AgentCardVm {
     /// then draws no body); else the state's words.
     pub body: String,
     /// `(label, value)` in the order Runtime, Program, Model, Thinking,
-    /// Folder; a row without a value is left out.
+    /// Folder; a row without a value is left out. The card of an agent a
+    /// prompt-based operation made adds Operation ([`operation_detail`]).
     pub details: Vec<(&'static str, String)>,
 }
 

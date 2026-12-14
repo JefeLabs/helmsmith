@@ -277,7 +277,7 @@ Two caps bound what [prompt-based operations](plugins.md#prompt-based-operations
 - **The record cap**: how many records a call over a selection or a dataset hands its agent; the rest are left out, and the message says how many. The default is 2,000. An operation can have its own (`record_cap`: 1 to 100,000, or no limit), set where the operation is made.
 - **The run cap**: how many automatic runs a monitor's operation makes in the last 24 hours. The default is 5. A monitor's operation can have its own (`run_cap`: 1 to 1,000, or no limit), set with it on the monitor (`PUT /v1/monitors/{id}/on-alert`).
 
-The defaults are read with `GET /v1/settings/operation-caps` and set with `PUT` there, with both members: `{"record_cap": 2000, "run_cap": 5}`. A blank (`null`) is no limit, and a `0` is read as blank. They are not in the app yet.
+The defaults are read with `GET /v1/settings/operation-caps` and set with `PUT` there, with both members: `{"record_cap": 2000, "run_cap": 5}`. A blank (`null`) is no limit, and a `0` is read as blank. In the app they are in Settings, `Agent defaults`, under **Agents working at once** ([prompt-based operations in the app](plugins.md#prompt-based-operations-in-the-app)).
 
 Whatever the run caps say, a blank one included, a daemon starts at most **50 automatic runs in 24 hours** over all its monitors, and no setting raises that. The run cap and this ceiling both count runs still starting and runs that failed, never runs that were not run.
 

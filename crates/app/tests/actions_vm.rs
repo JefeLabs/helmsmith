@@ -274,11 +274,11 @@ fn the_selection_bars_words() {
     assert_eq!(selection_count_text(49), "49 selected");
     assert_eq!(
         selection_count_text(50),
-        "50 selected, the most one action takes"
+        "50 selected, the most a selection takes"
     );
     assert_eq!(
         SELECTION_FULL_TEXT,
-        "An action takes at most 50 records. Clear some to select another."
+        "A selection takes at most 50 records. Clear some to select another."
     );
     assert_eq!(CLEAR_LABEL, "Clear");
 }

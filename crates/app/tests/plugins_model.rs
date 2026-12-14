@@ -177,6 +177,23 @@ fn nothing_is_known_before_a_load_or_after_a_failed_one() {
 }
 
 #[test]
+fn a_read_that_failed_is_told_from_one_not_answered_yet() {
+    let mut m = connected();
+    assert!(!m.plugins().known());
+    assert!(!m.plugins().unreadable(), "not read yet");
+    m.apply(Action::PluginsUnknown);
+    assert!(m.plugins().unreadable(), "the read failed");
+    m.apply(Action::PluginsLoaded {
+        plugins: vec![github_status()],
+        tools: github_tools(),
+    });
+    assert!(!m.plugins().unreadable(), "read since");
+    m.apply(Action::ConnectionChanged(Connection::Reconnecting));
+    m.apply(Action::PluginsUnknown);
+    assert!(m.plugins().unreadable(), "the next connect's read failed");
+}
+
+#[test]
 fn only_what_changes_the_plugins_held_counts_as_a_change() {
     let mut m = connected();
     let r = m.revision();

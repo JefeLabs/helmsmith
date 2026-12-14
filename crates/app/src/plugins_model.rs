@@ -19,12 +19,20 @@ pub struct PluginsModel {
     /// Each resource's data revision, by plugin and kind. Never lowered, and
     /// kept when the statuses are dropped, so a value is never seen twice.
     revisions: BTreeMap<(String, String), u64>,
+    /// A `PluginsUnknown` was applied, and no `PluginsLoaded` since.
+    unreadable: bool,
 }
 
 impl PluginsModel {
     /// A `PluginsLoaded` was applied, and no `PluginsUnknown` since.
     pub fn known(&self) -> bool {
         self.statuses.is_some()
+    }
+
+    /// The plugins could not be read: a `PluginsUnknown` was applied, and no
+    /// `PluginsLoaded` since. Not known and not unreadable is not read yet.
+    pub fn unreadable(&self) -> bool {
+        self.unreadable
     }
 
     /// The tools in the daemon's rail order; empty while not known.
@@ -48,6 +56,27 @@ impl PluginsModel {
             .resources
             .iter()
             .find(|r| r.kind == kind)
+    }
+
+    /// The roles the resources of `shape` give their fields, each once, in
+    /// plugin order then field order. Every plugin held counts, whatever its
+    /// state, as the daemon's check of a shape operation's placeholders
+    /// reads every plugin's resources.
+    pub fn shape_roles(&self, shape: &str) -> Vec<String> {
+        let mut roles: Vec<String> = Vec::new();
+        let fields = self
+            .statuses
+            .iter()
+            .flatten()
+            .flat_map(|plugin| &plugin.resources)
+            .filter(|resource| resource.shape.as_deref() == Some(shape))
+            .flat_map(|resource| &resource.fields);
+        for role in fields.filter_map(|field| field.role.as_ref()) {
+            if !roles.contains(role) {
+                roles.push(role.clone());
+            }
+        }
+        roles
     }
 
     /// Moves when the resource's records may have changed; 0 before. It is
@@ -83,12 +112,15 @@ impl PluginsModel {
         }
         self.statuses = Some(plugins);
         self.tools = tools;
+        self.unreadable = false;
         changed
     }
 
-    /// Drops the statuses and the tools (a `PluginsUnknown`); returns
-    /// whether any were held.
+    /// Drops the statuses and the tools (a `PluginsUnknown`), which are now
+    /// unreadable; returns whether any were held. Being unreadable alone is
+    /// no change: the link sends `PluginsUnknown` before it says connected.
     pub(crate) fn forget(&mut self) -> bool {
+        self.unreadable = true;
         let held = self.statuses.take().is_some() || !self.tools.is_empty();
         self.tools.clear();
         held

@@ -89,8 +89,8 @@ use crate::layout_store::{
 };
 use crate::link::{
     AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
-    IntentCommands, LinkConfig, MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands,
-    SignInCommands, ToolCommands, VocabularyCommands,
+    IntentCommands, LinkConfig, MonitorCommands, OperationCommands, ProgramCommands,
+    SandboxCommands, SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, ShellModel};
 use crate::notifier::Notifier;
@@ -120,6 +120,7 @@ use crate::views::dock_skin::{unpainted_handle, ShellDockSkin, SurfaceOf};
 use crate::views::feedback::{Annotator, FeedbackPane, HoldButton, HoldEvent};
 use crate::views::hosts_watch::HostsWatch;
 use crate::views::intents::{IntentsPane, Screen as IntentScreen};
+use crate::views::operations_watch::OperationsWatch;
 use crate::views::rail::{
     rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_WIDTH,
 };
@@ -424,6 +425,11 @@ pub struct ShellOptions {
     /// and alerts read, a monitor made, edited, deleted, turned on or off, a
     /// mute); `None` sends them through the link.
     pub monitor_commands: Option<Rc<dyn MonitorCommands>>,
+    /// Replaces the daemon link for the commands about prompt-based
+    /// operations (the lists read, an operation saved or deleted, a call's
+    /// preview and start, the caps set, a monitor's operation set or taken
+    /// off); `None` sends them through the link.
+    pub operation_commands: Option<Rc<dyn OperationCommands>>,
     /// Replaces the daemon link for what the fields sheet asks of a plugin's
     /// vocabulary (its overrides read, saved, and the daemon's words); `None`
     /// sends them through the link.
@@ -519,6 +525,9 @@ pub struct Shell {
     alerts_watch: Entity<AlertsWatch>,
     /// Reads each repository's host for the model.
     hosts_watch: Entity<HostsWatch>,
+    /// Reads the daemon's prompt-based operations, follow-ups, caps and
+    /// calls for the model.
+    operations_watch: Entity<OperationsWatch>,
     /// The Changes view, which the bottom pane draws in a tool's place.
     changes: Entity<ChangesView>,
     /// The Alerts view, which the bottom pane draws in a tool's place too.
@@ -578,6 +587,7 @@ impl Shell {
             sign_in_commands,
             program_commands,
             monitor_commands,
+            operation_commands,
             vocabulary_commands,
             chat_commands,
             agent_tool_commands,
@@ -661,6 +671,7 @@ impl Shell {
         let sign_in_compat = sign_in_commands.clone();
         let program_compat = program_commands.clone();
         let monitor_compat = monitor_commands.clone();
+        let operation_compat = operation_commands.clone();
         let vocabulary_compat = vocabulary_commands.clone();
         let host_compat = host_commands.clone();
         let sandbox_compat = sandbox_commands.clone();
@@ -694,6 +705,9 @@ impl Shell {
             }
             if let Some(commands) = monitor_commands {
                 conn.set_monitor_commands(commands);
+            }
+            if let Some(commands) = operation_commands {
+                conn.set_operation_commands(commands);
             }
             if let Some(commands) = vocabulary_commands {
                 conn.set_vocabulary_commands(commands);
@@ -742,6 +756,9 @@ impl Shell {
             if let Some(commands) = monitor_compat {
                 compat.set_monitor_commands(commands);
             }
+            if let Some(commands) = operation_compat {
+                compat.set_operation_commands(commands);
+            }
             if let Some(commands) = vocabulary_compat {
                 compat.set_vocabulary_commands(commands);
             }
@@ -789,7 +806,9 @@ impl Shell {
             skin.set_toggle_button_visible(false, cx);
         }
         let center = cx.new(|cx| CenterPanel::new(services.clone(), window, cx));
-        let settings = cx.new(|cx| SettingsPane::new(services.clone(), window, cx));
+        let operations_watch = cx.new(|cx| OperationsWatch::new(services.clone(), cx));
+        let settings =
+            cx.new(|cx| SettingsPane::new(services.clone(), operations_watch.clone(), window, cx));
         let intents = cx.new(|cx| IntentsPane::new(services.clone(), window, cx));
         let left_pane = cx.new(|cx| AgentsPane::new(services.clone(), window, cx));
         let feedback = cx.new(|cx| Feedback::new(feedback.unwrap_or_default(), cx));
@@ -882,6 +901,8 @@ impl Shell {
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.observe_in(&services.plugins, window, |this, _, window, cx| {
                 this.runs_watch
+                    .update(cx, |watch, cx| watch.tell_news(window, cx));
+                this.operations_watch
                     .update(cx, |watch, cx| watch.tell_news(window, cx));
                 this.materialize_bottom_tool(window, cx);
                 this.materialize_right_tool(window, cx);
@@ -1093,6 +1114,7 @@ impl Shell {
             runs_watch,
             alerts_watch,
             hosts_watch,
+            operations_watch,
             changes,
             alerts,
             this: cx.weak_entity(),
@@ -1134,6 +1156,11 @@ impl Shell {
     /// The watch that reads each repository's host.
     pub fn hosts_watch(&self) -> &Entity<HostsWatch> {
         &self.hosts_watch
+    }
+
+    /// The watch that reads the daemon's prompt-based operations.
+    pub fn operations_watch(&self) -> &Entity<OperationsWatch> {
+        &self.operations_watch
     }
 
     pub fn agents_pane(&self) -> &Entity<AgentsPane> {

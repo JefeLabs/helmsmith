@@ -15,10 +15,17 @@
 //! Only when the model knows its lists do the sections say `No open alerts.`
 //! and `No monitors yet. …`, each under its own heading.
 //!
-//! The rows' buttons ([`buttons`]) mute, turn on and off and delete; what
-//! they send and what comes of it is [`commands`]'s. `Show recovered` reads
-//! the newest recovered alerts into this view and draws them under the open
-//! ones.
+//! The rows' buttons ([`buttons`]) mute, turn on and off and delete, an
+//! open alert's row offers its prompt-based operations, and a monitor's row
+//! offers `When it alerts…`, the sheet of what it runs when it alerts
+//! ([`crate::views::on_alert_sheet`]); what the commands send and what comes
+//! of it is [`commands`]'s. `Show recovered` reads the newest recovered
+//! alerts into this view and draws them under the open ones.
+//!
+//! A monitor's row says what it runs when it alerts, its run cap and its
+//! automatic runs in the last 24 hours, and the daemon's note, once the
+//! follow-ups and the operations are known; an open alert's row says what
+//! the newest call started from it did. Neither line changes the row's name.
 
 mod buttons;
 mod commands;
@@ -44,6 +51,8 @@ use crate::alerts_vm::{
     OPEN_ALERTS_HEADING, UNREAD_TEXT,
 };
 use crate::model::Connection;
+use crate::on_alert_vm::{alert_line, follow_up_lines};
+use crate::operations::OperationsModel;
 use crate::shell_state::{ConnectionEvent, ShellServices};
 use crate::table_vm::{Cell, LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -165,6 +174,22 @@ pub fn monitor_state_dot_id(id: &str) -> ElementId {
     ElementId::Name(format!("alerts-monitor-{id}-state").into())
 }
 
+/// A monitor's `When it alerts…`, which opens the sheet of what it runs
+/// when it alerts.
+pub fn monitor_on_alert_id(id: &str) -> ElementId {
+    ElementId::Name(format!("alerts-monitor-{id}-on-alert").into())
+}
+
+/// Line `n` of what a monitor runs when it alerts (a `Label`).
+pub fn monitor_follow_up_line_id(id: &str, n: usize) -> ElementId {
+    ElementId::Name(format!("alerts-monitor-{id}-follow-up-{n}").into())
+}
+
+/// What the newest call started from an alert did (a `Label`).
+pub fn alert_operation_line_id(id: AlertId) -> ElementId {
+    ElementId::Name(format!("alerts-alert-{id}-operation").into())
+}
+
 /// The Alerts view.
 pub struct AlertsView {
     services: ShellServices,
@@ -177,6 +202,9 @@ pub struct AlertsView {
     /// The read of the recovered alerts, and what it gave.
     recovered_read: CommandSlot<()>,
     recovered: Recovered,
+    /// A focus handle for each operation's button of an open alert's row, by
+    /// the alert and the operation's id.
+    operation_focus: HashMap<AlertId, HashMap<String, FocusHandle>>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
 
@@ -201,6 +229,7 @@ impl AlertsView {
             ),
             cx.observe(&services.plugins, |this, _, cx| {
                 this.prune_failures(cx);
+                this.keep_operation_focus(cx);
                 cx.notify()
             }),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
@@ -208,7 +237,7 @@ impl AlertsView {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&watch, |_, _, cx| cx.notify()),
         ];
-        Self {
+        let mut view = Self {
             services,
             watch,
             focus: cx.focus_handle(),
@@ -216,8 +245,11 @@ impl AlertsView {
             failures: HashMap::new(),
             recovered_read: CommandSlot::new(),
             recovered: Recovered::Hidden,
+            operation_focus: HashMap::new(),
             _subscriptions: subscriptions,
-        }
+        };
+        view.keep_operation_focus(cx);
+        view
     }
 }
 
@@ -520,6 +552,14 @@ impl AlertsView {
         let failure = self.failure(&Row::Alert(row.id));
         let label = with_failure(row.accessible_label(), failure.as_deref());
         let buttons = self.alert_buttons(row, cx);
+        // What the newest call started from the alert did.
+        let operation = self
+            .services
+            .plugins
+            .read(cx)
+            .operations()
+            .newest_call_of_alert(row.id)
+            .map(alert_line);
         let native = self.services.appearance.read(cx).native_theme();
         v_flex()
             .id(alert_row_id(row.id))
@@ -546,6 +586,10 @@ impl AlertsView {
                 this.child(cut(row.record.clone(), paint.muted).w_full())
             })
             .child(cut(row.open_for.clone(), paint.muted).w_full())
+            .children(
+                operation
+                    .map(|text| named_line(alert_operation_line_id(row.id), text, paint.muted)),
+            )
             .when_some(row.mute.clone(), |this, mute| {
                 this.child(named_line(alert_mute_line_id(row.id), mute, paint.muted))
             })
@@ -565,6 +609,7 @@ impl AlertsView {
         let failure = self.failure(&Row::Monitor(row.id.clone()));
         let label = with_failure(row.accessible_label(), failure.as_deref());
         let buttons = self.monitor_buttons(row, cx);
+        let follow_up = follow_up_of(self.services.plugins.read(cx).operations(), &row.id);
         let native = self.services.appearance.read(cx).native_theme();
         v_flex()
             .id(monitor_row_id(&row.id))
@@ -600,6 +645,9 @@ impl AlertsView {
                 let id = ElementId::Name(format!("alerts-monitor-{}-note-{n}", row.id).into());
                 named_line(id, note.clone(), paint.muted)
             }))
+            .children(follow_up.into_iter().enumerate().map(|(n, text)| {
+                named_line(monitor_follow_up_line_id(&row.id, n), text, paint.muted)
+            }))
             .child(buttons)
             .children(
                 failure
@@ -620,6 +668,19 @@ fn named_line(id: ElementId, text: String, color: Hsla) -> impl IntoElement {
         .test_support()
         .aria_label(name)
         .w_full()
+}
+
+/// The lines of what monitor `id` runs when it alerts; none while the
+/// follow-ups or the operations are not known (the line would name the
+/// operation from a list that is not known), and none when it runs nothing.
+fn follow_up_of(operations: &OperationsModel, id: &str) -> Vec<String> {
+    if !operations.follow_ups_known() || !operations.known() {
+        return Vec::new();
+    }
+    operations
+        .follow_up(id)
+        .map(|follow_up| follow_up_lines(follow_up, operations))
+        .unwrap_or_default()
 }
 
 /// A row's name: its words, then why its last change did not go through.

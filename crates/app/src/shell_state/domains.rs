@@ -45,11 +45,12 @@ use crate::layout_store::{
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
     AgentCommands, AgentToolCommands, ChatCommands, DaemonLink, FeedbackCommands, HostCommands,
-    IntentCommands, LinkFailure, MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands,
-    SignInCommands, ToolCommands, VocabularyCommands,
+    IntentCommands, LinkFailure, MonitorCommands, OperationCommands, ProgramCommands,
+    SandboxCommands, SecretCommands, SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, Effect, ShellModel};
 use crate::monitors::MonitorsModel;
+use crate::operations::{moves_operations, OperationsModel};
 use crate::persistence::PersistenceWorker;
 use crate::plugins_model::PluginsModel;
 use crate::tabs::{PlaceholderHost, TabError, TabManager, DEFAULT_PAGE_ORIGIN};
@@ -366,6 +367,7 @@ pub struct ConnectionState {
     sign_in_commands: Option<Rc<dyn SignInCommands>>,
     program_commands: Option<Rc<dyn ProgramCommands>>,
     monitor_commands: Option<Rc<dyn MonitorCommands>>,
+    operation_commands: Option<Rc<dyn OperationCommands>>,
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     chat_commands: Option<Rc<dyn ChatCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
@@ -409,6 +411,7 @@ impl ConnectionState {
             sign_in_commands: None,
             program_commands: None,
             monitor_commands: None,
+            operation_commands: None,
             vocabulary_commands: None,
             chat_commands: None,
             host_commands: None,
@@ -592,6 +595,23 @@ impl ConnectionState {
 
     pub(crate) fn set_monitor_commands(&mut self, commands: Rc<dyn MonitorCommands>) {
         self.monitor_commands = Some(commands);
+    }
+
+    /// The commands about prompt-based operations: the injected ones, else
+    /// the link's; `None` while there is neither (a view says it is not
+    /// connected).
+    pub fn operation_commands(&self) -> Option<&dyn OperationCommands> {
+        match &self.operation_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn OperationCommands),
+        }
+    }
+
+    pub(crate) fn set_operation_commands(&mut self, commands: Rc<dyn OperationCommands>) {
+        self.operation_commands = Some(commands);
     }
 
     /// The fields sheet's commands: the injected ones, else the link's;
@@ -1921,6 +1941,7 @@ pub struct PluginsState {
     selected_record: Option<SelectedRecord>,
     action_runs: ActionRunsModel,
     monitors: MonitorsModel,
+    operations: OperationsModel,
     hooks: Rc<SharedHooks>,
     chrome: WeakEntity<ChromeState>,
     compat: Option<WeakEntity<ShellState>>,
@@ -1936,6 +1957,7 @@ impl PluginsState {
             selected_record: None,
             action_runs: ActionRunsModel::default(),
             monitors: MonitorsModel::default(),
+            operations: OperationsModel::default(),
             hooks,
             chrome: WeakEntity::new_invalid(),
             compat: None,
@@ -1965,6 +1987,10 @@ impl PluginsState {
 
     pub fn monitors(&self) -> &MonitorsModel {
         &self.monitors
+    }
+
+    pub fn operations(&self) -> &OperationsModel {
+        &self.operations
     }
 
     pub fn record_tool_listed(&self, record: &SelectedRecord) -> bool {
@@ -2023,6 +2049,7 @@ impl PluginsState {
         self.plugins = model.plugins().clone();
         self.action_runs = model.action_runs().clone();
         self.monitors = model.monitors().clone();
+        self.operations = model.operations().clone();
     }
 
     pub(crate) fn apply_action(&mut self, action: Action) -> bool {
@@ -2054,11 +2081,40 @@ impl PluginsState {
             Action::MonitorUpserted(monitor) => self.monitors.upsert_monitor(monitor),
             Action::MonitorRemoved(id) => self.monitors.remove_monitor(&id),
             Action::AlertUpserted(alert) => self.monitors.upsert_alert(alert),
+            // A call sheet draws whether a read is out.
+            Action::OperationsReadStarted(number) => {
+                let was = self.operations.reading();
+                self.operations.read_started(number);
+                was != self.operations.reading()
+            }
+            // Return what the marks did, so the watch is woken to read and a
+            // call sheet is told when the operations stop being current.
+            Action::OperationsStale => self.operations.mark_stale(),
+            Action::FollowUpsStale => self.operations.mark_follow_ups_stale(),
+            Action::OperationsRead(read) => self.operations.load(read),
+            Action::OperationUpserted(operation) => self.operations.upsert_operation(operation),
+            Action::OperationRemoved(id) => self.operations.remove_operation(&id),
+            Action::FollowUpSet(follow_up) => self.operations.set_follow_up(follow_up),
+            Action::FollowUpRemoved(monitor_id) => self.operations.remove_follow_up(&monitor_id),
+            Action::OperationCapsSet(caps) => self.operations.set_caps(caps),
             Action::Event(event) => match event.kind {
-                kind @ (EventKind::AlertRaised(_)
-                | EventKind::AlertRecovered(_)
-                | EventKind::MonitorUpdated(_)) => self.monitors.apply_event(&kind),
-                EventKind::PluginUpdated(status) => self.plugins.apply_update(status),
+                kind @ (EventKind::AlertRaised(_) | EventKind::AlertRecovered(_)) => {
+                    self.monitors.apply_event(&kind)
+                }
+                // A monitor's change also moves its follow-up: both are told.
+                kind @ EventKind::MonitorUpdated(_) => {
+                    let monitors = self.monitors.apply_event(&kind);
+                    let operations = self.operations.apply_event(&kind);
+                    monitors || operations
+                }
+                kind @ (EventKind::PromptOperationsUpdated {}
+                | EventKind::OperationCallUpdated(_)) => self.operations.apply_event(&kind),
+                EventKind::PluginUpdated(status) => {
+                    let moved = moves_operations(self.plugins.plugin(&status.id), &status);
+                    let applied = self.plugins.apply_update(status);
+                    let marked = moved && self.operations.mark_stale();
+                    applied || marked
+                }
                 EventKind::ResourceSynced {
                     plugin_id,
                     resource,
@@ -2896,7 +2952,9 @@ impl ShellDispatcher {
                     | EventKind::ActionRunUpdated(_)
                     | EventKind::AlertRaised(_)
                     | EventKind::AlertRecovered(_)
-                    | EventKind::MonitorUpdated(_) => {
+                    | EventKind::MonitorUpdated(_)
+                    | EventKind::PromptOperationsUpdated {}
+                    | EventKind::OperationCallUpdated(_) => {
                         if services.plugins.update(cx, |p, _| p.apply_action(action)) {
                             plugins_changed = true;
                         }
@@ -2905,8 +2963,6 @@ impl ShellDispatcher {
                     | EventKind::TurnDelta { .. }
                     | EventKind::SecretsUpdated {}
                     | EventKind::SignInsUpdated {}
-                    | EventKind::PromptOperationsUpdated {}
-                    | EventKind::OperationCallUpdated(_)
                     | EventKind::ProgramsUpdated {} => {}
                 }
                 continue;
@@ -2978,6 +3034,15 @@ impl ShellDispatcher {
                 | Action::ActionRunsUnknown
                 | Action::MonitorsReadStarted
                 | Action::MonitorsStale
+                | Action::OperationsReadStarted(_)
+                | Action::OperationsStale
+                | Action::FollowUpsStale
+                | Action::OperationsRead(_)
+                | Action::OperationUpserted(_)
+                | Action::OperationRemoved(_)
+                | Action::FollowUpSet(_)
+                | Action::FollowUpRemoved(_)
+                | Action::OperationCapsSet(_)
                 | Action::MonitorsLoaded { .. }
                 | Action::MonitorsUnknown
                 | Action::MonitorUpserted(_)

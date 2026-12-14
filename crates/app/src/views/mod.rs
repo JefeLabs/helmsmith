@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod alerts_watch;
 pub mod banner;
 pub mod bottom_pane;
+pub mod call_sheet;
 pub mod center;
 pub mod changes;
 pub mod chat;
@@ -27,6 +28,10 @@ pub mod intents;
 pub(crate) mod keys;
 pub(crate) mod model_text;
 pub mod monitor_sheet;
+pub mod on_alert_sheet;
+pub mod operation_buttons;
+pub mod operation_sheet;
+pub mod operations_watch;
 pub(crate) mod overlay;
 pub mod pull_request_form;
 pub(crate) mod question;
@@ -35,6 +40,7 @@ pub mod record_pane;
 pub mod record_sheet;
 pub mod run_sheet;
 pub mod settings;
+mod sheet_menu;
 pub mod sign_ins;
 pub mod status_bar;
 pub(crate) mod tab_layout;
@@ -46,9 +52,11 @@ pub mod tool_view;
 pub mod workspaces;
 
 use futures::future::{select, Either, LocalBoxFuture};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled, Task, TestSupportExt as _,
+    div, App, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled, Task,
+    TestSupportExt as _, Window,
 };
 
 /// `command`'s answer, or `None` if `timer` (the command timeout) ends first.
@@ -59,6 +67,20 @@ pub(crate) async fn answered<T>(command: LocalBoxFuture<'static, T>, timer: Task
         Either::Left((answer, _)) => Some(answer),
         Either::Right(((), _)) => None,
     }
+}
+
+/// Closes the dialog whose content tracks `content` only while it is the newest dialog, and
+/// says whether it did. The kit closes the newest dialog still open and cannot close a given
+/// one; the newest holds the keyboard (a dialog takes it when it opens and keeps it inside),
+/// so a dialog with the keyboard somewhere in `content` is the newest. A dialog under
+/// another, or with the keyboard outside `content`, stays open: its caller keeps it drawn
+/// until the person closes it.
+pub(crate) fn close_own_dialog(content: &FocusHandle, window: &mut Window, cx: &mut App) -> bool {
+    if !content.contains_focused(window, cx) {
+        return false;
+    }
+    window.close_dialog(cx);
+    true
 }
 
 /// A pane's heading: `title` in small semibold type in `color`, a heading

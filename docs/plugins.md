@@ -1899,8 +1899,9 @@ operation hands records to an agent. It is not a Workspace routine.
   database, `smithagents.db`, and an operation's agent is that daemon's.
   Nothing is shared or copied between runtimes
   ([Workspaces](workspaces.md#what-a-new-runtimes-daemon-starts-without)).
-- **The daemon's side is built; the app's is not.** Everything below is done
-  through [the API](#the-api) ([not built yet](#not-built-yet)).
+- **In the app** they are made, listed, called and set on monitors ([in the
+  app](#prompt-based-operations-in-the-app)). Everything below can also be
+  done through [the API](#the-api).
 
 An operation has an `id`, a `label`, what it **applies to** (a resource of
 one plugin, or a shape, which takes any plugin's resources of that shape) and
@@ -2437,6 +2438,69 @@ that runs by itself only what it needs, and give a monitor over records that
 strangers write (a public repository's issues) an operation only when that is
 what you want.
 
+### Prompt-based operations in the app
+
+The app shows the prompt-based operations of the daemon on the runtime it is
+connected to. Another runtime's daemon keeps its own.
+
+- **Making one.** A table's toolbar has `New prompt-based operation…`. It
+  opens the editor with that table's resource: `Label`, `Applies to` (the
+  resource, or every resource of its shape), `Scope`, `Prompt` with
+  `Insert a field` (the record's fields as placeholders, or `{count}`),
+  `Outcome`, `Repository`, `Program`, `Model`, `Thinking` and `Record cap`.
+  `Model` and `Thinking` show once a program is chosen (not the default), as
+  the composer offers them; until then the line under `Program` says "Choose
+  a program to choose its model and thinking level." A model or a thinking
+  level chosen stays shown, as it is still sent, when its program no longer
+  lists it. The app checks that `Label` and `Prompt` are given; the daemon
+  checks the rest and its sentence is shown as it gave it. Settings has a
+  section, `Prompt-based operations`, that lists them all, a person's own
+  with `Edit…` and `Delete…`, and a plugin's with its plugin's name.
+- **Calling one.** An operation is a button where it applies: a `dataset`
+  one in the table's toolbar (on the records of the view, with its filter
+  and sort), a `selection` one in the selection bar (at most 50 marked
+  records), a `row` one in the Record panel, and on an alert's row the ones
+  that apply to what alerted. The first three of a place are buttons and the
+  rest are under `More operations`. A press opens the call sheet: it shows
+  the message the agent will get, the repository it runs in and how many
+  records go to it, and nothing starts until `Start` is pressed. Enter never
+  presses `Start`. The records are read again at `Start`. When the operation
+  changes while the sheet is open, `Start` waits until the app has read it
+  again. A call made on a selection clears the marks, unless they were
+  changed while `Start` waited.
+- **After `Start`.** The new agent's chat opens (an intent's outcome opens
+  the intent). A sheet closed while `Start` waits opens nothing: a notice in
+  the window says where the agent or the intent is, or why it was not
+  started, unless the runtime was switched meanwhile (the agent is then in
+  that runtime's agents list, the intent in its Intents pane). An agent an
+  operation made says so in its info: `Operation`, the operation's label and
+  the records it was given.
+- **A monitor's operation.** `When it alerts…` on a monitor's row in Alerts
+  sets the operation the daemon runs, with no call sheet, for each alert
+  that monitor raises, and its `Run cap`. The sheet reads what the monitor
+  runs first: `Loading…` while the read is out, and a refusal or no answer
+  says why with `Try again`; nothing can be saved until it answers. A sheet
+  that had read goes back to unread after a drop, as a read that got no
+  answer: `Save` is off until `Try again` answers. Only operations that open
+  a chat are listed: the sheet says "An operation that makes an intent is
+  not listed: a monitor never makes an intent by itself." While the plugins
+  could not be read, nothing is offered and the sheet says "The plugins
+  could not be read, so the operations this monitor can run are not known."
+  The row then says what the monitor runs and how many times it ran in the
+  last 24 hours, and an alert's row says what its operation did. Each run
+  that ends while the app is connected is told once in the window; a burst
+  tells three and counts the rest.
+- **The caps.** Settings, `Agent defaults`, has `Record cap` and `Run cap`
+  under "Agents working at once" ([the
+  caps](limits.md#the-caps-of-prompt-based-operations)). A cap the app could
+  not read shows `Unavailable` and cannot be changed, and a line says why:
+  `Not connected to the daemon`, `The caps could not be read: <reason>` with
+  `Try again`, or `Loading…`. After a drop the caps read stay shown, with
+  `Not connected to the daemon`. A change sends both caps, the other as it
+  was read, and its buttons are off while the caps are read (each time
+  `Agent defaults` comes into view they are read again, as the daemon tells
+  no one when they change) and while a change is out.
+
 ### Going back
 
 A daemon from before prompt-based operations refuses a state database that
@@ -2844,19 +2908,22 @@ resource has more, and `The choices could not be read: <reason>` with a
 button to read them again when they could not be, the field then offering
 nothing rather than an empty list.
 
-**Marks.** While the view's resource has an action of scope `selection`,
-the first cell of each record row of a tool's table (not of a child row) has
-a checkbox. Its click neither selects the row nor shows its detail; the
-keyboard's way is Space on the selected row. At most 50 records are marked:
-a 51st says `An action takes at most 50 records. Clear some to select
-another.` in a notification. While a record is marked, a bar between the
-filter chips and the table says `<n> selected` (`<n> selected, the most one
-action takes` at 50), offers the plugin's actions of scope `selection` for
-the records marked, in the table's order, and has `Clear`. The marks are
+**Marks.** While the view's resource has an action or a prompt-based
+operation of scope `selection`, the first cell of each record row of a
+tool's table (not of a child row) has a checkbox. Its click neither selects
+the row nor shows its detail; the keyboard's way is Space on the selected
+row. At most 50 records are marked: a 51st says `A selection takes at most
+50 records. Clear some to select another.` in a notification. While a
+record is marked, a bar between the filter chips and the table says
+`<n> selected` (`<n> selected, the most a selection takes` at 50), offers
+the plugin's actions and the prompt-based operations of scope `selection`
+for the records marked, in the table's order, and has `Clear`. The marks are
 cleared when the table starts over (a sort, a filter, a retry), and a mark
 whose record the table no longer holds is dropped, so an action never
-applies to a record the person cannot see. They are cleared once the runs
-exist; a question that was cancelled keeps them.
+applies to a record the person cannot see. They are cleared once an
+action's runs exist, or once an operation's `Start` makes its call, unless
+they were changed while `Start` waited; a question or a call sheet that was
+cancelled keeps them.
 
 **The approval sheet.** A remote run's plan is approved in a sheet over the
 window, and the sheet is also a run's detail: a run that awaits no decision
@@ -6359,11 +6426,10 @@ Be aware before relying on these; they do not exist today.
   plugin's tools; an agent's own list of the records that link to it; links
   between two plugins' records; and writing one set of overrides to every
   runtime of a Workspace at once.
-- In the app: the editor of a prompt-based operation, its buttons on a table
-  and an alert's row, the call sheet, a monitor's operation in its sheet, and
-  the caps in Settings (the daemon's side is built: [prompt-based
-  operations](#prompt-based-operations)). A call per record over a
-  selection, and an operation that proposes a plugin action.
+- In the app: a `row` operation on a table's row (it is on the Record
+  panel), a monitor's operation in the monitor's own sheet (it is set from
+  the monitor's row), a call per record over a selection, and an operation
+  that proposes a plugin action.
 - Resetting a plugin's stored records: no route clears them.
 - More secrets providers: a provider fulfilled by the plugin's own code
   (it needs a newer contract), an installed plugin as a provider, and a

@@ -20,7 +20,9 @@ use std::collections::BTreeMap;
 use std::ops::Bound;
 
 use serde::Deserialize as _;
-use smithagents_core::agent::{Agent, AgentState, ChatMessage, Effort, Role, TurnMode};
+use smithagents_core::agent::{
+    Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode,
+};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::parts::{NoticeSeverity, PartKind};
 use smithagents_core::program::{ModelOption, ProgramStatus, ProgramsStatus};
@@ -532,12 +534,22 @@ pub fn model_menu(
     status: Option<&ProgramStatus>,
     defaults: Option<&AgentDefaults>,
 ) -> Option<Menu<String>> {
+    program_model_menu(agent.program, agent.model.as_deref(), status, defaults)
+}
+
+/// [`model_menu`] of a program rather than an agent: what `model_menu(agent, …)` gives is
+/// `program_model_menu(agent.program, agent.model.as_deref(), …)`. `chosen` is the model stored.
+pub fn program_model_menu(
+    program: AgentProgram,
+    chosen: Option<&str>,
+    status: Option<&ProgramStatus>,
+    defaults: Option<&AgentDefaults>,
+) -> Option<Menu<String>> {
     let listed = status.map_or(&[][..], |status| status.models.as_slice());
-    if listed.is_empty() && agent.model.is_none() {
+    if listed.is_empty() && chosen.is_none() {
         return None;
     }
-    let runtime =
-        defaults.and_then(|defaults| defaults.programs.of(agent.program).model.as_deref());
+    let runtime = defaults.and_then(|defaults| defaults.programs.of(program).model.as_deref());
     let first = match runtime {
         Some(id) => {
             let named = listed.iter().find(|option| option.id == id);
@@ -554,14 +566,11 @@ pub fn model_menu(
             .iter()
             .map(|option| (Some(option.id.clone()), model_item(option))),
     );
-    if let Some(stored) = agent
-        .model
-        .as_ref()
-        .filter(|stored| !listed.iter().any(|option| option.id == **stored))
+    if let Some(stored) = chosen.filter(|stored| !listed.iter().any(|option| option.id == *stored))
     {
-        items.push((Some(stored.clone()), stored.clone()));
+        items.push((Some(stored.to_owned()), stored.to_owned()));
     }
-    Some(Menu::of(items, agent.model.clone()))
+    Some(Menu::of(items, chosen.map(str::to_owned)))
 }
 
 /// A listed model's item: its label, and its note after a dot when it has one.
@@ -582,11 +591,22 @@ pub fn effort_menu(
     status: Option<&ProgramStatus>,
     defaults: Option<&AgentDefaults>,
 ) -> Option<Menu<Effort>> {
+    program_effort_menu(agent.program, agent.effort, status, defaults)
+}
+
+/// [`effort_menu`] of a program rather than an agent: what `effort_menu(agent, …)` gives is
+/// `program_effort_menu(agent.program, agent.effort, …)`. `chosen` is the level stored.
+pub fn program_effort_menu(
+    program: AgentProgram,
+    chosen: Option<Effort>,
+    status: Option<&ProgramStatus>,
+    defaults: Option<&AgentDefaults>,
+) -> Option<Menu<Effort>> {
     let listed = status.map_or(&[][..], |status| status.efforts.as_slice());
     if listed.is_empty() {
         return None;
     }
-    let runtime = defaults.and_then(|defaults| defaults.programs.of(agent.program).effort);
+    let runtime = defaults.and_then(|defaults| defaults.programs.of(program).effort);
     let first = match runtime {
         Some(effort) => format!("Default ({})", effort_item(effort)),
         None => "Default thinking".to_owned(),
@@ -597,14 +617,14 @@ pub fn effort_menu(
             .iter()
             .map(|effort| (Some(*effort), effort_item(*effort))),
     );
-    if let Some(stored) = agent.effort.filter(|stored| !listed.contains(stored)) {
+    if let Some(stored) = chosen.filter(|stored| !listed.contains(stored)) {
         items.push((Some(stored), effort_item(stored)));
     }
-    Some(Menu::of(items, agent.effort))
+    Some(Menu::of(items, chosen))
 }
 
 /// A thinking level's item: "Low thinking", "Extra high thinking".
-fn effort_item(effort: Effort) -> String {
+pub(crate) fn effort_item(effort: Effort) -> String {
     format!("{} thinking", effort_label(effort))
 }
 

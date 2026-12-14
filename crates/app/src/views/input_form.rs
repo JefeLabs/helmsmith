@@ -139,6 +139,8 @@ pub struct InputForm {
     problems: Vec<Problem>,
     /// A line of help under a field, by its key.
     helps: HashMap<String, String>,
+    /// Every control is off ([`set_off`](Self::set_off)).
+    off: bool,
     focus: FocusHandle,
     /// One for each box: an edit takes the problem under its field away.
     _edits: Vec<Subscription>,
@@ -239,6 +241,7 @@ impl InputForm {
             slots,
             problems: Vec::new(),
             helps: HashMap::new(),
+            off: false,
             focus: cx.focus_handle(),
             _edits: edits,
         };
@@ -282,6 +285,13 @@ impl InputForm {
         cx.notify();
     }
 
+    /// Turns every box, tick and pick off, or on again: an off control takes
+    /// no edit. A failed reading's `Try again` stays on, as it changes no value.
+    pub fn set_off(&mut self, off: bool, cx: &mut Context<Self>) {
+        self.off = off;
+        cx.notify();
+    }
+
     /// Draws `problems` under their fields, in place of any shown before;
     /// none takes them all away.
     pub fn show_problems(&mut self, problems: Vec<Problem>, cx: &mut Context<Self>) {
@@ -295,6 +305,28 @@ impl InputForm {
         self.slots
             .iter()
             .all(|slot| !matches!(slot.field.kind, FieldKind::Unknown(_)))
+    }
+
+    /// Puts `text` at the caret of field `key`'s box (a line or an area) and
+    /// moves the caret after it; nothing for a field with no box.
+    pub fn insert_text(
+        &mut self,
+        key: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(slot) = self.slots.iter().find(|slot| slot.field.key == key) else {
+            return;
+        };
+        let text = text.to_owned();
+        match &slot.control {
+            Control::Line(input) => input.update(cx, |input, cx| input.insert(text, window, cx)),
+            Control::Area(area) => area.update(cx, |area, cx| area.insert(text, window, cx)),
+            _ => return,
+        }
+        // As an edit typed: the problem under the field goes.
+        self.edited(key, cx);
     }
 
     /// Gives the focus to the first box, or to the form when it has none.
@@ -515,6 +547,7 @@ impl InputForm {
                         .id(id)
                         .aria_label(label)
                         .small()
+                        .disabled(self.off)
                         .into_any_element(),
                 ),
             ),
@@ -527,7 +560,12 @@ impl InputForm {
                         .test_support()
                         .aria_label(label.clone())
                         .w_full()
-                        .child(Textarea::new(area).aria_label(label).small())
+                        .child(
+                            Textarea::new(area)
+                                .aria_label(label)
+                                .small()
+                                .disabled(self.off),
+                        )
                         .into_any_element(),
                 ),
             ),
@@ -538,6 +576,7 @@ impl InputForm {
                         .label(label)
                         .small()
                         .checked(*ticked)
+                        .disabled(self.off)
                         .on_click(cx.listener(move |this, ticked: &bool, _, cx| {
                             this.tick(index, *ticked, cx)
                         }))
@@ -572,7 +611,7 @@ impl InputForm {
                                     .outline()
                                     .small()
                                     .dropdown_caret(true)
-                                    .disabled(!usable),
+                                    .disabled(!usable || self.off),
                                 move |menu, _, _| {
                                     choice_menu(
                                         menu,

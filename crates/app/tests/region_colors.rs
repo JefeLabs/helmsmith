@@ -239,8 +239,20 @@ const OUTSIDE_REGIONS: &[(&str, &str)] = &[
     ("views/run_sheet.rs", "the approval sheet"),
     ("views/monitor_sheet.rs", "the monitor's sheet"),
     (
+        "views/operation_sheet.rs",
+        "the editor of a prompt-based operation, a dialog",
+    ),
+    (
         "views/record_sheet.rs",
         "the sheet of an agent's sandbox records, a dialog",
+    ),
+    (
+        "views/call_sheet.rs",
+        "the call sheet of a prompt-based operation, a dialog, and its notices",
+    ),
+    (
+        "views/on_alert_sheet.rs",
+        "the sheet of what a monitor runs when it alerts, a dialog",
     ),
     ("views/fields_sheet.rs", "the fields sheet"),
     (
@@ -252,6 +264,7 @@ const OUTSIDE_REGIONS: &[(&str, &str)] = &[
         "the pull request's form, a dialog",
     ),
     ("views/action_runs_watch.rs", "the runs' notices"),
+    ("views/operations_watch.rs", "the automatic runs' notices"),
     ("views/agents/close.rs", "Close agent's questions, dialogs"),
     ("views/workspaces/remove.rs", "Remove…'s question, a dialog"),
     (

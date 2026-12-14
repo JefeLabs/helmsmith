@@ -29,10 +29,11 @@ use crate::layout_store::{LeftPaneLayout, MAX_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WID
 use crate::limits_vm::{runtime_info, LocalZone, RuntimeInfoVm};
 use crate::link::{
     AgentCommands, DaemonLink, FeedbackCommands, HostCommands, IntentCommands, LinkFailure,
-    MonitorCommands, ProgramCommands, SandboxCommands, SecretCommands, SignInCommands,
-    ToolCommands, VocabularyCommands,
+    MonitorCommands, OperationCommands, ProgramCommands, SandboxCommands, SecretCommands,
+    SignInCommands, ToolCommands, VocabularyCommands,
 };
 use crate::model::{Action, Connection, ShellModel};
+use crate::operations::OperationsModel;
 use crate::persistence::PersistenceWorker;
 use crate::tool_icons::IconCache;
 use crate::tools_vm::{placement, Placement};
@@ -81,6 +82,7 @@ pub struct ShellState {
     sign_in_commands: Option<Rc<dyn SignInCommands>>,
     program_commands: Option<Rc<dyn ProgramCommands>>,
     monitor_commands: Option<Rc<dyn MonitorCommands>>,
+    operation_commands: Option<Rc<dyn OperationCommands>>,
     vocabulary_commands: Option<Rc<dyn VocabularyCommands>>,
     host_commands: Option<Rc<dyn HostCommands>>,
     sandbox_commands: Option<Rc<dyn SandboxCommands>>,
@@ -243,6 +245,7 @@ impl ShellState {
             sign_in_commands: None,
             program_commands: None,
             monitor_commands: None,
+            operation_commands: None,
             vocabulary_commands: None,
             host_commands: None,
             sandbox_commands: None,
@@ -274,6 +277,11 @@ impl ShellState {
 
     pub fn model(&self) -> &ShellModel {
         &self.model
+    }
+
+    /// The prompt-based operations as the facade's model holds them.
+    pub fn operations(&self) -> &OperationsModel {
+        self.model.operations()
     }
 
     pub fn workspace_name(&self) -> &str {
@@ -462,6 +470,23 @@ impl ShellState {
 
     pub(crate) fn set_monitor_commands(&mut self, commands: Rc<dyn MonitorCommands>) {
         self.monitor_commands = Some(commands);
+    }
+
+    /// The commands about prompt-based operations: the injected ones, else
+    /// the link's; `None` while there is neither (a view says it is not
+    /// connected).
+    pub fn operation_commands(&self) -> Option<&dyn OperationCommands> {
+        match &self.operation_commands {
+            Some(commands) => Some(commands.as_ref()),
+            None => self
+                .link
+                .as_deref()
+                .map(|link| link as &dyn OperationCommands),
+        }
+    }
+
+    pub(crate) fn set_operation_commands(&mut self, commands: Rc<dyn OperationCommands>) {
+        self.operation_commands = Some(commands);
     }
 
     /// The fields sheet's commands: the injected ones, else the link's;

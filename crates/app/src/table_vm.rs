@@ -1228,7 +1228,7 @@ fn refresh_pages(want: usize) -> usize {
 }
 
 /// `<by>:<dir>`, as the daemon reads a sort.
-fn sort_param(sort: &SortInfo) -> String {
+pub(crate) fn sort_param(sort: &SortInfo) -> String {
     format!("{}:{}", sort.by, sort.dir)
 }
 

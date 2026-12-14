@@ -108,6 +108,13 @@
 //! record its button was drawn for. They are in the `plugin_actions`
 //! module, and the starter is [`ActionStarter`].
 //!
+//! Under that row, a row of the prompt-based operations of scope `row` that
+//! apply to the record's resource, offered while the shell is connected,
+//! has operation commands and knows the operations: three buttons and the
+//! rest in a menu, each off while a start waits. A press opens the call
+//! sheet on the record its button was drawn for, while it is still the one
+//! shown. They are in the `operations` module.
+//!
 //! The pane reads the record at every render, so a newer copy
 //! ([`ShellState::refresh_selected`]) shows at once; the detail is worked
 //! out again only when the record, its fields or the time offset change.
@@ -115,6 +122,7 @@
 mod actions;
 mod clone;
 mod links;
+mod operations;
 mod plugin_actions;
 
 pub use self::clone::{
@@ -157,6 +165,7 @@ use crate::shell_state::{ConnectionEvent, RightView, SelectedRecord, ShellServic
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::views::action_start::ActionStarter;
 use crate::views::command_slot::CommandSlot;
+use crate::views::operation_buttons::sync_operation_focus;
 use crate::views::pane_heading;
 
 /// Element id of the panel's frame, which holds its focus.
@@ -173,6 +182,9 @@ pub const RECORD_ACTIONS_ID: &str = "record-actions";
 /// Element id of the row of the record's plugin's actions, under the host
 /// actions' row.
 pub const RECORD_PLUGIN_ACTIONS_ID: &str = "record-plugin-actions";
+/// Element id of the row of the record's prompt-based operations, under the
+/// plugin actions' row.
+pub const RECORD_OPERATIONS_ID: &str = "record-operations";
 /// The text of the pane's notification (a `Label`), as the agents pane's
 /// `NOTICE_ID`.
 pub const RECORD_NOTICE_ID: &str = "record-notice";
@@ -271,6 +283,8 @@ pub(crate) struct RecordPanel {
     opening: Option<Opening>,
     starter: Entity<ActionStarter>,
     action_focus: HashMap<String, FocusHandle>,
+    /// A focus handle for each operation's button, by the operation's id.
+    operation_focus: HashMap<String, FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -337,6 +351,7 @@ impl RecordPanel {
             opening: None,
             starter,
             action_focus: HashMap::new(),
+            operation_focus: HashMap::new(),
             _subscriptions: subscriptions,
         };
         panel.sync_record_view(window, cx);
@@ -369,13 +384,14 @@ impl RecordPanel {
     }
 
     fn update_detail(&mut self, cx: &mut Context<Self>) {
-        let (record, fields, action_ids) = {
+        let (record, fields, action_ids, operation_ids) = {
             let plugins_ref = self.services.plugins.read(cx);
             let Some(record) = plugins_ref.selected_record().cloned() else {
                 self.drawn = None;
                 self.shown = None;
                 self.link_focus.clear();
                 self.action_focus.clear();
+                self.operation_focus.clear();
                 return;
             };
             let fields = plugins_ref
@@ -393,9 +409,11 @@ impl RecordPanel {
                         .collect()
                 })
                 .unwrap_or_default();
-            (record, fields, action_ids)
+            let operation_ids = operations::focus_ids(plugins_ref, &record);
+            (record, fields, action_ids, operation_ids)
         };
         plugin_actions::sync_action_focus(&action_ids, &mut self.action_focus, cx);
+        sync_operation_focus(&operation_ids, &mut self.operation_focus, cx);
         let offset = *self.services.connection.read(cx).now().offset();
         let unchanged = self.drawn.as_ref().is_some_and(|drawn| {
             drawn.record == record && drawn.fields == fields && drawn.offset == offset
@@ -426,6 +444,28 @@ impl RecordPanel {
             offset,
             detail,
         });
+    }
+}
+
+impl RecordPanel {
+    /// The rows under the host actions' row: the plugin's actions, then the
+    /// prompt-based operations.
+    fn plugin_rows(&self, record: &SelectedRecord, cx: &Context<Self>) -> Vec<AnyElement> {
+        let plugin_actions = plugin_actions::row(
+            &self.services.plugins,
+            &self.starter,
+            &self.action_focus,
+            record,
+            cx,
+        );
+        let operations = operations::row(
+            &self.services,
+            self.starter.read(cx).busy(),
+            &self.operation_focus,
+            record,
+            cx,
+        );
+        plugin_actions.into_iter().chain(operations).collect()
     }
 }
 
@@ -679,13 +719,7 @@ impl Render for RecordPanel {
                 })
         });
         let actions = self.actions_row(&drawn.record, &drawn.fields, cx);
-        let plugin_actions = plugin_actions::row(
-            &self.services.plugins,
-            &self.starter,
-            &self.action_focus,
-            &drawn.record,
-            cx,
-        );
+        let plugin_rows = self.plugin_rows(&drawn.record, cx);
         frame.child(
             v_flex()
                 .id(RECORD_SCROLL_ID)
@@ -705,7 +739,7 @@ impl Render for RecordPanel {
                 .children(rows)
                 .children(other)
                 .children(actions)
-                .children(plugin_actions),
+                .children(plugin_rows),
         )
     }
 }

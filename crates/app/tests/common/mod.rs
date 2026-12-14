@@ -10,6 +10,7 @@
 //! [`sandboxes`] stands in for the reads of an agent's sandbox records.
 //! [`bar`] has the steps the tests of the bar above an agent's chat share.
 //! [`sandbox_part`] opens Settings with the Sandbox part, for its view and log tests.
+//! [`operations`] has prompt-based operations, their calls, follow-ups and caps.
 #![allow(dead_code)]
 
 pub mod action_runs;
@@ -21,6 +22,7 @@ pub mod feedback_submit;
 pub mod hosts;
 pub mod intents;
 pub mod monitors;
+pub mod operations;
 pub mod page;
 pub mod programs;
 pub mod remote;

@@ -72,9 +72,10 @@ pub fn open_with_host(
             list_read_only,
             remote,
         },
-        // Tall enough for every section of Settings, with the room the
-        // Isolation and Sandbox groups of Agent defaults take.
-        (1200., 4600.),
+        // Tall enough for every section of Settings, with the room the caps,
+        // Isolation and Sandbox groups of Agent defaults and the Prompt-based
+        // operations section take.
+        (1200., 5650.),
     );
     frame(cx, window);
     // Focus listeners hear only an active window's focus.

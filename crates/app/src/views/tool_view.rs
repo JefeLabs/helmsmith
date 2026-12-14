@@ -33,6 +33,22 @@
 //! nothing. The marks are cleared once the runs exist; a question that was
 //! cancelled keeps them.
 //!
+//! **Prompt-based operations.** While the shell is connected, has operation
+//! commands and knows the operations, and the model holds the view's
+//! resource, the toolbar offers the `dataset` operations that apply to it
+//! after the plugin's actions, and the selection bar the `selection` ones
+//! after its actions ([`operation_buttons`]). The marks are offered while
+//! the resource has a `selection` operation too. A press acts on what is
+//! there at the press: the toolbar's calls the table's own query (its sort
+//! and filter); the selection bar's calls the records marked, in the
+//! table's order, and only while exactly the records drawn are still
+//! marked. Either opens the call sheet ([`crate::views::call_sheet`]) and
+//! nothing when the operation no longer applies there. A call made clears
+//! the marks; a Start refused or unanswered, or a sheet cancelled, keeps
+//! them. The toolbar ends with `New prompt-based operation…` while the
+//! shell is connected, has operation commands and holds the resource: it
+//! opens the editor ([`crate::views::operation_sheet`]) for that resource.
+//!
 //! **Fields.** While the shell is connected, has vocabulary commands and
 //! holds the view's resource, the heading offers `Edit fields…` before
 //! Close: it opens the fields sheet for that resource
@@ -57,6 +73,7 @@
 //! from the `destructive` token.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui_kit::base::actions::{SelectNextColumn, SelectPrevColumn};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -74,6 +91,7 @@ use gpui_kit::{
 };
 use smithagents_core::action::ActionInfo;
 use smithagents_core::plugin::{ResourceStatus, ToolInfo};
+use smithagents_core::prompt_operation::{OperationScope, PromptOperation};
 
 use crate::actions_vm::{
     button_label, selection_actions, selection_count_text, toolbar_actions, Offer, CLEAR_LABEL,
@@ -81,6 +99,10 @@ use crate::actions_vm::{
 use crate::fields_vm::{FieldsRequest, EDIT_FIELDS_LABEL};
 use crate::model::Connection;
 use crate::monitor_form_vm::draft_from_filter;
+use crate::operation_form_vm::draft_from_table;
+use crate::operations_vm::{
+    dataset_target, placed, records_target, resource_operations, CalledOn, NEW_OPERATION_LABEL,
+};
 use crate::shell::TOOL_PANEL;
 use crate::shell_state::{PluginsState, RightView, SelectedRecord, ShellServices};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
@@ -89,7 +111,12 @@ use crate::tools_vm::{
     Placement,
 };
 use crate::views::action_start::{ActionStarter, StarterEvent};
+use crate::views::call_sheet::CallRequest;
 use crate::views::filter_bar::{FilterBar, FilterBarEvent};
+use crate::views::operation_buttons::{
+    focus_keys, open_call, operation_buttons, operation_commands_connected, operations_offered,
+    still_offered, sync_operation_focus, Place, Press, NO_LONGER_OFFERED,
+};
 use crate::views::pane_heading;
 use crate::views::settings::open_secrets_button;
 use crate::views::tool_table::{
@@ -119,6 +146,8 @@ pub const TOOL_ACTIONS_ID: &str = "tool-actions";
 pub const SAVE_AS_MONITOR_ID: &str = "tool-save-as-monitor";
 /// The button's label (the design's words).
 const SAVE_AS_MONITOR_LABEL: &str = "Save this filter as a monitor…";
+/// Element id of the toolbar's `New prompt-based operation…` button.
+pub const NEW_OPERATION_ID: &str = "tool-new-operation";
 /// Element id of the selection bar, drawn while a record is marked.
 pub const TOOL_SELECTION_ID: &str = "tool-selection";
 /// Element id of how many records are marked (a status).
@@ -163,6 +192,13 @@ pub struct ToolView {
     /// A focus handle for each action's button (the kit gives the focus back
     /// to it when a question closes), by the row it is in and its id.
     action_focus: HashMap<(Row, String), FocusHandle>,
+    /// A focus handle for each operation's button of the toolbar, and of the
+    /// selection bar, by the operation's id.
+    toolbar_operation_focus: HashMap<String, FocusHandle>,
+    selection_operation_focus: HashMap<String, FocusHandle>,
+    /// Whether a `selection` operation offered the marks when the operations
+    /// were last known.
+    operation_marks: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -261,27 +297,74 @@ impl ToolView {
             connected,
             starter,
             action_focus: HashMap::new(),
+            toolbar_operation_focus: HashMap::new(),
+            selection_operation_focus: HashMap::new(),
+            operation_marks: false,
             _subscriptions: subscriptions,
         };
         view.offer_marks(cx);
+        view.keep_operation_focus(cx);
         view
     }
 
-    /// The marks are offered while the view's resource has an action that
-    /// takes a selection.
+    /// The marks are offered while the view's resource has an action or a
+    /// prompt-based operation that takes a selection, as the model holds
+    /// them: a drop of the link keeps them. While the operations are not
+    /// known (a read refused), the operations' part stays as it was last
+    /// known, so a refused read of the operations never clears a person's
+    /// selection.
     fn offer_marks(&mut self, cx: &mut Context<Self>) {
-        let offered = {
+        let (action, operation) = {
             let table = self.table.read(cx).delegate();
-            self.services
-                .plugins
-                .read(cx)
+            let state = self.services.plugins.read(cx);
+            let action = state
                 .plugins()
                 .plugin(table.plugin())
-                .is_some_and(|plugin| !selection_actions(plugin, &table.view().resource).is_empty())
+                .is_some_and(|plugin| {
+                    !selection_actions(plugin, &table.view().resource).is_empty()
+                });
+            let operation = state.operations().known().then(|| {
+                !self
+                    .view_operations(OperationScope::Selection, cx)
+                    .is_empty()
+            });
+            (action, operation)
         };
+        if let Some(operation) = operation {
+            self.operation_marks = operation;
+        }
+        let offered = action || self.operation_marks;
         self.table.update(cx, |table, cx| {
             table.delegate_mut().set_marks_offered(offered, cx)
         });
+    }
+
+    /// The operations of `scope` that apply to the view's resource, in the
+    /// daemon's order; none while the model does not hold the resource.
+    fn view_operations<'a>(&self, scope: OperationScope, cx: &'a App) -> Vec<&'a PromptOperation> {
+        let table = self.table.read(cx).delegate();
+        let state = self.services.plugins.read(cx);
+        match state
+            .plugins()
+            .resource(table.plugin(), &table.view().resource)
+        {
+            Some(resource) => resource_operations(
+                state.operations().operations(),
+                table.plugin(),
+                resource,
+                scope,
+            ),
+            None => Vec::new(),
+        }
+    }
+
+    /// Keeps a focus handle for each operation's button the toolbar and the
+    /// selection bar can draw, outside `render`.
+    fn keep_operation_focus(&mut self, cx: &mut Context<Self>) {
+        let toolbar = focus_keys(&placed(self.view_operations(OperationScope::Dataset, cx)));
+        let selection = focus_keys(&placed(self.view_operations(OperationScope::Selection, cx)));
+        sync_operation_focus(&toolbar, &mut self.toolbar_operation_focus, cx);
+        sync_operation_focus(&selection, &mut self.selection_operation_focus, cx);
     }
 
     /// The table's state, for tests (`TableState::dump`, `scroll_to_row`).
@@ -324,6 +407,7 @@ impl ToolView {
     /// of a link is sent first, at the wake that finds one.
     fn follow_state(&mut self, cx: &mut Context<Self>) {
         self.offer_marks(cx);
+        self.keep_operation_focus(cx);
         let connected = self.services.connection.read(cx).connection() == Connection::Connected;
         let sent = connected
             && self
@@ -396,8 +480,10 @@ impl ToolView {
         (table.plugin().to_owned(), table.view().resource.clone())
     }
 
-    /// The toolbar's row of buttons; `None` when the plugin offers none.
-    /// Each button is off while a start waits.
+    /// The toolbar's row of buttons: the plugin's actions, the view's
+    /// operations, `Save this filter as a monitor…` and `New prompt-based
+    /// operation…`; `None` when none is offered. Each action and operation
+    /// is off while a start waits.
     fn toolbar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let busy = self.starter.read(cx).busy();
         let (plugin_id, resource) = self.plugin_and_resource(cx);
@@ -416,8 +502,10 @@ impl ToolView {
             .unwrap_or_default();
         self.action_focus
             .retain(|(row, id), _| *row != Row::Toolbar || actions.iter().any(|a| a.id == *id));
+        let operations = self.toolbar_operations(busy, cx);
         let save = self.save_as_monitor_offered(cx);
-        if actions.is_empty() && !save {
+        let new_operation = self.new_operation_resource(cx).is_some();
+        if actions.is_empty() && operations.is_empty() && !save && !new_operation {
             return None;
         }
         let mut buttons: Vec<AnyElement> = actions
@@ -440,8 +528,12 @@ impl ToolView {
                     .into_any_element()
             })
             .collect();
+        buttons.extend(operations);
         if save {
             buttons.push(self.save_as_monitor_button(cx));
+        }
+        if new_operation {
+            buttons.push(self.new_operation_button(cx));
         }
         Some(
             h_flex()
@@ -604,8 +696,9 @@ impl ToolView {
     }
 
     /// The selection bar: how many records are marked, a button for each
-    /// action that takes a selection, and `Clear`; `None` while no record is
-    /// marked. Each button is off while a start waits.
+    /// action that takes a selection, the operations that do, and `Clear`;
+    /// `None` while no record is marked. Each button is off while a start
+    /// waits.
     fn selection_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let marked: Vec<String> = self
             .table
@@ -657,6 +750,7 @@ impl ToolView {
                     .into_any_element()
             })
             .collect();
+        let operations = self.selection_operations(&marked, busy, cx);
         Some(
             h_flex()
                 .id(TOOL_SELECTION_ID)
@@ -679,6 +773,7 @@ impl ToolView {
                         .child(count),
                 )
                 .children(buttons)
+                .children(operations)
                 .child(
                     Button::new(TOOL_SELECTION_CLEAR_ID)
                         .label(CLEAR_LABEL)
@@ -775,6 +870,201 @@ impl ToolView {
     }
 }
 
+impl ToolView {
+    /// The model's resource the view's operations are offered for: `Some`
+    /// only while the shell is connected, has operation commands, knows the
+    /// operations and holds the resource. The offer and the press read it.
+    fn operations_resource<'a>(&self, cx: &'a App) -> Option<&'a ResourceStatus> {
+        if !operations_offered(&self.services, cx) {
+            return None;
+        }
+        self.new_operation_resource(cx)
+    }
+
+    /// The model's resource `New prompt-based operation…` opens the editor
+    /// for: `Some` only while the shell is connected, has operation commands
+    /// and holds the resource (so the plugins, which a connect reads after
+    /// its snapshot, are known). The offer and the press read it.
+    fn new_operation_resource<'a>(&self, cx: &'a App) -> Option<&'a ResourceStatus> {
+        if !operation_commands_connected(&self.services, cx) {
+            return None;
+        }
+        let (plugin_id, resource) = self.plugin_and_resource(cx);
+        self.services
+            .plugins
+            .read(cx)
+            .plugins()
+            .resource(&plugin_id, &resource)
+    }
+
+    /// The toolbar's operation buttons: the view's `dataset` operations.
+    fn toolbar_operations(&self, busy: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if self.operations_resource(cx).is_none() {
+            return Vec::new();
+        }
+        let view = cx.entity().downgrade();
+        let press: Press = Rc::new(move |id, focus, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.press_toolbar_operation(id, focus, window, cx)
+            });
+        });
+        operation_buttons(
+            Place::Toolbar,
+            placed(self.view_operations(OperationScope::Dataset, cx)),
+            busy,
+            &self.toolbar_operation_focus,
+            press,
+        )
+    }
+
+    /// The call of the toolbar's operation `id` on the table's own query, as
+    /// the model and the table hold them now; `None` when it is no longer
+    /// offered there.
+    fn toolbar_request(&self, id: &str, cx: &App) -> Option<CallRequest> {
+        let resource = self.operations_resource(cx)?;
+        let table = self.table.read(cx).delegate();
+        let operation = still_offered(self.view_operations(OperationScope::Dataset, cx), id)?;
+        Some(CallRequest {
+            operation: operation.clone(),
+            target: dataset_target(
+                table.plugin(),
+                &table.view().resource,
+                table.query_sort(),
+                table.filter(),
+            ),
+            on: CalledOn::View {
+                resource: resource.label.clone(),
+            },
+            on_started: None,
+        })
+    }
+
+    /// A toolbar's operation button pressed: its button takes the keyboard
+    /// and the call sheet opens, or nothing when the operation is no longer
+    /// offered there.
+    fn press_toolbar_operation(
+        &mut self,
+        id: &str,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.toolbar_request(id, cx);
+        open_call(
+            &self.services,
+            request,
+            NO_LONGER_OFFERED,
+            focus,
+            window,
+            cx,
+        );
+    }
+
+    /// The selection bar's operation buttons, drawn for the records
+    /// `marked`: the view's `selection` operations.
+    fn selection_operations(
+        &self,
+        marked: &[String],
+        busy: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if self.operations_resource(cx).is_none() {
+            return Vec::new();
+        }
+        let view = cx.entity().downgrade();
+        let drawn = marked.to_vec();
+        let press: Press = Rc::new(move |id, focus, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.press_selection_operation(id, &drawn, focus, window, cx)
+            });
+        });
+        operation_buttons(
+            Place::Selection,
+            placed(self.view_operations(OperationScope::Selection, cx)),
+            busy,
+            &self.selection_operation_focus,
+            press,
+        )
+    }
+
+    /// The call of the selection bar's operation `id` on the records marked,
+    /// in the table's order; `None` unless exactly the records `drawn` are
+    /// still marked and the operation is still offered there. A call made
+    /// clears the marks while they are still the records it was made on:
+    /// marks changed while its Start waited, the sheet closed, stay.
+    fn selection_request(&self, id: &str, drawn: &[String], cx: &App) -> Option<CallRequest> {
+        let resource = self.operations_resource(cx)?;
+        let table = self.table.read(cx).delegate();
+        let ids: Vec<String> = table.marked().into_iter().map(|target| target.id).collect();
+        if ids.is_empty() || ids.as_slice() != drawn {
+            return None;
+        }
+        let operation = still_offered(self.view_operations(OperationScope::Selection, cx), id)?;
+        let marks = self.table.downgrade();
+        let called = sorted(ids.clone());
+        Some(CallRequest {
+            operation: operation.clone(),
+            on: CalledOn::Selection {
+                resource: resource.label.clone(),
+                count: ids.len(),
+            },
+            target: records_target(table.plugin(), &table.view().resource, ids),
+            on_started: Some(Rc::new(move |cx: &mut App| {
+                let _ = marks.update(cx, |table, cx| {
+                    let table = table.delegate_mut();
+                    let marked = table.marked().into_iter().map(|target| target.id);
+                    if sorted(marked.collect()) == called {
+                        table.clear_marks(cx);
+                    } else {
+                        tracing::debug!("the marks changed while a call's Start waited; they stay");
+                    }
+                });
+            })),
+        })
+    }
+
+    /// A selection bar's operation button, drawn for the records `drawn`,
+    /// pressed: its button takes the keyboard and the call sheet opens, or
+    /// nothing when the marks or the operations changed since.
+    fn press_selection_operation(
+        &mut self,
+        id: &str,
+        drawn: &[String],
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.selection_request(id, drawn, cx);
+        let stale =
+            "the marks or the operations changed since the button was drawn; nothing started";
+        open_call(&self.services, request, stale, focus, window, cx);
+    }
+
+    fn new_operation_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new(NEW_OPERATION_ID)
+            .label(NEW_OPERATION_LABEL)
+            .accessibility_label(NEW_OPERATION_LABEL)
+            .outline()
+            .small()
+            .on_click(cx.listener(|this, _, window, cx| this.new_operation(window, cx)))
+            .into_any_element()
+    }
+
+    /// Opens the editor of a new operation over the view's resource, as the
+    /// model holds it at the press; nothing when the button is no longer
+    /// offered.
+    fn new_operation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = {
+            let Some(resource) = self.new_operation_resource(cx) else {
+                tracing::debug!("the editor's button was pressed after it was no longer offered");
+                return;
+            };
+            draft_from_table(self.table.read(cx).delegate().plugin(), resource)
+        };
+        crate::views::operation_sheet::open(self.services.clone(), draft, window, cx);
+    }
+}
+
 impl EventEmitter<ToolViewEvent> for ToolView {}
 
 impl Focusable for ToolView {
@@ -816,6 +1106,12 @@ impl ToolView {
             waits_for_a_secret: waits_for_a_secret(&tool.state),
         })
     }
+}
+
+/// `ids` in order, so two sets of marks compare whatever the table's order.
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort_unstable();
+    ids
 }
 
 /// The most lines a status line takes in the right pane, so a long message
