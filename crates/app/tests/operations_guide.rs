@@ -29,7 +29,9 @@ use smithagents_app::operation_form_vm::{
 use smithagents_app::operations_vm::{MAX_BUTTONS, MORE_OPERATIONS_LABEL, NEW_OPERATION_LABEL};
 use smithagents_app::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use smithagents_app::view_models::{SettingsSection, NOT_CONNECTED_TEXT};
-use smithagents_app::views::settings::QUEUE_LIMIT_LABEL;
+use smithagents_app::views::settings::{
+    OPERATION_DELETE_LABEL, OPERATION_EDIT_LABEL, QUEUE_LIMIT_LABEL, UNAVAILABLE_LABEL,
+};
 
 /// The part's heading.
 const PART: &str = "### Prompt-based operations in the app";
@@ -159,6 +161,9 @@ fn the_part_quotes_the_app_s_own_words() {
         section,
         defaults,
         QUEUE_LIMIT_LABEL,
+        OPERATION_EDIT_LABEL,
+        OPERATION_DELETE_LABEL,
+        UNAVAILABLE_LABEL,
         APPLIES_TO_LABEL,
         SCOPE_LABEL,
         OUTCOME_LABEL,

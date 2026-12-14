@@ -47,7 +47,7 @@ use sign_ins::SignInsSection;
 
 pub use agent_defaults::{
     queue_limit_item_id, QUEUE_LIMIT_ERROR_ID, QUEUE_LIMIT_HELP, QUEUE_LIMIT_HELP_ID,
-    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID,
+    QUEUE_LIMIT_ID, QUEUE_LIMIT_LABEL, QUEUE_LIMIT_LABEL_ID, UNAVAILABLE_LABEL,
 };
 pub use appearance::{
     init, SelectNextOption, SelectPreviousOption, FONT_LABEL, FONT_OPTIONS_ID, RADIO_KEY_CONTEXT,
@@ -73,7 +73,8 @@ pub use operation_caps::{
 pub use operations::{
     operation_delete_id, operation_edit_id, operation_failure_id, operation_row_id,
     OPERATIONS_LINE_ID, OPERATIONS_NOTE_ID, OPERATIONS_TRY_AGAIN_ID, OPERATION_DELETE_CANCEL_ID,
-    OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_TEXT_ID, OPERATION_DELETE_TITLE_ID,
+    OPERATION_DELETE_CONFIRM_ID, OPERATION_DELETE_LABEL, OPERATION_DELETE_TEXT_ID,
+    OPERATION_DELETE_TITLE_ID, OPERATION_EDIT_LABEL,
 };
 pub use repositories::{
     repo_host_id, repo_meta_tag_id, repo_row_id, repo_source_control_id, repo_switch_error_id,

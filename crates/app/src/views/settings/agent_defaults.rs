@@ -41,7 +41,7 @@ pub const QUEUE_LIMIT_HELP_ID: &str = "queue-limit-help";
 pub const QUEUE_LIMIT_ERROR_ID: &str = "queue-limit-error";
 
 /// What a button says while the model has no defaults to show.
-pub(super) const UNAVAILABLE_LABEL: &str = "Unavailable";
+pub const UNAVAILABLE_LABEL: &str = "Unavailable";
 
 /// Element id of `limit`'s entry in the menu ("queue-limit-none" or
 /// "queue-limit-<n>").

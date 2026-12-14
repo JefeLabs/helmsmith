@@ -60,8 +60,9 @@ pub const OPERATION_DELETE_CONFIRM_ID: &str = "operation-delete-confirm";
 const NO_OPERATIONS_TEXT: &str = "No prompt-based operations yet.";
 /// Whose a person's own operation is.
 const YOURS_TEXT: &str = "Yours";
-const EDIT_LABEL: &str = "Edit…";
-const DELETE_LABEL: &str = "Delete…";
+/// A person's own operation's two buttons.
+pub const OPERATION_EDIT_LABEL: &str = "Edit…";
+pub const OPERATION_DELETE_LABEL: &str = "Delete…";
 const DELETE_TITLE: &str = "Delete this prompt-based operation?";
 const DELETE_CONFIRM_LABEL: &str = "Delete";
 /// A delete that got no answer.
@@ -343,7 +344,7 @@ impl OperationsSection {
             .gap_2()
             .child(
                 Button::new(operation_edit_id(id))
-                    .label(EDIT_LABEL)
+                    .label(OPERATION_EDIT_LABEL)
                     .outline()
                     .small()
                     .on_click(
@@ -352,7 +353,7 @@ impl OperationsSection {
             )
             .child(
                 Button::new(operation_delete_id(id))
-                    .label(DELETE_LABEL)
+                    .label(OPERATION_DELETE_LABEL)
                     .outline()
                     .small()
                     .loading(busy)
