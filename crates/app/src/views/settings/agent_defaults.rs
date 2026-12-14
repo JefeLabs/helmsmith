@@ -4,11 +4,11 @@
 use gpui_kit::component::button::Button;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{v_flex, Disableable as _, Sizable as _};
+use gpui_kit::component::{v_flex, Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::{
     div, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    WeakEntity, Window,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, WeakEntity, Window,
 };
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::intent::AgentDefaults;
@@ -335,13 +335,13 @@ impl Render for AgentDefaultsSection {
             )
             .child(
                 div().child(crate::views::overlay::dropdown_menu(
-                    Button::new(QUEUE_LIMIT_ID)
-                        .label(label)
-                        .outline()
-                        .small()
-                        .dropdown_caret(true)
-                        .loading(busy == Some(DefaultsControl::QueueLimit))
-                        .disabled(busy.is_some() || current.is_none()),
+                    menu_button(
+                        QUEUE_LIMIT_ID,
+                        label,
+                        busy.is_some() || current.is_none(),
+                        &paint,
+                    )
+                    .loading(busy == Some(DefaultsControl::QueueLimit)),
                     move |menu, _, _| queue_limit_menu(menu, current, &coordinator),
                 )),
             )
@@ -360,6 +360,36 @@ impl Render for AgentDefaultsSection {
             .child(self.groups.isolation.clone())
             .child(self.groups.sandbox.clone())
     }
+}
+
+/// A menu's button, `disabled` or not: `label` and a caret after it, both in
+/// the region's text, muted while it is disabled. The kit draws its own
+/// caret in its normal tone even when disabled, so the caret is drawn here.
+/// Its auto start margin keeps it at the far edge of a button wider than its
+/// label, with the label at the start.
+pub(super) fn menu_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+    paint: &Paint,
+) -> Button {
+    let tone = if disabled {
+        paint.muted_foreground
+    } else {
+        paint.foreground
+    };
+    Button::new(id)
+        .label(label)
+        .outline()
+        .small()
+        .text_color(tone)
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .small()
+                .ml_auto()
+                .text_color(tone),
+        )
+        .disabled(disabled)
 }
 
 /// A menu entry that reads `text`.

@@ -241,6 +241,7 @@ fn a_sent_card_always_names_its_agents_program() {
             now,
             default,
         );
+        assert_eq!(cards.len(), 2);
         // Each agent's own program, after the state word and before the
         // agent's state.
         for (card, program) in cards.iter().zip(["Claude Code", "agy"]) {

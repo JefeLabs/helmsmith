@@ -42,13 +42,12 @@ use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{
-    h_flex, v_flex, ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
-    WindowExt as _,
+    h_flex, v_flex, ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
     Window,
 };
@@ -58,7 +57,9 @@ use smithagents_core::intent::AgentDefaults;
 use smithagents_core::plugin::{InstallAnswer, InstallItem, InstallPlan};
 use smithagents_core::program::{ProgramStatus, ProgramsStatus};
 
-use super::agent_defaults::{menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL};
+use super::agent_defaults::{
+    menu_button, menu_entry, DefaultsControl, DefaultsCoordinator, UNAVAILABLE_LABEL,
+};
 use super::program_command::{failure_text, log_program_end};
 use super::radio_group::{mark_color, Paint};
 use crate::chat_vm::Menu;
@@ -1039,29 +1040,6 @@ fn caption(text: &'static str, paint: &Paint) -> impl IntoElement {
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(paint.muted_foreground)
-}
-
-/// A menu's button, `disabled` or not: `label` and a caret after it, both in
-/// the region's text, muted while it is disabled. The kit draws its own
-/// caret in its normal tone even when disabled, so the caret is drawn here.
-fn menu_button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    disabled: bool,
-    paint: &Paint,
-) -> Button {
-    let tone = if disabled {
-        paint.muted_foreground
-    } else {
-        paint.foreground
-    };
-    Button::new(id)
-        .label(label)
-        .outline()
-        .small()
-        .text_color(tone)
-        .child(Icon::new(IconName::ChevronDown).small().text_color(tone))
-        .disabled(disabled)
 }
 
 /// The warning mark before a line.

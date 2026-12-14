@@ -278,7 +278,12 @@ impl IntentsPane {
             .outline()
             .small()
             .text_color(tone)
-            .child(Icon::new(IconName::ChevronDown).small().text_color(tone))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .small()
+                    .ml_auto()
+                    .text_color(tone),
+            )
             .loading(self.busy() == Some(Busy::Program))
             .disabled(disabled);
         vec![
