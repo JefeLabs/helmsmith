@@ -246,9 +246,10 @@ pub struct OpsFx {
     fake: Option<FakeDocker>,
     /// How many times the agent service asked for an agent's environment.
     env_reads: Arc<AtomicUsize>,
-    /// Whether [`OpsFx::operations`] lets automatic runs make intents:
-    /// `true` in every fixture of this file but
-    /// [`ops_fixture_with_follow_ups_no_intents`].
+    /// Whether [`OpsFx::operations`] keeps automatic intents as
+    /// `OperationService::new` makes them: `true` in every fixture of this
+    /// file but [`ops_fixture_with_follow_ups_no_intents`], whose services
+    /// switch them off by name.
     pub automatic_intents: bool,
     /// The machine's readings the limits monitor takes.
     pub probe: ScriptedProbe,
@@ -578,20 +579,35 @@ async fn make_repo(store: &Store, tmp: &TempDir, name: &str, origin: &str, added
     repo
 }
 
+/// The version the fixtures' `claude` stand-in says it is: the oldest Claude
+/// Code an alert's run makes an intent under.
+const CLAUDE_VERSION: &str = "2.1.346";
+
 /// `<tmp>/program-bin`, holding a stand-in `claude` that answers `--version`
-/// only (its guard line in its second line, warmed through
-/// `smithagents_test_support`).
+/// only, with [`CLAUDE_VERSION`] ([`write_claude`]).
 fn stand_in_claude(tmp: &TempDir) -> PathBuf {
     let bin = tmp.path().join("program-bin");
     std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
+    write_claude(&bin, Some(CLAUDE_VERSION));
+    bin
+}
+
+/// Writes `<bin>/claude`, a stand-in that answers `--version` only, with
+/// `<version> (Claude Code)`, or with no version at all when `version` is
+/// `None` (its guard line in its second line, warmed through
+/// `smithagents_test_support`).
+fn write_claude(bin: &Path, version: Option<&str>) {
+    let says = version.map_or_else(
+        || "Claude Code".to_owned(),
+        |version| format!("{version} (Claude Code)"),
+    );
     let claude = bin.join("claude");
     smithagents_test_support::shell_script(
         &claude,
-        "if [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi",
+        &format!("if [ \"$1\" = \"--version\" ]; then echo '{says}'; fi"),
     );
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
         .unwrap_or_else(|e| panic!("claude is not executable: {e}"));
-    bin
 }
 
 /// The program service `setup` asks for, and its handle when it is started:
@@ -954,8 +970,9 @@ fn base() -> Base {
 
 /// The monitor service and the operation service over it; for a follow-ups
 /// fixture what the monitors are followed by too: their follow-ups, run by
-/// an operation service of no monitors on `tasks`, as the daemon's are, and
-/// their own clock, 25 hours behind the real time.
+/// an operation service of no monitors on `tasks`, as the daemon's are
+/// (automatic intents as `OperationService::new` makes them, or switched off
+/// by name), and their own clock, 25 hours behind the real time.
 fn operation_services(
     store: &Store,
     bus: &EventBus,
@@ -976,15 +993,22 @@ fn operation_services(
         )
     };
     let followed = follow_ups.map(|f| FollowedBy {
-        runs: AutomaticRuns::new(
-            made(None).with_automatic_intents(f.automatic_intents),
-            tasks.clone(),
-        ),
+        runs: AutomaticRuns::new(switched(made(None), f.automatic_intents), tasks.clone()),
         clock: Arc::new(FixedClock::new(Utc::now() - TimeDelta::hours(25), utc())),
     });
     let monitors = monitor_service(store, bus, plugins, followed.clone());
     let ops = made(Some(monitors.clone()));
     (monitors, followed, ops)
+}
+
+/// `ops` as `OperationService::new` made it when `automatic_intents`, else
+/// with automatic intents switched off by name.
+fn switched(ops: OperationService, automatic_intents: bool) -> OperationService {
+    if automatic_intents {
+        ops
+    } else {
+        ops.with_automatic_intents(false)
+    }
 }
 
 /// A secrets service that finds no command and holds no secret.
@@ -1096,11 +1120,10 @@ async fn build(setup: Setup, store: Store) -> OpsFx {
 
 impl OpsFx {
     /// The operation service the fixture built, shared by every call, with
-    /// automatic intents as [`OpsFx::automatic_intents`] says.
+    /// automatic intents as `OperationService::new` makes them, or switched
+    /// off by name when [`OpsFx::automatic_intents`] is false.
     pub fn operations(&self) -> OperationService {
-        self.ops
-            .clone()
-            .with_automatic_intents(self.automatic_intents)
+        switched(self.ops.clone(), self.automatic_intents)
     }
 
     /// The monitor service in use: the one the fixture built, or the one
@@ -1436,6 +1459,15 @@ impl OpsFx {
     /// This daemon's home folder.
     pub fn home(&self) -> PathBuf {
         self.tmp.path().join("home")
+    }
+
+    /// The fixture with its `claude` stand-in saying `version`, or no
+    /// version at all with `None` ([`write_claude`]); before anything asked
+    /// whether it runs, so no answer of it is kept.
+    #[must_use]
+    pub fn with_claude_version(self, version: Option<&str>) -> OpsFx {
+        write_claude(&self.tmp.path().join("program-bin"), version);
+        self
     }
 
     /// Takes the `claude` stand-in out of the folder the program service

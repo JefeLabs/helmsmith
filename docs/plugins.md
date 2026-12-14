@@ -2304,17 +2304,15 @@ one. It is kept apart from the monitor, so changing the monitor keeps it.
   runs in 24 hours over every monitor, and no setting raises that. Both
   count runs still starting and runs that failed, never runs that were not
   run, so the ceiling's "already started 50" counts runs still starting.
-- **No intent by itself.** An automatic run of an `intent` operation is not
-  run: its call is `not_run` with `not run: an automatic run of this
-  operation makes no intent on this daemon; run it by hand from the alert's
-  row`, and the monitor's operation says so as soon as it is set. Its polish
-  passes would run on this computer, in the repository's folder, with nobody
-  present; until a real run shows them kept in that folder, only a call by
-  hand makes an intent, from the alert's row (`{"on": "alert"}`, [a
-  call](#a-call)). What this section
-  says of an automatic `intent` run (the intents of automatic runs polished at
-  once, the program its polish runs) holds once a build makes intents by
-  itself.
+- **An intent from Claude Code 2.1.346 on.** An automatic run of an `intent`
+  operation makes its intent and polishes it at once. Its polish passes run
+  on this computer, in the repository's folder, with nobody present, and
+  Claude Code's restricted run keeps their reads in that folder: it was seen
+  refusing a read outside it from 2.1.346. With an older Claude Code, or one
+  whose version is not known, the call is `not_run` with its sentence, and
+  the monitor's operation says so as soon as it is set. A call by hand from
+  the alert's row (`{"on": "alert"}`, [a call](#a-call)) makes an intent with
+  any Claude Code that runs polish passes.
 - **Held back where a call by hand is not.** At most 3 automatic runs at once
   (for the `intent` outcome, 3 intents of automatic runs being polished); the
   limit on agents working at once, when one is set; the
@@ -2346,8 +2344,6 @@ from several places):
 
 - `not run: the operation this monitor names no longer exists`
 - `not run: the operation no longer applies to what this monitor watches`
-- `not run: an automatic run of this operation makes no intent on this
-  daemon; run it by hand from the alert's row`
 - `not run: this record already had an automatic run of this operation in the
   last 24 hours`
 - `not run: an automatic run starts an agent only in a container, or in a
@@ -2356,8 +2352,13 @@ from several places):
 - `not run: {program} is not yet shown to keep its reads inside the
   repository's folder, so polish passes do not run under it. They run under
   this runtime's default program: choose Claude Code in Settings, Agent
-  defaults, to polish.` (an `intent` run, `{program}` the default program;
-  once a build makes intents by itself)
+  defaults, to polish.` (an `intent` run, `{program}` the default program)
+- `not run: an automatic run of this operation makes an intent only with
+  Claude Code 2.1.346 or later, and this runtime's is {version}; run it by
+  hand from the alert's row`, or, when its version is not known, `not run:
+  an automatic run of this operation makes an intent only with Claude Code
+  2.1.346 or later, and this runtime's version is not known; run it by hand
+  from the alert's row` (an `intent` run, of the default program)
 - `not run: {program} is held on this runtime and is being tried again`, or
   `not run: ` followed by the program hold's own sentence
 - `not run: this daemon's limits hold new agents now: ` followed by what
@@ -2373,8 +2374,7 @@ from several places):
   working at once` (`{n}` counts the agents working and the automatic `chat`
   runs still starting)
 - `not run: 3 intents made by automatic runs are already being polished on
-  this daemon, the most it polishes at once` (once a build makes intents by
-  itself)
+  this daemon, the most it polishes at once`
 - `not run: this monitor's operation reached its run cap of {n} in the last
   24 hours`
 - `not run: this daemon already started 50 automatic runs in the last 24
@@ -2407,11 +2407,12 @@ call is ([a call](#a-call)). The note (`GET
 exists`, `the operation no longer applies to what this monitor watches`, and,
 for a `chat` operation, `an automatic run of this operation will not run: it
 starts an agent only in a container, or in a sandbox as a worktree agent`, or,
-for an `intent` one, `an automatic run of this operation will not run: on this
-daemon it makes no intent by itself; run it by hand from the alert's row`, or,
-once a build makes intents by itself, the sentence of a default program that
-does not run polish passes (`{program} is not yet shown to keep its reads
-inside the repository's folder, ...`).
+for an `intent` one, the sentence of a default program that does not run
+polish passes (`{program} is not yet shown to keep its reads inside the
+repository's folder, ...`), or `an automatic run of this operation will not
+run: it makes an intent only with Claude Code 2.1.346 or later, and this
+runtime's is {version}; run it by hand from the alert's row` (when its version
+is not known, `and this runtime's version is not known`).
 
 ### What an operation's agent can do
 
@@ -2428,8 +2429,7 @@ given nothing of this computer, or a worktree agent in a sandbox. A folder
 agent in a sandbox is not started: its folder is writable, the repository's
 git folder included, and it could leave a hook for whatever git later runs
 there ([sandboxes](sandboxes.md#agents-that-work-in-a-folder)). An automatic
-run makes no intent ([no intent by itself](#when-a-monitor-alerts)); were it
-to, it would start no agent: its polish passes read the repository's folder
+run's intent starts no agent: its polish passes read the repository's folder
 with read-only tools, and its agent starts only when you accept the intent.
 
 Even in a container or a sandbox, an automatic agent holds the agent

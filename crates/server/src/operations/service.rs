@@ -7,6 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::AgentDefaults;
@@ -24,8 +25,11 @@ use super::rules::{
     applies_to_monitor, automatic_place, cap_range, check_new, declared,
     defaults_refuse_automatic_chat, user, AUTOMATIC_INTENTS, NO_LONGER_APPLIES, OPERATION_GONE,
 };
-use super::{runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START};
+use super::{
+    automatic, runner, OperationError, NOT_FOUND, STOPPED_BEFORE_INTENT, STOPPED_BEFORE_START,
+};
 use crate::events::EventBus;
+use crate::harness::claude::MIN_UNATTENDED_POLISH_VERSION;
 use crate::intents::IntentService;
 use crate::monitors::{Declared, MonitorError, MonitorService, Watched};
 use crate::paths::Paths;
@@ -529,8 +533,28 @@ impl OperationService {
                 .then(|| NOTE_PLACE.to_owned()),
             OperationOutcome::Intent if !self.automatic_intents => Some(NOTE_NO_INTENTS.to_owned()),
             // Its polish passes run under the default program.
-            OperationOutcome::Intent => (!polishes(seen.defaults.program))
-                .then(|| not_shown_to_polish(seen.defaults.program)),
+            OperationOutcome::Intent => self.polish_note(seen.defaults.program).await,
+        })
+    }
+
+    /// Why an automatic `intent` run whose polish runs under `program` would
+    /// not run, in the order of the call's checks: a program that does not
+    /// polish, then, with a program status connected and `program`
+    /// runnable, a version under the floor
+    /// ([`automatic::polish_version_refusal`]).
+    async fn polish_note(&self, program: AgentProgram) -> Option<String> {
+        if !polishes(program) {
+            return Some(not_shown_to_polish(program));
+        }
+        let run = self.agents.programs()?.runnable(program).await.ok()?;
+        let version = run.version.as_ref();
+        automatic::polish_version_refusal(version).map(|_| {
+            format!(
+                "an automatic run of this operation will not run: it makes an intent only with \
+                 Claude Code {MIN_UNATTENDED_POLISH_VERSION} or later, and {}; run it by hand \
+                 from the alert's row",
+                automatic::runtime_s_version(version)
+            )
         })
     }
 

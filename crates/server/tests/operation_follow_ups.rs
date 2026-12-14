@@ -30,7 +30,8 @@ use smithagents_core::limits::{DiskReading, MemoryReading, PlanStatus, PlanWindo
 use smithagents_core::monitor::MonitorKind;
 use smithagents_core::program::HoldReason;
 use smithagents_core::prompt_operation::{
-    CallStarter, CallState, CapSetting, NewPromptOperation, OnAlert, OperationOutcome,
+    CallStarter, CallState, CallTarget, CapSetting, NewPromptOperation, OnAlert,
+    OperationCallRequest, OperationOutcome,
 };
 use smithagents_core::sandbox::SandboxKind;
 use smithagents_server::operations::CallAnswer;
@@ -444,6 +445,192 @@ async fn automatic_intents_switched_off_make_nothing() {
             .unwrap(),
         CallAnswer::Started(_)
     ));
+}
+
+#[tokio::test]
+async fn an_automatic_intent_runs_from_the_recorded_claude_code() {
+    // T1 open. The program service finds the `claude` stand-in, at 2.1.346.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2)
+        .await
+        .with_claude_version(Some("2.1.346"));
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, intent_op()).await;
+    assert_eq!(note_now(&fx, &monitor).await, None);
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].state, CallState::Started, "{calls:?}");
+    let made = fx
+        .state
+        .intents
+        .list(IntentFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(calls[0].intent_id, Some(made[0].id));
+}
+
+#[tokio::test]
+async fn an_older_claude_code_makes_no_automatic_intent() {
+    // The subscriber is set before anything logs.
+    let logs = logs();
+    // T1 open. Claude Code 2.1.345 polishes an intent made by hand, never one an alert's run makes.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2)
+        .await
+        .with_claude_version(Some("2.1.345"));
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, intent_op()).await;
+    assert_eq!(
+        note_now(&fx, &monitor).await.as_deref(),
+        Some("an automatic run of this operation will not run: it makes an intent only with Claude Code 2.1.346 or later, and this runtime's is 2.1.345; run it by hand from the alert's row")
+    );
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        (calls[0].state, calls[0].reason.as_deref()),
+        (
+            CallState::NotRun,
+            Some("not run: an automatic run of this operation makes an intent only with Claude Code 2.1.346 or later, and this runtime's is 2.1.345; run it by hand from the alert's row")
+        )
+    );
+    assert!(fx
+        .state
+        .intents
+        .list(IntentFilter::default())
+        .await
+        .unwrap()
+        .is_empty());
+    // No polish pass ran, and the call is logged by its fixed code, never by the version.
+    assert!(fx.harness.structured_calls().is_empty());
+    let said = logs.lines_with(&["a monitor's operation was not run", &monitor]);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("polish_version") && !said[0].contains("2.1.345"),
+        "{said:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_claude_code_version_makes_no_automatic_intent() {
+    // T1 open. The `claude` stand-in runs and says no version.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2)
+        .await
+        .with_claude_version(None);
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, intent_op()).await;
+    assert_eq!(
+        note_now(&fx, &monitor).await.as_deref(),
+        Some("an automatic run of this operation will not run: it makes an intent only with Claude Code 2.1.346 or later, and this runtime's version is not known; run it by hand from the alert's row")
+    );
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        (calls[0].state, calls[0].reason.as_deref()),
+        (
+            CallState::NotRun,
+            Some("not run: an automatic run of this operation makes an intent only with Claude Code 2.1.346 or later, and this runtime's version is not known; run it by hand from the alert's row")
+        )
+    );
+    // It runs: only its version is not known.
+    let run = fx
+        .programs()
+        .runnable(AgentProgram::ClaudeCode)
+        .await
+        .unwrap();
+    assert_eq!(run.version, None);
+}
+
+#[tokio::test]
+async fn a_pre_release_of_the_floor_is_under_it() {
+    // T1 open.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2)
+        .await
+        .with_claude_version(Some("2.1.346-beta.1"));
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, intent_op()).await;
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        (calls[0].state, calls[0].reason.as_deref()),
+        (
+            CallState::NotRun,
+            Some("not run: an automatic run of this operation makes an intent only with Claude Code 2.1.346 or later, and this runtime's is 2.1.346-beta.1; run it by hand from the alert's row")
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_chat_operation_never_reads_the_version() {
+    // T1 open. New agents are worktree agents in Strands Box, where an automatic `chat` run may
+    // start one; Claude Code 2.1.345 is under the floor of an automatic `intent` run only.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2)
+        .await
+        .with_claude_version(Some("2.1.345"));
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, row_op("Triage", "{row.title}")).await;
+    let planned = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &planned, intent_op()).await;
+    assert_eq!(note_now(&fx, &monitor).await, None);
+    assert_eq!(
+        note_now(&fx, &planned).await.as_deref(),
+        Some("an automatic run of this operation will not run: it makes an intent only with Claude Code 2.1.346 or later, and this runtime's is 2.1.345; run it by hand from the alert's row")
+    );
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        (calls[0].state, calls[0].reason.as_deref()),
+        (CallState::Started, None)
+    );
+    assert_eq!(fx.state.store.list_agents(true).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_call_by_hand_keeps_the_old_floor() {
+    // T1 open. Claude Code 2.1.345: an alert's run makes no intent under it, a person's call does.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2)
+        .await
+        .with_claude_version(Some("2.1.345"));
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    let op = fx.operations().create(intent_op()).await.unwrap();
+    fx.operations()
+        .set_follow_up(
+            &monitor,
+            OnAlert {
+                operation_id: op.id.clone(),
+                run_cap: CapSetting::NoLimit,
+            },
+        )
+        .await
+        .unwrap();
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(
+        calls[0].reason.as_deref(),
+        Some("not run: an automatic run of this operation makes an intent only with Claude Code 2.1.346 or later, and this runtime's is 2.1.345; run it by hand from the alert's row")
+    );
+    // From the alert's row, by hand.
+    let alert_id = fx.alert_of(&monitor, "T1").await;
+    let by_hand = OperationCallRequest {
+        target: CallTarget::Alert { alert_id },
+        repository: None,
+        preview: false,
+    };
+    match fx.operations().call(&op.id, by_hand).await.unwrap() {
+        CallAnswer::Started(call) => assert!(call.intent_id.is_some(), "{call:?}"),
+        CallAnswer::Preview(_) => panic!("a call that starts answered with its preview"),
+    }
+}
+
+#[tokio::test]
+async fn with_no_program_status_the_floor_is_not_asked() {
+    // T1 open. No program status is connected, so no version is read, and none is asked for.
+    let fx = ops_fixture_with_follow_ups(2).await;
+    let monitor = fx.each_monitor_on_open_tickets().await;
+    follow_up(&fx, &monitor, intent_op()).await;
+    assert_eq!(note_now(&fx, &monitor).await, None);
+    fx.monitors().evaluate_one(&monitor).await.unwrap();
+    let calls = wait_until_settled(&fx, &monitor, 1).await;
+    assert_eq!(calls[0].state, CallState::Started, "{calls:?}");
+    assert!(calls[0].intent_id.is_some(), "{calls:?}");
 }
 
 #[tokio::test]
@@ -1684,6 +1871,24 @@ async fn follow_up(fx: &operations_support::OpsFx, monitor: &str, new: NewPrompt
         )
         .await
         .unwrap_or_else(|e| panic!("the follow-up was not set: {e}"));
+}
+
+/// A `row` operation on tickets with the `intent` outcome.
+fn intent_op() -> NewPromptOperation {
+    NewPromptOperation {
+        outcome: OperationOutcome::Intent,
+        ..row_op("Plan", "{row.title}")
+    }
+}
+
+/// The note of `monitor`'s follow-up, read now.
+async fn note_now(fx: &operations_support::OpsFx, monitor: &str) -> Option<String> {
+    fx.operations()
+        .follow_up(monitor)
+        .await
+        .unwrap_or_else(|e| panic!("the follow-up was not read: {e}"))
+        .unwrap_or_else(|| panic!("no follow-up"))
+        .note
 }
 
 /// A floor of 10 GiB of free disk space, which only the fixture's repository's folder is under.
