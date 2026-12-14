@@ -5,6 +5,8 @@ mod common;
 
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use common::intents::{intent, item, model_with, question, FakeIntents};
+use common::programs::{probing, program_entry, status_of};
+use common::sign_ins::{agy_row, held as sign_in_held};
 use common::ui::agent;
 use smithagents_app::intent_vm::*;
 use smithagents_app::link::LinkError;
@@ -15,7 +17,8 @@ use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase};
 use smithagents_core::limits::{Hold, LimitsStatus, MachineStatus, PeriodUsage, UsageStatus};
-use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason};
+use smithagents_core::program::{HoldReason, ProgramState};
+use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
 fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -1004,6 +1007,7 @@ fn a_claude_code_intent_does_not_wait_for_agys_plan() {
     let claude_code = Holds {
         limits: Some(&status),
         sign_ins: None,
+        programs: None,
         default_program: AgentProgram::ClaudeCode,
     };
     let me = intent("me", IntentState::Queued, Phase::Review);
@@ -1027,6 +1031,66 @@ fn a_claude_code_intent_does_not_wait_for_agys_plan() {
     let mut claude = me.clone();
     claude.program = Some(AgentProgram::ClaudeCode);
     assert_eq!(reason(agy_default, &claude), SLOT_TEXT);
+}
+
+#[test]
+fn a_held_program_waits_after_a_sign_in_hold_and_before_a_limits_hold() {
+    let (now, zone) = local(NOW);
+    let agy = common::programs::held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Limit,
+        Some(utc("2026-11-28T19:40:00Z")),
+    );
+    let programs = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        agy,
+    ]);
+    let plan = holding(vec![Hold::Plan {
+        program: AgentProgram::Agy,
+        window: "gemini_models.five_hour".to_owned(),
+        resets_at: Some(utc("2026-11-28T18:10:00Z")),
+        until: utc("2026-11-28T18:10:00Z"),
+    }]);
+    let holds = Holds {
+        limits: Some(&plan),
+        sign_ins: None,
+        programs: Some(&programs),
+        default_program: AgentProgram::ClaudeCode,
+    };
+    let mut agys = intent("agy-work", IntentState::Queued, Phase::Review);
+    agys.program = Some(AgentProgram::Agy);
+    let reason = |holds: Holds<'_>, intent: &Intent| {
+        queued_reason_for(&[intent], &[], &[], holds, intent, now, &zone)
+    };
+    // The program hold beats the plan hold of the same program.
+    assert_eq!(
+        reason(holds, &agys),
+        "Waiting: agy's usage limit is reached. agy is tried again at 2:40 PM."
+    );
+    // A Claude Code intent waits for a free slot, not for agy.
+    let mine = intent("me", IntentState::Queued, Phase::Review);
+    assert_eq!(reason(holds, &mine), SLOT_TEXT);
+    // agy's sign-in held refused: the built line first.
+    let overview = SignInsOverview {
+        interval_mins: Some(15),
+        sign_ins: vec![sign_in_held(agy_row(&[]), SignInHoldReason::Refused)],
+    };
+    let with_sign_in = Holds {
+        sign_ins: Some(&overview),
+        ..holds
+    };
+    assert!(reason(with_sign_in, &agys).starts_with("Waiting: agy's sign-in was refused."));
+    // agy probing.
+    let mut trying = programs.clone();
+    trying.programs[1] = probing(trying.programs[1].clone());
+    let while_probing = Holds {
+        programs: Some(&trying),
+        ..holds
+    };
+    assert_eq!(
+        reason(while_probing, &agys),
+        "Waiting: agy is being tried again with one intent first."
+    );
 }
 
 #[test]

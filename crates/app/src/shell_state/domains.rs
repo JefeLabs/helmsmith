@@ -1821,9 +1821,9 @@ impl IntentsState {
         self.programs.as_ref()
     }
 
-    /// Computes [`RuntimeInfoVm`] from current limits, the sign-ins' overview
-    /// (the other domain's, as the caller reads it) + connection's daemon
-    /// host/path.
+    /// Computes [`RuntimeInfoVm`] from current limits, the programs status,
+    /// the sign-ins' overview (the other domain's, as the caller reads it) +
+    /// connection's daemon host/path.
     pub fn runtime_info(
         &self,
         conn: &ConnectionState,
@@ -1842,6 +1842,9 @@ impl IntentsState {
         }
         if let Some(limits) = &self.limits {
             model.apply(Action::LimitsLoaded(limits.clone()));
+        }
+        if let Some(programs) = &self.programs {
+            model.apply(Action::ProgramsLoaded(programs.clone()));
         }
         model.apply(Action::DaemonHostLoaded(conn.daemon_host().cloned()));
         model.apply(Action::DataPathChanged(conn.data_path().cloned()));

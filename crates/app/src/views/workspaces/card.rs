@@ -29,10 +29,13 @@
 //! the runtime always uses that its daemon still listens for HTTPS when it
 //! was started so; not connected, the connection's word and the banner's
 //! sentence); then, connected, the daemon's version ([`CardVm::version`]),
-//! a held queue's sentence in `status-warn` and the machine's readings
-//! ([`ShellState::runtime_info`]), or [`NO_READINGS_TEXT`] before the
-//! daemon's status is known. The compact card's popover names the
-//! Workspace first. It is built from the shell's state at each frame, so
+//! a held queue's sentence in `status-warn`, each held program's line in
+//! `status-warn`, where Try again is while one of those programs offers it,
+//! each program that did not say its version, git's line (in `status-warn`
+//! when git is missing) and the machine's readings
+//! ([`ShellState::runtime_info`]), or [`NO_READINGS_TEXT`] before the daemon
+//! has said any of those. The compact card's popover names the Workspace
+//! first. It is built from the shell's state at each frame, so
 //! what it shows follows the state while it is open. It shows while the
 //! pointer rests on the runtime's line (the compact card itself), after
 //! [`OPEN_DELAY`], and until [`CLOSE_DELAY`] after the pointer has left the
@@ -87,10 +90,11 @@
 //! without it ([`CardVm::plain_runtime_line`]), and while any sign-in counts
 //! as signed out the compact card's names end with `, <n> signed out`.
 //!
-//! While the runtime's queue is held the card carries a dot in
-//! `status-warn` ([`CARD_RUNTIME_MARK_ID`]): at the end of the line, or at
-//! the compact card's top right; the runtime's names end with ", queue
-//! held".
+//! While the runtime's queue or one of its programs is held the card
+//! carries a dot in `status-warn` ([`CARD_RUNTIME_MARK_ID`],
+//! [`CardVm::marked`]): at the end of the line, or at the compact card's
+//! top right; the runtime's names end with ", queue held", or with ", a
+//! program held" while only a program is.
 //!
 //! A click opens the menu: every Workspace this version opens, by name, the
 //! open one checked ([`card_choices`]), then [`NEW_WORKSPACE_ITEM`] and
@@ -145,9 +149,9 @@ use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::LeftPaneMode;
 use crate::views::agents::status_dot;
 use crate::workspace_vm::{
-    card_choices, card_dot, card_vm, card_with_sign_ins, selector_vm, workspace_menu, CardChoiceVm,
-    CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM, NEW_WORKSPACE_ITEM, RUNTIMES_ITEM,
-    WORKSPACES_ITEM,
+    card_choices, card_dot, card_vm, card_with_sign_ins, selector_vm, with_held_program,
+    workspace_menu, CardChoiceVm, CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM,
+    NEW_WORKSPACE_ITEM, RUNTIMES_ITEM, WORKSPACES_ITEM,
 };
 use crate::workspaces::{RuntimeId, Workspace, WorkspaceId};
 
@@ -167,8 +171,8 @@ pub const CARD_RUNTIME_ID: &str = "workspace-card-runtime";
 pub const CARD_SIGN_INS_ID: &str = "workspace-card-sign-ins";
 /// Element id of the compact card's square, its keyboard stop.
 pub const CARD_MARKER_ID: &str = "workspace-marker";
-/// Element id of the mark of a held queue: at the end of the runtime's
-/// line, or on the compact card.
+/// Element id of the mark of a held queue or program: at the end of the
+/// runtime's line, or on the compact card.
 pub const CARD_RUNTIME_MARK_ID: &str = "workspace-card-runtime-mark";
 /// Element id of the compact pane's runtime marker (two or more usable
 /// runtimes).
@@ -656,16 +660,20 @@ impl Render for WorkspaceCard {
             let overview = sign_ins.read(cx).sign_ins().filter(|_| connected);
             let info = intents.read(cx).runtime_info(conn, overview);
             let held = info.as_ref().is_some_and(|info| info.held.is_some());
+            let program_held = info.as_ref().is_some_and(|info| !info.programs.is_empty());
             let program = intents.read(cx).default_program();
             let vm = card_with_sign_ins(
-                card_vm(
-                    workspace,
-                    &self.shown,
-                    meta.runtime_name(),
-                    &conn.connection(),
-                    banner.as_ref(),
-                    conn.data_path(),
-                    held,
+                with_held_program(
+                    card_vm(
+                        workspace,
+                        &self.shown,
+                        meta.runtime_name(),
+                        &conn.connection(),
+                        banner.as_ref(),
+                        conn.data_path(),
+                        held,
+                    ),
+                    program_held,
                 ),
                 default_label(overview, program).as_deref(),
                 overview.map_or(0, |overview| signed_out_count(overview, &[])),
@@ -973,12 +981,12 @@ fn runtime_line(
                         .min_w_0()
                         .truncate(),
                 )
-                .when(vm.held, |line| line.child(mark(paint.warn))),
+                .when(vm.marked(), |line| line.child(mark(paint.warn))),
         )
         .when(focused, |line| line.focus_ring_style(window, cx))
 }
 
-/// A held queue's mark: a dot in `color`.
+/// A held queue's or program's mark: a dot in `color`.
 fn mark(color: Hsla) -> impl IntoElement + gpui_kit::Styled {
     div()
         .id(CARD_RUNTIME_MARK_ID)
@@ -1028,7 +1036,7 @@ impl Marker {
             description: Some(description),
             popover: true,
             initial: vm.initial.clone(),
-            held: vm.held,
+            held: vm.marked(),
         }
     }
 
@@ -1058,7 +1066,7 @@ impl Marker {
             description: Some(description),
             popover: true,
             initial: vm.runtime_initial.clone(),
-            held: vm.held,
+            held: vm.marked(),
         }
     }
 }
@@ -1213,7 +1221,7 @@ fn runtime_selector(
                 .min_w_0()
                 .truncate(),
         )
-        .when(vm.held, |line| line.child(mark(paint.warn)))
+        .when(vm.marked(), |line| line.child(mark(paint.warn)))
         .when(focused, |line| line.focus_ring_style(window, cx));
     Button::new(SELECTOR_BUTTON_ID)
         .ghost()
@@ -1234,7 +1242,8 @@ fn runtime_selector(
 /// One line of the runtime's popover.
 struct InfoLine {
     text: String,
-    /// A held queue's sentence, in `status-warn`.
+    /// A warning, in `status-warn`: a held queue's sentence, a held
+    /// program's line, or a missing git's.
     warn: bool,
     /// The Workspace's name, in the compact card's popover.
     title: bool,
@@ -1266,8 +1275,11 @@ impl InfoLine {
 
 /// What the runtime's popover says, top to bottom, under the compact card's
 /// Workspace name: the runtime's line and a named runtime's default; the
-/// connection's lines; then, connected, the daemon's version, the hold and
-/// the readings, or [`NO_READINGS_TEXT`] when there are none yet.
+/// connection's lines; then, connected, the daemon's version, the hold (in
+/// `status-warn`), each held program's line (in `status-warn`), where Try
+/// again is, each program's note, git's line (in `status-warn` when it
+/// warns) and the readings, or [`NO_READINGS_TEXT`] when there is none of
+/// those yet.
 fn info_lines(vm: &CardVm, info: Option<&RuntimeInfoVm>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = std::iter::once(&vm.plain_runtime_line)
         .chain(&vm.default_name)
@@ -1279,9 +1291,24 @@ fn info_lines(vm: &CardVm, info: Option<&RuntimeInfoVm>) -> Vec<InfoLine> {
     if vm.status != CardStatus::Connected {
         return lines;
     }
-    match info.filter(|info| info.held.is_some() || !info.readings.is_empty()) {
+    let says_something = |info: &&RuntimeInfoVm| {
+        info.held.is_some()
+            || !info.programs.is_empty()
+            || info.try_again.is_some()
+            || !info.notes.is_empty()
+            || info.git.is_some()
+            || !info.readings.is_empty()
+    };
+    match info.filter(says_something) {
         Some(info) => {
             lines.extend(info.held.iter().cloned().map(InfoLine::warn));
+            lines.extend(info.programs.iter().cloned().map(InfoLine::warn));
+            lines.extend(info.try_again.map(|text| InfoLine::plain(text.to_owned())));
+            lines.extend(info.notes.iter().cloned().map(InfoLine::plain));
+            lines.extend(info.git.iter().map(|git| InfoLine {
+                warn: git.warning,
+                ..InfoLine::plain(git.text.clone())
+            }));
             lines.extend(info.readings.iter().cloned().map(InfoLine::plain));
         }
         None => lines.push(InfoLine::plain(NO_READINGS_TEXT.to_owned())),

@@ -11,12 +11,14 @@ use smithagents_core::intent::{
     Answer, Content, Intent, IntentKind, IntentState, Item, ItemStatus, Phase, Question,
 };
 use smithagents_core::limits::LimitsStatus;
+use smithagents_core::program::ProgramsStatus;
 use smithagents_core::sign_ins::SignInsOverview;
 use smithagents_core::text;
 
 use crate::limits_vm::{hold_for, hold_reason, LocalZone};
 use crate::link::LinkError;
 use crate::model::{Connection, ShellModel};
+use crate::programs_vm::{program_status, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text};
 use crate::tools_vm::MAX_SHOWN_MESSAGE_CHARS;
 use crate::view_models::{
@@ -646,9 +648,11 @@ pub fn dependency_vm_for(target: Option<&Intent>, item: &Item) -> DependencyVm {
 /// else, on a plain folder (one intent works in it at a time), the intent
 /// that holds the folder ([`folder_holder`]), or that another agent is
 /// working in it; else its program's sign-in hold
-/// ([`waiting_sign_in_text`]); else the first hold of the model's limits
-/// status that applies to it and its program ([`hold_for`]), as
-/// [`hold_reason`] reads it at `now` in `zone`; else that it waits for a
+/// ([`waiting_sign_in_text`]); else its program's hold for its usage limit
+/// or for failing runs in the programs status ([`waiting_text`]), which
+/// comes before a plan hold of the same program; else the first hold of the
+/// model's limits status that applies to it and its program ([`hold_for`]),
+/// as [`hold_reason`] reads it at `now` in `zone`; else that it waits for a
 /// free agent slot.
 ///
 /// The status is the last one the model has, also while the app is not
@@ -670,6 +674,7 @@ pub fn queued_reason(
         Holds {
             limits: model.limits(),
             sign_ins: model.sign_ins(),
+            programs: model.programs(),
             default_program: model.default_program(),
         },
         intent,
@@ -679,13 +684,14 @@ pub fn queued_reason(
 }
 
 /// What may hold a queued intent besides its dependencies and its folder:
-/// the limits status, the sign-ins overview and the program an intent with
-/// none of its own uses (the defaults', while unknown the default
-/// program's).
+/// the limits status, the sign-ins overview, the programs status and the
+/// program an intent with none of its own uses (the defaults', while unknown
+/// the default program's).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Holds<'a> {
     pub limits: Option<&'a LimitsStatus>,
     pub sign_ins: Option<&'a SignInsOverview>,
+    pub programs: Option<&'a ProgramsStatus>,
     pub default_program: AgentProgram,
 }
 
@@ -739,13 +745,18 @@ pub fn queued_reason_for(
     {
         return text;
     }
-    if let Some(hold) = holds.limits.and_then(|status| {
-        hold_for(
-            status,
-            intent.repo_id,
-            intent.program.unwrap_or(holds.default_program),
-        )
-    }) {
+    let program = intent.program.unwrap_or(holds.default_program);
+    if let Some(text) = holds
+        .programs
+        .and_then(|status| program_status(status, program))
+        .and_then(|entry| waiting_text(entry, holds.limits, now, zone))
+    {
+        return text;
+    }
+    if let Some(hold) = holds
+        .limits
+        .and_then(|status| hold_for(status, intent.repo_id, program))
+    {
         return hold_reason(hold, now, zone);
     }
     "Waiting for a free agent slot.".to_owned()

@@ -6,14 +6,17 @@ mod common;
 
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use common::intents::{intent, model_with};
+use common::programs::{git_missing, held, program_entry, status_of, GIT_MISSING};
 use smithagents_app::limits_vm::*;
 use smithagents_app::model::{Action, Connection, ShellModel};
+use smithagents_app::programs_vm::{GitLineVm, TRY_AGAIN_IN_SETTINGS_TEXT};
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
 use smithagents_core::limits::{
     Hold, Limits, LimitsStatus, MemoryReading, PlanNote, PlanStatus, PlanWindow, GIB,
 };
+use smithagents_core::program::{HoldReason, ProgramState};
 use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
 /// The design's moment: Saturday 2026-11-28, on a machine five hours behind
@@ -426,7 +429,7 @@ fn a_time_across_a_clock_change_reads_its_own_hour() {
     status.plan[0].seen_at = saturday;
     assert_eq!(
         texts(now_lines(&status, &Limits::default(), saturday, &forward))[5],
-        "5-hour window: 82% used, resets on Mar 9 at 12:00 AM, read just now"
+        "Claude Code, 5-hour window: 82% used, resets on Mar 9 at 12:00 AM, read just now"
     );
     let model = connected_with(
         Some(holding(vec![Hold::Plan {
@@ -471,7 +474,7 @@ fn the_now_block_of_the_designs_example() {
             "Disk 80 GB free",
             "Today: 3.2M of 5M tokens, est. $41.20, 57 runs",
             "This week: 18.9M tokens, est. $212.00, 301 runs",
-            "5-hour window: 82% used, resets at 12:40 PM, read 12m ago",
+            "Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m ago",
         ]
     );
 
@@ -494,7 +497,7 @@ fn the_now_block_of_the_designs_example() {
     rejected.plan[0].status = PlanStatus::Rejected;
     assert_eq!(
         texts(now_lines(&rejected, &Limits::default(), now(), &zone()))[5],
-        "5-hour window: limit reached, resets at 12:40 PM, read 12m ago"
+        "Claude Code, 5-hour window: limit reached, resets at 12:40 PM, read 12m ago"
     );
 
     // The home alone.
@@ -524,11 +527,11 @@ fn the_now_block_of_the_designs_example() {
         [
             (
                 "limits-now-plan-five_hour",
-                "5-hour window: 82% used, resets at 12:40 PM, read 12m ago"
+                "Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m ago"
             ),
             (
                 "limits-now-plan-seven_day_opus",
-                "7-day Opus window: 40% used, resets on Nov 30 at 12:00 AM, read 3h ago"
+                "Claude Code, 7-day Opus window: 40% used, resets on Nov 30 at 12:00 AM, read 3h ago"
             ),
         ]
     );
@@ -610,7 +613,7 @@ fn what_is_not_known_is_said_or_left_out() {
     for (window, text) in [
         (
             window(PlanStatus::Allowed, None, None, Duration::seconds(30)),
-            "7-day window: read just now",
+            "Claude Code, 7-day window: read just now",
         ),
         (
             window(
@@ -619,15 +622,15 @@ fn what_is_not_known_is_said_or_left_out() {
                 Some("2026-11-30T05:00:00Z"),
                 Duration::seconds(59),
             ),
-            "7-day window: resets on Nov 30 at 12:00 AM, read just now",
+            "Claude Code, 7-day window: resets on Nov 30 at 12:00 AM, read just now",
         ),
         (
             window(PlanStatus::Allowed, Some(0.0), None, Duration::minutes(1)),
-            "7-day window: 0% used, read 1m ago",
+            "Claude Code, 7-day window: 0% used, read 1m ago",
         ),
         (
             window(PlanStatus::Rejected, None, None, Duration::hours(2)),
-            "7-day window: limit reached, read 2h ago",
+            "Claude Code, 7-day window: limit reached, read 2h ago",
         ),
     ] {
         status.plan = vec![window];
@@ -826,6 +829,10 @@ fn connected_with(status: Option<LimitsStatus>, queued: bool) -> ShellModel {
 fn info(held: Option<&str>, readings: &[&str]) -> Option<RuntimeInfoVm> {
     Some(RuntimeInfoVm {
         held: held.map(str::to_owned),
+        programs: vec![],
+        try_again: None,
+        notes: vec![],
+        git: None,
         readings: readings.iter().map(|&reading| reading.to_owned()).collect(),
     })
 }
@@ -936,6 +943,55 @@ fn a_runtimes_info_holds_the_hold_first_and_then_what_the_machine_reads() {
         None
     );
     assert_eq!(NO_READINGS_TEXT, "No readings yet.");
+}
+
+#[test]
+fn the_runtime_info_lists_each_held_program_a_note_and_git() {
+    let agy = held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Failing,
+        Some(t("2026-11-28T19:40:00Z")),
+    );
+    let mut status = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::UnknownVersion),
+        agy,
+        program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+    ]);
+    status.git = git_missing();
+    let mut model = connected_with(None, false);
+    model.apply(Action::ProgramsLoaded(status));
+    let info = runtime_info(&model, now(), &zone()).unwrap_or_else(|| panic!("an info"));
+    assert_eq!(
+        info.programs,
+        ["agy is held: its last two runs failed before they began, until 2:40 PM."]
+    );
+    assert_eq!(info.try_again, Some(TRY_AGAIN_IN_SETTINGS_TEXT));
+    assert_eq!(
+        info.notes,
+        ["Claude Code did not say its version; SmithAgents runs it anyway."]
+    );
+    assert_eq!(
+        info.git,
+        Some(GitLineVm {
+            text: GIT_MISSING.into(),
+            warning: true
+        })
+    );
+    assert_eq!(info.held, None, "no intent of agy is queued");
+    assert!(info.readings.is_empty());
+    let printed = format!("{info:?}");
+    assert!(
+        !printed.contains("PATH") && !printed.contains("did not say"),
+        "{printed}"
+    );
+    let mut queued = intent("agy-work", IntentState::Queued, Phase::Review);
+    queued.program = Some(AgentProgram::Agy);
+    model.apply(Action::IntentsLoaded(vec![queued]));
+    let info = runtime_info(&model, now(), &zone()).unwrap_or_else(|| panic!("an info"));
+    assert_eq!(
+        info.held.as_deref(),
+        Some("Queue held: agy's runs fail before they begin")
+    );
 }
 
 #[test]
@@ -1393,6 +1449,55 @@ fn the_popover_answers_with_the_sign_ins_alone_or_with_the_limits_alone() {
     assert_eq!(
         held_text(&queued_for(None, None, true)).as_deref(),
         Some(PLAN_HELD)
+    );
+}
+
+#[test]
+fn a_program_hold_comes_before_a_limits_hold_and_after_a_sign_in_hold() {
+    // A queued intent of no program (Claude Code's), its plan held until
+    // 12:40 PM.
+    let mut model = queued_for(None, None, true);
+    assert_eq!(held_text(&model).as_deref(), Some(PLAN_HELD));
+    // Claude Code held `limit` until the same time: the program's line first.
+    let claude = held(
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        HoldReason::Limit,
+        Some(t("2026-11-28T17:40:00Z")),
+    );
+    model.apply(Action::ProgramsLoaded(status_of(vec![claude])));
+    assert_eq!(
+        held_text(&model).as_deref(),
+        Some("Queue held: Claude Code's usage limit is reached until 12:40 PM")
+    );
+    // A sign-in hold comes before it.
+    model.apply(Action::SignInsLoaded(claude_held(
+        SignInHoldReason::SignedOut,
+    )));
+    assert_eq!(
+        held_text(&model).as_deref(),
+        Some("Queue held: Claude Code is not signed in")
+    );
+}
+
+#[test]
+fn each_plan_window_names_its_program() {
+    assert_eq!(
+        window_title(AgentProgram::ClaudeCode, "five_hour"),
+        "Claude Code, 5-hour window"
+    );
+    assert_eq!(
+        window_title(AgentProgram::Agy, "gemini_models.five_hour"),
+        "agy, Gemini models, 5-hour window"
+    );
+    assert_eq!(
+        window_title(AgentProgram::Agy, "claude_and_gpt_models.weekly"),
+        "agy, Claude and gpt models, weekly"
+    );
+    assert!(
+        texts(now_lines(&example(), &Limits::default(), now(), &zone()))
+            .iter()
+            .any(|line| line
+                == "Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m ago")
     );
 }
 

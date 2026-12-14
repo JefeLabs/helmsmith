@@ -991,7 +991,7 @@ fn the_now_block_draws_the_status_while_connected(cx: &mut TestAppContext) {
         ),
         (
             "limits-now-plan-five_hour",
-            "5-hour window: 82% used, resets at 12:40 PM, read 12m ago",
+            "Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m ago",
         ),
     ]);
     assert_eq!(now_block(cx, window), expected);
@@ -1046,7 +1046,7 @@ fn the_now_block_reads_times_in_the_apps_zone(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, opened.window, "limits-now-plan-five_hour").as_deref(),
-        Some("5-hour window: 82% used, resets at 11:25 PM, read 12m ago")
+        Some("Claude Code, 5-hour window: 82% used, resets at 11:25 PM, read 12m ago")
     );
 }
 
