@@ -145,8 +145,8 @@ const KEY_LOGIN: u8 = 1;
 const KEY_KEY: u8 = 2;
 
 /// Whether agy runs on a Gemini API key: the latest of the names' answer
-/// ([`on_key_by_names`], at the daemon's start, at Check again and when the
-/// secrets change) and an agy run's ([`runs_on_key`], written when the run
+/// ([`credential_by_names`] is [`AgyCredential::Key`], at the daemon's
+/// start, at Check again and when the secrets change) and an agy run's ([`runs_on_key`], written when the run
 /// builds its environment, never at its end). One cell, the latest writer
 /// wins; shared by the program service, each [`AgyHarness`] it makes and the
 /// limits monitor (a clone is the same cell). Not known until one of them
@@ -189,20 +189,6 @@ pub fn runs_on_key(env: &[(OsString, OsString)]) -> bool {
         .any(|(name, value)| name == KEY_VARIABLE && !value.is_empty())
 }
 
-/// The same answer from names alone: [`runs_on_key`] of [`agent_process_env`]
-/// over `inherited`, `names` (each with the placeholder value `set`: a
-/// resolved value is never empty, so a name stands for a value), agy, `rules`
-/// and `fixed`. Nothing is resolved or read here: `inherited` is the caller's
-/// snapshot of the daemon's variables.
-pub fn on_key_by_names(
-    inherited: &[(OsString, OsString)],
-    names: &[String],
-    rules: &SignInRules,
-    fixed: &[(String, String)],
-) -> bool {
-    credential_by_names(inherited, names, rules, fixed) == AgyCredential::Key
-}
-
 /// What agy's agents sign in with, read from an agy run's environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgyCredential {
@@ -232,8 +218,11 @@ pub fn credential_of(env: &[(OsString, OsString)]) -> AgyCredential {
     }
 }
 
-/// `credential_of` of `agent_process_env` over `inherited` and `names`, as
-/// `on_key_by_names` reads it; nothing resolved.
+/// The same answer from names alone: [`credential_of`] of
+/// [`agent_process_env`] over `inherited`, `names` (each with the placeholder
+/// value `set`: a resolved value is never empty, so a name stands for a
+/// value), agy, `rules` and `fixed`. Nothing is resolved or read here:
+/// `inherited` is the caller's snapshot of the daemon's variables.
 pub fn credential_by_names(
     inherited: &[(OsString, OsString)],
     names: &[String],
@@ -805,48 +794,6 @@ mod tests {
     }
 
     #[test]
-    fn on_key_by_names_is_the_adapters_answer() {
-        let rules = agy_rules();
-        let names = |names: &[&str]| -> Vec<String> {
-            names.iter().map(|name| (*name).to_owned()).collect()
-        };
-        let path = os(&[("PATH", "/usr/bin")]);
-        let inherited_key = os(&[
-            ("PATH", "/usr/bin"),
-            ("GEMINI_API_KEY", "made-up-inherited-key"),
-        ]);
-        // A name in `[agent_env]` stands for a key.
-        assert!(on_key_by_names(
-            &path,
-            &names(&["GEMINI_API_KEY"]),
-            &rules,
-            &fixed()
-        ));
-        // A key the daemon inherits counts.
-        assert!(on_key_by_names(&inherited_key, &[], &rules, &fixed()));
-        // A variable agy's rule assigns drops the inherited ones of that rule.
-        assert!(!on_key_by_names(
-            &inherited_key,
-            &names(&["GOOGLE_GEMINI_BASE_URL"]),
-            &rules,
-            &fixed()
-        ));
-        // Another program's variable never reaches agy.
-        let codex = SignInRules::new(vec![ProgramSignIn {
-            program: AgentProgram::Codex,
-            variables: vec!["GEMINI_API_KEY".to_owned()],
-            folder: None,
-        }])
-        .unwrap();
-        assert!(!on_key_by_names(
-            &path,
-            &names(&["GEMINI_API_KEY"]),
-            &codex,
-            &fixed()
-        ));
-    }
-
-    #[test]
     fn credential_of_reads_a_key_then_cloud_credentials_then_the_login() {
         assert_eq!(
             credential_of(&os(&[("PATH", "/usr/bin")])),
@@ -907,6 +854,42 @@ mod tests {
         assert_eq!(
             credential_by_names(&inherited, &names(&["GEMINI_API_KEY"]), &rules, &fixed()),
             AgyCredential::Key
+        );
+        // A key the daemon inherits counts, and a variable agy's rule assigns
+        // drops it too.
+        let inherited_key = os(&[
+            ("PATH", "/usr/bin"),
+            ("GEMINI_API_KEY", "made-up-inherited-key"),
+        ]);
+        assert_eq!(
+            credential_by_names(&inherited_key, &[], &rules, &fixed()),
+            AgyCredential::Key
+        );
+        assert_eq!(
+            credential_by_names(
+                &inherited_key,
+                &names(&["GOOGLE_GEMINI_BASE_URL"]),
+                &rules,
+                &fixed()
+            ),
+            AgyCredential::Login
+        );
+        // Another program's variable never reaches agy.
+        let codex = SignInRules::new(vec![ProgramSignIn {
+            program: AgentProgram::Codex,
+            variables: vec!["GEMINI_API_KEY".to_owned()],
+            folder: None,
+        }])
+        .unwrap_or_else(|e| panic!("Codex's rule: {e}"));
+        assert_eq!(
+            credential_by_names(
+                &os(&[("PATH", "/usr/bin")]),
+                &names(&["GEMINI_API_KEY"]),
+                &codex,
+                &fixed()
+            ),
+            AgyCredential::Login,
+            "Codex's variable"
         );
     }
 
