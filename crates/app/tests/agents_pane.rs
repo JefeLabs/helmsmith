@@ -15,7 +15,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use common::intents::{intent, model_with};
 use common::operations::{call, loaded};
-use common::programs::{program_entry, programs_status, status_of};
+use common::programs::{held, program_entry, programs_status, status_of};
 use common::sandboxes::{tool_status, with_tools};
 use common::steps::{click, disabled, menu_entry, menu_open, with_window};
 use common::tools::github_status;
@@ -48,12 +48,12 @@ use smithagents_app::view_models::{
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
-    agent_mark_id, agent_marker_id, agent_row_id, new_agent_program_item_id,
-    program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID, AGENT_CARD_ID,
-    AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID,
-    CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
-    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_PROGRAM_ID, NOTICE_ID, NO_AGENTS_TEXT,
-    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
+    new_agent_program_item_id, program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID,
+    AGENTS_EMPTY_ID, AGENT_CARD_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID, CANCEL_DISCARD_ID,
+    CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID,
+    DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID, NEW_AGENT_ID,
+    NEW_AGENT_PROGRAM_ID, NOTICE_ID, NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
@@ -68,7 +68,7 @@ use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
-use smithagents_core::program::{EngineState, ProgramState, ProgramsStatus};
+use smithagents_core::program::{EngineState, HoldReason, ProgramState, ProgramsStatus};
 use smithagents_core::prompt_operation::{CallStarter, CallState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
 use smithagents_theme::regions::Part;
@@ -319,7 +319,11 @@ fn the_expanded_pane_shows_a_row_per_agent_with_its_name(cx: &mut TestAppContext
         assert!(window.try_find(AGENTS_EMPTY_ID).is_none());
         let rows = window.find_all_by_role(Role::ListBoxOption);
         let labels: Vec<_> = rows.iter().map(|row| row.label().unwrap()).collect();
-        assert_eq!(labels, ["Mercury, idle", "Venus, working"], "oldest first");
+        assert_eq!(
+            labels,
+            ["Mercury, Claude Code, idle", "Venus, Claude Code, working"],
+            "oldest first"
+        );
         for (agent, state) in [(&mercury, "idle"), (&venus, "working")] {
             let id = agent_row_id(agent.id);
             let row = window.find(id.clone());
@@ -729,7 +733,13 @@ fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut 
         // One marker each, told apart by the label though the initials match.
         let markers = window.find_all_by_role(Role::ListBoxOption);
         let labels: Vec<_> = markers.iter().map(|m| m.label().unwrap()).collect();
-        assert_eq!(labels, ["Mercury, working", "Mars, stopped unexpectedly"]);
+        assert_eq!(
+            labels,
+            [
+                "Mercury, Claude Code, working",
+                "Mars, Claude Code, stopped unexpectedly"
+            ]
+        );
         for (agent, initial) in [(&mercury, "M"), (&mars, "M")] {
             let id = agent_marker_id(agent.id);
             let marker = window.find(id.clone());
@@ -1050,6 +1060,55 @@ fn the_card_of_an_operation_s_agent_names_it(cx: &mut TestAppContext) {
     assert!(
         !card.iter().any(|shown| shown == "Operation"),
         "another agent's card names an operation: {card:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state(cx: &mut TestAppContext) {
+    let mut mercury = agent_with("Mercury", 0, 200.0, AgentState::Done);
+    mercury.program = AgentProgram::Agy;
+    mercury.isolation = Isolation::Container; // a mark, to pin the order against
+    let agy = held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Refused,
+        None,
+    );
+    let mut model = connected(vec![mercury.clone()], vec![]);
+    model.apply(Action::ProgramsLoaded(status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        agy,
+    ])));
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    let native = dark_native();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let program_id = agent_program_id(mercury.id);
+        let texts: Vec<String> = texts_within(window, &program_id)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(texts, ["agy"]);
+        let name = window.find(agent_name_id(mercury.id)).bounds();
+        let program = window.find(agent_program_id(mercury.id)).bounds();
+        let mark = window
+            .find(agent_mark_id(mercury.id, AgentMark::Container))
+            .bounds();
+        assert!(name.right() <= program.left(), "the program after the name");
+        assert!(
+            program.right() <= mark.left(),
+            "the program before the marks"
+        );
+        // The dot says the agent is done, its program held or not.
+        let (center, _) = dot_quads(window, agent_row_id(mercury.id));
+        assert_eq!(center.background, token_background(&native, "status-ok"));
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    rest_on(cx, window, agent_row_id(mercury.id));
+    let texts = card_texts(cx, window).unwrap_or_else(|| panic!("a card"));
+    assert_eq!(
+        texts.last().map(String::as_str),
+        Some("agy is held: it refused its sign-in.")
     );
 }
 

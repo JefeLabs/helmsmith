@@ -8,15 +8,15 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::record_vm::place_line;
 use smithagents_app::tabs::TabError;
 use smithagents_app::view_models::{
-    agent_initial, agent_marks, agent_rows, agent_rows_from, banner_text, center_rect,
-    close_description, command_error_text, connection_banner, create_wait, create_wait_placed,
-    discard_title, is_undelivered_work, isolation_offer, new_agent_entries, new_agent_entries_with,
-    new_agent_plan, new_agent_plan_offering, new_agent_plan_with, repo_choices, repo_title,
-    sandbox_offer, state_dot, state_kind, state_label, state_token, status_to_show, tab_error_text,
-    tab_title, AgentMark, BannerSeverity, DotStyle, LeftPaneMode, NewAgentPlan, StateKind,
-    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
-    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
-    OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
+    agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with, banner_text,
+    center_rect, close_description, command_error_text, connection_banner, create_wait,
+    create_wait_placed, discard_title, is_undelivered_work, isolation_offer, new_agent_entries,
+    new_agent_entries_with, new_agent_plan, new_agent_plan_offering, new_agent_plan_with,
+    repo_choices, repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token,
+    status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity, DotStyle, LeftPaneMode,
+    NewAgentPlan, RowProgramVm, RowPrograms, StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL,
+    CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT,
+    DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_center_host::HostError;
 use smithagents_client::ClientError;
@@ -520,16 +520,16 @@ fn a_dead_agent_shows_stopped_unexpectedly() {
     let row = agent_rows(&model_with(vec![dead])).remove(0);
     assert_eq!(row.state_kind, StateKind::Dead);
     assert_eq!(row.state_label, "stopped unexpectedly");
-    assert_eq!(row.a11y_label, "Mars, stopped unexpectedly");
+    assert_eq!(row.a11y_label, "Mars, Claude Code, stopped unexpectedly");
 }
 
 #[test]
-fn the_accessibility_label_is_name_comma_state() {
+fn the_accessibility_label_is_name_program_and_state() {
     let working = agent_at("Mercury", 0, 200.0, AgentState::Working);
     let quiet = agent_at("Venus 2", 1, 260.0, AgentState::Quiet);
     let rows = agent_rows(&model_with(vec![working, quiet]));
-    assert_eq!(rows[0].a11y_label, "Mercury, working");
-    assert_eq!(rows[1].a11y_label, "Venus 2, quiet");
+    assert_eq!(rows[0].a11y_label, "Mercury, Claude Code, working");
+    assert_eq!(rows[1].a11y_label, "Venus 2, Claude Code, quiet");
 }
 
 #[test]
@@ -619,7 +619,7 @@ fn an_unnamed_agent_still_has_a_label() {
     let blank = agent_at("", 0, 200.0, AgentState::Idle);
     let row = agent_rows(&model_with(vec![blank])).remove(0);
     assert_eq!(row.initial, "?");
-    assert_eq!(row.a11y_label, "Unnamed agent, idle");
+    assert_eq!(row.a11y_label, "Unnamed agent, Claude Code, idle");
 }
 
 /// `agent("Mercury")` started for an invented intent, and that intent's id.
@@ -642,7 +642,10 @@ fn a_row_s_second_line_is_its_intent_s_title() {
     assert_eq!(row.intent_title.as_deref(), Some("Fix the login timeout"));
     assert_eq!(
         row.a11y_label,
-        format!("Mercury, {}, Fix the login timeout", row.state_label)
+        format!(
+            "Mercury, Claude Code, {}, Fix the login timeout",
+            row.state_label
+        )
     );
 }
 
@@ -652,13 +655,19 @@ fn a_row_without_an_intent_or_with_one_the_app_lacks_has_no_title() {
     let mercury = agent("Mercury");
     let row = agent_rows_from([&mercury], None, &[], |_| Some("Fix it".to_owned())).remove(0);
     assert_eq!(row.intent_title, None, "an agent without an intent");
-    assert_eq!(row.a11y_label, format!("Mercury, {}", row.state_label));
+    assert_eq!(
+        row.a11y_label,
+        format!("Mercury, Claude Code, {}", row.state_label)
+    );
 
     // An intent the app does not have (not loaded yet, or gone).
     let (mercury, _) = mercury_with_an_intent();
     let row = agent_rows_from([&mercury], None, &[], |_| None).remove(0);
     assert_eq!(row.intent_title, None, "an intent the app lacks");
-    assert_eq!(row.a11y_label, format!("Mercury, {}", row.state_label));
+    assert_eq!(
+        row.a11y_label,
+        format!("Mercury, Claude Code, {}", row.state_label)
+    );
 }
 
 #[test]
@@ -688,13 +697,13 @@ fn a_title_is_one_clean_line_and_a_blank_one_is_none() {
     let row = row_of("Fix\u{202E}it");
     assert_eq!(
         row.a11y_label,
-        format!("Mercury, {}, Fix it", row.state_label),
+        format!("Mercury, Claude Code, {}, Fix it", row.state_label),
         "the label's title is cleaned"
     );
     let row = row_of("  \n\t ");
     assert_eq!(
         row.a11y_label,
-        format!("Mercury, {}", row.state_label),
+        format!("Mercury, Claude Code, {}", row.state_label),
         "a blank title adds nothing to the label"
     );
 }
@@ -709,8 +718,114 @@ fn the_title_comes_after_the_marks_in_the_label() {
     let row = agent_rows_from([&container], None, &[], |_| Some("Fix it".to_owned())).remove(0);
     assert_eq!(
         row.a11y_label,
-        format!("Mercury, {}, Container, Fix it", row.state_label)
+        format!(
+            "Mercury, Claude Code, {}, Container, Fix it",
+            row.state_label
+        )
     );
+}
+
+fn agent_named(name: &str, program: AgentProgram, state: AgentState) -> Agent {
+    let mut agent = agent(name);
+    agent.program = program;
+    agent.state = state;
+    agent
+}
+
+#[test]
+fn a_row_names_its_program_in_its_label() {
+    let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Working);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &RowPrograms::default()).remove(0);
+    assert_eq!(row.a11y_label, "Mercury, Codex, working");
+    let claude = agent_named("Venus", AgentProgram::ClaudeCode, AgentState::Idle);
+    let row = agent_rows_with([&claude], None, &[], |_| None, &RowPrograms::default()).remove(0);
+    assert_eq!(row.a11y_label, "Venus, Claude Code, idle");
+}
+
+#[test]
+fn a_rows_program_name_is_warned_muted_or_left_out() {
+    let agy = agent_named("Mercury", AgentProgram::Agy, AgentState::Working);
+    let row =
+        |programs: &RowPrograms| agent_rows_with([&agy], None, &[], |_| None, programs).remove(0);
+    let held = vec![(
+        AgentProgram::Agy,
+        "agy is held: it refused its sign-in.".to_owned(),
+    )];
+    let warned = Some(RowProgramVm {
+        name: "agy",
+        token: "status-warn",
+    });
+    // Held or not usable: warned, the default or not, the defaults read or not.
+    for default in [
+        Some(AgentProgram::Agy),
+        Some(AgentProgram::ClaudeCode),
+        None,
+    ] {
+        let programs = RowPrograms {
+            default,
+            warnings: held.clone(),
+            notes: vec![],
+        };
+        assert_eq!(row(&programs).program, warned, "{default:?}");
+    }
+    // It runs: muted when it is not the default.
+    let other = RowPrograms {
+        default: Some(AgentProgram::ClaudeCode),
+        ..RowPrograms::default()
+    };
+    assert_eq!(
+        row(&other).program,
+        Some(RowProgramVm {
+            name: "agy",
+            token: "muted-foreground"
+        })
+    );
+    // The default, or the defaults not read: not drawn.
+    assert_eq!(
+        row(&RowPrograms {
+            default: Some(AgentProgram::Agy),
+            ..RowPrograms::default()
+        })
+        .program,
+        None
+    );
+    assert_eq!(row(&RowPrograms::default()).program, None);
+    // An unknown version is a note: no tone, no warning.
+    let noted = RowPrograms {
+        default: Some(AgentProgram::Agy),
+        notes: vec![(
+            AgentProgram::Agy,
+            "agy did not say its version; SmithAgents runs it anyway.".into(),
+        )],
+        ..RowPrograms::default()
+    };
+    let noted_row = row(&noted);
+    assert_eq!(noted_row.program, None);
+    assert_eq!(noted_row.program_warning, None);
+    assert_eq!(
+        noted_row.program_note.as_deref(),
+        Some("agy did not say its version; SmithAgents runs it anyway.")
+    );
+}
+
+#[test]
+fn a_row_of_a_program_that_cannot_run_carries_its_line() {
+    let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Idle);
+    let programs = RowPrograms {
+        default: Some(AgentProgram::ClaudeCode),
+        warnings: vec![(
+            AgentProgram::Codex,
+            "This daemon cannot run Codex yet.".into(),
+        )],
+        notes: vec![],
+    };
+    let row = agent_rows_with([&codex], None, &[], |_| None, &programs).remove(0);
+    assert_eq!(
+        row.program_warning.as_deref(),
+        Some("This daemon cannot run Codex yet.")
+    );
+    let printed = format!("{row:?} {programs:?}");
+    assert!(!printed.contains("cannot run"), "{printed}");
 }
 
 #[test]
@@ -2052,11 +2167,11 @@ fn a_container_agent_is_marked_and_its_row_says_so() {
     assert!(rows[1].marks.is_empty());
     assert_eq!(
         rows[0].a11y_label,
-        format!("Mercury, {}, Container", rows[0].state_label)
+        format!("Mercury, Claude Code, {}, Container", rows[0].state_label)
     );
     assert_eq!(
         rows[1].a11y_label,
-        format!("Venus, {}", rows[1].state_label)
+        format!("Venus, Claude Code, {}", rows[1].state_label)
     );
 }
 
@@ -2402,7 +2517,10 @@ fn a_sandboxed_agent_s_mark_and_close_text() {
     let rows = agent_rows_from([&in_sbx], None, &[], |_| None);
     assert_eq!(
         rows[0].a11y_label,
-        format!("Venus, {}, Docker Sandboxes", rows[0].state_label)
+        format!(
+            "Venus, Claude Code, {}, Docker Sandboxes",
+            rows[0].state_label
+        )
     );
 }
 
