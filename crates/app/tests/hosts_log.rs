@@ -270,8 +270,9 @@ fn the_hosts_paths_log_no_identity_no_address_and_no_sentence(cx: &mut TestAppCo
         },
         // Tall enough for every section, with the room the Program menu and
         // the Agent programs, caps, Isolation and Sandbox groups of Agent
-        // defaults and the Prompt-based operations section take.
-        (1200., 6850.),
+        // defaults, agy's shared sign-in sentence and the Prompt-based
+        // operations section take.
+        (1200., 7050.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

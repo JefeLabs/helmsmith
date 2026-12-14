@@ -2,13 +2,13 @@
 
 An **agent program** is the command-line program that runs an agent's turns: Claude Code, agy or Codex. A **runtime** runs agents, and its daemon decides which program runs each of them, where that program is found, and whether it may run. This guide says how, for the part that is built. Each program is also an **agent provider**, a built-in plugin that declares it (see [agent providers](plugins.md#agent-providers)); the daemon's own code that runs one program is its **adapter**.
 
-Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [not built yet](#not-built-yet).
+Contents: [what an agent's program is](#what-an-agents-program-is), [where a program is found](#where-a-program-is-found), [versions](#versions), [a program turned off](#a-program-turned-off), [model and effort](#model-and-effort), [each program's sign-in](#each-programs-sign-in), [agy](#agy), [the status of each program](#the-status-of-each-program), [git](#git), [the event](#the-event), [what is refused](#what-is-refused), [an intent's program](#an-intents-program), [when a program keeps refusing](#when-a-program-keeps-refusing), [under cargo](#under-cargo), [the client](#the-client), [in the app](#in-the-app), [going back](#going-back), [every sentence](#every-sentence), [Claude Code alone runs in a container](#claude-code-alone-runs-in-a-container), [Claude Code alone runs in a sandbox](#claude-code-alone-runs-in-a-sandbox), [not built yet](#not-built-yet).
 
 ## What an agent's program is
 
 - **This build runs Claude Code and agy.** agy runs an agent's turns as [agy](#agy) says, and never a polish pass. Codex is an agent provider too, with its own plugin (`codex`), flag and version check, but this build has no adapter that runs it: a turn or a polish pass that would run it is refused with `This daemon cannot run Codex yet.`, and none starts; only the plugin's own version check runs `codex --version`, unless the guard denies the look-up (and no flag gives a file) or a flag names a file that cannot run (see [where a program is found](#where-a-program-is-found)). A flag that names a file that can run does not stop the check: that file runs it.
 - **An agent keeps its program for its whole life.** Every agent made before this build is Claude Code's. A new agent may name its program (`program` on `POST /v1/agents`), and so may an intent ([an intent's program](#an-intents-program)); with none named, the agent is given the runtime's default program. A program this build cannot run is refused ([what is refused](#what-is-refused)), so every agent this build makes is Claude Code's or agy's.
-- **The default program belongs to a runtime.** It is the `program` of that runtime's agent defaults (`GET` and `PUT /v1/settings/agent-defaults`, see [model and effort](#model-and-effort)), Claude Code until it is set. Each runtime's daemon keeps its own. The polish passes, a new agent that names no program and an intent that names none read it; nothing in the app sets it yet.
+- **The default program belongs to a runtime.** It is the `program` of that runtime's agent defaults (`GET` and `PUT /v1/settings/agent-defaults`, see [model and effort](#model-and-effort)), Claude Code until it is set. Each runtime's daemon keeps its own. The polish passes, a new agent that names no program and an intent that names none read it; in the app, the Program menu of Settings, Agent defaults, sets it ([in the app](#in-the-app)).
 - **A program's state** is derived from its plugin and from a check of the plugin's command: the file the check found is the file a turn or a pass runs, whether it was found by the lookup or given by a flag. So what a plugin's status says of the command and what runs are the same thing.
 
 ## Where a program is found
@@ -88,7 +88,7 @@ The model and the effort of each program are part of a runtime's agent defaults,
 - **`SMITHAGENTS_POLISH_MODEL`**, set in the daemon's environment (blank means none), wins over the model of the defaults for Claude Code's polish passes, and for Claude Code only.
 - **A `PUT` keeps what it leaves out.** It replaces `queue_limit` and `limits` whole (a body without `limits` turns every limit off). `program` and `programs` each replace what is stored only when the body has them: a body without them keeps what is stored, so an older app's save, which sends the queue limit and the limits alone, keeps the default program and each program's model and effort. A body with `programs` replaces all three entries whole, and a program it leaves out goes back to its own. The read of what is stored and the write are one step, so two saves at once never lose one's settings. `"program": null` and `"programs": null` are refused with `400`: leave the member out to keep it.
 - **A default program this build cannot run, `codex`, is stored as given.** Every polish pass of that runtime then fails with `polish pass N could not start: This daemon cannot run Codex yet.` and a New agent that names no program and an intent's start that names none are refused too, with 409 `program_unavailable` and `This daemon cannot run Codex yet.`. Agents already made keep their own program. A person reaches it through the API only.
-- **With `agy` as a runtime's default program**, a New agent that names no program and an intent's start that names none run agy, and every polish pass of that runtime fails with `polish pass N could not start: agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.`, since a pass runs under the default program whatever the intent's. Retry fails the same way until the default program is changed. A person reaches it through the API only.
+- **With `agy` as a runtime's default program**, a New agent that names no program and an intent's start that names none run agy, and every polish pass of that runtime fails with `polish pass N could not start: agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.`, since a pass runs under the default program whatever the intent's. Retry fails the same way until the default program is changed. A person chooses it in the Program menu of Settings, Agent defaults, which then says under the menu that intents are not polished ([in the app](#in-the-app)).
 
 ### An agent's own model and effort
 
@@ -188,12 +188,14 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
       "efforts": [],
       "sign_in_variables": ["AGY_ADC_AUTH", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"],
       "sign_in_folder": null },
-    { "program": "codex", "plugin_id": null, "name": "Codex", "command": null,
-      "state": "unsupported", "path": null, "version": null, "minimum": null,
-      "installable": false, "install_url": null,
+    { "program": "codex", "plugin_id": "codex", "name": "Codex", "command": "codex",
+      "state": "unsupported", "path": null, "version": null, "minimum": "0.151.0",
+      "installable": true, "install_url": "https://github.com/openai/codex",
       "message": "This daemon cannot run Codex yet.", "checked_at": null, "hold": null,
-      "modes": ["agent"], "models": [], "efforts": [], "sign_in_variables": [],
-      "sign_in_folder": null }
+      "modes": ["agent"], "models": [], "efforts": [],
+      "sign_in_variables": ["CODEX_API_KEY", "OPENAI_API_KEY", "CODEX_ACCESS_TOKEN",
+        "OPENAI_BASE_URL"],
+      "sign_in_folder": "CODEX_HOME" }
   ],
   "git": { "state": "ok", "path": "/path/to/git", "version": "2.47.1", "message": null,
            "checked_at": "2026-11-29T10:00:00Z" }
@@ -229,7 +231,7 @@ Both answer a `ProgramsStatus`: every program in the order Claude Code, agy, Cod
 - **`installable`** is true when the command has a mise package the install route can use, no flag gives the command, and the look-up is not denied: so it is false under a flag and under the guard. The install route's own refusals are as they were.
 - **The ages.** The status reads whatever answer is held, of any age. A message uses a program that is usable on an answer less than 60 seconds old, and refuses a program as missing or too old only on one less than 10 seconds old, else it checks first ([versions](#versions)).
 - **The check at the start.** The daemon checks, in the background and once, each program this build can run (Claude Code and agy), publishes what it found, then makes agy's plan run ([agy](#agy)). The start never waits for them, and git is not part of it. A message, a New agent or an intent's start that comes while it runs waits for it, joined, at most its 10 seconds: so on a machine where `claude --version` is slow, the first reply after a start begins that much later.
-- **The app's connect.** The app reads this status at connect, beside the secrets and sign-ins overviews, and again at each `programs_updated`; Settings' Isolation group draws the container engine's part of it. Its connect also reads the plugin list, which joins the start's check of Claude Code and agy while that check is still running, and runs Codex's `--version` itself, at once, at most 10 seconds, as it did. Reading this status did not change the plugin list's read, which still waits for them.
+- **The app's connect.** The app reads this status at connect, beside the secrets and sign-ins overviews, and again at each `programs_updated`, and shows it as [in the app](#in-the-app) says; Settings' Isolation group draws the container engine's part of it. Its connect also reads the plugin list, which joins the start's check of Claude Code and agy while that check is still running, and runs Codex's `--version` itself, at once, at most 10 seconds, as it did. Reading this status did not change the plugin list's read, which still waits for them.
 - **503 `programs_unavailable`.** A router built with no program status (only a router a test builds by hand) answers both routes `503 programs_unavailable` with `the program status is not connected`. A daemon connects one before it serves.
 
 ## git
@@ -363,7 +365,7 @@ A program's line of `GET /v1/programs` has a `hold` member, `null` when it is no
 - `until` is `null` for a hold a person must clear. `probing` is true from `until` on, until the probe's run ends (for a timed hold), and after Try again.
 - **`signed_out`.** While a hold's reason is a sign-in's (`refused`, `account_on_hold`, `organization`, `signed_out`, `other_sign_in` or `gone`) and the hold stands, the program's `state` is `signed_out` and its `message` is the hold's sentence. This is narrower than the hold itself: it is so only while the hold is not probing, and only where the state would otherwise be `ok` or `unknown_version`. A probing hold keeps the program's own state, and so does a program that is `missing`, `too_old`, `turned_off` or `unsupported`.
 - Every change of a hold publishes `programs_updated` ([the event](#the-event)).
-- **What the app shows of it.** The app shows a program held by its sign-in (the six sign-in reasons: `refused`, `account_on_hold`, `organization`, `signed_out`, `other_sign_in` and `gone`) in the runtime's info, on the program's queued intents and in Sign-ins ([sign-ins](sign-ins.md#in-the-app)), with Try again there for `refused`, `account_on_hold` and `organization`. It reads the hold from the sign-ins overview; its read of `GET /v1/programs` serves the Isolation group. The `limit` and `failing` lines and their Try again, in Settings, Agent defaults, are still to come; the route stays the way for a client. Until Settings, Agent defaults, has Try again, Try again for `refused` is in Sign-ins, on the program's row.
+- **What the app shows of it.** The app reads every hold of the shown runtime from this status ([in the app](#in-the-app)): each held program's line is in its block in Settings, Agent defaults, with Try again there for `limit`, `refused`, `failing`, `account_on_hold` and `organization` while the hold is not being tried again, and in the runtime's popover; the runtime's line carries the mark while any program is held; a queued intent of a program held for its usage limit or for failing runs says so, and so does the popover's "Queue held:" line ([limits](limits.md#what-the-app-shows)); an agent's row names its held program in the warning colour. A program held by its sign-in (the six sign-in reasons: `refused`, `account_on_hold`, `organization`, `signed_out`, `other_sign_in` and `gone`) is also shown from the sign-ins overview, on its queued intents, in the popover's "Queue held:" line and in Sign-ins ([sign-ins](sign-ins.md#in-the-app)), with Try again on the program's row there for `refused`, `account_on_hold` and `organization`.
 
 **For developers: the refusal's shape.** The fixture `claude_stream_auth_failed.jsonl`, which the tests read the refusal from, and `claude_stream_not_signed_in.jsonl`, `claude_polish_refused_401.json` and `claude_polish_not_signed_in.json` were made from the lines of the design's run R1 (a real run of Claude Code on 2026-12-05, nothing spent), with paths and ids replaced by made-up values. A refused key or sign-in token ended with the assistant line's `error` of `authentication_failed` and the result's `api_error_status` of 401; a run with no sign-in at all answered `api_error` `no_credential` with an `api_error_status` of `null`; both end as a failed run, with `is_error` true. A subscription sign-in that the server refuses (expired or revoked) was not recorded: if a real run shows another spelling, the parser's one function and its tests change.
 
@@ -384,6 +386,91 @@ The `smithagents-client` crate's `Client` has five calls for this:
 - `create_agent_with_program(repo_id, program)` is `POST /v1/agents` with a `program`. It fails with code `program_unavailable` (409, the program's own sentence as the message) when that program cannot run, and nothing is made then.
 - `set_intent_program(id, program)` is `PUT /v1/intents/{id}/program` (`None` is the default program). It fails with `invalid_state` (409) once the intent is Sent or Resolved.
 - `try_again(program)` is `POST /v1/programs/{program}/try-again`: the program's hold ends and it is probing, then the status is answered ([when a program keeps refusing](#when-a-program-keeps-refusing)). A program that is not held, or whose hold Try again does not lift, is no error: the status comes back unchanged. A message to an agent of a held program fails with code `program_held` (409), and the hold's sentence as the message.
+
+## In the app
+
+The app shows the programs of the runtime it shows, as that runtime's daemon says them ([the status of each program](#the-status-of-each-program)), and of no other: a program's install, state and hold are that runtime's. Nothing changes on screen before the daemon says so: after a press, what the daemon answers, or the status the app reads again, brings the change.
+
+**Codex is shown, never offered.** It reads `unsupported`, so every menu below draws it disabled with its line, and the app never sends `codex`.
+
+### Settings, Agent defaults
+
+Agent defaults opens with **Program** and the **Agent programs** group, above **Agents working at once**.
+
+**Program** is the runtime's default program ([model and effort](#model-and-effort)). Its button names the stored default (`Unavailable` until the agent defaults are read), and its menu lists Claude Code, agy and Codex, the default checked. A program that cannot run agents (`turned_off`, `unsupported`, `missing` or `too_old`), or that the status does not list, is in the menu disabled, with its status line (when the status lists it) under its name and at the end of its accessible name (`Codex, This daemon cannot run Codex yet.`), and is never sent. A choice saves the whole agent defaults record with that program (`PUT /v1/settings/agent-defaults`), and a refusal shows under the menu. The button is disabled while the programs status or the agent defaults are not read, and while a change of the agent defaults is out. Under it: `New agents and intents use this program unless you choose another. An agent keeps the program it was made with.`, and while agy is the default, `agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. While agy is the default, intents are not polished: choose Claude Code to polish.` ([agy](#agy)).
+
+**Agent programs** has a block for each program the status lists, in the order Claude Code, agy, Codex, then git's line and **Check again**. Without a programs status (an older daemon, or none read yet) it draws nothing. A block has the program's name, then each of these that applies:
+
+- **its status line**, by its state:
+
+  | State | Status line |
+  | --- | --- |
+  | `ok` | `Version 2.1.332 · /path/to/claude` (without a path, `Version 2.1.332`; without a version, none) |
+  | `missing` | `Not installed on this computer.`; for a runtime on another machine, `Not installed on build.example.` (the machine of its SSH destination) |
+  | `unknown_version` | `Installed at /path/to/agy. Its version could not be read; it runs anyway.` (without a path, `Its version could not be read; it runs anyway.`), after the warning mark |
+  | `too_old` | `Version 2.1.200 is older than 2.1.331, the oldest SmithAgents works with. Update it, then Check again.` (the daemon's sentence when the status lacks a version) |
+  | `unsupported` | the daemon's sentence (`This daemon cannot run Codex yet.`, or agy's refusal of `--gemini_dir`, [every sentence](#every-sentence)); from a daemon that sends none, `This version of SmithAgents cannot run Codex yet.` |
+  | `turned_off` | `Turned off on this runtime (its plugin is disabled).` |
+  | `signed_out` | none of its own while the hold's line (below) says it; else `Claude Code's agents wait until its sign-in is fixed.`, after the warning mark |
+  | `unchecked` | `Not checked yet.` |
+
+- **Install…**, while the program is `missing` or `too_old`, `installable`, and its status names its plugin and its command, with under it `Installs Claude Code on this runtime with mise, and mise itself (in ~/.local/bin) when it is not there.`; or, when the daemon cannot install it and its status names an `install_url`, `Install PROGRAM by hand on this runtime: URL` with that address, a link (it opens only an `http` or `https` address);
+- for agy, three lines: the sentence of Google's FAQ (`Google's Antigravity FAQ says that running agy inside another application is not supported on consumer plans. A Gemini API key (GEMINI_API_KEY in Secrets) keeps within it.`), agy's shared sign-in sentence when it applies ([below](#agys-shared-sign-in)), and `SmithAgents runs agy in a folder of its own, so agents run by agy do not use your MCP servers, plugins or hooks.`;
+- **Model** and **Effort** (below);
+- while the program is held, its hold's line and **Try again** (below).
+
+A program that is `unsupported` (Codex, or an agy that refuses its own folder) has its status line alone, and agy its three lines too: no Install, Model, Effort or hold.
+
+**Install.** **Install…** first asks the daemon what an install would install (`GET /v1/plugins/{id}/commands/{name}/install`, by the plugin and the command the status names), then asks the person with the answer: `Install on this runtime, with mise: mise 2026.11.9 (in ~/.local/bin), agy (agy)? It can take a few minutes.`, each item as the answer gives it (mise and Node.js only when they are in it, a command by its label and the spec mise is given), with **Install** and **Cancel**. Cancel has the focus, and Enter cancels. Only **Install** installs (the `POST` of the same route): while it runs the button reads `Installing…`, and Install, Check again and Try again cannot be pressed. When it ends, the block says what was installed, `Installed: mise 2026.11.9, agy.` (nothing when the answer names nothing, as an older daemon's), or the daemon's refusal; a refused question shows its refusal there and asks nothing. The app waits as long as the client lets an install run (30 minutes, or its command timeout when that is longer): with no answer by then, or a connection lost, the block says `The daemon did not answer`, and its status line tells how the install ended once the daemon publishes it. After an answer the app reads the status again, so the block changes without waiting for the event. This Install is an install through SmithAgents ([installing it](#agy), [commands](plugins.md#commands)): what the guides say of one holds for it, the plan run agy's row in Sign-ins makes for agy's new file or version included ([sign-ins](sign-ins.md#agy-and-codex)).
+
+**Model and Effort.** A program that lists models has a **Model** menu, and one that lists thinking levels an **Effort** menu, with the composer's items: Model's first item is the program's own default, `Default` for Claude Code (whose manifest names none) and `Default (Gemini 4 Carbon (Medium))` for agy (its manifest's `gemini-4-carbon-medium`), then the models the status lists, each as the composer shows it (`Claude Opus`, `Claude Opus · 1M context`), then a stored model the list lacks, by its id; Effort's first is `Default thinking`, then the levels the status lists (for Claude Code `Low thinking`, `Medium thinking`, `High thinking`, `Extra high thinking` and `Max thinking`). The stored choice is checked. A choice saves the whole record with that program's model or effort changed ([model and effort](#model-and-effort)), and a refusal shows under its menu. Both are disabled while the agent defaults are not read and while a change of them is out. agy has no Effort menu: under its Model menu, `agy's model names carry their effort, as gemini-4-carbon-medium does.`
+
+**A held program** ([when a program keeps refusing](#when-a-program-keeps-refusing)) has its hold's line in its block, in the warning colour, and in the runtime's popover ([limits](limits.md#what-the-app-shows)):
+
+| Hold | Line |
+| --- | --- |
+| `limit`, its end a believed reset | `Claude Code is held: its usage limit is reached, until it resets at 12:40 PM.` |
+| `limit`, any other end | `Claude Code is held: its usage limit is reached, until 2:40 PM.` |
+| `refused` | `Claude Code is held: it refused its sign-in.` |
+| `failing` | `Claude Code is held: its last two runs failed before they began, until 2:40 PM.` |
+| `account_on_hold`, `organization`, `signed_out`, `other_sign_in`, `gone` | `Claude Code's agents wait until its sign-in is fixed.` |
+| a reason this build does not know | `Claude Code is held.` |
+| being tried again (probing) | `Claude Code is being tried again with one intent.` |
+
+A `limit` hold's end is a believed reset when it is the reset time of a plan window of the same program in the limits status ([the plan's windows](limits.md#the-plans-windows)); any other end is the daemon's own time to try the program again. A time on another day reads with its date (`until Nov 30 at 12:00 AM`). **Try again** follows the line while it lifts the hold (`limit`, `refused`, `failing`, `account_on_hold` and `organization`) and the program is not already being tried again. It sends `POST /v1/programs/{program}/try-again` ([Try again](#when-a-program-keeps-refusing)), and a failure shows under it.
+
+**git and Check again.** At the group's foot, git's line: `git 2.47.1 · /path/to/git` (without a path `git 2.47.1`, without a version `git · /path/to/git`), the daemon's sentence after the warning mark while git is `missing` ([git](#git)), and `git: not checked yet.` until the first check. **Check again** (`Checking…` while it runs) sends `POST /v1/programs/check`, which checks every program and git and makes agy's plan run ([the status of each program](#the-status-of-each-program)): it is the same check as **Check again** beside agy's plan note in Settings, Limits, agy's plan run included ([limits](limits.md#what-the-app-shows)). Check again, Try again and Install run one at a time. A failure of Check again or Try again stays under its button, and an install's line under its block, until a status other than the one it stands against arrives.
+
+### New agent
+
+Beside **New agent** (under it in the compact pane) a small menu button, named `Choose the program for a new agent`, lists `New agent with Claude Code`, `New agent with agy` and `New agent with Codex`, the default program's item ending ` (default)`. A program that can run agents creates as New agent's own click does, under that program (`program` on `POST /v1/agents`); where New agent's click opens its picker instead (several repositories, or the entries [isolation](isolation.md) and [sandboxes](sandboxes.md) add), each such program is a heading followed by the picker's entries, in the picker's order, none of them checked. A program that cannot run agents is one disabled item, with its status line under its name and at the end of its accessible name, and is never sent. The button is disabled while a new agent is being made and while the programs status is not read. New agent's own click names no program, so the runtime's default runs.
+
+### An agent's row
+
+An agent's row names its program after the agent's name: in the warning colour, after a warning mark, while the program is held or cannot run (whether or not it is the default); else muted while it is not the runtime's default program; else not at all. While the agent defaults are not read, only the warning is drawn. The row's accessible name always names the program, after the agent's name: `Mercury, Codex, working`, and while it is warned of, `Mercury, Claude Code is held, working` or `Mercury, Codex cannot run, working`, so colour is never the only cue. The status dot keeps telling the agent's state alone, so a held program never hides that its agent is done or dead. The agent's card, under the pointer, ends with its program's lines: the daemon's sentence of a program that did not say its version (`Claude Code did not say its version; SmithAgents runs it anyway.`), plain, then the held program's line or the status line of a program that cannot run, in the warning colour.
+
+### An intent's Program menu
+
+A Complete or Queued intent's action bar starts with `Program:` and a menu button that names the intent's program, or `Default (Claude Code)` (with the runtime's default program) while it names none. Its menu lists `Default (…)`, then Claude Code, agy and Codex, the intent's choice checked; a program that cannot run agents is disabled, with its status line under its name, and is never sent. A choice sends `PUT /v1/intents/{id}/program` ([an intent's program](#an-intents-program)); the button changes when the daemon's copy of the intent arrives, and a refusal shows on the pane's error line. It is disabled while a command of the pane runs and while the programs status is not read. A draft and a Sent intent have no Program menu.
+
+An intent's card names a program after its state: a Queued intent its own, when it is not the runtime's default (`Nov 26, 2026, 6:15 AM | Queued | agy | 5m`); a Sent intent whose agent the app has, that agent's, before the agent's state (`Nov 26, 2026, 6:15 AM | Sent | Claude Code | done | 4h`).
+
+### Limits and the runtime's popover
+
+The Now block of Settings, Limits, names each plan window's program, and the group of a window that has one: `Claude Code, 5-hour window: 82% used, resets at 12:40 PM, read 12m ago` and `agy, Gemini models, 5-hour window: 1% used, resets at 7:00 PM, read just now`. The runtime's popover lists each held program's line, where Try again is, each program that did not say its version, and git; a queued intent of a held program says why it waits; and the runtime's line carries the mark while a program is held ([limits](limits.md#what-the-app-shows)).
+
+### agy's shared sign-in
+
+agy keeps one login for the whole user, in the system keyring, shared with the owner's own agy and Antigravity's app ([agy](#agy)). The app cannot tell which Google account it is: the daemon never reads the keyring, nor agy's log, which names the account. So agy's row in Sign-ins and agy's block here say whose sign-in it is and who else uses it, while the sign-ins overview says agy's agents use no Gemini API key (agy's agents row names no `GEMINI_API_KEY` among its variables):
+
+| Where the runtime is | Sentence |
+| --- | --- |
+| this computer, while another Workspace of the app's list has a runtime on this computer that this version can use | `Uses the Google sign-in stored for your user on this computer, the same as every runtime of yours here that uses agy without an API key, and Antigravity's own app.` |
+| this computer, while none has | `Uses the Google sign-in stored for your user on this computer, shared with Antigravity's own app and any runtime you add here later.` |
+| another machine, `dev@build.example` | `Uses the Google sign-in stored for dev on build.example, the same as every runtime that runs agy there as dev without an API key.` |
+| another machine, a destination with no user | `Uses the Google sign-in stored for the user it signs in as on build.example, the same as every runtime that runs agy there as that user without an API key.` |
+
+Each ends `To give this runtime a sign-in of its own, give it a Gemini API key (GEMINI_API_KEY in Secrets).` With the key named, or before the overview is read, nothing is said. The app works out whether another Workspace of its list has such a runtime whenever it builds the open Workspace's window contents, and again after every saved change of the list.
 
 ## Going back
 
@@ -459,9 +546,7 @@ A sandbox runs Claude Code only. Its sign-in must be a variable: `ANTHROPIC_API_
 
 ## Not built yet
 
-- **Settings, Agent defaults, with its Install and its Check again**, which the sentences above and git's already name. The app does not have them (it reads the status and the event, and its Isolation group's Check, shown while Docker is wanted, runs the same check as `POST /v1/programs/check`). Until it does, install through `POST /v1/plugins/{id}/commands/{name}/install` (for example `claude-code` and `claude`) or by hand, and "Check again" is `POST /v1/programs/check`; a program installed by hand is also found at the next message once its refusal is 10 seconds old.
 - The app's connect waiting for agy's and Codex's checks through the plugin list: it reads `GET /v1/programs` too, but the plugin list's read was not changed to use it.
-- The rest of the app's part of the program hold: the app shows a program held by its sign-in and has Try again for `refused`, `account_on_hold` and `organization` in Sign-ins, on the program's row ([the status of a hold](#the-status-of-a-hold)), and reads `GET /v1/programs` for its Isolation group, but the lines of the `limit` and `failing` holds and their Try again, in Settings, Agent defaults, are not built. Until they are, read `GET /v1/programs` and call `POST /v1/programs/{program}/try-again` for those two, and for `refused` press Try again in Sign-ins, on the program's row, also where the program's own sentence names Agent defaults.
 - The sign-in check of Codex: `codex login status`, built with its adapter. Until then Codex's row says `This daemon cannot run Codex yet.` and runs nothing.
 - Codex: an agent provider this build cannot run yet, so it reads `unsupported`, and a message, a New agent or an intent's start under it is refused with `This daemon cannot run Codex yet.`.
 - Polish passes under agy: every pass under agy fails with `polish pass N could not start: agy is not yet shown to keep its reads inside the repository's folder, so polish passes do not run under it. They run under this runtime's default program: choose Claude Code in Settings, Agent defaults, to polish.` ([agy](#agy)).

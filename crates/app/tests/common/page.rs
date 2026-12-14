@@ -74,9 +74,9 @@ pub fn open_with_host(
         },
         // Tall enough for every section of Settings, with the room the
         // Program menu and the Agent programs, caps, Isolation and Sandbox
-        // groups of Agent defaults and the Prompt-based operations section
-        // take.
-        (1200., 7250.),
+        // groups of Agent defaults, agy's shared sign-in sentence and the
+        // Prompt-based operations section take.
+        (1200., 7450.),
     );
     frame(cx, window);
     // Focus listeners hear only an active window's focus.

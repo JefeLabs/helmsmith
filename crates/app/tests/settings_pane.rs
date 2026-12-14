@@ -184,8 +184,8 @@ struct Setup {
     /// The window's size; by default tall enough for every section,
     /// Prompt-based operations, the last, included, with the room the
     /// Program menu and the Agent programs, caps, Isolation and Sandbox
-    /// groups of Agent defaults and the Prompt-based operations section
-    /// take.
+    /// groups of Agent defaults, agy's shared sign-in sentence and the
+    /// Prompt-based operations section take.
     size: (f32, f32),
     /// The open Workspace, named `build box`, has its runtime on another
     /// machine.
@@ -200,7 +200,7 @@ impl Setup {
             system: FakeAppearance::new(Appearance::Dark),
             commands: Rc::new(FakeRepos::default()),
             command_timeout: None,
-            size: (1200., 6850.),
+            size: (1200., 7050.),
             remote: false,
         }
     }
@@ -807,10 +807,10 @@ fn reopening_with_the_same_home_restores_every_choice(cx: &mut TestAppContext) {
     // Tall enough that, at the larger monospace text, where the theme cards
     // take two rows, the pane still has empty card below its sections where
     // `painted` looks, with the room the Program menu and the Agent
-    // programs, caps, Isolation and Sandbox groups of Agent defaults and the
-    // Prompt-based operations section take.
+    // programs, caps, Isolation and Sandbox groups of Agent defaults, agy's
+    // shared sign-in sentence and the Prompt-based operations section take.
     let setup = Setup {
-        size: (1200., 7050.),
+        size: (1200., 7250.),
         ..Setup::new().home(home.path())
     };
     let (window, _, state) = setup.open(cx);
@@ -1633,9 +1633,9 @@ fn an_offline_shell_says_it_is_not_connected(cx: &mut TestAppContext) {
         // Tall enough for Source repositories' path field below the theme
         // gallery, the Agent defaults (with the room their Program menu and
         // their Agent programs, caps, Isolation and Sandbox groups take),
-        // Sign-ins and Secrets, with the room the Prompt-based operations
-        // section takes.
-        (1200., 6550.),
+        // Sign-ins (with the room agy's shared sign-in sentence takes) and
+        // Secrets, with the room the Prompt-based operations section takes.
+        (1200., 6750.),
     );
     frame(cx, window);
     type_path(cx, window, "/src/app");

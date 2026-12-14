@@ -41,6 +41,7 @@ use smithagents_theme::native::NativeTheme;
 
 use crate::link::{SignInAnswer, SignInCommands};
 use crate::model::Connection;
+use crate::programs_vm::{agy_shared_text, agy_uses_key};
 use crate::secrets_vm::{
     secret_error_text, StateTone, CHECKING_LABEL, CHECK_NOW_LABEL, OPEN_SECRETS_LABEL,
 };
@@ -143,6 +144,11 @@ pub fn sign_in_last_turn_id(place: SignInPlace, id: &str) -> ElementId {
 /// agy's sentence of Google's FAQ.
 pub fn sign_in_faq_id(place: SignInPlace, id: &str) -> ElementId {
     row_part(place, id, "faq")
+}
+
+/// agy's sentence of whose Google sign-in it uses, and who shares it.
+pub fn sign_in_shared_id(place: SignInPlace, id: &str) -> ElementId {
+    row_part(place, id, "shared")
 }
 
 /// A row's Check now.
@@ -749,6 +755,17 @@ impl SignInRows {
         where_of(self.meta.read(cx).shown_runtime())
     }
 
+    /// agy's shared sign-in sentence, for agy's row: whose Google sign-in it
+    /// uses and who shares it, while the overview says agy uses no API key.
+    fn agy_shared(&self, cx: &App) -> Option<String> {
+        let meta = self.meta.read(cx);
+        agy_shared_text(
+            &where_of(meta.shown_runtime()),
+            meta.others_here(),
+            agy_uses_key(self.sign_ins.read(cx).sign_ins()),
+        )
+    }
+
     /// Sign in on the row `id`: its steps open under it, or close.
     fn toggle_sign_in(&mut self, id: String, cx: &mut Context<Self>) {
         if self.panels.get(&id) == Some(&Panel::SignIn) {
@@ -997,6 +1014,11 @@ impl SignInRows {
         let probing = row
             .program
             .filter(|program| self.probes.contains_key(program));
+        let shared = if row.agy_faq {
+            self.agy_shared(cx)
+        } else {
+            None
+        };
         let lines: [(Option<&String>, LineId); 5] = [
             (row.message.as_ref(), sign_in_message_id),
             (row.account.as_ref(), sign_in_account_id),
@@ -1047,6 +1069,9 @@ impl SignInRows {
                     crate::sign_ins_vm::AGY_FAQ_TEXT,
                     paint.muted,
                 ))
+            })
+            .when_some(shared, |this, text| {
+                this.child(line(sign_in_shared_id(place, id), text, paint.muted))
             })
             .when_some(probing, |this, program| {
                 this.child(line(

@@ -38,8 +38,10 @@ use smithagents_core::program::{HoldReason, ModelOption, ProgramState, ProgramsS
 /// The height every Settings test window gives the Program menu and the
 /// Agent programs group beyond what it gave before (`agent_programs.rs`').
 const AGENT_PROGRAMS_ROOM: f32 = 1600.;
-/// The tallest window `agent_defaults.rs` opens, and the group's room.
-const WINDOW_HEIGHT: f32 = 5350. + AGENT_PROGRAMS_ROOM;
+/// The tallest window `agent_defaults.rs` opens, and the group's room; it
+/// holds the room agy's shared sign-in sentence takes (`sign_ins_pane.rs`'
+/// `AGY_SHARED_ROOM`) too.
+const WINDOW_HEIGHT: f32 = 5550. + AGENT_PROGRAMS_ROOM;
 
 /// Where the status says each program and git are: made up, holding
 /// "5ecret".

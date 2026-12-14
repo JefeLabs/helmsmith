@@ -5113,8 +5113,12 @@ and its sign-in. An Install through the route
 `codex`): mise's own name for the program, a native program that needs no
 Node.js. The route's `GET` names beforehand what it would install.
 An agent runs with agy ([agy](agent-programs.md#agy)); running one with
-Codex, and choosing a program in the app, are planned; the API to choose a
-new agent's program is built.
+Codex is planned. A program is chosen through the API or in the app: the
+Program menu of Settings, Agent defaults, sets the runtime's default
+program, New agent's menu a new agent's, and an intent's Program menu the
+intent's; Settings, Agent defaults, also sends the Install above for a
+program that is missing or too old
+([in the app](agent-programs.md#in-the-app)).
 
 ## Host modes and discovery
 
@@ -6387,7 +6391,10 @@ Be aware before relying on these; they do not exist today.
 
 - The app's screen for a plugin's settings. Today a plugin is configured,
   and a built-in plugin's commands are installed, through the API (or
-  `curl`). Where its secrets point is set in the app's Settings → Secrets
+  `curl`), except the agent programs this build runs (Claude Code and
+  agy), which Settings, Agent defaults, installs
+  ([agent programs](agent-programs.md#settings-agent-defaults)). Where its
+  secrets point is set in the app's Settings → Secrets
   ([the app's Secrets section](#secrets-in-the-app)), through the API or
   in `secrets.toml`; a command pointer only in the file.
 - Drawing icon files. The app draws a catalog name and shows its generic
@@ -6455,8 +6462,7 @@ Be aware before relying on these; they do not exist today.
   own, planned.
 - More agent providers: an agent provider fulfilled by a plugin's own code
   (it needs a newer contract) or from a third party (an installed plugin).
-- An agent run by Codex, and choosing a program in the app: planned
-  (the API to choose a new agent's program is built).
-  Today an agent runs Claude Code or agy (see
+- An agent run by Codex: planned. Today an agent runs Claude Code or agy,
+  chosen through the API or in the app (see
   [agent providers](#agent-providers) and
-  [agent programs](agent-programs.md)).
+  [agent programs](agent-programs.md#in-the-app)).

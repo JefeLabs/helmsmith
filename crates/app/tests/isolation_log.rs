@@ -133,8 +133,9 @@ fn the_isolation_group_logs_the_control_and_never_the_image(cx: &mut TestAppCont
         },
         // Tall enough for every section, with the room the Program menu and
         // the Agent programs, caps, Isolation and Sandbox groups of Agent
-        // defaults and the Prompt-based operations section take.
-        (1200., 6850.),
+        // defaults, agy's shared sign-in sentence and the Prompt-based
+        // operations section take.
+        (1200., 7050.),
     );
     frame(cx, window);
 

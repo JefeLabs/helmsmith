@@ -59,8 +59,10 @@ const NOW: &str = "2026-11-28T10:04:05-05:00";
 /// before. A group taller than this pushes a control out of some window: grow this and every Settings test window
 /// by the same height.
 const AGENT_PROGRAMS_ROOM: f32 = 1600.;
-/// The tallest window `agent_defaults.rs` opens, and this group's room.
-const WINDOW_HEIGHT: f32 = 5350. + AGENT_PROGRAMS_ROOM;
+/// The tallest window `agent_defaults.rs` opens, and this group's room; it
+/// holds the room agy's shared sign-in sentence takes (`sign_ins_pane.rs`'
+/// `AGY_SHARED_ROOM`) too.
+const WINDOW_HEIGHT: f32 = 5550. + AGENT_PROGRAMS_ROOM;
 
 /// The shell [`open`] opened, and the fakes its commands go to.
 struct Opened {

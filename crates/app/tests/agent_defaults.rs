@@ -164,8 +164,9 @@ fn open_given(
         // Tall enough for every section, so each limit can be clicked (the
         // theme gallery, the Program menu and the Agent programs, caps,
         // Isolation and Sandbox groups above them need the room they take,
-        // and the Prompt-based operations section below them its own).
-        (1200., 6950.),
+        // and agy's shared sign-in sentence and the Prompt-based operations
+        // section below them their own).
+        (1200., 7150.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);
@@ -1235,9 +1236,9 @@ fn open_isolation_with(
             ..Default::default()
         },
         // Tall enough for every section, with the room the Program menu, the
-        // Agent programs, caps, Isolation and Sandbox groups and the
-        // Prompt-based operations section take.
-        (1200., 6850.),
+        // Agent programs, caps, Isolation and Sandbox groups, agy's shared
+        // sign-in sentence and the Prompt-based operations section take.
+        (1200., 7050.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

@@ -237,8 +237,9 @@ fn the_secrets_section_logs_no_name_no_reference_and_no_sentence(cx: &mut TestAp
         },
         // Tall enough for every section, with the room the Program menu and
         // the Agent programs, caps, Isolation and Sandbox groups of Agent
-        // defaults and the Prompt-based operations section take.
-        (1200., 8050.),
+        // defaults, agy's shared sign-in sentence and the Prompt-based
+        // operations section take.
+        (1200., 8250.),
     );
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     frame(cx, window);

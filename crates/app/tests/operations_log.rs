@@ -238,8 +238,8 @@ fn the_log_holds_ids_counts_and_codes_only(cx: &mut TestAppContext) {
 
     // The window grows to hold the whole sheet, and then Settings to its last
     // section, with the room the Program menu and the Agent programs and caps
-    // groups of Agent defaults take.
-    cx.simulate_window_resize(window.into(), size(px(1200.), px(6850.)));
+    // groups of Agent defaults and agy's shared sign-in sentence take.
+    cx.simulate_window_resize(window.into(), size(px(1200.), px(7050.)));
     frame(cx, window);
     an_editor_s_refusal(cx, window, &shell, &fake, &captured);
     an_editor_s_save(cx, window, &shell, &fake, &captured);
