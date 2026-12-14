@@ -1266,3 +1266,47 @@ fn an_add_on_this_computer_to_another_workspace_tells_the_open_shell(cx: &mut Te
         "told once the worker saved the list"
     );
 }
+
+/// Main, open, on this computer, and Studio on `runtime` alone.
+fn main_open_with_studio_on(runtime: Value) -> Value {
+    json!({"version": 1, "last_opened": "local", "workspaces": [
+        {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
+        {"id": STUDIO, "name": "Studio", "runtime": runtime},
+    ]})
+}
+
+#[gpui_kit::test]
+fn a_switched_to_workspace_learns_whether_others_run_here(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let home = dir.path().to_owned();
+    let scripted = ScriptedRemote::new(scripted_config(None, None));
+    let list = main_open_with_studio_on(build_box_runtime());
+    let (window, root, _worker) = open_root(cx, &home, list, &scripted, false);
+    assert!(!others_here(cx, &root), "Studio is on build box alone");
+    open_workspace(cx, window, &root, &studio());
+    assert_eq!(
+        root.read_with(cx, |root, _| root.open_id().clone()),
+        studio()
+    );
+    assert!(others_here(cx, &root), "Main is on this computer");
+}
+
+#[gpui_kit::test]
+fn removing_the_other_workspace_on_this_computer_tells_the_open_shell(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let home = dir.path().to_owned();
+    let scripted = ScriptedRemote::new(scripted_config(None, None));
+    let list = main_open_with_studio_on(laptop());
+    let (window, root, worker) = open_root(cx, &home, list, &scripted, false);
+    assert!(
+        others_here(cx, &root),
+        "Studio's Laptop is on this computer"
+    );
+    emit(cx, &root, PageEvent::Remove(studio()));
+    settle(cx, window, &worker);
+    assert!(root.read_with(cx, |root, _| root.list().get(&studio()).is_none()));
+    assert!(
+        !others_here(cx, &root),
+        "told once the worker saved the list"
+    );
+}
