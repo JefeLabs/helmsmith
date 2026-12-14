@@ -33,7 +33,6 @@ use super::rules::{
 use super::runner::{self, probing_sentence, Found, Prepared};
 use super::service::{ChatPlace, OperationService};
 use super::OperationError;
-use crate::harness::claude::MIN_UNATTENDED_POLISH_VERSION;
 use crate::monitors::AlertFollowUps;
 use crate::program_hold::hold_sentence;
 use crate::store::{AutomaticInFlight, StoreError};
@@ -70,7 +69,7 @@ impl AutomaticRuns {
 
 /// Why an automatic run is not run: a fixed code for the log, and what its
 /// call's reason says after `not run: `.
-pub(super) struct Refused {
+struct Refused {
     code: &'static str,
     sentence: String,
 }
@@ -96,35 +95,6 @@ impl Refused {
     fn of(e: impl Into<OperationError>) -> Refused {
         let e = e.into();
         Refused::new(e.reason(), e.message())
-    }
-}
-
-/// The refusal of an automatic `intent` run whose polish runs under a
-/// Claude Code at `version`: none at or above
-/// [`MIN_UNATTENDED_POLISH_VERSION`], as `semver` orders versions (so a
-/// pre-release of it is under it); a version not known is under it too. The
-/// one comparison the call and the follow-up's note both make.
-pub(super) fn polish_version_refusal(version: Option<&semver::Version>) -> Option<Refused> {
-    if version.is_some_and(|version| *version >= MIN_UNATTENDED_POLISH_VERSION) {
-        return None;
-    }
-    Some(Refused::new(
-        "polish_version",
-        format!(
-            "an automatic run of this operation makes an intent only with Claude Code \
-             {MIN_UNATTENDED_POLISH_VERSION} or later, and {}; run it by hand from the alert's \
-             row",
-            runtime_s_version(version)
-        ),
-    ))
-}
-
-/// What a sentence of the floor says of this runtime's Claude Code:
-/// `this runtime's is {version}`, or that its version is not known.
-pub(super) fn runtime_s_version(version: Option<&semver::Version>) -> String {
-    match version {
-        Some(version) => format!("this runtime's is {version}"),
-        None => "this runtime's version is not known".to_owned(),
     }
 }
 
@@ -223,9 +193,8 @@ impl AutomaticRuns {
     /// The first check that refuses an automatic run of `op` on `monitor`'s
     /// alert, which names `record` when the monitor is an `each` one: the
     /// operation's fit, automatic intents, the record's run of the day, the
-    /// place, for an intent whether its program polishes and then its
-    /// version ([`Self::polish_version`]), the program's hold, the limits,
-    /// then the slot.
+    /// place, for an intent whether its program polishes, the program's
+    /// hold, the limits, then the slot.
     async fn refusal_before_claim(
         &self,
         monitor: &Monitor,
@@ -269,9 +238,6 @@ impl AutomaticRuns {
             if let Err(e) = runner::polishes_under(program) {
                 return Ok(Some(Refused::of(e)));
             }
-            if let Some(refused) = self.polish_version(program).await {
-                return Ok(Some(refused));
-            }
         }
         if let Some(refused) = self.program_refusal(program) {
             return Ok(Some(refused));
@@ -300,16 +266,6 @@ impl AutomaticRuns {
             ChatPlace::RepositoryGone => Some(Refused::of(OperationError::RepositoryGone)),
             ChatPlace::Refused(refused) => Some(Refused::of(refused)),
         })
-    }
-
-    /// The floor's refusal of an automatic `intent` run whose polish runs
-    /// under `program` ([`polish_version_refusal`]). Asked only with a
-    /// program status connected and `program` runnable: otherwise the later
-    /// checks refuse with their own sentences, the hold here and the
-    /// program's checks in the run.
-    async fn polish_version(&self, program: AgentProgram) -> Option<Refused> {
-        let run = self.svc.agents.programs()?.runnable(program).await.ok()?;
-        polish_version_refusal(run.version.as_ref())
     }
 
     /// Any hold on `program`: an automatic run never probes one.

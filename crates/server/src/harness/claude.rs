@@ -324,11 +324,6 @@ const STRUCTURED_SETTINGS: &str = r#"{"permissions":{"blockReadsOutsideWorkingDi
 /// minimum-version check for Claude Code is at least this.
 pub const MIN_STRUCTURED_VERSION: &str = "2.1.259";
 
-/// The oldest Claude Code seen keeping a polish pass's reads inside its
-/// working folder, so the oldest an alert's run polishes under with nobody
-/// present. A run by hand keeps [`MIN_STRUCTURED_VERSION`].
-pub const MIN_UNATTENDED_POLISH_VERSION: semver::Version = semver::Version::new(2, 1, 346);
-
 /// The options a structured command line can hold ([`build_structured_args`]),
 /// the only names a refusal is matched against ([`refused_option`]).
 const STRUCTURED_OPTIONS: [&str; 12] = [

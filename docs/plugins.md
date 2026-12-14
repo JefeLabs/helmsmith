@@ -2304,15 +2304,13 @@ one. It is kept apart from the monitor, so changing the monitor keeps it.
   runs in 24 hours over every monitor, and no setting raises that. Both
   count runs still starting and runs that failed, never runs that were not
   run, so the ceiling's "already started 50" counts runs still starting.
-- **An intent from Claude Code 2.1.346 on.** An automatic run of an `intent`
-  operation makes its intent and polishes it at once. Its polish passes run
-  on this computer, in the repository's folder, with nobody present, and
-  Claude Code's restricted run keeps their reads in that folder: it was seen
-  refusing a read outside it from 2.1.346. With an older Claude Code, or one
-  whose version is not known, the call is `not_run` with its sentence, and
-  the monitor's operation says so as soon as it is set. A call by hand from
-  the alert's row (`{"on": "alert"}`, [a call](#a-call)) makes an intent with
-  any Claude Code that runs polish passes.
+- **An intent, polished at once.** An automatic run of an `intent` operation
+  makes its intent and polishes it at once. Its polish passes run on this
+  computer, in the repository's folder, with nobody present, and Claude
+  Code's restricted run keeps their reads in that folder: real runs showed it
+  refusing a read outside it. A call by hand from the alert's row (`{"on":
+  "alert"}`, [a call](#a-call)) makes its intent whatever the program, and
+  its polish passes run under any Claude Code this runtime runs.
 - **Held back where a call by hand is not.** At most 3 automatic runs at once
   (for the `intent` outcome, 3 intents of automatic runs being polished); the
   limit on agents working at once, when one is set; the
@@ -2353,12 +2351,6 @@ from several places):
   repository's folder, so polish passes do not run under it. They run under
   this runtime's default program: choose Claude Code in Settings, Agent
   defaults, to polish.` (an `intent` run, `{program}` the default program)
-- `not run: an automatic run of this operation makes an intent only with
-  Claude Code 2.1.346 or later, and this runtime's is {version}; run it by
-  hand from the alert's row`, or, when its version is not known, `not run:
-  an automatic run of this operation makes an intent only with Claude Code
-  2.1.346 or later, and this runtime's version is not known; run it by hand
-  from the alert's row` (an `intent` run, of the default program)
 - `not run: {program} is held on this runtime and is being tried again`, or
   `not run: ` followed by the program hold's own sentence
 - `not run: this daemon's limits hold new agents now: ` followed by what
@@ -2409,10 +2401,7 @@ for a `chat` operation, `an automatic run of this operation will not run: it
 starts an agent only in a container, or in a sandbox as a worktree agent`, or,
 for an `intent` one, the sentence of a default program that does not run
 polish passes (`{program} is not yet shown to keep its reads inside the
-repository's folder, ...`), or `an automatic run of this operation will not
-run: it makes an intent only with Claude Code 2.1.346 or later, and this
-runtime's is {version}; run it by hand from the alert's row` (when its version
-is not known, `and this runtime's version is not known`).
+repository's folder, ...`).
 
 ### What an operation's agent can do
 
@@ -2481,9 +2470,8 @@ connected to. Another runtime's daemon keeps its own.
   runs first: `Loading…` while the read is out, and a refusal or no answer
   says why with `Try again`; nothing can be saved until it answers. A sheet
   that had read goes back to unread after a drop, as a read that got no
-  answer: `Save` is off until `Try again` answers. Only operations that open
-  a chat are listed: the sheet says "An operation that makes an intent is
-  not listed: a monitor never makes an intent by itself." While the plugins
+  answer: `Save` is off until `Try again` answers. Every operation that
+  applies is listed, those that make an intent too. While the plugins
   could not be read, nothing is offered and the sheet says "The plugins
   could not be read, so the operations this monitor can run are not known."
   The row then says what the monitor runs and how many times it ran in the

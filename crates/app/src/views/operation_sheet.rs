@@ -4,10 +4,11 @@
 //!
 //! The sheet shows `Applies to` and `Scope`, the `Label` and `Prompt` boxes
 //! (an [`InputForm`]) with `Insert a field` under them, `Outcome` with the
-//! line that a monitor never runs an operation that makes an intent (and,
-//! for an intent given a model or a thinking level, that the intent keeps the
-//! program only), `Repository`, `Program` (with `Model` and `Thinking` once
-//! a program is chosen, as the composer offers them) and `Record cap`.
+//! line that a monitor's run of an intent makes and polishes it at once and
+//! starts no agent until it is accepted (and, for an intent given a model or
+//! a thinking level, that the intent keeps the program only), `Repository`,
+//! `Program` (with `Model` and `Thinking` once a program is chosen, as the
+//! composer offers them) and `Record cap`.
 //! `Insert a field` puts a placeholder at the prompt's caret. A change of a
 //! menu keeps what was typed; a change of program clears the model and the
 //! thinking level. Each menu keeps offering what the operation stored (a
@@ -15,7 +16,7 @@
 //! chosen, and a menu's button never reads empty: a value picked that leaves
 //! its list while the sheet is open (a repository no longer added, a model or
 //! a thinking level no longer listed) is still offered and named, as a stored
-//! one is. Nothing in the sheet turns automatic intents on.
+//! one is. Nothing in the sheet turns automatic intents on or off.
 //!
 //! The sheet opens only after a connect's snapshot has given the
 //! repositories: each place that opens it waits for a connect's reads
@@ -82,7 +83,7 @@ use crate::model::{Action, Connection};
 use crate::operation_form_vm::{
     cap_items, checked_values, form_fields, intent_note, new_operation, placeholders,
     program_items, repository_items, saved_text, set_program, OperationDraft, APPLIES_TO_LABEL,
-    CANCEL_LABEL, CHOOSE_PROGRAM_TEXT, EDIT_TITLE, INSERT_LABEL, INTENT_OFF_TEXT, KEY_PROMPT,
+    CANCEL_LABEL, CHOOSE_PROGRAM_TEXT, EDIT_TITLE, INSERT_LABEL, INTENT_MONITOR_TEXT, KEY_PROMPT,
     MODEL_LABEL, NEW_TITLE, OUTCOME_LABEL, PROGRAM_LABEL, RECORD_CAP_CHOICES, RECORD_CAP_HELP,
     RECORD_CAP_LABEL, REPOSITORY_GONE_LABEL, REPOSITORY_LABEL, SAVE_EDIT_LABEL, SAVE_NEW_LABEL,
     SAVE_SILENT_TEXT, SCOPE_LABEL, THINKING_LABEL,
@@ -113,7 +114,7 @@ pub const OP_THINKING_ID: &str = "operation-thinking";
 pub const OP_RECORD_CAP_ID: &str = "operation-record-cap";
 pub const OP_INSERT_ID: &str = "operation-insert";
 /// The lines under `Outcome`, `Program` and `Record cap`, each a line of its own.
-pub const OP_INTENT_OFF_ID: &str = "operation-intent-off";
+pub const OP_INTENT_MONITOR_ID: &str = "operation-intent-monitor";
 pub const OP_INTENT_NOTE_ID: &str = "operation-intent-note";
 pub const OP_PROGRAM_HELP_ID: &str = "operation-program-help";
 pub const OP_RECORD_CAP_HELP_ID: &str = "operation-record-cap-help";
@@ -653,7 +654,7 @@ impl OperationSheet {
                 self.outcome_menu().button(off, sheet.clone()),
                 muted,
             )
-            .child(help(OP_INTENT_OFF_ID, INTENT_OFF_TEXT, muted))
+            .child(help(OP_INTENT_MONITOR_ID, INTENT_MONITOR_TEXT, muted))
             .children(note)
             .into_any_element(),
             captioned(

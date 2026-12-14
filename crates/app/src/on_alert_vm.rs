@@ -3,9 +3,9 @@
 //! entry, and an alert's line from the newest call started from it. Derived
 //! without GPUI so it can be unit-tested.
 //!
-//! A monitor runs only an operation that opens a chat: the daemon makes no
-//! intent by itself, so the sheet lists none and says why. What a service or
-//! a person typed (a monitor's label, an operation's label, a follow-up's
+//! A monitor runs any operation that applies to it, one that makes an intent
+//! as one that opens a chat, so the sheet lists both. What a service or a
+//! person typed (a monitor's label, an operation's label, a follow-up's
 //! note, a call's reason) is shown as one clean line ([`shown_text`]).
 
 use smithagents_core::prompt_operation::{
@@ -26,8 +26,6 @@ pub const NO_OPERATION_LABEL: &str = "None";
 pub const SAVE_LABEL: &str = "Save";
 pub const ON_ALERT_TEXT: &str = "The operation runs once for each alert this monitor raises, with no call sheet first, and you are told what it started.";
 pub const CONTAINER_TEXT: &str = "An operation that opens a chat runs by itself only while the runtime's new agents work in a container, or in a sandbox as worktree agents.";
-pub const NO_INTENT_TEXT: &str =
-    "An operation that makes an intent is not listed: a monitor never makes an intent by itself.";
 /// The `Operation` choice of an operation set that the app does not hold.
 pub const UNLISTED_TEXT: &str = "A prompt-based operation this app does not list";
 /// What the sheet says while the plugins could not be read at connect.
@@ -121,8 +119,8 @@ pub fn alert_line(call: &OperationCall) -> String {
 
 /// The `Operation` menu: `None`, the operations offered, then the one
 /// `chosen` when it is none of them: its label when the model holds it
-/// (`held`, an `intent` one set through the API among them), checked and
-/// offered only as it is; [`UNLISTED_TEXT`] when the model does not hold it.
+/// (`held`, one that no longer applies among them), checked and offered only
+/// as it is; [`UNLISTED_TEXT`] when the model does not hold it.
 pub fn operation_items(
     chosen: Option<&str>,
     offered: &[&PromptOperation],

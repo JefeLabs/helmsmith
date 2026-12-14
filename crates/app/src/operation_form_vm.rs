@@ -43,8 +43,8 @@ pub const SAVE_NEW_LABEL: &str = "Save operation";
 pub const SAVE_EDIT_LABEL: &str = "Save changes";
 pub const CANCEL_LABEL: &str = "Cancel";
 /// Under `Outcome`, always.
-pub const INTENT_OFF_TEXT: &str =
-    "A monitor never runs an operation that makes an intent by itself: start it from a table or an alert's row.";
+pub const INTENT_MONITOR_TEXT: &str =
+    "When a monitor runs it, the intent is made and polished at once; no agent starts until you accept it.";
 /// Under `Outcome`, while `Make an intent` is chosen with a model or a
 /// thinking level ([`intent_note`]).
 pub const INTENT_MODEL_TEXT: &str =

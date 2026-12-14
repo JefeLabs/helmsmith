@@ -7,7 +7,8 @@
 //! more; an update that got no answer may be sent again; an edit keeps
 //! offering the program it stored; `Insert a field` puts a placeholder at the
 //! prompt's caret, the count for a scope over many records; the outcome says
-//! that a monitor never makes an intent, and nothing offers to; the model and
+//! what a monitor's run of an intent does, and nothing offers to turn
+//! automatic intents on or off; the model and
 //! thinking menus wait for a program; Enter saves nothing, and a save that is
 //! out cannot be closed; a save answered under another dialog closes neither;
 //! a menu's button never reads empty; Save names a new operation or its
@@ -45,7 +46,7 @@ use smithagents_app::chat_vm::{program_effort_menu, program_model_menu};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operation_form_vm::{
     draft_from_operation, draft_from_table, OperationDraft, CHOOSE_PROGRAM_TEXT, INTENT_MODEL_TEXT,
-    INTENT_OFF_TEXT, NEW_TITLE, RECORD_CAP_CHOICES, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL,
+    INTENT_MONITOR_TEXT, NEW_TITLE, RECORD_CAP_CHOICES, RECORD_CAP_HELP, REPOSITORY_DEFAULT_LABEL,
     REPOSITORY_GONE_LABEL, SAVE_SILENT_TEXT,
 };
 use smithagents_app::operations::OperationsModel;
@@ -56,9 +57,9 @@ use smithagents_app::view_models::NOT_CONNECTED_TEXT;
 use smithagents_app::views::input_form::{form_control_id, form_problem_id};
 use smithagents_app::views::operation_sheet::{
     self, op_choice_id, OPERATION_SHEET_ID, OPERATION_SHEET_TITLE_ID, OP_APPLIES_TO_ID,
-    OP_CANCEL_ID, OP_INSERT_ID, OP_INTENT_NOTE_ID, OP_INTENT_OFF_ID, OP_MODEL_ID, OP_OUTCOME_ID,
-    OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID, OP_REPOSITORY_ID,
-    OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
+    OP_CANCEL_ID, OP_INSERT_ID, OP_INTENT_MONITOR_ID, OP_INTENT_NOTE_ID, OP_MODEL_ID,
+    OP_OUTCOME_ID, OP_PROGRAM_HELP_ID, OP_PROGRAM_ID, OP_RECORD_CAP_HELP_ID, OP_RECORD_CAP_ID,
+    OP_REPOSITORY_ID, OP_SAID_ID, OP_SAVE_ID, OP_SCOPE_ID, OP_THINKING_ID,
 };
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::intent::AgentDefaults;
@@ -970,13 +971,17 @@ fn insert_a_field_puts_the_placeholder_at_the_caret(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_outcome_says_a_monitor_never_makes_an_intent(cx: &mut TestAppContext) {
+fn the_outcome_says_what_a_monitor_s_run_of_an_intent_does(cx: &mut TestAppContext) {
     let opened = open(cx);
     open_sheet(cx, &opened, issue_draft());
     let window = opened.window;
     assert_eq!(
-        text(cx, window, OP_INTENT_OFF_ID).as_deref(),
-        Some(INTENT_OFF_TEXT)
+        INTENT_MONITOR_TEXT,
+        "When a monitor runs it, the intent is made and polished at once; no agent starts until you accept it."
+    );
+    assert_eq!(
+        text(cx, window, OP_INTENT_MONITOR_ID).as_deref(),
+        Some(INTENT_MONITOR_TEXT)
     );
     assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
     // Two outcomes, and nothing in the sheet offers automatic runs or
@@ -1003,8 +1008,8 @@ fn the_outcome_says_a_monitor_never_makes_an_intent(cx: &mut TestAppContext) {
     assert_eq!(offers, 0, "an element offers automatic intents");
     choose(cx, window, OP_OUTCOME_ID, 1);
     assert_eq!(
-        text(cx, window, OP_INTENT_OFF_ID).as_deref(),
-        Some(INTENT_OFF_TEXT)
+        text(cx, window, OP_INTENT_MONITOR_ID).as_deref(),
+        Some(INTENT_MONITOR_TEXT)
     );
     assert!(!drawn(cx, window, OP_INTENT_NOTE_ID));
     // An intent with a thinking level: the intent keeps the program only.
@@ -1022,8 +1027,8 @@ fn the_outcome_says_a_monitor_never_makes_an_intent(cx: &mut TestAppContext) {
         Some(INTENT_MODEL_TEXT)
     );
     assert_eq!(
-        text(cx, window, OP_INTENT_OFF_ID).as_deref(),
-        Some(INTENT_OFF_TEXT)
+        text(cx, window, OP_INTENT_MONITOR_ID).as_deref(),
+        Some(INTENT_MONITOR_TEXT)
     );
     // Back to a chat: the note goes.
     choose(cx, window, OP_OUTCOME_ID, 0);

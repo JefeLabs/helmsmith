@@ -1113,10 +1113,8 @@ async fn a_monitor_that_cannot_be_read_is_given_no_operation() {
 async fn this_daemon_s_automatic_runs_make_intents() {
     // The routes' service is the daemon's own, and so is the one the alerts' runs are made
     // through: each as `OperationService::new` makes it, automatic intents on. T1 open; the
-    // program service finds the `claude` stand-in at 2.1.346.
-    let fx = ops_fixture_with_follow_ups_sandboxed(2)
-        .await
-        .with_claude_version(Some("2.1.346"));
+    // program service finds the fixture's `claude` stand-in.
+    let fx = ops_fixture_with_follow_ups_sandboxed(2).await;
     let monitor = fx.each_monitor_on_open_tickets().await;
     let plan = fx
         .operations()

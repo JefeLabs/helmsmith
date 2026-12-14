@@ -267,10 +267,10 @@ pub(crate) fn defaults_refuse_automatic_chat(defaults: &AgentDefaults) -> bool {
 
 /// Whether an automatic run may make an intent, by default: true, so an
 /// automatic `intent` run makes its intent. Its polish passes run on this
-/// computer in the repository's folder with nobody present, held there by
-/// Claude Code's restricted structured run, which was seen refusing a read
-/// outside that folder. False refuses every automatic `intent` run, in
-/// every place, with its own sentence.
+/// computer with nobody present, held to the repository's folder by Claude
+/// Code's restricted run, which real runs showed refusing a read outside
+/// it. False refuses every automatic `intent` run, in every place, with its
+/// own sentence.
 pub(crate) const AUTOMATIC_INTENTS: bool = true;
 
 /// A plugin's declared operation as the wire shows it: id `<plugin>:<id>`,

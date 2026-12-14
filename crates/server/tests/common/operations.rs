@@ -579,35 +579,20 @@ async fn make_repo(store: &Store, tmp: &TempDir, name: &str, origin: &str, added
     repo
 }
 
-/// The version the fixtures' `claude` stand-in says it is: the oldest Claude
-/// Code an alert's run makes an intent under.
-const CLAUDE_VERSION: &str = "2.1.346";
-
 /// `<tmp>/program-bin`, holding a stand-in `claude` that answers `--version`
-/// only, with [`CLAUDE_VERSION`] ([`write_claude`]).
+/// only (its guard line in its second line, warmed through
+/// `smithagents_test_support`).
 fn stand_in_claude(tmp: &TempDir) -> PathBuf {
     let bin = tmp.path().join("program-bin");
     std::fs::create_dir(&bin).unwrap_or_else(|e| panic!("no program folder: {e}"));
-    write_claude(&bin, Some(CLAUDE_VERSION));
-    bin
-}
-
-/// Writes `<bin>/claude`, a stand-in that answers `--version` only, with
-/// `<version> (Claude Code)`, or with no version at all when `version` is
-/// `None` (its guard line in its second line, warmed through
-/// `smithagents_test_support`).
-fn write_claude(bin: &Path, version: Option<&str>) {
-    let says = version.map_or_else(
-        || "Claude Code".to_owned(),
-        |version| format!("{version} (Claude Code)"),
-    );
     let claude = bin.join("claude");
     smithagents_test_support::shell_script(
         &claude,
-        &format!("if [ \"$1\" = \"--version\" ]; then echo '{says}'; fi"),
+        "if [ \"$1\" = \"--version\" ]; then echo '2.1.332 (Claude Code)'; fi",
     );
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
         .unwrap_or_else(|e| panic!("claude is not executable: {e}"));
+    bin
 }
 
 /// The program service `setup` asks for, and its handle when it is started:
@@ -1459,15 +1444,6 @@ impl OpsFx {
     /// This daemon's home folder.
     pub fn home(&self) -> PathBuf {
         self.tmp.path().join("home")
-    }
-
-    /// The fixture with its `claude` stand-in saying `version`, or no
-    /// version at all with `None` ([`write_claude`]); before anything asked
-    /// whether it runs, so no answer of it is kept.
-    #[must_use]
-    pub fn with_claude_version(self, version: Option<&str>) -> OpsFx {
-        write_claude(&self.tmp.path().join("program-bin"), version);
-        self
     }
 
     /// Takes the `claude` stand-in out of the folder the program service
