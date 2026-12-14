@@ -306,6 +306,7 @@ fn idea_intent() -> smithagents_core::intent::Intent {
     Intent {
         id: smithagents_core::ids::IntentId::new(),
         repo_id: RepoId::new(),
+        more_repo_ids: Vec::new(),
         slug: "fix-the-zoom".into(),
         state: IntentState::Resolved,
         phase: Phase::Review,

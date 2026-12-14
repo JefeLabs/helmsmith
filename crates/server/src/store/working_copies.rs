@@ -171,7 +171,9 @@ impl RowSources {
     /// The one copy of `agent`, which has no set: its repository's folder
     /// name, its branch, and its base (its intent's base branch, else the
     /// repository's default; none for a plain repository); `None` when its
-    /// repository is not stored. An intent that is not stored reads as none.
+    /// repository is not stored or cannot be read, since the copy needs that
+    /// row's folder and source control. An intent that is not stored reads
+    /// as none.
     fn copy_of(&self, agent: &Agent) -> Option<AgentCopy> {
         let repo = self.repos.get(&agent.repo_id)?;
         let intent_base = agent
@@ -445,7 +447,8 @@ impl Store {
     /// of its unit in the set's order (none when it has no unit); any other
     /// gets one entry built from its row (its repository's folder name, its
     /// branch, and its base, none for a plain repository), or none when its
-    /// repository is not stored.
+    /// repository is not stored or cannot be read: a repository this build
+    /// cannot read fails no agent's read.
     ///
     /// # Errors
     ///
@@ -552,7 +555,9 @@ impl Store {
     /// What the one copy of each agent of `agents` with no set is built
     /// from: their repositories in one read, and their intents' base
     /// branches in another. Only the base branch of an intent is read, so an
-    /// intent whose other columns cannot be read fails no agent's read.
+    /// intent whose other columns cannot be read fails no agent's read; a
+    /// repository row that cannot be read (written by a later build, say) is
+    /// left out, as one not stored is, and warned about.
     async fn row_sources(&self, agents: &[Agent]) -> Result<RowSources, StoreError> {
         let others = || agents.iter().filter(|a| !a.has_set);
         let repo_ids: BTreeSet<String> = others().map(|a| a.repo_id.to_string()).collect();
@@ -568,8 +573,12 @@ impl Store {
                     .fetch_all(self.state.reader())
                     .await?;
             for row in &rows {
-                let repo = repo_from_row(row)?;
-                sources.repos.insert(repo.id, repo);
+                match repo_from_row(row) {
+                    Ok(repo) => {
+                        sources.repos.insert(repo.id, repo);
+                    }
+                    Err(e) => self.warn_unreadable_repo(row, &e),
+                }
             }
         }
         if !intent_ids.is_empty() {
@@ -584,6 +593,25 @@ impl Store {
             }
         }
         Ok(sources)
+    }
+
+    /// Warns that the repository of `row` cannot be read, so its agents with
+    /// no set answer no working copy: by its id when that reads as one and by
+    /// `e`'s class, never its folder or what the row holds, once while the
+    /// store is open.
+    fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) {
+        let id: Option<RepoId> = row
+            .try_get::<&str, _>("id")
+            .ok()
+            .and_then(|id| id.parse().ok());
+        let key = id.map(|id| id.to_string()).unwrap_or_default();
+        if self.unreadable_repos.first_sight(&key) {
+            tracing::warn!(
+                repo_id = id.map(tracing::field::display),
+                class = e.class(),
+                "a stored repository cannot be read, so its agents answer no working copy"
+            );
+        }
     }
 
     /// The session's `created_at`; `None` when there is no such session.

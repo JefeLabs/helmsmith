@@ -496,6 +496,7 @@ impl Cx {
         let intent = Intent {
             id: IntentId::new(),
             repo_id: repo.id,
+            more_repo_ids: Vec::new(),
             slug: slug.into(),
             state: IntentState::Complete,
             phase: Phase::Review,

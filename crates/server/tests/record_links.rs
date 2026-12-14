@@ -126,6 +126,7 @@ fn intent_from(
     Intent {
         id: IntentId::new(),
         repo_id,
+        more_repo_ids: Vec::new(),
         slug: slug.into(),
         state: IntentState::Draft,
         phase: Phase::Polishing { pass: 1 },

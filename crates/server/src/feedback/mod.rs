@@ -1285,6 +1285,7 @@ impl FeedbackService {
             repo_id: Some(s.repo_id),
             kind: Some(request.kind.intent_kind()),
             seed: SeedInput::Text(seed),
+            more_repo_ids: Vec::new(),
         };
         let extras = CreateExtras {
             base_branch: Some(s.branch.clone()),

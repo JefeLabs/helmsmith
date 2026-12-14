@@ -131,6 +131,7 @@ impl IntentService {
             .get_repo(repo_id)
             .await?
             .ok_or(IntentError::RepoNotFound)?;
+        let more_repo_ids = error::checked_more_repos(store, repo_id, &req.more_repo_ids).await?;
         let CreateExtras {
             base_branch,
             origin,
@@ -169,6 +170,7 @@ impl IntentService {
         let intent = Intent {
             id,
             repo_id,
+            more_repo_ids,
             slug: self.provisional_slug(repo_id, id).await?,
             state: IntentState::Draft,
             phase: Phase::Polishing { pass: 1 },
@@ -263,12 +265,18 @@ impl IntentService {
         if new_repo.is_some() && intent.feedback_origin().is_some() {
             return Err(IntentError::EvidenceInRepo);
         }
+        let more_repo_ids =
+            patched_more_repos(store, &intent, new_repo, patch.more_repo_ids).await?;
         if title.is_none()
             && new_repo.is_none()
             && patch.kind.is_none()
             && patch.current_behavior.is_none()
+            && more_repo_ids.is_none()
         {
             return Ok(intent);
+        }
+        if let Some(ids) = more_repo_ids {
+            intent.more_repo_ids = ids;
         }
         if let Some(repo_id) = new_repo {
             store
@@ -924,4 +932,27 @@ pub(super) fn numbered_slug(base: &str, n: u32) -> String {
     let stem = base[..keep].trim_end_matches('-');
     let stem = if stem.is_empty() { "intent" } else { stem };
     format!("{stem}{suffix}")
+}
+
+/// The repositories `intent` names beside its own once patched, or `None`
+/// when the patch leaves them: `ids`, the patch's list, whole, checked
+/// against the primary the patch leaves (`new_repo`, else the intent's);
+/// with no list, a new primary leaves the intent's list and the rest stay.
+async fn patched_more_repos(
+    store: &Store,
+    intent: &Intent,
+    new_repo: Option<RepoId>,
+    ids: Option<Vec<RepoId>>,
+) -> Result<Option<Vec<RepoId>>, IntentError> {
+    let primary = new_repo.unwrap_or(intent.repo_id);
+    match ids {
+        Some(ids) => error::checked_more_repos(store, primary, &ids)
+            .await
+            .map(Some),
+        None => Ok(new_repo.map(|primary| {
+            let mut kept = intent.more_repo_ids.clone();
+            kept.retain(|id| *id != primary);
+            kept
+        })),
+    }
 }

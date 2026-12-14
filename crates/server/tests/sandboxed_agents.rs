@@ -593,6 +593,7 @@ impl Sx {
         let intent = Intent {
             id: IntentId::new(),
             repo_id: self.git.id,
+            more_repo_ids: Vec::new(),
             slug: "faster".into(),
             state,
             phase: Phase::Review,
@@ -1379,6 +1380,7 @@ async fn the_polish_pass_is_never_sandboxed() {
             kind: None,
             repo_id: Some(sx.git.id),
             seed: SeedInput::Text("make it faster".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e}"));

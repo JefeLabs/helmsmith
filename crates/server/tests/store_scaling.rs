@@ -89,6 +89,7 @@ fn make_intent(repo_id: RepoId, slug: &str, updated_at: DateTime<Utc>) -> Intent
     Intent {
         id: IntentId::new(),
         repo_id,
+        more_repo_ids: Vec::new(),
         slug: slug.into(),
         state: IntentState::Draft,
         phase: Phase::Polishing { pass: 1 },

@@ -4078,6 +4078,7 @@ async fn home_with_queued_intents(
         let intent = Intent {
             id: IntentId::new(),
             repo_id: repo.id,
+            more_repo_ids: Vec::new(),
             slug: if count == 1 {
                 "smooth-zoom".into()
             } else {

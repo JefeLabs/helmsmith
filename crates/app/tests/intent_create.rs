@@ -228,6 +228,7 @@ fn create_request(repo: &Repo, kind: IntentKind, text: &str) -> CreateIntentRequ
         repo_id: Some(repo.id),
         kind: Some(kind),
         seed: SeedInput::Text(text.to_owned()),
+        more_repo_ids: Vec::new(),
     }
 }
 

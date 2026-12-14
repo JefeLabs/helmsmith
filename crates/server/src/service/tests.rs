@@ -1232,6 +1232,7 @@ fn intent_in(repo_id: RepoId, slug: &str, state: IntentState, feedback: bool) ->
     Intent {
         id: IntentId::new(),
         repo_id,
+        more_repo_ids: Vec::new(),
         slug: slug.into(),
         state,
         phase: Phase::Review,
@@ -4387,6 +4388,7 @@ mod quiet_window {
             repo_id: Some(fx.repo.id),
             kind: None,
             seed: SeedInput::Text("fix the thing".into()),
+            more_repo_ids: Vec::new(),
         };
         intents.create(request).await.unwrap();
         assert!(

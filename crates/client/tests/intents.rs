@@ -173,6 +173,7 @@ async fn full_loop_through_the_client() {
                 from_seq: None,
                 to_seq: None,
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -353,6 +354,7 @@ async fn polish_model_env_reaches_the_cli() {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("add dark mode".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -395,6 +397,7 @@ async fn an_ordinary_intents_polish_runs_inside_its_repository_through_the_stand
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("add dark mode".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -453,6 +456,7 @@ async fn daemon_crash_during_pass_one_fails_the_intent_and_retry_works() {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("add dark mode".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -537,6 +541,7 @@ async fn chat_seed_carries_every_message() {
                 from_seq: None,
                 to_seq: None,
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -582,6 +587,7 @@ async fn an_intent_s_program_is_named_then_cleared() {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("add dark mode".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();

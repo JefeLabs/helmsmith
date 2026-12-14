@@ -489,6 +489,7 @@ pub async fn intent_on(
     let intent = Intent {
         id,
         repo_id: repo.id,
+        more_repo_ids: Vec::new(),
         // A repository's slugs are each its own.
         slug: format!(
             "intent-{}",

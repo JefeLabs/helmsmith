@@ -1069,6 +1069,7 @@ fn a_complete_intent(repo: RepoId, slug: &str) -> smithagents_core::intent::Inte
     Intent {
         id: IntentId::new(),
         repo_id: repo,
+        more_repo_ids: Vec::new(),
         slug: slug.into(),
         state: IntentState::Complete,
         phase: Phase::Review,

@@ -135,6 +135,7 @@ pub async fn create(
         repo_id: Some(repo_id),
         kind: None,
         seed: SeedInput::Text(ticket_seed(&ticket)),
+        more_repo_ids: Vec::new(),
     };
     let extras = CreateExtras {
         origin: Some(IntentOrigin::Record(record)),

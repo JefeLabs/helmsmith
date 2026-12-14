@@ -32,6 +32,7 @@ fn intent_with_seed(seed: &str) -> Intent {
     Intent {
         id: IntentId::new(),
         repo_id: RepoId::new(),
+        more_repo_ids: Vec::new(),
         slug: "old".into(),
         state: IntentState::Draft,
         phase: Phase::Polishing { pass: 1 },

@@ -23,6 +23,7 @@ fn variant(e: &IntentError) -> &'static str {
         IntentError::InvalidIsolation => "InvalidIsolation",
         IntentError::InvalidIsolationSettings => "InvalidIsolationSettings",
         IntentError::InvalidSandboxSettings(_) => "InvalidSandboxSettings",
+        IntentError::InvalidRepositories => "InvalidRepositories",
         IntentError::DependencyCycle => "DependencyCycle",
         IntentError::DependencyCrossRepo => "DependencyCrossRepo",
         IntentError::EvidenceInRepo => "EvidenceInRepo",
@@ -37,7 +38,7 @@ fn variant(e: &IntentError) -> &'static str {
     }
 }
 
-const VARIANTS: [&str; 22] = [
+const VARIANTS: [&str; 23] = [
     "NotFound",
     "RepoNotFound",
     "AgentNotFound",
@@ -49,6 +50,7 @@ const VARIANTS: [&str; 22] = [
     "InvalidIsolation",
     "InvalidIsolationSettings",
     "InvalidSandboxSettings",
+    "InvalidRepositories",
     "DependencyCycle",
     "DependencyCrossRepo",
     "EvidenceInRepo",
@@ -182,7 +184,7 @@ fn intent_error_cases() -> Vec<(IntentError, StatusCode, &'static str)> {
         ),
         (IntentError::Panicked, S::INTERNAL_SERVER_ERROR, "internal"),
     ];
-    cases.extend(program_refusal_cases());
+    cases.extend(refusal_cases_apart());
     cases
 }
 
@@ -201,9 +203,10 @@ fn every_intent_error_maps_to_a_fixed_status_and_code() {
     }
 }
 
-/// The cases of the two refusals for a program, apart from the long list
+/// The cases of the two refusals for a program and of the refusal of the
+/// repositories an intent names beside its own, apart from the long list
 /// above, which they would make longer than a function may be.
-fn program_refusal_cases() -> Vec<(IntentError, StatusCode, &'static str)> {
+fn refusal_cases_apart() -> Vec<(IntentError, StatusCode, &'static str)> {
     use StatusCode as S;
     let held = hold_sentence(AgentProgram::ClaudeCode, HoldReason::Failing, false);
     vec![
@@ -213,6 +216,11 @@ fn program_refusal_cases() -> Vec<(IntentError, StatusCode, &'static str)> {
             "program_unavailable",
         ),
         (IntentError::ProgramHeld(held), S::CONFLICT, "program_held"),
+        (
+            IntentError::InvalidRepositories,
+            S::BAD_REQUEST,
+            "invalid_repositories",
+        ),
     ]
 }
 

@@ -5360,6 +5360,13 @@
             }
           ]
         },
+        "more_repo_ids": {
+          "description": "The repositories the intent works in beside its own; absent: none.",
+          "items": {
+            "$ref": "#/$defs/RepoId"
+          },
+          "type": "array"
+        },
         "repo_id": {
           "anyOf": [
             {
@@ -7818,6 +7825,14 @@
                 "string",
                 "null"
               ]
+            },
+            "more_repo_ids": {
+              "default": [],
+              "description": "The repositories this intent works in beside its own, in the order\nchosen, at most [`MAX_MORE_REPOS`]: when named, each was another\nrepository of this runtime with source control, named once. Absent:\nnone.",
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
             },
             "origin": {
               "anyOf": [
@@ -11199,6 +11214,14 @@
                 "null"
               ]
             },
+            "more_repo_ids": {
+              "default": [],
+              "description": "The repositories this intent works in beside its own, in the order\nchosen, at most [`MAX_MORE_REPOS`]: when named, each was another\nrepository of this runtime with source control, named once. Absent:\nnone.",
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
+            },
             "origin": {
               "anyOf": [
                 {
@@ -13806,6 +13829,14 @@
                 "null"
               ]
             },
+            "more_repo_ids": {
+              "default": [],
+              "description": "The repositories this intent works in beside its own, in the order\nchosen, at most [`MAX_MORE_REPOS`]: when named, each was another\nrepository of this runtime with source control, named once. Absent:\nnone.",
+              "items": {
+                "$ref": "#/$defs/RepoId"
+              },
+              "type": "array"
+            },
             "origin": {
               "anyOf": [
                 {
@@ -16371,6 +16402,14 @@
             "string",
             "null"
           ]
+        },
+        "more_repo_ids": {
+          "default": [],
+          "description": "The repositories this intent works in beside its own, in the order\nchosen, at most [`MAX_MORE_REPOS`]: when named, each was another\nrepository of this runtime with source control, named once. Absent:\nnone.",
+          "items": {
+            "$ref": "#/$defs/RepoId"
+          },
+          "type": "array"
         },
         "origin": {
           "anyOf": [
@@ -19306,6 +19345,16 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "more_repo_ids": {
+          "description": "The repositories the intent works in beside its own, replaced whole.",
+          "items": {
+            "$ref": "#/$defs/RepoId"
+          },
+          "type": [
+            "array",
+            "null"
           ]
         },
         "repo_id": {

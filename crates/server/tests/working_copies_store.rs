@@ -36,6 +36,7 @@ fn intent_of(repo_id: RepoId) -> Intent {
     Intent {
         id: IntentId::new(),
         repo_id,
+        more_repo_ids: Vec::new(),
         slug: "fix-login".into(),
         state: IntentState::Draft,
         phase: Phase::Review,

@@ -282,6 +282,7 @@ pub struct Store {
     unreadable_runs: action_runs::UnreadableRuns,
     unreadable_monitors: monitors::UnreadableRows,
     unreadable_operations: monitors::UnreadableRows,
+    unreadable_repos: monitors::UnreadableRows,
     usage_generation: Arc<AtomicU64>,
     /// The lock every change of the prompt-based operations runs under,
     /// shared by a store's clones, so two services over one store never
@@ -338,6 +339,7 @@ impl Store {
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
             unreadable_operations: monitors::UnreadableRows::default(),
+            unreadable_repos: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
         })
@@ -368,6 +370,7 @@ impl Store {
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
             unreadable_operations: monitors::UnreadableRows::default(),
+            unreadable_repos: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
         })
@@ -510,6 +513,7 @@ pub(super) mod tests {
         Intent {
             id: IntentId::new(),
             repo_id,
+            more_repo_ids: Vec::new(),
             slug: slug.into(),
             state: IntentState::Draft,
             phase: Phase::Polishing { pass: 1 },
@@ -1398,6 +1402,51 @@ pub(super) mod tests {
         assert_eq!(read.work_session_id, None);
         assert!(!read.has_set);
         assert_eq!(read, expected_copies(&a, &r, None));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_repository_leaves_its_agents_with_no_copy_and_fails_no_read() {
+        let (log, _capturing) = crate::test_log::Log::capture();
+        let store = Store::open_in_memory().await.unwrap();
+        let fine = repo("/repos/shop-web");
+        let unreadable = repo("/repos/shop-private");
+        store.insert_repo(&fine).await.unwrap();
+        store.insert_repo(&unreadable).await.unwrap();
+        let a = agent(fine.id, "Fine");
+        let b = agent(unreadable.id, "Unreadable");
+        store.insert_agent(&a).await.unwrap();
+        store.insert_agent(&b).await.unwrap();
+        // Written as a later build could: a kind of source control this build does not read.
+        sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+            .bind(r#"{"jj":{"default_branch":"main"}}"#)
+            .bind(unreadable.id.to_string())
+            .execute(store.state.writer())
+            .await
+            .unwrap();
+
+        // Both are read, the agent whose repository cannot be read with no copy: its one
+        // copy needs that row's folder and source control.
+        let listed = store.list_agents(false).await.unwrap();
+        let listed_as = |id: AgentId| listed.iter().find(|x| x.id == id).cloned();
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert_eq!(listed_as(a.id), Some(expected_copies(&a, &fine, None)));
+        assert_eq!(listed_as(b.id), Some(b.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &fine, None))
+        );
+        assert_eq!(store.get_agent(b.id).await.unwrap(), Some(b.clone()));
+        // The log names the repository by its id and the failure by its class, once while
+        // the store is open: never its folder, nor what the row holds.
+        let lines = log.lines("a stored repository cannot be read");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains(&unreadable.id.to_string()) && lines[0].contains("unreadable"),
+            "{}",
+            lines[0]
+        );
+        assert!(log.lines("shop-private").is_empty());
+        assert!(log.lines("jj").is_empty());
     }
 
     #[tokio::test]
