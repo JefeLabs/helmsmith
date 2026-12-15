@@ -15,6 +15,7 @@
 //! [`PLAIN_SYSTEM_APPEND`] and is never told to commit, branch, rebase, push
 //! or open a pull request.
 
+use smithagents_core::agent::MAX_SET_COPIES;
 use smithagents_core::feedback::IdeaPackage;
 use smithagents_core::intent::{Answer, Intent, IntentKind, Item, ItemStatus};
 use smithagents_core::text::line;
@@ -71,7 +72,8 @@ const DEP_BEHAVIOR_CHARS: usize = 300;
 /// The most characters of a title the brief writes: an intent's bound.
 const TITLE_CHARS: usize = 120;
 
-const SYSTEM_APPEND: &str = "Work only in this worktree. Satisfy every acceptance criterion in \
+pub const SYSTEM_APPEND: &str =
+    "Work only in this worktree. Satisfy every acceptance criterion in \
 the intent you are given. Commit your work, and open the pull request when you are done. \
 Check `git remote` yourself: a GitHub remote is not required, and if the repository has none, \
 leave the commits on your branch, skip the pull request, and say so.";
@@ -117,6 +119,108 @@ pub enum Place {
     /// The sandbox's own copy of the repository, at `repository` in the
     /// sandbox (Docker Sandboxes).
     SandboxCopy { repository: String },
+    /// A folder of working copies, the primary first.
+    Set(SetBrief),
+}
+
+/// One working copy as a brief names it: its folder's name in the agent's
+/// folder, its branch, and the branch it was made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyLine {
+    pub name: String,
+    pub branch: String,
+    pub base: String,
+}
+
+/// The working copies of an agent's folder, as its brief names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetBrief {
+    /// The copies in the set's order, the primary first.
+    pub copies: Vec<CopyLine>,
+    /// META's copy name when it is in the set and is not the primary.
+    pub meta: Option<String>,
+    /// How many of the runtime's repositories a session's folder has no
+    /// copy of, past [`MAX_SET_COPIES`].
+    pub left_out: usize,
+}
+
+impl SetBrief {
+    /// `{list}`: each copy as `{name} (branch {branch}, from {base})`,
+    /// joined by `, `.
+    fn list(&self) -> String {
+        let copies: Vec<String> = self
+            .copies
+            .iter()
+            .map(|c| format!("{} (branch {}, from {})", c.name, c.branch, c.base))
+            .collect();
+        copies.join(", ")
+    }
+
+    /// The primary copy's name.
+    fn primary(&self) -> Option<&str> {
+        self.copies.first().map(|c| c.name.as_str())
+    }
+}
+
+/// Follows the "Depends on" section of an intent whose agent works in a
+/// folder of working copies.
+pub const REBASE_IN_EACH: &str = "Before you start: in each repository that has a remote, fetch it and rebase its branch onto the remote's default branch, so the merged work of these dependencies is present.";
+
+/// The system-prompt append of an intent's agent that works in `set`.
+#[must_use]
+pub fn set_append(set: &SetBrief) -> String {
+    let meta = set.meta.as_ref().map_or_else(String::new, |meta| {
+        format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to.")
+    });
+    format!(
+        "You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
+        list = set.list()
+    )
+}
+
+/// The system-prompt append of a session's agent that works in `set`, with
+/// how many repositories have no copy in it.
+#[must_use]
+pub fn session_append(set: &SetBrief) -> String {
+    let meta = set.meta.as_ref().map_or_else(String::new, |meta| {
+        format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the person asks you to.")
+    });
+    let left_out = match set.left_out {
+        0 => String::new(),
+        1 => format!(" 1 other repository of this runtime has no working copy here: a folder holds at most {MAX_SET_COPIES}."),
+        n => format!(" {n} other repositories of this runtime have no working copy here: a folder holds at most {MAX_SET_COPIES}."),
+    };
+    format!(
+        "You work in a folder that holds a working copy of each repository with source control on this runtime. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}",
+        list = set.list()
+    )
+}
+
+/// The system-prompt append of an intent's agent that works in `set`: an
+/// idea intent's keeps [`IDEA_SYSTEM_APPEND`], with the copies and where the
+/// issue folder is; any other's is [`set_append`].
+fn set_brief_append(intent: &Intent, set: &SetBrief) -> String {
+    if idea_of(intent).is_none() {
+        return set_append(set);
+    }
+    format!(
+        "{IDEA_SYSTEM_APPEND} This folder holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}. The issue folder is in {primary}: run git inside that repository's folder.",
+        list = set.list(),
+        primary = set.primary().unwrap_or_default()
+    )
+}
+
+/// What the system append of an intent's agent that gets no set adds when
+/// the intent names other repositories (`left_out`, their folder names):
+/// nothing for an agent with a set, or when it names none.
+fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
+    if left_out.is_empty() || matches!(place, Place::Set(_)) {
+        return String::new();
+    }
+    format!(
+        " This intent also names other repositories ({}). They are not in this folder: work here only, and say what each of them would need.",
+        left_out.join(", ")
+    )
 }
 
 /// What the agent needs to know about an intent this one depends on.
@@ -166,11 +270,21 @@ fn relative_folder(folder: &str) -> Option<&str> {
     folder.split('/').all(plain).then_some(folder)
 }
 
+/// `folder`, a repository-relative path, written under `primary`, the
+/// primary copy's name, for an agent that works in a set.
+fn in_primary(primary: Option<&str>, folder: &str) -> String {
+    match primary {
+        Some(primary) => format!("{primary}/{folder}"),
+        None => folder.to_owned(),
+    }
+}
+
 /// The Evidence section of an intent made by Submit (an idea intent has its
-/// own brief), naming the folder from the origin the daemon stored.
-fn evidence(intent: &Intent) -> Option<String> {
+/// own brief), naming the folder from the origin the daemon stored, in the
+/// primary copy (`primary`) for an agent that works in a set.
+fn evidence(intent: &Intent, primary: Option<&str>) -> Option<String> {
     let origin = intent.feedback_origin().filter(|o| o.idea.is_none())?;
-    let folder = relative_folder(&origin.folder)?;
+    let folder = in_primary(primary, relative_folder(&origin.folder)?);
     Some(format!(
         "## {EVIDENCE_TITLE}\n\nThe feedback files are in `{folder}/` on this branch. Read \
          `issue.md` and look at its images before you start. {USER_REPORT_NOTE} Leave the \
@@ -203,7 +317,8 @@ fn explainer_step(folder: &str, idea: &IdeaPackage) -> String {
 /// The "Idea package" section: the steps of the parts in `idea`, numbered
 /// from 1 (diagrams and the demo video only when asked for; the explainer's
 /// as [`explainer_step`] says). `folder` must be a plain repository-relative
-/// path; [`compose`] names no other.
+/// path; [`compose`] names no other, but written under the primary copy's
+/// name for an agent that works in a set.
 pub fn idea_instructions(folder: &str, idea: &IdeaPackage) -> String {
     let steps: Vec<String> = [
         Some(format!("Read `{folder}/issue.md` and look at its images.")),
@@ -248,18 +363,25 @@ fn idea_of(intent: &Intent) -> Option<&IdeaPackage> {
 }
 
 /// An idea intent's "Idea package" section, naming the folder from the
-/// origin the daemon stored; none when that folder is not a plain path.
-fn idea_section(intent: &Intent) -> Option<String> {
+/// origin the daemon stored, in the primary copy (`primary`) for an agent
+/// that works in a set; none when that folder is not a plain path.
+fn idea_section(intent: &Intent, primary: Option<&str>) -> Option<String> {
     let idea = idea_of(intent)?;
     let folder = relative_folder(&intent.feedback_origin()?.folder)?;
-    Some(idea_instructions(folder, idea))
+    Some(idea_instructions(&in_primary(primary, folder), idea))
 }
 
 /// The brief for the intent's agent; `place` is where that agent works: the
-/// folder of a repository with no source control, a worktree, or a clone in
-/// a container.
-pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place) -> Brief {
+/// folder of a repository with no source control, a worktree, a clone in a
+/// container, or a folder of working copies. `left_out` are the folder names
+/// of the other repositories the intent names, which an agent with no set
+/// is told it does not have.
+pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[String]) -> Brief {
     let c = &intent.content;
+    let primary = match &place {
+        Place::Set(set) => set.primary().map(str::to_owned),
+        _ => None,
+    };
     // One line: a title polish made of a ticket could otherwise open a
     // section above the daemon's own.
     let title = line(&c.title, TITLE_CHARS);
@@ -276,8 +398,8 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place) -> Brief {
     if !behavior.is_empty() {
         parts.push(format!("## Current behavior\n\n{behavior}"));
     }
-    parts.extend(evidence(intent));
-    parts.extend(idea_section(intent));
+    parts.extend(evidence(intent, primary.as_deref()));
+    parts.extend(idea_section(intent, primary.as_deref()));
     parts.extend(section("Preconditions", bullets(&c.preconditions)));
     let criteria = accepted(&c.criteria)
         .enumerate()
@@ -322,13 +444,15 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place) -> Brief {
         // branch the intent names (an implementation intent's is its idea
         // agent's branch). An idea intent's agent is never told to rebase:
         // that rewrites the idea's commit, which "Open pull request" then
-        // refuses for good. In place, the dependencies' work is in the
+        // refuses for good. Each copy of a set branches off as a worktree
+        // does, so each is rebased. In place, the dependencies' work is in the
         // folder already; in a container, the clone has only what was merged.
-        match place {
+        match &place {
             Place::Folder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
             Place::Container => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_CONTAINER}")),
-            Place::Worktree if idea_of(intent).is_some() => parts.push(depends),
+            Place::Worktree | Place::Set(_) if idea_of(intent).is_some() => parts.push(depends),
             Place::Worktree => parts.push(format!("{depends}\n\n{REBASE_ON_DEPENDENCIES}")),
+            Place::Set(_) => parts.push(format!("{depends}\n\n{REBASE_IN_EACH}")),
             // A sandbox has no credential for the remote: it is never told
             // to fetch, and an idea's agent is told nothing, as in a worktree.
             Place::SandboxedFolder => parts.push(format!("{depends}\n\n{DEPENDENCIES_IN_PLACE}")),
@@ -348,7 +472,7 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place) -> Brief {
     // commits, and a sandboxed idea agent keeps the idea's, which already
     // says to commit and not to push: each gets only what the sandbox
     // refuses added.
-    let system_append = match place {
+    let mut system_append = match &place {
         Place::Folder => PLAIN_SYSTEM_APPEND.to_owned(),
         Place::Container => CONTAINER_SYSTEM_APPEND.to_owned(),
         Place::Worktree if idea_of(intent).is_some() => IDEA_SYSTEM_APPEND.to_owned(),
@@ -362,13 +486,15 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place) -> Brief {
         ),
         Place::SandboxCopy { repository } if idea_of(intent).is_some() => format!(
             "{} Prepare the idea package the intent describes and nothing else: do not implement the idea, do not push, and do not open a pull request. Commit your work inside the issue folder and stop. {SANDBOX_REFUSALS}",
-            sandbox_copy_opening(&repository)
+            sandbox_copy_opening(repository)
         ),
         Place::SandboxCopy { repository } => format!(
             "{} Satisfy every acceptance criterion in the intent you are given. {SANDBOX_SENTENCE}",
-            sandbox_copy_opening(&repository)
+            sandbox_copy_opening(repository)
         ),
+        Place::Set(set) => set_brief_append(intent, set),
     };
+    system_append.push_str(&left_out_sentence(&place, left_out));
     Brief {
         system_append,
         first_message: parts.join("\n\n"),

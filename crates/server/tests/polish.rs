@@ -78,6 +78,7 @@ fn each_request_is_given_the_environment_of_its_pass() {
         pass1_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -86,6 +87,7 @@ fn each_request_is_given_the_environment_of_its_pass() {
         pass2_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -111,6 +113,7 @@ fn each_request_carries_its_program_model_and_effort() {
         pass1_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::Agy,
             Some("example-model".into()),
             Some(Effort::Low),
@@ -119,6 +122,7 @@ fn each_request_carries_its_program_model_and_effort() {
         pass2_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::Agy,
             Some("example-model".into()),
             Some(Effort::Low),
@@ -139,6 +143,7 @@ fn pass1_request_basics() {
     let r = pass1_request(
         &i,
         Path::new("/repo"),
+        &[],
         AgentProgram::ClaudeCode,
         Some("m".into()),
         Some(Effort::High),
@@ -200,6 +205,7 @@ fn schemas_use_plain_keywords() {
         &pass1_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -211,6 +217,7 @@ fn schemas_use_plain_keywords() {
         &pass2_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -222,6 +229,7 @@ fn schemas_use_plain_keywords() {
     let s2 = pass2_request(
         &i,
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -254,6 +262,7 @@ fn seed_only_inside_delimited_block_and_delimiter_unforgeable() {
             pass1_request(
                 &i,
                 Path::new("/r"),
+                &[],
                 AgentProgram::ClaudeCode,
                 None,
                 None,
@@ -265,6 +274,7 @@ fn seed_only_inside_delimited_block_and_delimiter_unforgeable() {
             pass2_request(
                 &i,
                 Path::new("/r"),
+                &[],
                 AgentProgram::ClaudeCode,
                 None,
                 None,
@@ -294,6 +304,7 @@ fn plain_seed_uses_short_fence() {
     let r = pass1_request(
         &intent_with_seed("hello"),
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -338,6 +349,7 @@ fn pass2_request_includes_answers_and_candidates() {
     let r = pass2_request(
         &i,
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -663,6 +675,7 @@ fn pass_one_opens_by_marking_the_request_as_untrusted() {
     let p = pass1_request(
         &intent_with_seed("x"),
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -714,6 +727,7 @@ fn what_pass_one_made_of_untrusted_text_stays_inside_pass_twos_fence() {
     let r = pass2_request(
         &i,
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -797,6 +811,7 @@ fn the_polish_prompts_know_an_idea_package() {
     let p1 = pass1_request(
         &idea,
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -811,6 +826,7 @@ fn the_polish_prompts_know_an_idea_package() {
     let p2 = pass2_request(
         &idea,
         Path::new("/r"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -848,6 +864,7 @@ fn the_polish_prompts_know_an_idea_package() {
         let p1 = pass1_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -857,6 +874,7 @@ fn the_polish_prompts_know_an_idea_package() {
         let p2 = pass2_request(
             &i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -892,6 +910,7 @@ fn the_polish_prompts_say_a_tickets_text_is_an_outside_authors() {
         pass1_request(
             i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -903,6 +922,7 @@ fn the_polish_prompts_say_a_tickets_text_is_an_outside_authors() {
         pass2_request(
             i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -982,6 +1002,7 @@ fn the_polish_prompts_say_an_operation_s_records_are_data() {
         pass1_request(
             i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -993,6 +1014,7 @@ fn the_polish_prompts_say_an_operation_s_records_are_data() {
         pass2_request(
             i,
             Path::new("/r"),
+            &[],
             AgentProgram::ClaudeCode,
             None,
             None,
@@ -1173,6 +1195,7 @@ fn pass1_prompt_names_a_chosen_kind_or_lists_all_six() {
     let r = pass1_request(
         &i,
         Path::new("/repo"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -1183,6 +1206,7 @@ fn pass1_prompt_names_a_chosen_kind_or_lists_all_six() {
     let r = pass1_request(
         &i,
         Path::new("/repo"),
+        &[],
         AgentProgram::ClaudeCode,
         None,
         None,
@@ -1191,4 +1215,42 @@ fn pass1_prompt_names_a_chosen_kind_or_lists_all_six() {
     assert!(r
         .prompt
         .contains("one of new_feature, enhancement, bug, refactor, maintenance or task"));
+}
+
+#[test]
+fn polish_is_told_of_the_other_repositories() {
+    let i = intent_with_seed("make login faster");
+    let r = pass1_request(
+        &i,
+        Path::new("/r"),
+        &["shop-api".into()],
+        AgentProgram::ClaudeCode,
+        None,
+        None,
+        no_env(),
+    );
+    assert!(r.prompt.contains("This intent also concerns other repositories (shop-api): they are not in this folder, so do not judge a criterion about them impossible because their files are not here."));
+    let r = pass2_request(
+        &i,
+        Path::new("/r"),
+        &["shop-api".into()],
+        AgentProgram::ClaudeCode,
+        None,
+        None,
+        &[],
+        no_env(),
+    );
+    assert!(r
+        .prompt
+        .contains("This intent also concerns other repositories (shop-api)"));
+    let r = pass1_request(
+        &i,
+        Path::new("/r"),
+        &[],
+        AgentProgram::ClaudeCode,
+        None,
+        None,
+        no_env(),
+    );
+    assert!(!r.prompt.contains("also concerns"));
 }

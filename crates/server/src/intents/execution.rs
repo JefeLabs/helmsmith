@@ -1,3 +1,4 @@
+use super::polish::folder_names;
 use super::*;
 use crate::feedback::ReadMeta;
 use crate::service::StartGate;
@@ -435,7 +436,8 @@ impl IntentService {
             },
             (Isolation::Container, _) => Place::Container,
         };
-        let brief = brief::compose(intent, &self.dep_summaries(intent).await?, place);
+        let left_out = self.left_out_names(intent).await;
+        let brief = brief::compose(intent, &self.dep_summaries(intent).await?, place, &left_out);
         // Asked again: a hold made while the environment resolved stops the
         // start here, before anything is made.
         self.admit_again(program)?;
@@ -652,6 +654,28 @@ impl IntentService {
             )));
         }
         Ok(Some(name.clone()))
+    }
+
+    /// The folder names of the other repositories `intent` names, which its
+    /// agent, given no set, is told it does not have. A row that cannot be
+    /// read is left out, and none are named when the repositories cannot be
+    /// read at all (logged by the error's class): a start never fails for a
+    /// sentence of its brief.
+    async fn left_out_names(&self, intent: &Intent) -> Vec<String> {
+        if intent.more_repo_ids.is_empty() {
+            return Vec::new();
+        }
+        match self.inner.store.readable_repos().await {
+            Ok(read) => folder_names(&intent.more_repo_ids, &read.repos),
+            Err(e) => {
+                tracing::warn!(
+                    intent_id = %intent.id,
+                    class = e.class(),
+                    "the other repositories of an intent could not be read, so its brief names none"
+                );
+                Vec::new()
+            }
+        }
     }
 
     /// Title, slug and current behavior of each accepted dependency's target.

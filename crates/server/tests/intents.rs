@@ -4403,9 +4403,133 @@ async fn an_intent_on_a_plain_repository_starts_in_place() {
     );
     assert_eq!(
         f.first_message(&agent).await,
-        compose(&x, &[], Place::Folder).first_message
+        compose(&x, &[], Place::Folder, &[]).first_message
     );
     assert!(!repo.path.join(".git").exists());
+}
+
+#[tokio::test]
+async fn an_agent_with_no_set_is_told_of_the_other_repositories_its_intent_names() {
+    let f = real_fx().await;
+    let notes = f.plain_repo("shop-notes").await;
+    let api = f.repo("shop-api").await;
+    let docs = f.repo("shop-docs").await;
+    let mut x = f.complete_intent(&notes, None, None).await;
+    x.more_repo_ids = vec![api.id, docs.id];
+    f.store.save_intent(&x).await.unwrap();
+
+    let sent = f.svc.send(x.id).await.unwrap();
+
+    assert_eq!(sent.state, IntentState::Sent);
+    assert_eq!(
+        f.store
+            .agent_system_prompt_append(sent.agent_id.unwrap())
+            .await
+            .unwrap(),
+        Some(format!("{PLAIN_SYSTEM_APPEND} This intent also names other repositories (shop-api, shop-docs). They are not in this folder: work here only, and say what each of them would need."))
+    );
+}
+
+#[tokio::test]
+async fn a_start_names_the_other_repositories_it_can_read() {
+    let f = file_fx(true).await;
+    let notes = f.plain_repo("shop-notes").await;
+    let api = f.repo("shop-api").await;
+    let docs = f.repo("shop-docs").await;
+    let mut x = f.complete_intent(&notes, None, None).await;
+    x.more_repo_ids = vec![api.id, docs.id];
+    f.store.save_intent(&x).await.unwrap();
+    write_unreadable(&f, &docs).await;
+
+    let sent = f.svc.send(x.id).await.unwrap();
+
+    assert_eq!(sent.state, IntentState::Sent);
+    assert_eq!(
+        f.store
+            .agent_system_prompt_append(sent.agent_id.unwrap())
+            .await
+            .unwrap(),
+        Some(format!("{PLAIN_SYSTEM_APPEND} This intent also names other repositories (shop-api). They are not in this folder: work here only, and say what each of them would need."))
+    );
+}
+
+#[tokio::test]
+async fn polish_is_told_of_the_other_repositories_of_the_intent_s_set() {
+    let f = real_fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let notes = f.plain_repo("shop-notes").await;
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    // META is named once, also when the intent names it; never for an intent on META itself, nor
+    // for an intent on a folder with no source control, which gets no set.
+    let cases = [
+        (&web, vec![api.id, meta.id], Some("(shop-api, shop-meta)")),
+        (&web, vec![], Some("(shop-meta)")),
+        (&meta, vec![api.id], Some("(shop-api)")),
+        (&notes, vec![api.id], None),
+    ];
+    for (primary, more, names) in cases {
+        let before = f.h.calls().len();
+        f.h.script(vec![pass1("Fix the zoom", 0), pass2(&[])]);
+        let i = f.svc.create(request(primary.id, more)).await.unwrap();
+        f.wait_phase(i.id, Phase::Review).await;
+
+        let calls = f.h.calls();
+        assert_eq!(calls.len(), before + 2, "{names:?}");
+        for call in &calls[before..] {
+            match names {
+                Some(names) => assert!(
+                    call.prompt.contains(&format!("This intent also concerns other repositories {names}: they are not in this folder")),
+                    "{names}: {}",
+                    call.prompt
+                ),
+                None => assert!(!call.prompt.contains("also concerns"), "{}", call.prompt),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn polish_reads_past_a_repository_that_cannot_be_read() {
+    let f = file_fx(true).await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    write_unreadable(&f, &meta).await;
+    f.h.script(vec![pass1("Fix the zoom", 0), pass2(&[])]);
+
+    let i = f.svc.create(request(web.id, vec![api.id])).await.unwrap();
+
+    // Both passes run, and name what can be read: META's row cannot be, so it is left out.
+    assert_eq!(f.wait_phase(i.id, Phase::Review).await.phase, Phase::Review);
+    let calls = f.h.calls();
+    assert_eq!(calls.len(), 2);
+    for call in &calls {
+        assert!(
+            call.prompt
+                .contains("This intent also concerns other repositories (shop-api): they"),
+            "{}",
+            call.prompt
+        );
+    }
 }
 
 /// The origin of an intent made from a GitHub issue.
@@ -4535,7 +4659,7 @@ async fn an_intent_from_a_record_is_not_a_feedback_intent() {
     assert_eq!(agent.worktree_path, repo.path);
     assert_eq!(
         f.first_message(&agent).await,
-        compose(&x, &[], Place::Folder).first_message
+        compose(&x, &[], Place::Folder, &[]).first_message
     );
 }
 
