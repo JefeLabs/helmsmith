@@ -22,11 +22,11 @@ An intent's agent and a chat agent in a worktree work in a folder of their own t
 
 **Which repositories.**
 
-- An intent's agent: the intent's own repository, then the other repositories the intent names (at most 30), then this runtime's META repository, each once.
+- An intent's agent: the intent's own repository, then the other repositories the intent names (at most 30), then this runtime's META repository, each once. An intent names its other repositories in `more_repo_ids` on `POST /v1/intents` and `PATCH /v1/intents/{id}`; a list that is not other repositories of this runtime with source control, each named once, at most 30, is refused with 400 `invalid_repositories`, `The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most 30.`
 - A chat agent: the repository chosen in New agent, then every other repository with source control on this runtime whose folder is there, in the order they were added, at most 32 in all. Past 32 the chosen one and META come first, and the agent is told how many have no copy, as `3 other repositories of this runtime have no working copy here: a folder holds at most 32.`
 - Never a repository of another runtime, and never one without source control.
 
-**Left out, or refused.** A chat agent's set holds every repository that can join it when the agent is made. Another repository is left out, and the agent is made without it, when its folder is gone, when its row in the runtime's database cannot be read, when its default branch names no commit (a repository with no commit yet, or a default branch renamed), or when an open agent in a sandbox works in a folder that holds, or lies inside, a folder its git runs from ([sandboxes](sandboxes.md)). The chosen repository is never left out: its own trouble refuses the agent, as before.
+**Left out, or refused.** A chat agent's set holds every repository that can join it when the agent is made. Another repository is left out, and the agent is made without it, when its folder is gone, when its row in the runtime's database cannot be read, when its default branch names no commit (a repository with no commit yet, or a default branch renamed), or when an open agent in a sandbox works in a folder that holds, or lies inside, a folder its git runs from ([sandboxes](sandboxes.md)). The chosen repository is never left out: its own trouble refuses the agent. When its folder is gone, the refusal is 409 `repository_unusable`, `<name> cannot be used: its folder is gone.` (the table below).
 
 An intent's set is the repositories it names, or a refusal. A repository the intent names that cannot be used refuses the start, and the refusal names it: the sentences are in the table below. One whose row cannot be read refuses it with 500 `store_error`, `corrupt stored value: a repository this intent names cannot be read`. One that an open agent in a sandbox holds refuses it with 409 `sandbox_folder_refused`, named first when it is not the intent's own repository: `shop-api: An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before making an agent here.` META, when the intent does not name it, is added only when it can join. It is left out, and the intent starts without it, when its folder is gone, its row cannot be read, its default branch names no commit, or an open agent in a sandbox holds it; it joins a later start once it can. A META the intent names among its other repositories is held to the rule of every repository it names: when it cannot be used, it refuses the start.
 
@@ -35,7 +35,8 @@ An intent's set is the repositories it names, or a refusal. A repository the int
 - Each folder is its repository's folder name. A second repository whose folder has the same name, ignoring case, gets `-` and the first 8 hex digits of its id (`shop-web-1a2b3c4d`). A folder name that a prompt would write otherwise (a hidden character, a backtick, white space other than one space between words, a name too long) becomes `repo-` and those 8 hex digits. A copy keeps its name for the life of its intent.
 - An intent's copies are all on one branch, `intent/<slug>`, or `intent/<slug>-<6 hex>` (the first 6 hex digits of the intent's id) when a repository of the set already has `intent/<slug>` or an agent of one holds it. The branch is fixed at the intent's first start and kept by every later one.
 - A chat agent's copies are all on its own branch, `agent/<name>-<8 hex>`.
-- Each copy starts from its repository's default branch, which its changes are counted against; the intent's own repository starts from the intent's base branch when it has one.
+- Each copy starts from its repository's default branch, which its changes are counted against; the intent's own repository starts from the intent's base branch when it has one; a chat agent made from a branch starts its own repository's copy from that branch's commit.
+- Each copy is checked out as a worktree is, so a repository's own `post-checkout` hook runs for each copy made, in every repository of the set; the one exception is the own copy of a chat agent made from a branch, whose checkout runs no hook on the branch's files ([plugins](plugins.md#in-the-app), **Start an agent from this branch…**).
 
 **What the agent is told.** Its brief lists its copies in order, each as `shop-web (branch intent/fix-login, from main)`, and names META when it is in the set and is not the agent's own repository: an intent's agent changes it only when the intent asks, a chat agent only when the person asks. It is told to read a repository's own instructions (`CLAUDE.md`, `AGENTS.md`) before changing it, and to run git inside a repository's folder. An intent's agent is also told to commit its work on the branch of each repository it changes and to open that repository's pull request when it is done, to leave the repositories it did not change as they are, and, where a repository has no remote, to leave the commits on its branch and say so.
 
@@ -47,7 +48,7 @@ A start whose repository cannot be used makes nothing. Send answers the refusal 
 
 | Code | The sentence |
 | --- | --- |
-| 409 `repository_unusable` | `<name> cannot be used for this intent: its folder is gone.` (or `it has no source control`, `it is not on this runtime`); for a repository this runtime does not know, `One of the repositories this intent names cannot be used: it is not on this runtime.` |
+| 409 `repository_unusable` | `<name> cannot be used for this intent: its folder is gone.` (or `it has no source control`, `it is not on this runtime`); for a chat agent, `<name> cannot be used: its folder is gone.` (or the same two); for a repository this runtime does not know, `One of the repositories this intent names cannot be used: it is not on this runtime.` |
 | 409 `worktree_exists` | `<name> cannot be set up: worktrees/<unit>/worktree/<folder> is in the way. Move or delete that folder, then start again.` |
 | 409 `branch_exists` | `<name> cannot be set up: its branch <branch> is already there for other work. Make a new intent to work on another branch.`, or, for a copy made again on its branch, `<name> cannot be set up: its branch <branch> is checked out in another working copy. Switch that copy to another branch, then start again.` |
 | 500 `git_error` | `<name> cannot be set up: git could not make its working copy.` (any other failure of git, or a copy's place that cannot be read; what git said is not kept, since it can name paths) |
@@ -55,7 +56,7 @@ A start whose repository cannot be used makes nothing. Send answers the refusal 
 
 **Closing** an agent keeps every copy, as a worktree was kept.
 
-**What gets no set.** A repository without source control (its agent works in its folder); a container agent and an agent in a sandbox, which keep one repository each, as before (an intent's other repositories are named to them, as `This intent also names other repositories (shop-api, shop-meta). They are not in this folder: work here only, and say what each of them would need.`); and every agent made before this version.
+**What gets no set.** A repository without source control (its agent works in its folder); a container agent and an agent in a sandbox, which keep one repository each, as before (an intent's other repositories are named to them, as `This intent also names other repositories (shop-api). They are not in this folder: work here only, and say what each of them would need.`); and every agent made before this version.
 
 **Source control is not switched while a repository is in use.** Turning a repository's source control off (or on) is refused while an agent that is not closed works in it or in a copy of it, or an intent that is not resolved names it among its other repositories: the daemon answers 409 `repo_in_use`, `this repository is in use by an agent that is not closed or an intent that is not resolved`, and the app says `Close the agents and resolve the intents that use this repository first.`
 
@@ -177,6 +178,7 @@ A daemon from before containers cannot be given this version's files without car
 
 - It refuses a state database that has run this version's migration. Copy `smithagents.db` before upgrading, and put the copy back to go back.
 - It refuses a `secrets.toml` that holds `[container_git]` (`[container_git] is not a plugin id`). Remove the table first.
+- Working copies add migration `0024_working_copies.sql`: the `work_sessions` and `working_copies` tables, and new columns on agents (`work_session_id`, `has_set`) and on intents (`more_repo_ids_json`, `work_branch`). It adds and never rewrites. A daemon from before it refuses a database this one has opened: **copy `smithagents.db` first** if going back matters.
 
 ## Sandboxes
 
