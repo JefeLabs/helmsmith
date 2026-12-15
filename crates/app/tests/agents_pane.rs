@@ -1303,10 +1303,12 @@ const LINE_GAP: f32 = 0.375;
 /// A row's status dot, in px.
 const ROW_DOT: f32 = 8.;
 
-/// Five agents with a mark each, their names longer than 4 rem: agy held in
-/// a container, in Strands Box and in Docker Sandboxes; Codex, the
+/// Six agents with a mark each. Five have names longer than 4 rem: agy held
+/// in a container, in Strands Box and in Docker Sandboxes; Codex, the
 /// runtime's default, which cannot run, in a container; and Claude Code,
-/// fine and not the default, in a container.
+/// fine and not the default, in a container. The sixth, agy held in a
+/// container, has a two-letter name, under 2 rem at every text size, so
+/// its floors are its own width.
 fn walked() -> Vec<Walked> {
     let contained = |name: &str, minutes: i64, program: AgentProgram| Agent {
         program,
@@ -1357,6 +1359,12 @@ fn walked() -> Vec<Walked> {
             contained("Andromeda-5", 4, AgentProgram::ClaudeCode),
             "Claude Code",
             None,
+            AgentMark::Container,
+        ),
+        walked(
+            contained("Io", 5, AgentProgram::Agy),
+            "agy (held)",
+            held_alone,
             AgentMark::Container,
         ),
     ]

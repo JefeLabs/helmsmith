@@ -9,7 +9,7 @@
 //!   and the marks; on its second, starting under the name, the title of the
 //!   agent's intent, else the state's words, on one line cut to the row. As
 //!   a row narrows, its first line's parts leave in a fixed order
-//!   ([`row_first_line`]): the program's name first, its warning staying
+//!   (`row_first_line`): the program's name first, its warning staying
 //!   alone, then the marks, then the warning; the name stays, cut to the
 //!   row, and nothing passes the row's edge.
 //! - **Compact** (the fixed 56 px strip, about 55 px of content): an icon-only

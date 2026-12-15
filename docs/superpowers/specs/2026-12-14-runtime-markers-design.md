@@ -239,7 +239,7 @@ pub enum DotFill { Solid, Ring, Half, Split } // as_str: "solid" | "ring" | "hal
   green). A program that is fine shows its name alone, as built. The label keeps "<program> is
   held" and "<program> cannot run", and the card its sentence. As a row narrows, line 1's parts
   leave in a fixed order, none coming back and none passing the row's edge: the program's name
-  (its " (held)" or " (cannot run)" stays alone), then the marks once the agent's name would be
+  (its "(held)" or "(cannot run)" stays alone), then the marks once the agent's name would be
   cut below min(its width, 4 rem), then the warning once it would be cut below 2 rem, the name
   going last.
 - **The chat follows a hold at once.** The chat view keeps its header dot as it keeps its header
@@ -328,8 +328,9 @@ of our own (the repo embeds no SVG copy; two files per shape).
   `dot-circle-split` in `status-error` in the row, the marker, the chat header and a Sent card; a
   working one stays `dot-circle-solid` in `status-ok`; nothing stands between the agent's name and
   its program's, which reads "agy (held)" or "Codex (cannot run)". As the pane narrows to its
-  narrowest width (100 px), at 100% and 150% text, line 1's parts leave in that order at the
-  widths the tests' own shaped widths give, each part drawn is whole, none returns, and every part
+  narrowest width (100 px), at 100% and 150% text, line 1's parts leave in their order (the
+  program's name, then the marks, then the warning, the agent's name staying) at the widths the
+  tests' own shaped widths give, each part drawn is whole, none returns, and every part
   of every kind of row (plain, a container, a container whose program is held or cannot run,
   Strands Box or Docker Sandboxes with a held program) lies inside the row. The chat's header
   dot follows a hold read with no frame drawn (the view's own dot, after
