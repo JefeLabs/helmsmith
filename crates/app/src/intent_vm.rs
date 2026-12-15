@@ -405,12 +405,16 @@ impl std::fmt::Debug for IntentCardVm {
     }
 }
 
-/// A card. Its meta names a program after the intent's state word: a Sent
-/// intent's agent's, before the agent's state; a Queued intent's own, else
-/// the runtime's default (`programs.default`, else [`AgentProgram::default`]
-/// until the defaults are read), while `programs` warns of it or it is not
-/// the default. A warned program reads as line 1 of an agent's row draws it
-/// ([`program_text`]: "agy (held)", "Codex (cannot run)"). Its dot
+/// A card. Its meta names a program: a Sent intent's agent's, before the
+/// agent's state; a Queued intent's own, else the runtime's default
+/// (`programs.default`, else [`AgentProgram::default`] until the defaults
+/// are read), while `programs` warns of it or it is not the default. A
+/// program that is fine follows the intent's state word ("<created> |
+/// Queued | agy | <age>"). A warned program reads as line 1 of an agent's
+/// row draws it ([`program_text`]: "agy (held)", "Codex (cannot run)") and
+/// leads the meta, the state word after it ("Claude Code (held) | Queued |
+/// <created> | <age>"), so a meta cut from the right still says why the
+/// card is blocked. Its dot
 /// ([`intent_dot`]) reads `programs`' warnings: a Sent intent's agent's, and
 /// a Queued intent's program's, its own or the default; it is drawn in
 /// `shape`. Its label is "<title>, <state>", then the warned program's
@@ -435,17 +439,24 @@ fn card(
     let program = agent.map(|agent| agent.program).or(queued_program);
     let warning = program.and_then(|program| programs.warning_kind_of(program));
     let state = intent_state_label(intent);
-    let mut meta = vec![
-        created_text(intent.created_at, *now.offset()),
-        state.to_owned(),
-    ];
+    let named = match agent {
+        Some(agent) => Some(program_text(agent.program.name(), warning)),
+        None => queued_program
+            .filter(|program| warning.is_some() || *program != default_program)
+            .map(|program| program_text(program.name(), warning)),
+    };
+    let created = created_text(intent.created_at, *now.offset());
+    let mut meta = match named {
+        // Why it is blocked, then its state, lead: a narrow card cuts the
+        // line from the right.
+        Some(named) if warning.is_some() => vec![named, state.to_owned(), created],
+        named => [Some(created), Some(state.to_owned()), named]
+            .into_iter()
+            .flatten()
+            .collect(),
+    };
     if let Some(agent) = agent {
-        meta.push(program_text(agent.program.name(), warning));
         meta.push(state_label(state_kind(agent.state)).to_owned());
-    } else if let Some(program) =
-        queued_program.filter(|program| warning.is_some() || *program != default_program)
-    {
-        meta.push(program_text(program.name(), warning));
     }
     let since = match intent.state {
         IntentState::Sent => intent.sent_at.unwrap_or(intent.updated_at),

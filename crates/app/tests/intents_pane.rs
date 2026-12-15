@@ -40,7 +40,7 @@ use smithagents_app::views::intents::{
     filter_item_id, intent_card_id, Busy, IntentsPane, Screen, CARD_ACCENT_ID, CARD_DOT_ID,
     CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_SLUG_ID, CARD_TITLE_ID, CREATE_CLOSE_ID,
     DETAIL_BACK_ID, INTENTS_EMPTY_ID, INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENT_ERROR_ID,
-    INTENT_LIST_ID,
+    INTENT_LIST_ID, QUEUED_REASON_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::status_dot::dot_look_id;
@@ -537,6 +537,15 @@ fn a_hold_after_the_first_frame_says_why_on_a_queued_card(cx: &mut TestAppContex
     assert!(
         card_dot_drawn(cx, window, queued.id, RuntimeShape::Circle, DotFill::Split),
         "blocked, in the frame the app drew"
+    );
+
+    // Opened, the intent says why it waits in the card's words: its action
+    // bar reads the warnings the card's dot reads.
+    click(cx, window, intent_card_id(queued.id));
+    assert_eq!(
+        label_of(cx, window, QUEUED_REASON_ID).as_deref(),
+        Some("Waiting: Claude Code is held."),
+        "the opened intent, under its red dot"
     );
 }
 

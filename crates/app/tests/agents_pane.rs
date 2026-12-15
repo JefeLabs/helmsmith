@@ -2554,6 +2554,12 @@ fn the_agents_pane_is_told_when_the_workspace_s_runtimes_change(cx: &mut TestApp
     assert!(told.get() > 0, "the agents pane is told to redraw");
 }
 
+/// An agent's label names the shown runtime while the Workspace has two
+/// usable runtimes, and stops once a removal leaves one, with no switch. The
+/// compact marker's read, the first after the removal, is the one that
+/// proves the label follows it; the row's read comes right after the switch
+/// to the expanded pane, which draws the row anew whether or not the removal
+/// told it, so it checks the row's words.
 #[gpui_kit::test]
 fn the_label_follows_the_workspace_s_runtimes(cx: &mut TestAppContext) {
     let working = agent_with("Mercury", 0, 200.0, AgentState::Working);

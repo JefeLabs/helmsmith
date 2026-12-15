@@ -20,12 +20,15 @@ use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::component::dock::DockPlacement;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::layout_store::{status_bar_height, title_bar_height, MIN_DOCK_SIZE};
+use smithagents_app::layout_store::{
+    status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
+};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
@@ -48,7 +51,7 @@ use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{Agent, AgentProgram, Isolation};
-use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
+use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
 use smithagents_core::program::{HoldReason, ProgramState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 use smithagents_theme::tokens::Appearance;
@@ -397,13 +400,15 @@ fn a_shape_lies_inside_its_row_at_the_largest_text(cx: &mut TestAppContext) {
     assert_a_shape_lies_inside_its_row(cx, LARGEST);
 }
 
-/// At `scale`, with the Intents pane at its narrowest (the right dock at its
-/// least width) and Claude Code, the runtime's default, unable to run, the
-/// card of a Queued intent with no program of its own names "Claude Code
-/// (cannot run)" in its meta; the meta and each text painted in the card lie
-/// inside the card, and the card inside the list.
-fn assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppContext, scale: f64) {
-    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+/// Opens the shell at `scale` with `queued` Queued and Claude Code, the
+/// runtime's default, unable to run, shows the Intents pane and makes the
+/// right dock `dock_size` wide.
+fn open_a_blocked_card(
+    cx: &mut TestAppContext,
+    queued: &Intent,
+    scale: f64,
+    dock_size: Pixels,
+) -> WindowHandle<Root> {
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
@@ -431,11 +436,22 @@ fn assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppCo
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         dock.update(cx, |dock, cx| {
-            dock.set_dock_size(DockPlacement::Right, MIN_DOCK_SIZE, window, cx)
+            dock.set_dock_size(DockPlacement::Right, dock_size, window, cx)
         });
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
     cx.run_until_parked();
+    window
+}
+
+/// At `scale`, with the Intents pane at its narrowest (the right dock at its
+/// least width) and Claude Code, the runtime's default, unable to run, the
+/// card of a Queued intent with no program of its own begins its meta with
+/// "Claude Code (cannot run)" and its state; the meta and each text painted
+/// in the card lie inside the card, and the card inside the list.
+fn assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppContext, scale: f64) {
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let window = open_a_blocked_card(cx, &queued, scale, MIN_DOCK_SIZE);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.rem_size(), px(16. * scale as f32), "the text scale");
@@ -450,8 +466,8 @@ fn assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppCo
         let meta = window.within(id.clone()).find(CARD_META_ID);
         assert!(
             meta.value()
-                .is_some_and(|text| text.contains(" | Claude Code (cannot run) | ")),
-            "the meta names the default program and why: {:?}",
+                .is_some_and(|text| text.starts_with("Claude Code (cannot run) | Queued | ")),
+            "the meta begins with the default program, why, and the state: {:?}",
             meta.value()
         );
         assert_inside(meta.bounds(), card, "the meta");
@@ -472,6 +488,65 @@ fn an_intent_card_holds_its_meta_in_the_narrowest_pane_at_the_largest_text(
     cx: &mut TestAppContext,
 ) {
     assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx, LARGEST);
+}
+
+/// `text_xs`, in rems: the size of a card's meta.
+const TEXT_XS: f32 = 0.75;
+
+/// How wide `text` is in one run of the theme's font at `rems` of the
+/// window's rem size: its width when nothing cuts it.
+fn run_width(window: &gpui_kit::Window, cx: &gpui_kit::App, text: &str, rems: f32) -> Pixels {
+    let mut style = window.text_style();
+    style.font_family = cx.theme().font_family.clone();
+    window
+        .text_system()
+        .shape_line(
+            text.to_owned().into(),
+            window.rem_size() * rems,
+            &[style.to_run(text.len())],
+            None,
+        )
+        .width
+}
+
+/// At the Intents pane's default width and 100% text, a blocked card shows
+/// its program's warning and its state whole: the meta up to the end of the
+/// later of the two, with the ellipsis a cut line ends with, is no wider than
+/// the meta's box. Claude Code is the longest program's name, "(cannot run)"
+/// the longer warning and "Queued" the longer state, so no blocked card
+/// needs more.
+#[gpui_kit::test]
+fn a_blocked_card_shows_its_warning_and_state_whole_at_the_default_width(cx: &mut TestAppContext) {
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let window = open_a_blocked_card(cx, &queued, 1.0, DEFAULT_RIGHT_DOCK_SIZE);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), px(16.), "100% text");
+        let list = window.find(INTENT_LIST_ID).bounds();
+        assert!(
+            list.size.width <= DEFAULT_RIGHT_DOCK_SIZE
+                && list.size.width > DEFAULT_RIGHT_DOCK_SIZE - px(8.),
+            "the pane is at its default width: {list:?}"
+        );
+        let meta = window.within(intent_card_id(queued.id)).find(CARD_META_ID);
+        let text = meta
+            .value()
+            .unwrap_or_else(|| panic!("the meta is drawn"))
+            .to_owned();
+        let end_of = |words: &str| {
+            text.find(words)
+                .map(|at| at + words.len())
+                .unwrap_or_else(|| panic!("the meta holds {words:?}: {text}"))
+        };
+        let lead = &text[..end_of("Claude Code (cannot run)").max(end_of("Queued"))];
+        let needed = run_width(window, cx, &format!("{lead}…"), TEXT_XS);
+        let room = meta.bounds().size.width;
+        assert!(
+            needed <= room,
+            "{lead:?} and the ellipsis need {needed:?}; the meta has {room:?}"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
 }
 
 /// At `scale`, the card of an agent on a branch of 200 characters, working

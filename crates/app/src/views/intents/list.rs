@@ -6,9 +6,10 @@
 //! its detail. It shows a bar in the agent's color (a Sent intent whose agent
 //! is open; else the card's border color), the status dot, the slug, the
 //! title, the meta line (which names a Sent intent's agent's program, and a
-//! Queued intent's own when it is not the runtime's default) and the body's
-//! first heading and line. Every word comes from [`intent_cards`]; the views
-//! derive no text.
+//! Queued intent's own when it is not the runtime's default or is warned of;
+//! a warned program's words, then the intent's state, lead it) and the
+//! body's first heading and line. Every word comes from [`intent_cards`];
+//! the views derive no text.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

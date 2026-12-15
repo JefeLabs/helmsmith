@@ -450,14 +450,27 @@ fn a_queued_card_of_a_warned_program_says_why_even_of_the_default() {
         .remove(0)
     };
 
-    // The runtime's default program, held: named, with why, in the meta and
-    // in the label, before the runtime.
+    // The default program fine (another is held): unnamed, the meta and the
+    // label as they were.
+    let fine = card(
+        &of_default,
+        &held_programs(AgentProgram::Agy, claude_code),
+        None,
+    );
+    let as_it_was = meta_parts(&fine.meta);
+    assert_eq!(as_it_was.len(), 3, "{}", fine.meta);
+    assert_eq!(as_it_was[1], "Queued", "{}", fine.meta);
+    assert_eq!(fine.a11y_label, "Fix the zoom, Queued");
+
+    // The runtime's default program, held: named, with why, first in the
+    // meta, then the intent's state, then the other parts in their order;
+    // and in the label, before the runtime.
     let held = held_programs(AgentProgram::ClaudeCode, claude_code);
     let blocked = card(&of_default, &held, None);
     assert_eq!(blocked.dot, state_dot(StateKind::Dead));
     assert_eq!(
-        meta_parts(&blocked.meta)[1..3],
-        ["Queued", "Claude Code (held)"],
+        meta_parts(&blocked.meta),
+        ["Claude Code (held)", "Queued", as_it_was[0], as_it_was[2]],
         "{}",
         blocked.meta
     );
@@ -470,7 +483,24 @@ fn a_queued_card_of_a_warned_program_says_why_even_of_the_default() {
         "Fix the zoom, Queued, Claude Code is held, on build box"
     );
 
-    // Its own program, which cannot run.
+    // Its own program, fine: named after the state, as it was.
+    let codex_fine = card(
+        &of_codex,
+        &RowPrograms {
+            default: claude_code,
+            ..RowPrograms::default()
+        },
+        None,
+    );
+    let codex_as_it_was = meta_parts(&codex_fine.meta);
+    assert_eq!(
+        codex_as_it_was[1..3],
+        ["Queued", "Codex"],
+        "{}",
+        codex_fine.meta
+    );
+
+    // Its own program, which cannot run: first, then the state.
     let cannot_run = RowPrograms {
         default: claude_code,
         warnings: vec![(
@@ -482,22 +512,17 @@ fn a_queued_card_of_a_warned_program_says_why_even_of_the_default() {
     };
     let codex = card(&of_codex, &cannot_run, None);
     assert_eq!(
-        meta_parts(&codex.meta)[1..3],
-        ["Queued", "Codex (cannot run)"],
+        meta_parts(&codex.meta),
+        [
+            "Codex (cannot run)",
+            "Queued",
+            codex_as_it_was[0],
+            codex_as_it_was[3]
+        ],
         "{}",
         codex.meta
     );
     assert_eq!(codex.a11y_label, "Fix the pan, Queued, Codex cannot run");
-
-    // The default program fine (another is held): unnamed, and the label as
-    // it was.
-    let fine = card(
-        &of_default,
-        &held_programs(AgentProgram::Agy, claude_code),
-        None,
-    );
-    assert_eq!(meta_parts(&fine.meta).len(), 3, "{}", fine.meta);
-    assert_eq!(fine.a11y_label, "Fix the zoom, Queued");
 }
 
 #[test]
@@ -524,28 +549,83 @@ fn a_sent_card_of_a_done_agent_whose_agy_is_held_says_why() {
     };
     let claude_code = Some(AgentProgram::ClaudeCode);
 
-    let blocked = card(&held_programs(AgentProgram::Agy, claude_code));
-    assert_eq!(blocked.dot, state_dot(StateKind::Dead), "blocked");
-    assert_eq!(
-        meta_parts(&blocked.meta)[1..4],
-        ["Sent", "agy (held)", "done"],
-        "{}",
-        blocked.meta
-    );
-    assert_eq!(blocked.a11y_label, "Fix the zoom, Sent, agy is held");
-
-    // agy fine: its name alone, and the label as it was.
+    // agy fine: its name alone after the state, and the label as it was.
     let fine = card(&RowPrograms {
         default: claude_code,
         ..RowPrograms::default()
     });
-    assert_eq!(
-        meta_parts(&fine.meta)[1..4],
-        ["Sent", "agy", "done"],
-        "{}",
-        fine.meta
-    );
+    let as_it_was = meta_parts(&fine.meta);
+    assert_eq!(as_it_was[1..4], ["Sent", "agy", "done"], "{}", fine.meta);
     assert_eq!(fine.a11y_label, "Fix the zoom, Sent");
+
+    // agy held: its words first, then the intent's state, then the other
+    // parts in their order.
+    let blocked = card(&held_programs(AgentProgram::Agy, claude_code));
+    assert_eq!(blocked.dot, state_dot(StateKind::Dead), "blocked");
+    assert_eq!(
+        meta_parts(&blocked.meta),
+        ["agy (held)", "Sent", as_it_was[0], "done", as_it_was[4]],
+        "{}",
+        blocked.meta
+    );
+    assert_eq!(blocked.a11y_label, "Fix the zoom, Sent, agy is held");
+}
+
+#[test]
+fn a_sent_card_of_a_done_agent_whose_agy_cannot_run_says_why_first() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let venus = smithagents_core::agent::Agent {
+        program: AgentProgram::Agy,
+        ..agent_of(&me, "Venus", AgentState::Done, false)
+    };
+    let sent = sent_by("Fix the zoom", 5, &venus);
+    let card = |programs: &RowPrograms| {
+        intent_cards_for(
+            &[&sent],
+            &[&venus],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+            None,
+        )
+        .remove(0)
+    };
+    let claude_code = Some(AgentProgram::ClaudeCode);
+    let fine = card(&RowPrograms {
+        default: claude_code,
+        ..RowPrograms::default()
+    });
+    let as_it_was = meta_parts(&fine.meta);
+    assert_eq!(as_it_was[1..4], ["Sent", "agy", "done"], "{}", fine.meta);
+
+    // agy unable to run: its words first, then the intent's state, then the
+    // other parts in their order.
+    let cannot_run = card(&RowPrograms {
+        default: claude_code,
+        warnings: vec![(
+            AgentProgram::Agy,
+            ProgramWarning::CannotRun,
+            "This version of SmithAgents cannot run agy yet.".to_owned(),
+        )],
+        ..RowPrograms::default()
+    });
+    assert_eq!(cannot_run.dot, state_dot(StateKind::Dead), "blocked");
+    assert_eq!(
+        meta_parts(&cannot_run.meta),
+        [
+            "agy (cannot run)",
+            "Sent",
+            as_it_was[0],
+            "done",
+            as_it_was[4]
+        ],
+        "{}",
+        cannot_run.meta
+    );
+    assert_eq!(cannot_run.a11y_label, "Fix the zoom, Sent, agy cannot run");
 }
 
 #[test]
