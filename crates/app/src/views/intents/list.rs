@@ -29,8 +29,8 @@ use super::{
     INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENTS_TITLE_ID, INTENT_LIST_ID, TITLE,
 };
 use crate::intent_vm::{intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice};
-use crate::views::agents::status_dot;
 use crate::views::pane_heading;
+use crate::views::status_dot::status_dot;
 
 /// The filter button's tooltip and accessible name.
 const FILTER_LABEL: &str = "Filter";

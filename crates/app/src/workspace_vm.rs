@@ -33,7 +33,9 @@ use smithagents_core::text;
 
 use crate::link::LinkFailure;
 use crate::model::Connection;
-use crate::view_models::{agent_initial, connection_banner, BannerSeverity, BannerVm, DotStyle};
+use crate::view_models::{
+    agent_initial, connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,
+};
 use crate::workspaces::{
     workspace_folder, Kept, Place, PlaceRefused, RemoveRefused, Runtime, RuntimeEntry, RuntimeId,
     RuntimeRef, RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
@@ -1112,7 +1114,7 @@ pub fn card_status_of(banner: Option<&BannerVm>) -> CardStatus {
     }
 }
 
-/// Filled, not dimmed: "status-ok", "status-warn", "status-error".
+/// Solid, not dimmed: "status-ok", "status-warn", "status-error".
 pub fn card_dot(status: CardStatus) -> DotStyle {
     let token = match status {
         CardStatus::Connected => "status-ok",
@@ -1121,7 +1123,7 @@ pub fn card_dot(status: CardStatus) -> DotStyle {
     };
     DotStyle {
         token,
-        filled: true,
+        fill: DotFill::Solid,
         dimmed: false,
     }
 }

@@ -12,7 +12,9 @@ use smithagents_app::intent_vm::*;
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::secrets_vm::{sends_to_secrets, OPEN_SECRETS_LABEL, SEE_SECRETS};
-use smithagents_app::view_models::{DotStyle, DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT};
+use smithagents_app::view_models::{
+    state_dot, DotFill, DotStyle, StateKind, DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT,
+};
 use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase};
@@ -24,10 +26,10 @@ fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
 }
 
-fn dot(token: &'static str, filled: bool, dimmed: bool) -> DotStyle {
+fn dot(token: &'static str, fill: DotFill, dimmed: bool) -> DotStyle {
     DotStyle {
         token,
-        filled,
+        fill,
         dimmed,
     }
 }
@@ -427,28 +429,48 @@ fn dots_by_state() {
         .iter()
         .map(|(_, i)| intent_dot(i, None))
         .collect();
+    // Green while something runs for it, yellow while it waits on the
+    // person, red when it failed, clear while nothing happens.
     assert_eq!(
         dots,
         [
-            dot("status-info", true, false),
-            dot("status-warn", true, false),
-            dot("status-warn", true, false),
-            dot("status-error", true, false),
-            dot("status-ok", false, false),
-            dot("muted-foreground", true, true),
-            dot("muted-foreground", false, false),
-            dot("status-ok", true, true),
+            dot("status-ok", DotFill::Solid, false),
+            dot("status-warn", DotFill::Half, false),
+            dot("status-warn", DotFill::Half, false),
+            dot("status-error", DotFill::Split, false),
+            dot("status-warn", DotFill::Half, false),
+            dot("muted-foreground", DotFill::Ring, false),
+            dot("muted-foreground", DotFill::Ring, false),
+            dot("muted-foreground", DotFill::Ring, true),
         ]
     );
+    // A Sent intent's dot is its agent's.
     let sent = intent("g", IntentState::Sent, Phase::Review);
-    assert_eq!(
-        intent_dot(&sent, Some(AgentState::Done)),
-        dot("status-ok", true, false)
-    );
-    assert_eq!(
-        intent_dot(&sent, Some(AgentState::Working)),
-        dot("status-info", true, false)
-    );
+    let done = intent_dot(&sent, Some(AgentState::Done));
+    assert_eq!(done, state_dot(StateKind::Done));
+    assert_eq!(done, dot("status-warn", DotFill::Half, false));
+    let working = intent_dot(&sent, Some(AgentState::Working));
+    assert_eq!(working, state_dot(StateKind::Working));
+    assert_eq!(working, dot("status-ok", DotFill::Solid, false));
+    // A fill means one colour, the agents' dots among them: the same look
+    // means the same thing in both panes.
+    let states = [
+        StateKind::Idle,
+        StateKind::Working,
+        StateKind::Quiet,
+        StateKind::Done,
+        StateKind::Dead,
+    ]
+    .map(state_dot);
+    let all: Vec<DotStyle> = dots.into_iter().chain(states).collect();
+    for one in &all {
+        for two in &all {
+            assert!(
+                one.fill != two.fill || one.token == two.token,
+                "{one:?} and {two:?} share a fill with another colour"
+            );
+        }
+    }
 }
 
 #[test]
@@ -482,13 +504,13 @@ fn cards_are_filtered_and_ordered() {
     assert_eq!(all[0].preview.heading.as_deref(), Some("Heading"));
     assert_eq!(all[0].preview.line.as_deref(), Some("Body"));
     // The agent is Idle: the idle dot.
-    assert_eq!(all[1].dot, dot("muted-foreground", false, false));
+    assert_eq!(all[1].dot, dot("muted-foreground", DotFill::Ring, false));
 
     let only_sent = intent_cards(&model, IntentFilterChoice::Sent, now);
     assert_eq!(only_sent.len(), 2);
     assert_eq!(
         only_sent[1].dot,
-        dot("muted-foreground", false, false),
+        dot("muted-foreground", DotFill::Ring, false),
         "no agent in the model"
     );
     assert!(intent_cards(&model, IntentFilterChoice::Resolved, now).is_empty());

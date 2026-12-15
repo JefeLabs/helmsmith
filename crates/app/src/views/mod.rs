@@ -43,6 +43,7 @@ pub mod settings;
 mod sheet_menu;
 pub mod sign_ins;
 pub mod status_bar;
+pub mod status_dot;
 pub(crate) mod tab_layout;
 pub mod tab_strip;
 pub(crate) mod tabs_area;

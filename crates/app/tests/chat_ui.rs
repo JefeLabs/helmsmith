@@ -39,13 +39,16 @@ use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ChatsEvent, ChatsState};
 use smithagents_app::tabs::SharedHost;
 use smithagents_app::theme_adapter::srgb_to_hsla;
+use smithagents_app::view_models::DotFill;
 use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
     message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,
-    CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_STATUS_ID,
+    CHAT_EMPTY_FIRST_ID, CHAT_EMPTY_SECOND_ID, CHAT_ID, CHAT_LIVE_ID, CHAT_RING_ID, CHAT_STATUS_ID,
     CHAT_TITLE_ID, CHAT_WORKING_ID, COMPOSER_EFFORT_ID, COMPOSER_MODEL_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
+use smithagents_app::views::status_dot::dot_look_id;
+use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::ReplyChunk;
 use smithagents_core::agent::{
@@ -310,6 +313,18 @@ fn the_header_names_the_agent_its_program_and_the_defaults(cx: &mut TestAppConte
         label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
         Some("Claude Code · opus · thinking high")
     );
+}
+
+#[gpui_kit::test]
+fn a_stopped_agent_s_header_dot_is_split(cx: &mut TestAppContext) {
+    let mut earth = agent("Earth");
+    earth.state = AgentState::Dead;
+    let h = reading(cx, &earth, vec![]);
+    let look = dot_look_id(RuntimeShape::Circle, DotFill::Split);
+    let held = with_window(cx, h.window, |window, _| {
+        window.within(CHAT_RING_ID).try_find(look.clone()).is_some()
+    });
+    assert!(held, "the header's dot holds {look:?}");
 }
 
 #[gpui_kit::test]

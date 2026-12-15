@@ -114,7 +114,7 @@
 //!
 //! Every color comes from the theme: the left pane's surface and foreground
 //! ([`region_paint`]) and tokens as the pane reads them
-//! ([`region_token_paint`]); the dot is the agents pane's [`status_dot`];
+//! ([`region_token_paint`]); the dot is [`status_dot`];
 //! the popover has the kit's popover surface.
 
 use std::cell::Cell;
@@ -149,7 +149,7 @@ use crate::shell_state::{
 use crate::sign_ins_vm::{card_button, default_label, signed_out_count, CardButtonVm};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::LeftPaneMode;
-use crate::views::agents::status_dot;
+use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{
     card_choices, card_dot, card_vm, card_with_sign_ins, selector_vm, with_held_program,
     workspace_menu, CardChoiceVm, CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM,

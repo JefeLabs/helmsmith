@@ -13,11 +13,11 @@ use smithagents_app::view_models::{
     create_wait_placed, discard_title, is_undelivered_work, isolation_offer, new_agent_entries,
     new_agent_entries_with, new_agent_plan, new_agent_plan_offering, new_agent_plan_with,
     repo_choices, repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token,
-    status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity, DotStyle, LeftPaneMode,
-    NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind, StatusMessage,
-    CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT, CLOSE_WORKTREE_TEXT,
-    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
-    SANDBOX_CREATE_TIMEOUT,
+    status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle,
+    LeftPaneMode, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
+    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
+    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+    OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_center_host::HostError;
 use smithagents_client::ClientError;
@@ -533,57 +533,82 @@ fn the_accessibility_label_is_name_program_and_state() {
     assert_eq!(rows[1].a11y_label, "Venus 2, Claude Code, quiet");
 }
 
+/// The five kinds of agent state, in the fills table's order.
+const KINDS: [StateKind; 5] = [
+    StateKind::Idle,
+    StateKind::Working,
+    StateKind::Quiet,
+    StateKind::Done,
+    StateKind::Dead,
+];
+
 #[test]
 fn each_state_uses_its_status_token() {
-    assert_eq!(state_token(StateKind::Working), "status-info");
+    // Green while it works, yellow while it waits for the person, red when
+    // it stopped unexpectedly, clear while idle.
+    assert_eq!(state_token(StateKind::Working), "status-ok");
     assert_eq!(
         state_token(StateKind::Quiet),
-        "status-info",
+        "status-ok",
         "a turn is running"
     );
-    assert_eq!(state_token(StateKind::Done), "status-ok");
+    assert_eq!(state_token(StateKind::Done), "status-warn");
     assert_eq!(state_token(StateKind::Dead), "status-error");
     assert_eq!(state_token(StateKind::Idle), "muted-foreground");
+    for kind in KINDS {
+        assert_eq!(state_token(kind), state_dot(kind).token, "{kind:?}");
+    }
 }
 
 #[test]
-fn each_state_has_a_dot_shape_so_color_is_not_the_only_cue() {
-    let dot = |token, filled, dimmed| DotStyle {
+fn each_state_has_its_fill() {
+    let dot = |token, fill, dimmed| DotStyle {
         token,
-        filled,
+        fill,
         dimmed,
     };
     assert_eq!(
         state_dot(StateKind::Idle),
-        dot("muted-foreground", false, false),
-        "idle: a hollow ring"
+        dot("muted-foreground", DotFill::Ring, false),
+        "idle: clear, a ring"
     );
     assert_eq!(
         state_dot(StateKind::Working),
-        dot("status-info", true, false)
+        dot("status-ok", DotFill::Solid, false)
     );
     assert_eq!(
         state_dot(StateKind::Quiet),
-        dot("status-info", true, true),
-        "quiet: running but silent, a dimmed dot"
+        dot("status-ok", DotFill::Solid, true),
+        "quiet: running but silent, the working dot dimmed"
     );
-    assert_eq!(state_dot(StateKind::Done), dot("status-ok", true, false));
-    assert_eq!(state_dot(StateKind::Dead), dot("status-error", true, false));
-    let kinds = [
-        StateKind::Idle,
-        StateKind::Working,
-        StateKind::Quiet,
-        StateKind::Done,
-        StateKind::Dead,
-    ];
-    for kind in kinds {
-        assert_eq!(state_token(kind), state_dot(kind).token, "{kind:?}");
+    assert_eq!(
+        state_dot(StateKind::Done),
+        dot("status-warn", DotFill::Half, false),
+        "done: waiting for the person, filled below the centre"
+    );
+    assert_eq!(
+        state_dot(StateKind::Dead),
+        dot("status-error", DotFill::Split, false),
+        "stopped: cut across by a band"
+    );
+    assert_eq!(
+        [DotFill::Solid, DotFill::Ring, DotFill::Half, DotFill::Split].map(DotFill::as_str),
+        ["solid", "ring", "half", "split"]
+    );
+}
+
+#[test]
+fn no_two_states_share_a_fill_and_dimming() {
+    for (n, kind) in KINDS.iter().enumerate() {
+        for other in &KINDS[n + 1..] {
+            let (one, two) = (state_dot(*kind), state_dot(*other));
+            assert_ne!(
+                (one.fill, one.dimmed),
+                (two.fill, two.dimmed),
+                "{kind:?} and {other:?} differ by more than colour"
+            );
+        }
     }
-    // The two states sharing a color differ in shape.
-    assert_ne!(state_dot(StateKind::Working), state_dot(StateKind::Quiet));
-    // Idle is the only hollow one.
-    let hollow: Vec<_> = kinds.iter().filter(|k| !state_dot(**k).filled).collect();
-    assert_eq!(hollow, [&StateKind::Idle]);
 }
 
 #[test]

@@ -12,7 +12,7 @@ use smithagents_core::agent::Agent;
 
 use super::{Paint, CHAT_DETAIL_ID, CHAT_HEADER_ID, CHAT_RING_ID, CHAT_TITLE_ID};
 use crate::view_models::{state_dot, state_kind};
-use crate::views::agents::status_dot;
+use crate::views::status_dot::status_dot;
 
 /// The ring's size, and the status dot's inside it, in px.
 const RING: f32 = 16.;

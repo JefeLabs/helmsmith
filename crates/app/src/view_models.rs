@@ -334,40 +334,73 @@ pub fn state_label(kind: StateKind) -> &'static str {
     }
 }
 
-/// How a state's status dot is drawn. The shape is a second cue next to the
-/// color, so no state is told apart by color alone (in the dark theme
-/// `status-info` and `muted-foreground` are close).
+/// How a state's status dot is drawn. The fill is a second cue next to the
+/// color, so no state is told apart by color alone: green, yellow and red
+/// differ only in hue, which not everyone sees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DotStyle {
     /// The theme token the dot (or its ring) paints with.
     pub token: &'static str,
-    /// A filled dot; `false` draws a hollow ring.
-    pub filled: bool,
+    /// How much of the dot is painted.
+    pub fill: DotFill,
     /// Drawn at reduced opacity.
     pub dimmed: bool,
 }
 
-/// The status dot of a state:
-/// - idle: a hollow ring in `muted-foreground`;
-/// - working: a filled `status-info` dot;
+/// How much of a status dot's outline is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DotFill {
+    /// All of it.
+    Solid,
+    /// The outline with a hole at half its size, about the box's centre.
+    Ring,
+    /// Solid below the box's centre, the ring above it.
+    Half,
+    /// Solid, but for an unpainted band [`SPLIT_BAND`] of the box tall
+    /// across the middle of the outline's height.
+    Split,
+}
+
+impl DotFill {
+    /// Its text, as in a dot's id: "solid", "ring", "half" or "split".
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DotFill::Solid => "solid",
+            DotFill::Ring => "ring",
+            DotFill::Half => "half",
+            DotFill::Split => "split",
+        }
+    }
+}
+
+/// Split's unpainted band, as a share of the dot's box.
+pub const SPLIT_BAND: f32 = 0.25;
+
+/// The status dot of a state, its color in four: green while the agent
+/// works, yellow while it waits for the person's next message, red when it
+/// stopped unexpectedly, clear while idle. Each state has a fill of its own:
+/// - idle: a `muted-foreground` ring;
+/// - working: a solid `status-ok` dot;
 /// - quiet (a turn is running but silent): the working dot, dimmed;
-/// - done: a filled `status-ok` dot;
-/// - dead: a filled `status-error` dot.
+/// - done (it waits for the person's input): a `status-warn` dot, solid
+///   below its centre and a ring above it;
+/// - dead (stopped unexpectedly): a solid `status-error` dot cut across by
+///   an unpainted band.
 ///
-/// Only the red, yellow and green hues are reserved for status (agent colors
-/// avoid them; the agent palette does include blues). `status-info` is the
-/// theme's low-chroma info color.
+/// Done stays yellow until the next message starts a turn, when the daemon
+/// makes the agent working. Only the red, yellow and green hues are reserved
+/// for status (agent colors avoid them).
 pub fn state_dot(kind: StateKind) -> DotStyle {
-    let (token, filled, dimmed) = match kind {
-        StateKind::Idle => ("muted-foreground", false, false),
-        StateKind::Working => ("status-info", true, false),
-        StateKind::Quiet => ("status-info", true, true),
-        StateKind::Done => ("status-ok", true, false),
-        StateKind::Dead => ("status-error", true, false),
+    let (token, fill, dimmed) = match kind {
+        StateKind::Idle => ("muted-foreground", DotFill::Ring, false),
+        StateKind::Working => ("status-ok", DotFill::Solid, false),
+        StateKind::Quiet => ("status-ok", DotFill::Solid, true),
+        StateKind::Done => ("status-warn", DotFill::Half, false),
+        StateKind::Dead => ("status-error", DotFill::Split, false),
     };
     DotStyle {
         token,
-        filled,
+        fill,
         dimmed,
     }
 }

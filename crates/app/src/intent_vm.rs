@@ -22,8 +22,8 @@ use crate::programs_vm::{program_status, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text};
 use crate::tools_vm::MAX_SHOWN_MESSAGE_CHARS;
 use crate::view_models::{
-    capitalized, one_line, state_dot, state_kind, state_label, DotStyle, DAEMON_UNREACHABLE_TEXT,
-    FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
+    capitalized, one_line, state_dot, state_kind, state_label, DotFill, DotStyle,
+    DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
 };
 
 // ---- Kinds -------------------------------------------------------------------
@@ -317,25 +317,34 @@ pub fn age_text(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
 // ---- Cards -------------------------------------------------------------------
 
 /// The dot of an intent. `agent` is the state of the agent a Sent intent
-/// started, when the model has it.
+/// started, when the model has it. Its colors mean what an agent's do
+/// ([`state_dot`]), each with the fill that color has there:
+/// - green, solid: something runs for it (a polish pass);
+/// - yellow, half: it waits on the person (the polish's questions, its
+///   review, or a complete intent's Send);
+/// - red, split: it failed (a polish pass failed);
+/// - clear, a ring: nothing happens (queued, it waits its turn; sent, its
+///   agent is not in the app); resolved, the ring dimmed.
+///
+/// A Sent intent's dot is its agent's.
 pub fn intent_dot(intent: &Intent, agent: Option<AgentState>) -> DotStyle {
-    let (token, filled, dimmed) = match intent.state {
+    let (token, fill, dimmed) = match intent.state {
         IntentState::Draft => match intent.phase {
-            Phase::Polishing { .. } => ("status-info", true, false),
-            Phase::Questions | Phase::Review => ("status-warn", true, false),
-            Phase::Failed { .. } => ("status-error", true, false),
+            Phase::Polishing { .. } => ("status-ok", DotFill::Solid, false),
+            Phase::Questions | Phase::Review => ("status-warn", DotFill::Half, false),
+            Phase::Failed { .. } => ("status-error", DotFill::Split, false),
         },
-        IntentState::Complete => ("status-ok", false, false),
-        IntentState::Queued => ("muted-foreground", true, true),
+        IntentState::Complete => ("status-warn", DotFill::Half, false),
+        IntentState::Queued => ("muted-foreground", DotFill::Ring, false),
         IntentState::Sent => match agent {
             Some(state) => return state_dot(state_kind(state)),
-            None => ("muted-foreground", false, false),
+            None => ("muted-foreground", DotFill::Ring, false),
         },
-        IntentState::Resolved => ("status-ok", true, true),
+        IntentState::Resolved => ("muted-foreground", DotFill::Ring, true),
     };
     DotStyle {
         token,
-        filled,
+        fill,
         dimmed,
     }
 }

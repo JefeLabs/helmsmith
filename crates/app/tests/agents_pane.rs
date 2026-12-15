@@ -20,8 +20,8 @@ use common::sandboxes::{tool_status, with_tools};
 use common::steps::{click, disabled, menu_entry, menu_open, with_window};
 use common::tools::github_status;
 use common::ui::{
-    agent, dark_native, fake_connection, open_shell, open_shell_options, painted_at, quad_at,
-    theme_state, todays_surface, token_background,
+    agent, below_centre, dark_native, fake_connection, open_shell, open_shell_options, paint_at,
+    painted_at, quad_at, theme_state, todays_surface, token_background,
 };
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
@@ -44,7 +44,7 @@ use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
-    AgentMark, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
+    AgentMark, DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
@@ -57,9 +57,10 @@ use smithagents_app::views::agents::{
     ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
+use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
 use smithagents_app::workspace_vm::THIS_COMPUTER;
-use smithagents_app::workspaces::{Place, Runtime, Workspace, WorkspaceId};
+use smithagents_app::workspaces::{Place, Runtime, RuntimeShape, Workspace, WorkspaceId};
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, DeliverAnswer, Isolation, Repo,
@@ -74,6 +75,7 @@ use smithagents_core::program::{
 };
 use smithagents_core::prompt_operation::{CallStarter, CallState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
+use smithagents_theme::native::NativeTheme;
 use smithagents_theme::regions::Part;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
 use smithagents_theme::tokens::{Appearance, ThemeSet};
@@ -617,7 +619,7 @@ fn a_row_paints_its_agent_color_and_its_status_token(cx: &mut TestAppContext) {
         agent_with("Mars", 3, 330.0, AgentState::Quiet),
     ];
     // Quiet: the working color, dimmed.
-    let tokens = ["status-info", "status-ok", "status-error", "status-info"];
+    let tokens = ["status-ok", "status-warn", "status-error", "status-ok"];
     let fake = Rc::new(FakeCommands::default());
     let (window, _) = open_with_commands(cx, connected(agents.to_vec(), vec![]), &fake, None);
     let native = dark_native();
@@ -641,7 +643,7 @@ fn a_row_paints_its_agent_color_and_its_status_token(cx: &mut TestAppContext) {
                 color
             };
             assert_eq!(
-                painted_at(window, dot.center()),
+                painted_at(window, below_centre(dot)),
                 Background::from(want),
                 "{}'s status dot",
                 agent.name
@@ -761,7 +763,7 @@ fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut 
             .find(STATUS_DOT_ID)
             .bounds();
         assert_eq!(
-            painted_at(window, dot.center()),
+            painted_at(window, below_centre(dot)),
             token_background(&native, "status-error")
         );
         assert_eq!(window.find(agent_marker_id(mars.id)).selected(), Some(true));
@@ -1103,8 +1105,14 @@ fn a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state(cx: &m
             "the program before the marks"
         );
         // The dot says the agent is done, its program held or not.
-        let (center, _) = dot_quads(window, agent_row_id(mercury.id));
-        assert_eq!(center.background, token_background(&native, "status-ok"));
+        let dot = window
+            .within(agent_row_id(mercury.id))
+            .find(STATUS_DOT_ID)
+            .bounds();
+        assert_eq!(
+            paint_at(window, below_centre(dot)),
+            token_background(&native, "status-warn")
+        );
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
     rest_on(cx, window, agent_row_id(mercury.id));
@@ -1820,7 +1828,7 @@ fn idle_is_a_hollow_ring_and_working_a_filled_dot(cx: &mut TestAppContext) {
     );
     let native = dark_native();
     let muted = srgb_to_hsla(native.colors["muted-foreground"]);
-    let info = token_background(&native, "status-info");
+    let ok = token_background(&native, "status-ok");
     // Neither row is selected and a marker's dot sits on a surface-colored
     // disc, so a hole shows the pane's surface.
     let surface = todays_surface(&native, Region::LeftPane);
@@ -1833,8 +1841,8 @@ fn idle_is_a_hollow_ring_and_working_a_filled_dot(cx: &mut TestAppContext) {
         assert_eq!(edge.border_color, muted, "idle: a muted ring");
         assert!(edge.border_widths.left.0 > 0.0, "idle: a ring");
         let (center, edge) = dot_quads(window, working_item);
-        assert_eq!(center.background, info, "working: filled");
-        assert_eq!(edge.background, info, "working: filled to the edge");
+        assert_eq!(center.background, ok, "working: filled");
+        assert_eq!(edge.background, ok, "working: filled to the edge");
         assert_eq!(center.border_widths.left.0, 0.0, "working: no ring");
     };
     cx.update_window(window.into(), |_, window, cx| {
@@ -1852,6 +1860,148 @@ fn idle_is_a_hollow_ring_and_working_a_filled_dot(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+/// Each state's fill and token: green while it works, yellow while it waits
+/// for the person, red when it stopped unexpectedly, clear while idle.
+const STATE_FILLS: [(AgentState, DotFill, &str); 5] = [
+    (AgentState::Idle, DotFill::Ring, "muted-foreground"),
+    (AgentState::Working, DotFill::Solid, "status-ok"),
+    (AgentState::Quiet, DotFill::Solid, "status-ok"),
+    (AgentState::Done, DotFill::Half, "status-warn"),
+    (AgentState::Dead, DotFill::Split, "status-error"),
+];
+
+/// Where a dot is read, in px from its 8 px box's top-left: top, upper,
+/// lower, bottom and side.
+const DOT_POINTS: [(f32, f32); 5] = [(4., 1.), (4., 3.5), (4., 4.5), (4., 7.), (1., 3.5)];
+
+/// Which of [`DOT_POINTS`] `fill` paints in its token; the others show the
+/// surface under the dot.
+fn painted_points(fill: DotFill) -> [bool; 5] {
+    match fill {
+        DotFill::Solid => [true; 5],
+        DotFill::Ring => [true, false, false, true, true],
+        DotFill::Half => [true, false, true, true, true],
+        DotFill::Split => [true, false, false, true, false],
+    }
+}
+
+/// Asserts that the status dot inside `item`, of an agent in `state`, holds
+/// the circle's look for `fill`, and paints `fill`'s points in `token` (at
+/// half opacity while quiet) and its other points in `surface`.
+fn assert_dot_fill(
+    window: &mut gpui_kit::Window,
+    item: ElementId,
+    state: AgentState,
+    fill: DotFill,
+    token: Hsla,
+    surface: Background,
+) {
+    let look = dot_look_id(RuntimeShape::Circle, fill);
+    assert!(
+        window
+            .within(item.clone())
+            .within(STATUS_DOT_ID)
+            .try_find(look.clone())
+            .is_some(),
+        "{state:?}: the dot holds {look:?}"
+    );
+    let dot = window.within(item).find(STATUS_DOT_ID).bounds();
+    let token = if state == AgentState::Quiet {
+        token.opacity(0.5)
+    } else {
+        token
+    };
+    for (&(x, y), painted) in DOT_POINTS.iter().zip(painted_points(fill)) {
+        let at = point(dot.left() + px(x), dot.top() + px(y));
+        let want = if painted {
+            Background::from(token)
+        } else {
+            surface
+        };
+        assert_eq!(
+            paint_at(window, at),
+            want,
+            "{state:?}: the {fill:?} dot at ({x}, {y}) is {}",
+            if painted { "painted" } else { "the surface" }
+        );
+    }
+}
+
+/// Draws a frame and checks the dot of each of `agents` in the item
+/// `item_of` names, in `native`'s tokens over `surface` ([`STATE_FILLS`]).
+fn assert_fills(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    agents: &[Agent],
+    native: &NativeTheme,
+    surface: Background,
+    item_of: fn(AgentId) -> ElementId,
+) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for agent in agents {
+            let Some(&(state, fill, token)) = STATE_FILLS
+                .iter()
+                .find(|(state, _, _)| *state == agent.state)
+            else {
+                panic!("no fill for {:?}", agent.state);
+            };
+            let token = srgb_to_hsla(native.colors[token]);
+            assert_dot_fill(window, item_of(agent.id), state, fill, token, surface);
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn each_state_draws_its_own_fill_on_a_circle(cx: &mut TestAppContext) {
+    // One runtime, five agents, none selected.
+    let agents = [
+        agent_with("Mercury", 0, 200.0, AgentState::Idle),
+        agent_with("Venus", 1, 260.0, AgentState::Working),
+        agent_with("Earth", 2, 300.0, AgentState::Quiet),
+        agent_with("Mars", 3, 330.0, AgentState::Done),
+        agent_with("Jupiter", 4, 230.0, AgentState::Dead),
+    ];
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(cx, connected(agents.to_vec(), vec![]), &fake, None);
+    let dark = dark_native();
+    let surface = todays_surface(&dark, Region::LeftPane);
+    assert_fills(cx, window, &agents, &dark, surface, agent_row_id);
+    // A marker's dot sits on a disc of the pane's surface.
+    compact(cx, window, &state);
+    assert_fills(cx, window, &agents, &dark, surface, agent_marker_id);
+
+    // Done and stopped keep their fills in the light theme.
+    let light_state = theme_state(Appearance::Light);
+    state.update(cx, |state, cx| {
+        state.set_appearance(
+            AppearanceSettings {
+                theme: ThemeChoice::Id(light_state.theme.clone()),
+                ..AppearanceSettings::default()
+            },
+            cx,
+        )
+    });
+    let Ok(Some(light)) = ThemeSet::embedded().native(&light_state.theme) else {
+        panic!("the light theme");
+    };
+    let surface = todays_surface(&light, Region::LeftPane);
+    let done_and_stopped = &agents[3..];
+    assert_fills(
+        cx,
+        window,
+        done_and_stopped,
+        &light,
+        surface,
+        agent_marker_id,
+    );
+    state.update(cx, |state, cx| {
+        state.set_left_pane_mode(LeftPaneMode::Expanded, cx)
+    });
+    assert_fills(cx, window, done_and_stopped, &light, surface, agent_row_id);
 }
 
 #[gpui_kit::test]
@@ -2118,7 +2268,7 @@ fn a_theme_switch_recolors_the_row_accents(cx: &mut TestAppContext) {
         light.0,
         Background::from(srgb_to_hsla(agent_accent(&native, mercury.color.h)))
     );
-    assert_eq!(light.1, token_background(&native, "status-info"));
+    assert_eq!(light.1, token_background(&native, "status-ok"));
     assert_ne!(dark.0, light.0, "the accent follows the theme");
 }
 

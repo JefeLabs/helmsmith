@@ -27,10 +27,12 @@
 //! wraps or is cut and never widens it. It is built when it shows, from the
 //! agents, the intents, the programs status and the runtime shown.
 //!
-//! The status dot's shape is a second cue next to its color ([`state_dot`]):
-//! idle is a hollow ring, quiet is the working dot dimmed. It tells the
-//! agent's state alone: a held program is told by its name, never by the
-//! dot.
+//! The status dot's fill is a second cue next to its color ([`state_dot`]):
+//! idle is a clear ring, working a solid green dot, quiet the working dot
+//! dimmed, done a yellow dot solid below its centre with the ring above it,
+//! and stopped unexpectedly a red dot cut across by an unpainted band. It
+//! tells the agent's state alone: a held program is told by its name, never
+//! by the dot.
 //!
 //! In both modes a click opens the agent's chat tab (or makes it the active
 //! one). On the focused row or marker (listbox keys), Space selects and Enter
@@ -122,6 +124,7 @@ use crate::view_models::{
     NewAgentPlan, ProgramWarning, RowPrograms, StatusMessage,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
+use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 
 gpui_kit::actions!(
@@ -218,8 +221,6 @@ const MARKER_INSET: f32 = 2.;
 /// that sets it off from the agent color.
 const MARKER_DOT: f32 = 12.;
 const MARKER_DOT_GAP: f32 = 2.;
-/// The opacity of a dimmed (quiet) dot.
-const DIMMED: f32 = 0.5;
 /// The width of the line that shows where a dragged agent will land.
 const LANDING_LINE: f32 = 2.;
 /// The agent card's width, in rems.
@@ -977,24 +978,6 @@ impl Render for AgentsPane {
     }
 }
 
-/// A status dot of `size` px in `style` ([`state_dot`]): a filled disc, or a
-/// hollow 2 px ring; dimmed at half opacity. The Intents pane's cards draw
-/// their dots with it too.
-pub(crate) fn status_dot(style: DotStyle, size: f32, color: Hsla) -> Div {
-    div()
-        .flex_none()
-        .size(px(size))
-        .rounded_full()
-        .map(|this| {
-            if style.filled {
-                this.bg(color)
-            } else {
-                this.border_2().border_color(color)
-            }
-        })
-        .when(style.dimmed, |this| this.opacity(DIMMED))
-}
-
 /// `style` with a line of [`LANDING_LINE`] px in `color` on the edge where
 /// an agent dragged from place `from` lands when dropped on place `ix`: the
 /// top when it comes from below, the bottom when it comes from above, and
@@ -1276,7 +1259,7 @@ impl Paint {
             .map(|native| srgb_to_hsla(agent_accent(native, hue)))
     }
 
-    /// A row's status dot: its shape ([`state_dot`]) and its token's color,
+    /// A row's status dot: its fill ([`state_dot`]) and its token's color,
     /// read in the pane ([`region_token_paint`]: an idle dot's
     /// `muted-foreground` is the pane's muted text).
     fn dot(&self, row: &AgentRowVm, cx: &App) -> (DotStyle, Hsla) {

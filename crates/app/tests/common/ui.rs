@@ -11,7 +11,8 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     px, size, App, AppContext as _, Background, Bounds, ElementId, Entity, Pixels, Point, Quad,
-    Role, Subscription, TestAppContext, Window, WindowBounds, WindowHandle, WindowOptions,
+    Role, ScaledPixels, Subscription, TestAppContext, Window, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 use smithagents_app::model::ShellModel;
 use smithagents_app::shell::{Shell, ShellOptions};
@@ -202,6 +203,58 @@ pub fn quad_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Quad {
 /// The color of the topmost quad painted over `at`, in the last frame.
 pub fn painted_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Background {
     quad_at(window, at).background
+}
+
+/// What the topmost quad that paints over `at` paints there, in the last
+/// frame: its border colour where `at` lies within its border's width of an
+/// edge, else its background. A rounded quad with a border is painted as
+/// strips, each the whole quad masked to its strip, so a strip is read only
+/// where its border is; a quad that paints nothing at `at` (the inside of a
+/// transparent outline, such as a ring's hole or a marker's border over its
+/// status dot) is looked through.
+pub fn paint_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Background {
+    let scale = window.scale_factor();
+    let (x, y) = (f32::from(at.x) * scale, f32::from(at.y) * scale);
+    window
+        .painted_quads()
+        .into_iter()
+        .filter(|quad| holds(quad.bounds, x, y) && holds(quad.content_mask.bounds, x, y))
+        .filter_map(|quad| {
+            let (b, widths) = (quad.bounds, quad.border_widths);
+            let on_border = x < b.origin.x.0 + widths.left.0
+                || x >= b.origin.x.0 + b.size.width.0 - widths.right.0
+                || y < b.origin.y.0 + widths.top.0
+                || y >= b.origin.y.0 + b.size.height.0 - widths.bottom.0;
+            let paint = if on_border && !quad.border_color.is_transparent() {
+                Background::from(quad.border_color)
+            } else if !quad.background.is_transparent() {
+                quad.background
+            } else {
+                return None;
+            };
+            Some((quad.order, paint))
+        })
+        .max_by_key(|(order, _)| *order)
+        .map(|(_, paint)| paint)
+        .unwrap_or_else(|| panic!("nothing is painted at {at:?}"))
+}
+
+/// Whether `bounds` holds the point (`x`, `y`), in scaled pixels.
+fn holds(bounds: Bounds<ScaledPixels>, x: f32, y: f32) -> bool {
+    x >= bounds.origin.x.0
+        && x < bounds.origin.x.0 + bounds.size.width.0
+        && y >= bounds.origin.y.0
+        && y < bounds.origin.y.0 + bounds.size.height.0
+}
+
+/// A quarter of `dot`'s height below its centre: painted in every fill but
+/// Ring.
+pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels> {
+    let centre = dot.center();
+    Point {
+        x: centre.x,
+        y: centre.y + dot.size.height * 0.25,
+    }
 }
 
 /// The Settings text size presets as a fresh frame draws them, in reading

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
-use common::ui::{agent, dark_native, open_shell_options, quad_at, token_background};
+use common::ui::{agent, below_centre, dark_native, open_shell_options, quad_at, token_background};
 use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -30,7 +30,7 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{Clock, ShellState};
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use smithagents_app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::intents::{
     filter_item_id, intent_card_id, Busy, IntentsPane, Screen, CARD_ACCENT_ID, CARD_DOT_ID,
     CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_SLUG_ID, CARD_TITLE_ID, CREATE_CLOSE_ID,
@@ -38,6 +38,8 @@ use smithagents_app::views::intents::{
     INTENT_LIST_ID,
 };
 use smithagents_app::views::rail::RailEntry;
+use smithagents_app::views::status_dot::dot_look_id;
+use smithagents_app::workspaces::RuntimeShape;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::IntentId;
 use smithagents_core::intent::{Intent, IntentState, Phase};
@@ -363,11 +365,29 @@ fn a_card_shows_slug_title_meta_and_preview(cx: &mut TestAppContext) {
             .find(CARD_DOT_ID)
             .bounds();
         assert_eq!(
-            quad_at(window, dot.center()).background,
-            token_background(&native, "status-ok"),
+            quad_at(window, below_centre(dot)).background,
+            token_background(&native, "status-warn"),
             "a done agent's dot"
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_done_agent_s_card_dot_is_half_filled(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Done;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
+    let look = dot_look_id(RuntimeShape::Circle, DotFill::Half);
+    let held = with_window(cx, opened.window, |window, _| {
+        window
+            .within(intent_card_id(sent.id))
+            .within(CARD_DOT_ID)
+            .try_find(look.clone())
+            .is_some()
+    });
+    assert!(held, "the card's dot holds {look:?}");
 }
 
 #[gpui_kit::test]

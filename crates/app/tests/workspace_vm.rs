@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use smithagents_app::link::{LinkErrorKind, LinkFailure};
 use smithagents_app::model::Connection;
 use smithagents_app::view_models::{
-    connection_banner, BannerSeverity, BannerVm, NOT_CONNECTED_TEXT,
+    connection_banner, BannerSeverity, BannerVm, DotFill, NOT_CONNECTED_TEXT,
 };
 use smithagents_app::views::settings::REPO_PATH_LABEL;
 use smithagents_app::workspace_vm::{
@@ -1318,7 +1318,10 @@ fn the_card_says_each_state_of_the_connection() {
         CardStatus::Failed,
     ] {
         let dot = card_dot(status);
-        assert!(dot.filled && !dot.dimmed, "{status:?}: {dot:?}");
+        assert!(
+            dot.fill == DotFill::Solid && !dot.dimmed,
+            "{status:?}: {dot:?}"
+        );
     }
 }
 
