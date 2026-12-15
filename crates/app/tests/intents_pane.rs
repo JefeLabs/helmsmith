@@ -15,7 +15,12 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
-use common::ui::{agent, dark_native, open_shell_options, quad_at, token_background};
+use common::programs::{held, program_entry, status_of};
+use common::steps::as_drawn;
+use common::ui::{
+    agent, below_centre, dark_native, open_shell_options, quad_at, show_runtime, studio_of_two,
+    token_background,
+};
 use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -30,17 +35,21 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{Clock, ShellState};
 use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla};
-use smithagents_app::view_models::{DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use smithagents_app::view_models::{DotFill, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::intents::{
     filter_item_id, intent_card_id, Busy, IntentsPane, Screen, CARD_ACCENT_ID, CARD_DOT_ID,
     CARD_HEADING_ID, CARD_LINE_ID, CARD_META_ID, CARD_SLUG_ID, CARD_TITLE_ID, CREATE_CLOSE_ID,
     DETAIL_BACK_ID, INTENTS_EMPTY_ID, INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENT_ERROR_ID,
-    INTENT_LIST_ID,
+    INTENT_LIST_ID, QUEUED_REASON_ID,
 };
 use smithagents_app::views::rail::RailEntry;
+use smithagents_app::views::status_dot::dot_look_id;
+use smithagents_app::workspaces::RuntimeShape;
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::IntentId;
 use smithagents_core::intent::{Intent, IntentState, Phase};
+use smithagents_core::program::{HoldReason, ProgramState};
 
 /// What the fixed clock reads: 18:15 UTC, shown in a −08:00 zone.
 const NOW: &str = "2026-11-26T10:15:00-08:00";
@@ -363,11 +372,270 @@ fn a_card_shows_slug_title_meta_and_preview(cx: &mut TestAppContext) {
             .find(CARD_DOT_ID)
             .bounds();
         assert_eq!(
-            quad_at(window, dot.center()).background,
-            token_background(&native, "status-ok"),
+            quad_at(window, below_centre(dot)).background,
+            token_background(&native, "status-warn"),
             "a done agent's dot"
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_done_agent_s_card_dot_is_half_filled(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Done;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
+    let look = dot_look_id(RuntimeShape::Circle, DotFill::Half);
+    let held = with_window(cx, opened.window, |window, _| {
+        window
+            .within(intent_card_id(sent.id))
+            .within(CARD_DOT_ID)
+            .try_find(look.clone())
+            .is_some()
+    });
+    assert!(held, "the card's dot holds {look:?}");
+}
+
+#[gpui_kit::test]
+fn a_sent_card_of_a_blocked_agent_is_split(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Done;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let mut model = model_with(vec![sent.clone()], vec![mercury.clone()], vec![]);
+    // Done while its program is held: blocked.
+    model.apply(Action::ProgramsLoaded(status_of(vec![held(
+        program_entry(mercury.program, ProgramState::Ok),
+        HoldReason::Refused,
+        None,
+    )])));
+    let opened = Setup::with_model(model).open(cx);
+    let look = dot_look_id(RuntimeShape::Circle, DotFill::Split);
+    let drawn = with_window(cx, opened.window, |window, _| {
+        window
+            .within(intent_card_id(sent.id))
+            .within(CARD_DOT_ID)
+            .try_find(look.clone())
+            .is_some()
+    });
+    assert!(drawn, "the card's dot holds {look:?}");
+}
+
+/// Whether the dot of `intent`'s card holds the look of `fill` on `shape`.
+fn card_dot_holds(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    intent: IntentId,
+    shape: RuntimeShape,
+    fill: DotFill,
+) -> bool {
+    with_window(cx, window, |window, _| {
+        window
+            .within(intent_card_id(intent))
+            .within(CARD_DOT_ID)
+            .try_find(dot_look_id(shape, fill))
+            .is_some()
+    })
+}
+
+/// Whether the dot of `intent`'s card, in the frame the app last drew by
+/// itself, holds the look of `fill` on `shape`.
+fn card_dot_drawn(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    intent: IntentId,
+    shape: RuntimeShape,
+    fill: DotFill,
+) -> bool {
+    as_drawn(cx, window, |window, _| {
+        window
+            .within(intent_card_id(intent))
+            .within(CARD_DOT_ID)
+            .try_find(dot_look_id(shape, fill))
+            .is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn a_hold_after_the_first_frame_blocks_a_sent_card(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Done;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let mut model = model_with(vec![sent.clone()], vec![mercury.clone()], vec![]);
+    let fine = || program_entry(mercury.program, ProgramState::Ok);
+    model.apply(Action::ProgramsLoaded(status_of(vec![fine()])));
+    let opened = Setup::with_model(model).open(cx);
+    let window = opened.window;
+    assert!(
+        card_dot_holds(cx, window, sent.id, RuntimeShape::Circle, DotFill::Half),
+        "done: yellow"
+    );
+
+    // Its agent's program is held after the card's first frame.
+    let on_hold = held(fine(), HoldReason::Refused, None);
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(status_of(vec![on_hold])), cx)
+    });
+    assert!(
+        card_dot_drawn(cx, window, sent.id, RuntimeShape::Circle, DotFill::Split),
+        "done while its program is held: blocked, in the frame the app drew"
+    );
+}
+
+/// The meta line and the label of `intent`'s card, in the frame the app
+/// last drew by itself.
+fn card_words_drawn(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    intent: IntentId,
+) -> (Option<String>, Option<String>) {
+    as_drawn(cx, window, |window, _| {
+        let meta = window
+            .within(intent_card_id(intent))
+            .try_find(CARD_META_ID)
+            .as_ref()
+            .and_then(text);
+        let label = window
+            .try_find(intent_card_id(intent))
+            .and_then(|card| card.label().map(str::to_owned));
+        (meta, label)
+    })
+}
+
+#[gpui_kit::test]
+fn a_hold_after_the_first_frame_says_why_on_a_queued_card(cx: &mut TestAppContext) {
+    // No program of its own: the runtime's default, Claude Code.
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let mut model = model_with(vec![queued.clone()], vec![], vec![]);
+    let fine = || program_entry(AgentProgram::ClaudeCode, ProgramState::Ok);
+    model.apply(Action::ProgramsLoaded(status_of(vec![fine()])));
+    let opened = Setup::with_model(model).open(cx);
+    let window = opened.window;
+    let (meta, label) = card_words_drawn(cx, window, queued.id);
+    let meta = meta.unwrap_or_else(|| panic!("the card's meta is drawn"));
+    assert!(!meta.contains("Claude Code"), "the default unnamed: {meta}");
+    assert_eq!(label.as_deref(), Some("Fix the zoom, Queued"));
+
+    // The default program is held after the card's first frame.
+    let on_hold = held(fine(), HoldReason::Refused, None);
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(status_of(vec![on_hold])), cx)
+    });
+    let (meta, label) = card_words_drawn(cx, window, queued.id);
+    let meta = meta.unwrap_or_else(|| panic!("the card's meta is drawn"));
+    assert!(
+        meta.split(" | ").any(|part| part == "Claude Code (held)"),
+        "in the frame the app drew: {meta}"
+    );
+    assert_eq!(
+        label.as_deref(),
+        Some("Fix the zoom, Queued, Claude Code is held"),
+        "in the frame the app drew"
+    );
+    assert!(
+        card_dot_drawn(cx, window, queued.id, RuntimeShape::Circle, DotFill::Split),
+        "blocked, in the frame the app drew"
+    );
+
+    // Opened, the intent says why it waits in the card's words: its action
+    // bar reads the warnings the card's dot reads.
+    click(cx, window, intent_card_id(queued.id));
+    assert_eq!(
+        label_of(cx, window, QUEUED_REASON_ID).as_deref(),
+        Some("Waiting: Claude Code is held."),
+        "the opened intent, under its red dot"
+    );
+}
+
+#[gpui_kit::test]
+fn a_card_s_dot_is_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Working;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let queued = intent("fix-the-pan", IntentState::Queued, Phase::Review);
+    let opened = Setup::new(vec![sent.clone(), queued.clone()], vec![mercury]).open(cx);
+    let window = opened.window;
+    assert!(
+        card_dot_holds(cx, window, sent.id, RuntimeShape::Circle, DotFill::Solid),
+        "one runtime: the circle"
+    );
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &opened.state, &list, &studio, &build_box);
+    for (intent, fill) in [(&sent, DotFill::Solid), (&queued, DotFill::Ring)] {
+        assert!(
+            card_dot_drawn(cx, window, intent.id, RuntimeShape::Triangle, fill),
+            "{}: build box's triangle, {fill:?}, in the frame the app drew",
+            intent.slug
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_card_s_label_names_the_shown_runtime(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Working;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
+    let window = opened.window;
+    let label_of = |window: &mut gpui_kit::Window| {
+        window
+            .find(intent_card_id(sent.id))
+            .label()
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        with_window(cx, window, |window, _| label_of(window)).as_deref(),
+        Some("Fix the zoom, Sent"),
+        "one runtime: no runtime is named"
+    );
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &opened.state, &list, &studio, &build_box);
+    assert_eq!(
+        as_drawn(cx, window, |window, _| label_of(window)).as_deref(),
+        Some("Fix the zoom, Sent, on build box"),
+        "in the frame the app drew"
+    );
+}
+
+#[gpui_kit::test]
+fn a_card_s_label_stops_naming_the_runtime_when_one_is_left(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Working;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
+    let window = opened.window;
+    let label_of = |window: &mut gpui_kit::Window| {
+        window
+            .find(intent_card_id(sent.id))
+            .label()
+            .map(str::to_owned)
+    };
+    let (mut list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &opened.state, &list, &studio, &build_box);
+    assert_eq!(
+        with_window(cx, window, |window, _| label_of(window)).as_deref(),
+        Some("Fix the zoom, Sent, on build box"),
+        "two runtimes, on a fresh frame"
+    );
+
+    // This computer is removed: build box is left alone, so its name is no
+    // longer said, with no switch and no frame forced.
+    let first = list
+        .get(&studio)
+        .map(|workspace| workspace.runtimes()[0].reference(0))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(list.remove_runtime(&studio, &first), Ok(()));
+    show_runtime(cx, &opened.state, &list, &studio, &build_box);
+    assert_eq!(
+        as_drawn(cx, window, |window, _| label_of(window)).as_deref(),
+        Some("Fix the zoom, Sent"),
+        "in the frame the app drew"
+    );
 }
 
 #[gpui_kit::test]

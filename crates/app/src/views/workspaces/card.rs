@@ -23,7 +23,10 @@
 //! card observes the shell's state.
 //!
 //! **The runtime's popover** ([`RUNTIME_INFO_ID`]) says, under the card, top
-//! to bottom: the runtime's line, and a named runtime's default under it;
+//! to bottom: the runtime's line (after the runtime's shape while the
+//! Workspace has two or more runtimes this version can use,
+//! [`CardVm::shape`]; the shape has no words), and a named runtime's default
+//! under it;
 //! the connection's lines ([`CardVm::connection`]: connected, how another
 //! machine is reached, on an SSH port-forward why, and on the port-forward
 //! the runtime always uses that its daemon still listens for HTTPS when it
@@ -56,11 +59,14 @@
 //! **The Runtime selector.** While the Workspace has two or more runtimes
 //! this version can use ([`selector_vm`]), the runtime's line is a menu
 //! button in the line's place, under the Workspace's: the shown runtime's
-//! dot, its line, a caret and the mark of a held queue or program
-//! ([`runtime_selector`]).
+//! dot in its shape ([`CardVm::shape`]), its line, a caret and the mark of
+//! a held queue or program ([`runtime_selector`]); the Workspace's own dot
+//! stays the circle.
 //! It is the same element ([`CARD_RUNTIME_ID`]), named and described as the
 //! line, with the popover, and a click, Enter or Space opens its menu: one
-//! item per runtime, the shown one checked, one this version cannot use
+//! item per runtime, each name after the runtime's shape
+//! ([`runtime_choice_dot_id`]; one this version cannot use after an empty
+//! box as wide), the shown one checked, one this version cannot use
 //! disabled ([`runtime_choice_id`]), then [`ADD_RUNTIME_ITEM`]
 //! ([`ADD_RUNTIME_ITEM_ID`]) and [`RUNTIMES_ITEM`] ([`RUNTIMES_ITEM_ID`]).
 //! The menu is built as it opens, from the root's list. A runtime chosen is
@@ -68,9 +74,9 @@
 //! the Workspace menu's choices are; "Add runtime…" shows the page with the
 //! Add form of this Workspace; "Runtimes…" shows the page. The compact card
 //! then has a second marker ([`CARD_RUNTIME_MARKER_ID`]) under the
-//! Workspace's: the shown runtime's initial, its dot and the mark of its
-//! held queue or program, which opens the same menu and carries the
-//! popover. The Workspace's marker is named for the Workspace alone and has
+//! Workspace's: the shown runtime's initial, its dot in its shape and the
+//! mark of its held queue or program, which opens the same menu and carries
+//! the popover. The Workspace's marker is named for the Workspace alone and has
 //! neither. With one usable runtime the card is as the paragraphs above
 //! say.
 //!
@@ -114,8 +120,10 @@
 //!
 //! Every color comes from the theme: the left pane's surface and foreground
 //! ([`region_paint`]) and tokens as the pane reads them
-//! ([`region_token_paint`]); the dot is the agents pane's [`status_dot`];
-//! the popover has the kit's popover surface.
+//! ([`region_token_paint`]); the dot is [`status_dot`];
+//! the popover has the kit's popover surface. The legend's dots in the
+//! selector's menu and the popover, both on the kit's popup surface, take
+//! the theme's own muted text, not the pane's.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -127,7 +135,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::{h_flex, v_flex, ThemeStyled as _};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, ThemeStyled as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     canvas, div, px, Anchor, AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Bounds,
@@ -138,6 +146,7 @@ use gpui_kit::{
 };
 
 use super::sign_ins_popover::SignInsPopover;
+use super::LEGEND_DOT_SIZE;
 use crate::app_root::AppRoot;
 use crate::engine::{OcclusionGuard, OverlayLayer};
 use crate::limits_vm::{RuntimeInfoVm, NO_READINGS_TEXT};
@@ -149,13 +158,13 @@ use crate::shell_state::{
 use crate::sign_ins_vm::{card_button, default_label, signed_out_count, CardButtonVm};
 use crate::theme_adapter::{region_paint, region_token_paint, Region};
 use crate::view_models::LeftPaneMode;
-use crate::views::agents::status_dot;
+use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{
     card_choices, card_dot, card_vm, card_with_sign_ins, selector_vm, with_held_program,
     workspace_menu, CardChoiceVm, CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM,
-    NEW_WORKSPACE_ITEM, RUNTIMES_ITEM, WORKSPACES_ITEM,
+    LEGEND_DOT_STYLE, NEW_WORKSPACE_ITEM, RUNTIMES_ITEM, WORKSPACES_ITEM,
 };
-use crate::workspaces::{RuntimeId, Workspace, WorkspaceId};
+use crate::workspaces::{RuntimeId, RuntimeShape, Workspace, WorkspaceId};
 
 /// Element id of the card's Workspace button, which opens its menu, in both
 /// modes.
@@ -237,6 +246,12 @@ pub fn workspace_choice_id(id: &WorkspaceId) -> ElementId {
 /// is [`SelectorRowVm::key`]).
 pub fn runtime_choice_id(key: &str) -> ElementId {
     ElementId::Name(format!("runtime-choice-{key}").into())
+}
+
+/// Element id of the shape runtime `key`'s item in the Runtime selector's
+/// menu starts with (`key` is [`SelectorRowVm::key`]).
+pub fn runtime_choice_dot_id(key: &str) -> ElementId {
+    ElementId::Name(format!("runtime-choice-dot-{key}").into())
 }
 
 /// What a choice in the card's menu, or the Runtime selector's, asks of the
@@ -635,6 +650,12 @@ struct Paint {
     /// missing git's line).
     warn: Hsla,
     popover_foreground: Hsla,
+    /// The legend's dots in the Runtime selector's menu and the runtime's
+    /// popover. Both are drawn on the kit's popup surface, outside the
+    /// pane's region, so they take the theme's own muted text, as the kit's
+    /// popups and the start page's rows do, not the pane's: [`status_dot`]
+    /// paints the colour it is given, so each place picks its surface's.
+    popup_muted: Hsla,
 }
 
 impl Render for WorkspaceCard {
@@ -708,6 +729,7 @@ impl Render for WorkspaceCard {
             dot: token(card_dot(vm.status).token),
             warn: token("status-warn"),
             popover_foreground: token("popover-foreground"),
+            popup_muted: cx.theme().muted_foreground,
         };
 
         // Whether the popover shows, from this frame's focus and state.
@@ -775,7 +797,7 @@ impl Render for WorkspaceCard {
         };
         let menu_listener = self.menu_listener(cx);
         // The Runtime selector's menu, read as it opens like the card's.
-        let selector_root = self.root.clone();
+        let (selector_root, muted) = (self.root.clone(), paint.popup_muted);
         let selector_menu = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
             let (rows, add_reason) = selector_root
                 .upgrade()
@@ -787,7 +809,7 @@ impl Render for WorkspaceCard {
                     Some((rows, workspace_menu(workspace, root.open_id()).add_reason))
                 })
                 .unwrap_or_default();
-            build_selector_menu(menu, rows, add_reason, &selector_root)
+            build_selector_menu(menu, rows, add_reason, muted, &selector_root)
         };
         // A line under the card sets it off from the agents.
         let frame = div()
@@ -916,9 +938,14 @@ fn expanded(vm: CardVm, paint: &Paint) -> Button {
                 .gap_2()
                 .items_center()
                 .child(
-                    status_dot(card_dot(vm.status), CARD_DOT, paint.dot)
-                        .id(CARD_DOT_ID)
-                        .test_support(),
+                    status_dot(
+                        card_dot(vm.status),
+                        RuntimeShape::Circle,
+                        CARD_DOT,
+                        paint.dot,
+                    )
+                    .id(CARD_DOT_ID)
+                    .test_support(),
                 )
                 .child(
                     div()
@@ -1015,8 +1042,9 @@ struct Marker {
     /// The kit's button around it, and the square itself.
     button_id: &'static str,
     id: &'static str,
-    /// The id of its dot.
+    /// The id of its dot, and the shape it is drawn in.
     dot_id: &'static str,
+    shape: RuntimeShape,
     /// The name a screen reader says.
     label: String,
     /// What it is described by (`None`: nothing), and whether it carries the
@@ -1037,6 +1065,7 @@ impl Marker {
             button_id: CARD_ID,
             id: CARD_MARKER_ID,
             dot_id: CARD_DOT_ID,
+            shape: RuntimeShape::Circle,
             label: vm.compact_a11y_label.clone(),
             description: Some(description),
             popover: true,
@@ -1052,6 +1081,7 @@ impl Marker {
             button_id: CARD_ID,
             id: CARD_MARKER_ID,
             dot_id: CARD_DOT_ID,
+            shape: RuntimeShape::Circle,
             label: vm.a11y_label.clone(),
             description: None,
             popover: false,
@@ -1060,13 +1090,14 @@ impl Marker {
         }
     }
 
-    /// The runtime's marker: the shown runtime's initial, its dot and the
-    /// mark of its held queue or program, with the popover.
+    /// The runtime's marker: the shown runtime's initial, its dot in its
+    /// shape and the mark of its held queue or program, with the popover.
     fn runtime(vm: &CardVm, description: String) -> Self {
         Self {
             button_id: RUNTIME_MARKER_BUTTON_ID,
             id: CARD_RUNTIME_MARKER_ID,
             dot_id: RUNTIME_DOT_ID,
+            shape: vm.shape.unwrap_or(RuntimeShape::Circle),
             label: vm.compact_runtime_a11y_label.clone(),
             description: Some(description),
             popover: true,
@@ -1102,6 +1133,7 @@ fn marker_button(
         button_id,
         id,
         dot_id,
+        shape,
         label,
         description,
         popover,
@@ -1158,6 +1190,7 @@ fn marker_button(
                 .child(
                     status_dot(
                         card_dot(status),
+                        shape,
                         MARKER_DOT - 2. * MARKER_DOT_GAP,
                         paint.dot,
                     )
@@ -1181,8 +1214,9 @@ fn marker_button(
 
 /// The expanded card's runtime line when the Workspace has two or more
 /// runtimes this version can use: a menu button in the line's place. It
-/// holds the shown runtime's dot, its line, a caret and, while its queue or
-/// one of its programs is held ([`CardVm::marked`]), the mark. The line
+/// holds the shown runtime's dot in its shape ([`CardVm::shape`]), its
+/// line, a caret and, while its queue or one of its programs is held
+/// ([`CardVm::marked`]), the mark. The line
 /// ([`CARD_RUNTIME_ID`]) is a keyboard stop, named
 /// [`CardVm::runtime_a11y_label`] and described by `description`, which
 /// shows the popover while the pointer rests on it or it has the focus; a
@@ -1217,9 +1251,14 @@ fn runtime_selector(
         .gap_2()
         .items_center()
         .child(
-            status_dot(card_dot(vm.status), CARD_DOT, paint.dot)
-                .id(RUNTIME_DOT_ID)
-                .test_support(),
+            status_dot(
+                card_dot(vm.status),
+                vm.shape.unwrap_or(RuntimeShape::Circle),
+                CARD_DOT,
+                paint.dot,
+            )
+            .id(RUNTIME_DOT_ID)
+            .test_support(),
         )
         .child(
             Label::new(vm.runtime_line.clone())
@@ -1254,6 +1293,10 @@ struct InfoLine {
     warn: bool,
     /// The Workspace's name, in the compact card's popover.
     title: bool,
+    /// The shape the line starts with: the runtime's line, while the
+    /// Workspace has two or more runtimes this version can use
+    /// ([`CardVm::shape`]).
+    shape: Option<RuntimeShape>,
 }
 
 impl InfoLine {
@@ -1262,6 +1305,7 @@ impl InfoLine {
             text,
             warn: false,
             title: false,
+            shape: None,
         }
     }
 
@@ -1281,19 +1325,26 @@ impl InfoLine {
 }
 
 /// What the runtime's popover says, top to bottom, under the compact card's
-/// Workspace name: the runtime's line and a named runtime's default; the
-/// connection's lines; then, connected, the daemon's version, the hold (in
-/// `status-warn`), each held program's line (in `status-warn`), where Try
-/// again is, each program's note, git's line (in `status-warn` when it
-/// warns) and the readings, or [`NO_READINGS_TEXT`] when there is none of
-/// those yet.
+/// Workspace name: the runtime's line (after the runtime's shape, when the
+/// card has one) and a named runtime's default; the connection's lines;
+/// then, connected, the daemon's version, the hold (in `status-warn`), each
+/// held program's line (in `status-warn`), where Try again is, each
+/// program's note, git's line (in `status-warn` when it warns) and the
+/// readings, or [`NO_READINGS_TEXT`] when there is none of those yet.
 fn info_lines(vm: &CardVm, info: Option<&RuntimeInfoVm>) -> Vec<InfoLine> {
-    let mut lines: Vec<InfoLine> = std::iter::once(&vm.plain_runtime_line)
-        .chain(&vm.default_name)
-        .chain(&vm.connection)
-        .chain(&vm.version)
-        .cloned()
-        .map(InfoLine::plain)
+    let runtime_line = InfoLine {
+        shape: vm.shape,
+        ..InfoLine::plain(vm.plain_runtime_line.clone())
+    };
+    let mut lines: Vec<InfoLine> = std::iter::once(runtime_line)
+        .chain(
+            vm.default_name
+                .iter()
+                .chain(&vm.connection)
+                .chain(&vm.version)
+                .cloned()
+                .map(InfoLine::plain),
+        )
         .collect();
     if vm.status != CardStatus::Connected {
         return lines;
@@ -1340,7 +1391,8 @@ fn info_description(lines: &[InfoLine]) -> String {
 
 /// The runtime's popover: `lines`, top to bottom, on the kit's popover
 /// surface, at most `max_height` high (it scrolls beyond); a tooltip named
-/// `description` for assistive technology.
+/// `description` for assistive technology. A line with a shape starts with
+/// it, as the selector's menu draws it; the shape has no words.
 fn info_popover(
     lines: Vec<InfoLine>,
     description: String,
@@ -1349,6 +1401,7 @@ fn info_popover(
     cx: &mut Context<WorkspaceCard>,
 ) -> impl IntoElement {
     let (warn, foreground) = (paint.warn, paint.popover_foreground);
+    let muted = paint.popup_muted;
     v_flex()
         .id(RUNTIME_INFO_ID)
         .role(Role::Tooltip)
@@ -1363,10 +1416,20 @@ fn info_popover(
         .py_2()
         .gap_1()
         .children(lines.into_iter().map(move |line| {
-            Label::new(line.text)
+            let label = Label::new(line.text)
                 .text_xs()
                 .text_color(if line.warn { warn } else { foreground })
-                .when(line.title, |label| label.font_weight(FontWeight::SEMIBOLD))
+                .when(line.title, |label| label.font_weight(FontWeight::SEMIBOLD));
+            match line.shape {
+                Some(shape) => h_flex()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .child(status_dot(LEGEND_DOT_STYLE, shape, LEGEND_DOT_SIZE, muted))
+                    .child(label.min_w_0())
+                    .into_any_element(),
+                None => label.into_any_element(),
+            }
         }))
 }
 
@@ -1396,16 +1459,18 @@ fn card_menu(menu: PopupMenu, choices: Vec<CardChoiceVm>, root: &WeakEntity<AppR
 /// The Runtime selector's menu: one item per row (the runtime shown
 /// checked, one this version cannot use disabled), then
 /// [`ADD_RUNTIME_ITEM`] and [`RUNTIMES_ITEM`]. Each item's text is a `Label`
-/// with the item's id. With `add_reason`, [`ADD_RUNTIME_ITEM`] is disabled
+/// with the item's id; a row's starts after its shape, drawn in `muted`
+/// ([`runtime_item`]). With `add_reason`, [`ADD_RUNTIME_ITEM`] is disabled
 /// under that line, as the Workspace menu's is.
 fn build_selector_menu(
     menu: PopupMenu,
     rows: Vec<SelectorRowVm>,
     add_reason: Option<&'static str>,
+    muted: Hsla,
     root: &WeakEntity<AppRoot>,
 ) -> PopupMenu {
     let menu = rows.into_iter().fold(menu, |menu, row| {
-        let entry = item(runtime_choice_id(&row.key), row.label)
+        let entry = runtime_item(&row.key, row.shape, row.label, muted)
             .checked(row.checked)
             .disabled(row.runtime.is_none());
         menu.item(match row.runtime {
@@ -1434,6 +1499,38 @@ fn build_selector_menu(
 fn item(id: ElementId, text: String) -> PopupMenuItem {
     let text = SharedString::from(text);
     PopupMenuItem::element(move |_, _| Label::new(text.clone()).id(id.clone()).truncate())
+}
+
+/// Runtime `key`'s item in the Runtime selector's menu: its shape, the
+/// legend's dot in `color` ([`runtime_choice_dot_id`]), or for a runtime
+/// this version cannot use (`None`) an empty box as wide, so the names line
+/// up; then a `Label` reading `text` ([`runtime_choice_id`]).
+fn runtime_item(
+    key: &str,
+    shape: Option<RuntimeShape>,
+    text: String,
+    color: Hsla,
+) -> PopupMenuItem {
+    let (id, dot_id) = (runtime_choice_id(key), runtime_choice_dot_id(key));
+    let text = SharedString::from(text);
+    PopupMenuItem::element(move |_, _| {
+        let start = match shape {
+            Some(shape) => status_dot(LEGEND_DOT_STYLE, shape, LEGEND_DOT_SIZE, color)
+                .id(dot_id.clone())
+                .test_support()
+                .into_any_element(),
+            None => div()
+                .flex_none()
+                .size(px(LEGEND_DOT_SIZE))
+                .into_any_element(),
+        };
+        h_flex()
+            .min_w_0()
+            .gap_2()
+            .items_center()
+            .child(start)
+            .child(Label::new(text.clone()).id(id.clone()).min_w_0().truncate())
+    })
 }
 
 /// What a click on a menu item does: `choice`, on the root, once the click

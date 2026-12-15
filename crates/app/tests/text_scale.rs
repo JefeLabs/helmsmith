@@ -14,33 +14,46 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::intents::intent;
-use common::ui::{agent, fake_connection, open_shell_options};
+use common::programs::{held, program_entry, status_of};
+use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
+use gpui_kit::component::dock::DockPlacement;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    point, px, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
+    point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
+    WindowHandle,
 };
-use smithagents_app::layout_store::{status_bar_height, title_bar_height};
+use smithagents_app::layout_store::{
+    status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
+};
 use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{ShellOptions, SETTINGS_PANEL};
+use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{center_rect, LeftPaneMode, StatusMessage};
+use smithagents_app::view_models::{center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage};
 use smithagents_app::views::agents::{
-    agent_marker_id, agent_row_id, AGENT_CARD_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
+    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
+use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
+use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
     picture_half_id, picture_part_id, PicturePart, THEME_OPTIONS_ID,
 };
 use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
+use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
+use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
-use smithagents_core::agent::Agent;
-use smithagents_core::intent::{IntentState, Phase};
+use smithagents_core::agent::{Agent, AgentProgram, Isolation};
+use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
+use smithagents_core::program::{HoldReason, ProgramState};
+use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 use smithagents_theme::tokens::Appearance;
 
 /// The largest text scale the design tokens allow.
@@ -209,6 +222,331 @@ fn agent_rows_hold_their_two_lines_and_never_overlap_at_the_largest_text(cx: &mu
 #[gpui_kit::test]
 fn agent_rows_hold_their_two_lines_at_the_smallest_text(cx: &mut TestAppContext) {
     assert_agent_rows_hold_their_two_lines(cx, SMALLEST);
+}
+
+/// How far a shape may reach from its dot's centre: 0.7 of the 8 px box.
+const SHAPE_REACH: f32 = 0.7 * 8.;
+
+/// At `scale`, with build box shown, each row's dot is build box's triangle,
+/// and the square a shape may reach about the dot's centre lies inside the
+/// row and left of the name.
+fn assert_a_shape_lies_inside_its_row(cx: &mut TestAppContext, scale: f64) {
+    let agents = planets();
+    let (window, state) = open_at(cx, &agents, scale);
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for agent in &agents {
+            let id = agent_row_id(agent.id);
+            let look = dot_look_id(RuntimeShape::Triangle, DotFill::Ring);
+            assert!(
+                window
+                    .within(id.clone())
+                    .within(STATUS_DOT_ID)
+                    .try_find(look.clone())
+                    .is_some(),
+                "{}: the dot holds {look:?}",
+                agent.name
+            );
+            let row = window.find(id.clone()).bounds();
+            let centre = window
+                .within(id.clone())
+                .find(STATUS_DOT_ID)
+                .bounds()
+                .center();
+            let reach = px(SHAPE_REACH);
+            let region = Bounds::from_corners(
+                point(centre.x - reach, centre.y - reach),
+                point(centre.x + reach, centre.y + reach),
+            );
+            assert_inside(region, row, "the shape's reach");
+            let name = window.within(id).find(agent_name_id(agent.id)).bounds();
+            assert!(
+                region.right() < name.left(),
+                "{}: the shape's reach {region:?} meets the name {name:?}",
+                agent.name
+            );
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// Six agents, one of each kind of line 1, named longer than 4 rem: plain;
+/// in a container; in a container with agy held; in a container with Codex,
+/// which cannot run; in Strands Box with agy held; in Docker Sandboxes with
+/// agy held.
+fn six_kinds_of_line_1() -> Vec<Agent> {
+    let named = |n: usize, program: AgentProgram| Agent {
+        program,
+        ..agent(&format!("Andromeda-{n}"))
+    };
+    let contained = |n: usize, program: AgentProgram| Agent {
+        isolation: Isolation::Container,
+        ..named(n, program)
+    };
+    let sandboxed = |n: usize, provider: SandboxKind| Agent {
+        sandbox: Some(AgentSandbox {
+            provider,
+            policy: None,
+        }),
+        ..named(n, AgentProgram::Agy)
+    };
+    vec![
+        named(1, AgentProgram::ClaudeCode),
+        contained(2, AgentProgram::ClaudeCode),
+        contained(3, AgentProgram::Agy),
+        contained(4, AgentProgram::Codex),
+        sandboxed(5, SandboxKind::StrandsBox),
+        sandboxed(6, SandboxKind::DockerSandboxes),
+    ]
+}
+
+/// Each part of line 1 of `agent`'s row that is drawn (its dot, its name,
+/// its program's words and its mark) and each text painted in the row lies
+/// inside the row.
+fn assert_line_1_inside(window: &mut gpui_kit::Window, agent: &Agent, what: &str) {
+    let id = agent_row_id(agent.id);
+    let row = window.find(id.clone()).bounds();
+    let dot = window.within(id.clone()).find(STATUS_DOT_ID).bounds();
+    assert_inside(dot, row, &format!("{what}: the dot"));
+    let mut parts = vec![
+        ("the name", agent_name_id(agent.id)),
+        ("the program", agent_program_id(agent.id)),
+    ];
+    parts.extend(
+        [
+            AgentMark::Container,
+            AgentMark::StrandsBox,
+            AgentMark::DockerSandboxes,
+        ]
+        .map(|mark| (mark.label(), agent_mark_id(agent.id, mark))),
+    );
+    for (part, element) in parts {
+        if let Some(drawn) = window.try_find(element) {
+            assert_inside(drawn.bounds(), row, &format!("{what}: {part}"));
+        }
+    }
+    for (text, bounds) in texts_within(window, &id) {
+        assert_inside(bounds, row, &format!("{what}: {text}"));
+    }
+}
+
+/// At `scale`, with Claude Code the runtime's default, agy held and Codex
+/// unable to run, line 1 of each of the six kinds of row lies inside its
+/// row with the pane at 240, 130 and 100 px, and with the pane drawn
+/// narrower than its width in a window too narrow for it beside the center.
+fn assert_line_1_stays_inside_its_row(cx: &mut TestAppContext, scale: f64) {
+    let agents = six_kinds_of_line_1();
+    let (window, state) = open_at(cx, &agents, scale);
+    let programs = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        held(
+            program_entry(AgentProgram::Agy, ProgramState::Ok),
+            HoldReason::Refused,
+            None,
+        ),
+        program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+    ]);
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::AgentDefaultsLoaded(AgentDefaults::default()), cx);
+        state.dispatch(Action::ProgramsLoaded(programs), cx);
+    });
+    for width in [240., 130., 100.] {
+        state.update(cx, |state, cx| state.set_left_expanded_width(px(width), cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let pane = window.find(LEFT_PANE_ID).bounds().size.width;
+            assert_eq!(pane, px(width), "the pane is drawn as wide as asked");
+            for agent in &agents {
+                assert_line_1_inside(window, agent, &format!("{} at {width} px", agent.name));
+            }
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+    }
+    state.update(cx, |state, cx| state.set_left_expanded_width(px(240.), cx));
+    cx.simulate_window_resize(window.into(), size(px(560.), px(800.)));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let pane = window.find(LEFT_PANE_ID).bounds().size.width;
+        assert!(pane < px(240.), "the pane is drawn narrower: {pane:?}");
+        for agent in &agents {
+            assert_line_1_inside(window, agent, &format!("{} at {pane:?}", agent.name));
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    let kept = state.read_with(cx, |state, _| state.left_pane_layout().expanded_width);
+    assert_eq!(kept, px(240.), "the pane keeps its width");
+}
+
+#[gpui_kit::test]
+fn line_1_stays_inside_its_row_at_every_width(cx: &mut TestAppContext) {
+    assert_line_1_stays_inside_its_row(cx, 1.0);
+}
+
+#[gpui_kit::test]
+fn line_1_stays_inside_its_row_at_every_width_at_the_largest_text(cx: &mut TestAppContext) {
+    assert_line_1_stays_inside_its_row(cx, LARGEST);
+}
+
+#[gpui_kit::test]
+fn a_shape_lies_inside_its_row_at_the_smallest_text(cx: &mut TestAppContext) {
+    assert_a_shape_lies_inside_its_row(cx, SMALLEST);
+}
+
+#[gpui_kit::test]
+fn a_shape_lies_inside_its_row_at_the_largest_text(cx: &mut TestAppContext) {
+    assert_a_shape_lies_inside_its_row(cx, LARGEST);
+}
+
+/// Opens the shell at `scale` with `queued` Queued and Claude Code, the
+/// runtime's default, unable to run, shows the Intents pane and makes the
+/// right dock `dock_size` wide.
+fn open_a_blocked_card(
+    cx: &mut TestAppContext,
+    queued: &Intent,
+    scale: f64,
+    dock_size: Pixels,
+) -> WindowHandle<Root> {
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: connected_with_tabs(&[]),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let dock = shell.read_with(cx, |shell, _| shell.dock().clone());
+    let cannot_run = program_entry(AgentProgram::ClaudeCode, ProgramState::Unsupported);
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::IntentsLoaded(vec![queued.clone()]), cx);
+        state.dispatch(Action::ProgramsLoaded(status_of(vec![cannot_run])), cx);
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(RailEntry::Intents.element_id(), cx);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        dock.update(cx, |dock, cx| {
+            dock.set_dock_size(DockPlacement::Right, dock_size, window, cx)
+        });
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    window
+}
+
+/// At `scale`, with the Intents pane at its narrowest (the right dock at its
+/// least width) and Claude Code, the runtime's default, unable to run, the
+/// card of a Queued intent with no program of its own begins its meta with
+/// "Claude Code (cannot run)" and its state; the meta and each text painted
+/// in the card lie inside the card, and the card inside the list.
+fn assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppContext, scale: f64) {
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let window = open_a_blocked_card(cx, &queued, scale, MIN_DOCK_SIZE);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), px(16. * scale as f32), "the text scale");
+        let list = window.find(INTENT_LIST_ID).bounds();
+        assert!(
+            list.size.width <= MIN_DOCK_SIZE && list.size.width > px(80.),
+            "the pane is at its narrowest: {list:?}"
+        );
+        let id = intent_card_id(queued.id);
+        let card = window.find(id.clone()).bounds();
+        assert_inside(card, list, "the card");
+        let meta = window.within(id.clone()).find(CARD_META_ID);
+        assert!(
+            meta.value()
+                .is_some_and(|text| text.starts_with("Claude Code (cannot run) | Queued | ")),
+            "the meta begins with the default program, why, and the state: {:?}",
+            meta.value()
+        );
+        assert_inside(meta.bounds(), card, "the meta");
+        for (text, bounds) in texts_within(window, &id) {
+            assert_inside(bounds, card, &text);
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppContext) {
+    assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx, 1.0);
+}
+
+#[gpui_kit::test]
+fn an_intent_card_holds_its_meta_in_the_narrowest_pane_at_the_largest_text(
+    cx: &mut TestAppContext,
+) {
+    assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx, LARGEST);
+}
+
+/// `text_xs`, in rems: the size of a card's meta.
+const TEXT_XS: f32 = 0.75;
+
+/// How wide `text` is in one run of the theme's font at `rems` of the
+/// window's rem size: its width when nothing cuts it.
+fn run_width(window: &gpui_kit::Window, cx: &gpui_kit::App, text: &str, rems: f32) -> Pixels {
+    let mut style = window.text_style();
+    style.font_family = cx.theme().font_family.clone();
+    window
+        .text_system()
+        .shape_line(
+            text.to_owned().into(),
+            window.rem_size() * rems,
+            &[style.to_run(text.len())],
+            None,
+        )
+        .width
+}
+
+/// At the Intents pane's default width and 100% text, a blocked card shows
+/// its program's warning and its state whole: the meta up to the end of the
+/// later of the two, with the ellipsis a cut line ends with, is no wider than
+/// the meta's box. Claude Code is the longest program's name, "(cannot run)"
+/// the longer warning and "Queued" the longer state, so no blocked card
+/// needs more.
+#[gpui_kit::test]
+fn a_blocked_card_shows_its_warning_and_state_whole_at_the_default_width(cx: &mut TestAppContext) {
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let window = open_a_blocked_card(cx, &queued, 1.0, DEFAULT_RIGHT_DOCK_SIZE);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), px(16.), "100% text");
+        let list = window.find(INTENT_LIST_ID).bounds();
+        assert!(
+            list.size.width <= DEFAULT_RIGHT_DOCK_SIZE
+                && list.size.width > DEFAULT_RIGHT_DOCK_SIZE - px(8.),
+            "the pane is at its default width: {list:?}"
+        );
+        let meta = window.within(intent_card_id(queued.id)).find(CARD_META_ID);
+        let text = meta
+            .value()
+            .unwrap_or_else(|| panic!("the meta is drawn"))
+            .to_owned();
+        let end_of = |words: &str| {
+            text.find(words)
+                .map(|at| at + words.len())
+                .unwrap_or_else(|| panic!("the meta holds {words:?}: {text}"))
+        };
+        let lead = &text[..end_of("Claude Code (cannot run)").max(end_of("Queued"))];
+        let needed = run_width(window, cx, &format!("{lead}…"), TEXT_XS);
+        let room = meta.bounds().size.width;
+        assert!(
+            needed <= room,
+            "{lead:?} and the ellipsis need {needed:?}; the meta has {room:?}"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
 }
 
 /// At `scale`, the card of an agent on a branch of 200 characters, working

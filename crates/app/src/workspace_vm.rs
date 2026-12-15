@@ -33,11 +33,13 @@ use smithagents_core::text;
 
 use crate::link::LinkFailure;
 use crate::model::Connection;
-use crate::view_models::{agent_initial, connection_banner, BannerSeverity, BannerVm, DotStyle};
+use crate::view_models::{
+    agent_initial, connection_banner, BannerSeverity, BannerVm, DotFill, DotStyle,
+};
 use crate::workspaces::{
     workspace_folder, Kept, Place, PlaceRefused, RemoveRefused, Runtime, RuntimeEntry, RuntimeId,
-    RuntimeRef, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList, MAX_NAME_CHARS,
-    MAX_RUNTIMES,
+    RuntimeRef, RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
+    MAX_NAME_CHARS, MAX_RUNTIMES,
 };
 
 /// The page's heading.
@@ -601,6 +603,38 @@ pub fn runtime_to_show<'a>(
         .or_else(|| workspace.first_usable())
 }
 
+/// Whether `workspace` has two or more runtimes this version can use: then,
+/// and only then, the card's line is the Runtime selector, each runtime's
+/// shape is drawn and the labels name the runtime. A kept runtime does not
+/// count toward the two.
+fn shows_shapes(workspace: &Workspace) -> bool {
+    workspace.usable().count() >= 2
+}
+
+/// The shape the dots of runtime `id` of `workspace` are drawn in: the
+/// circle while `workspace` has fewer than two usable runtimes (as
+/// [`selector_vm`] counts them) or `id` is none of them; else that
+/// runtime's [`Runtime::shape`].
+pub fn runtime_shape(workspace: &Workspace, id: &RuntimeId) -> RuntimeShape {
+    if !shows_shapes(workspace) {
+        return RuntimeShape::Circle;
+    }
+    workspace
+        .find(id)
+        .map_or(RuntimeShape::Circle, |runtime| runtime.shape)
+}
+
+/// How an agent's and an intent's labels name runtime `id` of `workspace`,
+/// after the state: [`runtime_in_sentence`] of it while `workspace` has two
+/// or more usable runtimes (as [`runtime_shape`] counts them); else, or when
+/// `id` is none of them, `None`.
+pub fn runtime_spoken(workspace: &Workspace, id: &RuntimeId) -> Option<String> {
+    if !shows_shapes(workspace) {
+        return None;
+    }
+    workspace.find(id).map(runtime_in_sentence)
+}
+
 /// Its name as [`shown_name`] cleans it, else (no name, or nothing of it
 /// left) its default ([`runtime_default_name`]). The runtime keeps its name
 /// as read: only what is shown is cleaned.
@@ -617,6 +651,7 @@ pub fn shown_name_at(name: Option<String>, place: &Place) -> String {
         connect: true,
         place: place.clone(),
         isolation: None,
+        shape: RuntimeShape::Circle,
     })
 }
 
@@ -801,6 +836,10 @@ pub struct RuntimeRowVm {
     /// The other runtimes' shown names ([`other_shown_names`]), which the
     /// Edit form checks against.
     pub others: Vec<String>,
+    /// The shape its row starts with ([`runtime_shape`]): `Some` for a
+    /// runtime this version can use while its Workspace has two or more
+    /// such runtimes; `None` otherwise.
+    pub shape: Option<RuntimeShape>,
     /// The question before it is removed: its title.
     pub remove_title: String,
     /// What that question says stays ([`remove_runtime_text`]), and after it
@@ -863,6 +902,7 @@ pub fn workspace_rows(
             let usable = workspace.first_usable().is_some();
             let is_open = usable && &workspace.id == open;
             let several = workspace.runtimes().len() > 1;
+            let shapes = shows_shapes(workspace);
             let has_this_computer = workspace
                 .usable()
                 .any(|runtime| runtime.place == Place::ThisComputer);
@@ -874,11 +914,18 @@ pub fn workspace_rows(
                 .enumerate()
                 .map(|(index, entry)| {
                     let is_shown = is_open && entry.id() == Some(shown);
+                    let shape = match entry {
+                        RuntimeEntry::Known(runtime) if shapes => {
+                            Some(runtime_shape(workspace, &runtime.id))
+                        }
+                        _ => None,
+                    };
                     let mut row = runtime_row(
                         entry,
                         (index, several, is_shown),
                         keys[index].clone(),
                         &names,
+                        shape,
                     );
                     set_remove(&mut row, list, workspace, entry, app_home);
                     row
@@ -977,13 +1024,16 @@ fn row_keys(workspace: &Workspace) -> Vec<String> {
 
 /// The row of `entry`: `(index, several, is_shown)` are its place among its
 /// Workspace's runtimes, whether it has several, and whether the open
-/// Workspace's shell shows it; `key` is [`RuntimeRowVm::key`] and `names`
-/// the shown names of all the Workspace's runtimes ([`shown_names`]).
+/// Workspace's shell shows it; `key` is [`RuntimeRowVm::key`], `names`
+/// the shown names of all the Workspace's runtimes ([`shown_names`]) and
+/// `shape` what a runtime this version can use starts with
+/// ([`RuntimeRowVm::shape`]).
 fn runtime_row(
     entry: &RuntimeEntry,
     (index, several, is_shown): (usize, bool, bool),
     key: String,
     names: &[String],
+    shape: Option<RuntimeShape>,
 ) -> RuntimeRowVm {
     let shown = names[index].clone();
     let mut others = names.to_vec();
@@ -1017,6 +1067,7 @@ fn runtime_row(
                 },
                 shown,
                 others,
+                shape,
                 remove_title: String::new(),
                 remove_text: String::new(),
                 local_folder: None,
@@ -1047,6 +1098,7 @@ fn runtime_row(
                     daemon: false,
                 },
                 others,
+                shape: None,
                 remove_title: String::new(),
                 remove_text: String::new(),
                 local_folder: None,
@@ -1111,7 +1163,7 @@ pub fn card_status_of(banner: Option<&BannerVm>) -> CardStatus {
     }
 }
 
-/// Filled, not dimmed: "status-ok", "status-warn", "status-error".
+/// Solid, not dimmed: "status-ok", "status-warn", "status-error".
 pub fn card_dot(status: CardStatus) -> DotStyle {
     let token = match status {
         CardStatus::Connected => "status-ok",
@@ -1120,10 +1172,20 @@ pub fn card_dot(status: CardStatus) -> DotStyle {
     };
     DotStyle {
         token,
-        filled: true,
+        fill: DotFill::Solid,
         dimmed: false,
     }
 }
+
+/// The dot a runtime's name starts with in the Runtime selector's menu, the
+/// runtime's popover and the start page's rows, drawn in the runtime's
+/// shape: solid, "muted-foreground", never dimmed. It says which shape is
+/// which runtime's, not a state.
+pub const LEGEND_DOT_STYLE: DotStyle = DotStyle {
+    token: "muted-foreground",
+    fill: DotFill::Solid,
+    dimmed: false,
+};
 
 /// What the card shows for the open Workspace: its button (the dot, the
 /// name, the menu) and, under it, its runtime's line, whose popover says,
@@ -1196,6 +1258,11 @@ pub struct CardVm {
     /// The compact card's runtime marker: [`agent_initial`] of the shown
     /// runtime's shown name.
     pub runtime_initial: String,
+    /// The shown runtime's shape ([`runtime_shape`]), which the selector's
+    /// dot, the compact card's runtime marker and the popover's runtime line
+    /// draw: `Some` when the Workspace has two or more runtimes this version
+    /// can use, as [`Self::selector`] is.
+    pub shape: Option<RuntimeShape>,
 }
 
 /// The Runtime selector's last item: it shows the page.
@@ -1215,6 +1282,10 @@ pub struct SelectorRowVm {
     pub runtime: Option<RuntimeId>,
     /// It is the runtime shown.
     pub checked: bool,
+    /// The shape the row starts with ([`runtime_shape`]): `Some` for a
+    /// runtime this version can use, `None` for one it cannot, whose row
+    /// starts with an empty box of the shape's size.
+    pub shape: Option<RuntimeShape>,
 }
 
 /// The Runtime selector as a menu: the Workspace's usable runtimes in their
@@ -1228,7 +1299,7 @@ pub struct SelectorVm {
 /// `None`: the selector is the line, as built. `shown` is the runtime the
 /// shell shows.
 pub fn selector_vm(workspace: &Workspace, shown: &RuntimeId) -> Option<SelectorVm> {
-    if workspace.usable().count() < 2 {
+    if !shows_shapes(workspace) {
         return None;
     }
     let (names, keys) = (shown_names(workspace), row_keys(workspace));
@@ -1239,12 +1310,14 @@ pub fn selector_vm(workspace: &Workspace, shown: &RuntimeId) -> Option<SelectorV
             label: names[index].clone(),
             checked: runtime.id == *shown,
             runtime: Some(runtime.id.clone()),
+            shape: Some(runtime_shape(workspace, &runtime.id)),
         },
         RuntimeEntry::Kept { why, .. } => SelectorRowVm {
             key: keys[index].clone(),
             label: format!("{} · {}", names[index], kept_text(why)),
             runtime: None,
             checked: false,
+            shape: None,
         },
     };
     let (usable, kept): (Vec<usize>, Vec<usize>) =
@@ -1362,9 +1435,11 @@ pub fn card_vm(
         }
     };
     let state = card_status_text(status);
+    let selector = selector_vm(workspace, shown);
     let card = CardVm {
         initial: agent_initial(&name),
-        selector: selector_vm(workspace, shown),
+        shape: selector.is_some().then(|| runtime_shape(workspace, shown)),
+        selector,
         runtime_initial: agent_initial(&first.map(runtime_shown_name).unwrap_or_default()),
         tooltip: String::new(),
         a11y_label: format!("Workspace {name}, {state}"),

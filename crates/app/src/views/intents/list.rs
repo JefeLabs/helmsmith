@@ -6,9 +6,10 @@
 //! its detail. It shows a bar in the agent's color (a Sent intent whose agent
 //! is open; else the card's border color), the status dot, the slug, the
 //! title, the meta line (which names a Sent intent's agent's program, and a
-//! Queued intent's own when it is not the runtime's default) and the body's
-//! first heading and line. Every word comes from [`intent_cards`]; the views
-//! derive no text.
+//! Queued intent's own when it is not the runtime's default or is warned of;
+//! a warned program's words, then the intent's state, lead it) and the
+//! body's first heading and line. Every word comes from [`intent_cards`];
+//! the views derive no text.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,7 +19,7 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, rems, Anchor, Context, FontWeight, InteractiveElement as _, IntoElement,
+    div, px, rems, Anchor, App, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity,
 };
@@ -29,8 +30,9 @@ use super::{
     INTENTS_FILTER_ID, INTENTS_NEW_ID, INTENTS_TITLE_ID, INTENT_LIST_ID, TITLE,
 };
 use crate::intent_vm::{intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice};
-use crate::views::agents::status_dot;
 use crate::views::pane_heading;
+use crate::views::row_programs::row_programs;
+use crate::views::status_dot::status_dot;
 
 /// The filter button's tooltip and accessible name.
 const FILTER_LABEL: &str = "Filter";
@@ -53,13 +55,16 @@ impl IntentsPane {
             let intents = intents_state.intents();
             let agents = self.services.agents.read(cx).agents();
             let conn = self.services.connection.read(cx);
+            let meta = self.services.meta.read(cx);
             (
                 intent_cards_for(
                     &intents,
                     &agents,
                     self.filter,
                     conn.now(),
-                    intents_state.default_program(),
+                    &row_programs(meta, intents_state, conn),
+                    meta.shown_shape(),
+                    meta.shown_in_sentence().as_deref(),
                 ),
                 list_empty_text_for(
                     &intents,
@@ -170,6 +175,7 @@ impl IntentsPane {
             .accent_hue
             .and_then(|hue| paint.accent(hue))
             .unwrap_or(paint.border);
+        let dot = intent_card_dot(&card, paint, cx);
         h_flex()
             .id(intent_card_id(id))
             .role(Role::Button)
@@ -210,11 +216,7 @@ impl IntentsPane {
                             .min_w_0()
                             .gap_1p5()
                             .items_center()
-                            .child(
-                                status_dot(card.dot, CARD_DOT, paint.token(card.dot.token, cx))
-                                    .id(CARD_DOT_ID)
-                                    .test_support(),
-                            )
+                            .child(dot)
                             .child(
                                 Tag::secondary()
                                     .small()
@@ -266,6 +268,18 @@ impl IntentsPane {
                     }),
             )
     }
+}
+
+/// `card`'s status dot, in its shape and its dot's colour.
+fn intent_card_dot(card: &IntentCardVm, paint: &Paint, cx: &App) -> impl IntoElement {
+    status_dot(
+        card.dot,
+        card.shape,
+        CARD_DOT,
+        paint.token(card.dot.token, cx),
+    )
+    .id(CARD_DOT_ID)
+    .test_support()
 }
 
 /// The filter menu, labelled "Show": the five choices, the current one

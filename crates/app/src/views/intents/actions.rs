@@ -6,8 +6,9 @@
 //!   queue the intent (it starts an agent when a slot is free).
 //! - Queued: "Program:" and its menu, then why it has not started yet
 //!   ([`queued_reason`]: a dependency, an intent or agent that holds its
-//!   plain folder, its program's sign-in, a limit that holds it, or the slot
-//!   limit).
+//!   plain folder, its program's sign-in, its program held or unable to run,
+//!   a limit that holds it, or the slot limit), never the slot limit while
+//!   its card's dot says its program is held or cannot run.
 //! - The Program menu: `Default (…)`, naming the runtime's default program,
 //!   then every program, the intent's choice checked; one that cannot run
 //!   agents is disabled, with its line, and never sent. A choice asks the
@@ -89,6 +90,7 @@ use crate::view_models::NOT_CONNECTED_TEXT;
 use crate::views::input_form::menu_entry_with_line;
 use crate::views::model_text::opens_a_link;
 use crate::views::question::{self, Question};
+use crate::views::row_programs::row_programs;
 use crate::views::settings::open_secrets_button;
 
 /// Element id of the Send button.
@@ -330,11 +332,14 @@ impl IntentsPane {
                 let intents_state = self.services.intents.read(cx);
                 let agents_state = self.services.agents.read(cx);
                 let conn = self.services.connection.read(cx);
+                // The warnings the card's dot reads, so the two agree.
+                let programs = row_programs(self.services.meta.read(cx), intents_state, conn);
                 let holds = Holds {
                     limits: intents_state.limits(),
                     sign_ins: self.services.sign_ins.read(cx).sign_ins(),
                     programs: intents_state.programs(),
                     default_program: intents_state.default_program(),
+                    warnings: &programs.warnings,
                 };
                 let reason = queued_reason_for(
                     &intents_state.intents(),

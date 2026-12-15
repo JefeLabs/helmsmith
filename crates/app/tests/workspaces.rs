@@ -1564,9 +1564,10 @@ fn a_runtime_s_kept_isolation_is_written_read_back_and_removed() {
         .unwrap();
     store.save(&list).unwrap();
     let file = read_json(&store.path());
+    // Studio has two runtimes: each ends with its shape.
     assert_eq!(
         file["workspaces"][1]["runtime"],
-        json!({"kind": "local", "isolation": "container"})
+        json!({"kind": "local", "isolation": "container", "shape": "circle"})
     );
     assert_eq!(
         file["workspaces"][1]["more_runtimes"][0]["isolation"], "container",
@@ -1598,7 +1599,10 @@ fn a_runtime_s_kept_isolation_is_written_read_back_and_removed() {
     }
     store.save(&loaded).unwrap();
     let file = read_json(&store.path());
-    assert_eq!(file["workspaces"][1]["runtime"], json!({"kind": "local"}));
+    assert_eq!(
+        file["workspaces"][1]["runtime"],
+        json!({"kind": "local", "shape": "circle"})
+    );
     assert!(
         file["workspaces"][1]["more_runtimes"][0]
             .get("isolation")

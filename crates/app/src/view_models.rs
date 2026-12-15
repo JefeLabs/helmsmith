@@ -25,6 +25,7 @@ use crate::link::{LinkError, LinkErrorKind, LinkFailure};
 use crate::model::{Connection, ShellModel};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
+use crate::workspaces::RuntimeShape;
 
 /// How the connection banner is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,41 +335,86 @@ pub fn state_label(kind: StateKind) -> &'static str {
     }
 }
 
-/// How a state's status dot is drawn. The shape is a second cue next to the
-/// color, so no state is told apart by color alone (in the dark theme
-/// `status-info` and `muted-foreground` are close).
+/// How a state's status dot is drawn. The fill is a second cue next to the
+/// color, so no state is told apart by color alone: green, yellow and red
+/// differ only in hue, which not everyone sees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DotStyle {
     /// The theme token the dot (or its ring) paints with.
     pub token: &'static str,
-    /// A filled dot; `false` draws a hollow ring.
-    pub filled: bool,
+    /// How much of the dot is painted.
+    pub fill: DotFill,
     /// Drawn at reduced opacity.
     pub dimmed: bool,
 }
 
-/// The status dot of a state:
-/// - idle: a hollow ring in `muted-foreground`;
-/// - working: a filled `status-info` dot;
+/// How much of a status dot's outline is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DotFill {
+    /// All of it.
+    Solid,
+    /// The outline with a hole at half its size, about the box's centre.
+    Ring,
+    /// Solid below the box's centre, the ring above it.
+    Half,
+    /// Solid, but for an unpainted band [`SPLIT_BAND`] of the box tall
+    /// across the middle of the outline's height.
+    Split,
+}
+
+impl DotFill {
+    /// Its text, as in a dot's id: "solid", "ring", "half" or "split".
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DotFill::Solid => "solid",
+            DotFill::Ring => "ring",
+            DotFill::Half => "half",
+            DotFill::Split => "split",
+        }
+    }
+}
+
+/// Split's unpainted band, as a share of the dot's box.
+pub const SPLIT_BAND: f32 = 0.25;
+
+/// The status dot of a state, its color in four: green while the agent
+/// works, yellow while it waits for the person's next message, red when it
+/// stopped unexpectedly, clear while idle. Each state has a fill of its own:
+/// - idle: a `muted-foreground` ring;
+/// - working: a solid `status-ok` dot;
 /// - quiet (a turn is running but silent): the working dot, dimmed;
-/// - done: a filled `status-ok` dot;
-/// - dead: a filled `status-error` dot.
+/// - done (it waits for the person's input): a `status-warn` dot, solid
+///   below its centre and a ring above it;
+/// - dead (stopped unexpectedly): a solid `status-error` dot cut across by
+///   an unpainted band.
 ///
-/// Only the red, yellow and green hues are reserved for status (agent colors
-/// avoid them; the agent palette does include blues). `status-info` is the
-/// theme's low-chroma info color.
+/// Done stays yellow until the next message starts a turn, when the daemon
+/// makes the agent working. Only the red, yellow and green hues are reserved
+/// for status (agent colors avoid them). An agent's own dot is
+/// [`agent_dot`]: a blocked agent, idle or done while its program is held or
+/// cannot run, takes the stopped one's red.
 pub fn state_dot(kind: StateKind) -> DotStyle {
-    let (token, filled, dimmed) = match kind {
-        StateKind::Idle => ("muted-foreground", false, false),
-        StateKind::Working => ("status-info", true, false),
-        StateKind::Quiet => ("status-info", true, true),
-        StateKind::Done => ("status-ok", true, false),
-        StateKind::Dead => ("status-error", true, false),
+    let (token, fill, dimmed) = match kind {
+        StateKind::Idle => ("muted-foreground", DotFill::Ring, false),
+        StateKind::Working => ("status-ok", DotFill::Solid, false),
+        StateKind::Quiet => ("status-ok", DotFill::Solid, true),
+        StateKind::Done => ("status-warn", DotFill::Half, false),
+        StateKind::Dead => ("status-error", DotFill::Split, false),
     };
     DotStyle {
         token,
-        filled,
+        fill,
         dimmed,
+    }
+}
+
+/// An agent's status dot: while `kind` is idle or done and `warning` says its
+/// program is held or cannot run, the agent is blocked and its dot is the
+/// stopped one's; else [`state_dot`]`(kind)`.
+pub fn agent_dot(kind: StateKind, warning: Option<ProgramWarning>) -> DotStyle {
+    match (kind, warning) {
+        (StateKind::Idle | StateKind::Done, Some(_)) => state_dot(StateKind::Dead),
+        _ => state_dot(kind),
     }
 }
 
@@ -386,14 +432,23 @@ pub struct AgentRowVm {
     pub initial: String,
     pub state_label: &'static str,
     pub state_kind: StateKind,
+    /// Its status dot ([`agent_dot`]): its state's, but blocked's (the
+    /// stopped agent's) while it is idle or done and its program is held or
+    /// cannot run.
+    pub dot: DotStyle,
+    /// The shape its dot is drawn in: its runtime's, while its Workspace has
+    /// two or more usable runtimes; else the circle.
+    pub shape: RuntimeShape,
     /// The agent color's hue in degrees, unchanged; the theme supplies the
     /// lightness and chroma.
     pub accent_hue: f32,
     pub selected: bool,
     pub has_open_tab: bool,
-    /// "<name>, <program>, <state label>", then ", <mark>" for each mark and
-    /// ", <intent title>" when there is one: the accessibility label of the
-    /// row and of the compact marker, so colliding initials are told apart.
+    /// "<name>, <program>, <state label>", then ", on <runtime>" while its
+    /// Workspace has two or more usable runtimes, then ", <mark>" for each
+    /// mark and ", <intent title>" when there is one: the accessibility label
+    /// of the row and of the compact marker, so colliding initials are told
+    /// apart.
     /// It names the program whether or not line 1 draws it, as "<program> is
     /// held" or "<program> cannot run" while it is warned of.
     pub a11y_label: String,
@@ -407,19 +462,45 @@ pub struct AgentRowVm {
     pub program: Option<RowProgramVm>,
 }
 
-/// The program's name as line 1 draws it, after the agent's name and before the marks.
+/// The program as line 1 draws it, after the agent's name and before the
+/// marks: its name, and why it is warned of in words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowProgramVm {
     pub name: &'static str,
     /// The theme token it is drawn in: "status-warn" or "muted-foreground".
     pub token: &'static str,
+    /// Why it is warned of: held, or it cannot run; `None` while it is fine.
+    pub warning: Option<ProgramWarning>,
 }
 
 impl RowProgramVm {
-    /// Whether the program is warned of: drawn in `status-warn`, after the
-    /// warning mark, so its colour is not the only cue.
+    /// Whether the program is warned of: drawn in `status-warn`, its words
+    /// ([`RowProgramVm::text`]) saying why, so its colour is not the only
+    /// cue.
     pub fn warned(&self) -> bool {
-        self.token == PROGRAM_WARN_TOKEN
+        self.warning.is_some()
+    }
+
+    /// What line 1 draws: "<name> (held)", "<name> (cannot run)", or the
+    /// name alone ([`program_text`]).
+    pub fn text(&self) -> String {
+        program_text(self.name, self.warning)
+    }
+
+    /// What line 1 draws of the program once its name has gone from a
+    /// narrow row: "(held)" or "(cannot run)"; `None` while it is fine.
+    pub fn warning_text(&self) -> Option<String> {
+        self.warning.map(|warning| format!("({})", warning.word()))
+    }
+}
+
+/// A program's name as an agent's row (line 1) and its chat's header draw
+/// it: `"<name> (held)"` or `"<name> (cannot run)"` while `warning` says why
+/// it is warned of, else the name alone.
+pub fn program_text(name: &str, warning: Option<ProgramWarning>) -> String {
+    match warning {
+        Some(warning) => format!("{name} ({})", warning.word()),
+        None => name.to_owned(),
     }
 }
 
@@ -439,6 +520,15 @@ impl ProgramWarning {
     pub fn words(self) -> &'static str {
         match self {
             Self::Held => "is held",
+            Self::CannotRun => "cannot run",
+        }
+    }
+
+    /// The word line 1 puts in brackets after the program's name: "held" or
+    /// "cannot run".
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Held => "held",
             Self::CannotRun => "cannot run",
         }
     }
@@ -479,9 +569,9 @@ impl RowPrograms {
         self.warning(program).map(|(_, line)| line.as_str())
     }
 
-    /// Why `program` is in `warnings`, if it is.
+    /// Why `program` is in `warnings`, if it is ([`warning_kind_in`]).
     pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
-        self.warning(program).map(|(kind, _)| *kind)
+        warning_kind_in(&self.warnings, program)
     }
 
     /// `program`'s sentence in `notes`, if it has one.
@@ -501,17 +591,33 @@ impl RowPrograms {
     }
 }
 
+/// Why `program` is in `warnings` (each program held or not usable, as
+/// [`RowPrograms::warnings`] holds them), if it is: what makes an agent's or
+/// an intent's dot blocked, and what a queued intent's waiting sentence says
+/// of its program, so the two never disagree.
+pub fn warning_kind_in(
+    warnings: &[(AgentProgram, ProgramWarning, String)],
+    program: AgentProgram,
+) -> Option<ProgramWarning> {
+    warnings
+        .iter()
+        .find(|(listed, _, _)| *listed == program)
+        .map(|(_, kind, _)| *kind)
+}
+
 /// The token line 1 draws a warned program's name in.
 const PROGRAM_WARN_TOKEN: &str = "status-warn";
 /// The token line 1 draws the name of a program other than the default in.
 const PROGRAM_MUTED_TOKEN: &str = "muted-foreground";
 
-/// How line 1 draws `program`'s name: in [`PROGRAM_WARN_TOKEN`] while
-/// `programs` warns of it, whether or not it is the default; else in
+/// How line 1 draws `program`'s name: in [`PROGRAM_WARN_TOKEN`], with why in
+/// words ([`RowProgramVm::text`]), while `programs` warns of it, whether or
+/// not it is the default; else in
 /// [`PROGRAM_MUTED_TOKEN`] while the defaults are read and name another
 /// program; else not at all.
 fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgramVm> {
-    let token = if programs.warning_of(program).is_some() {
+    let warning = programs.warning_kind_of(program);
+    let token = if warning.is_some() {
         PROGRAM_WARN_TOKEN
     } else if programs.default.is_some_and(|default| default != program) {
         PROGRAM_MUTED_TOKEN
@@ -521,6 +627,7 @@ fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgr
     Some(RowProgramVm {
         name: program.name(),
         token,
+        warning,
     })
 }
 
@@ -534,6 +641,8 @@ impl std::fmt::Debug for AgentRowVm {
             .field("initial", &self.initial)
             .field("state_label", &self.state_label)
             .field("state_kind", &self.state_kind)
+            .field("dot", &self.dot)
+            .field("shape", &self.shape)
             .field("accent_hue", &self.accent_hue)
             .field("selected", &self.selected)
             .field("has_open_tab", &self.has_open_tab)
@@ -603,7 +712,8 @@ pub fn agent_rows(model: &ShellModel) -> Vec<AgentRowVm> {
 /// Every open agent in `agents`'s order. `intent_title` gives the title of
 /// the intent an agent was started for, `None` when the app does not have
 /// that intent; it is asked only for an agent with an intent. Nothing is
-/// known of the programs: line 1 draws no program's name.
+/// known of the programs: line 1 draws no program's name. Every dot is the
+/// circle, and no label names a runtime.
 pub fn agent_rows_from<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
@@ -616,18 +726,23 @@ pub fn agent_rows_from<'a>(
         tabs,
         intent_title,
         &RowPrograms::default(),
+        RuntimeShape::Circle,
+        None,
     )
 }
 
 /// [`agent_rows_from`], each row with what `programs` says of its agent's
 /// program: its name on line 1 ([`AgentRowVm::program`]), and whether its
-/// label says it is held or cannot run.
+/// label says it is held or cannot run; each dot drawn in `shape`; and each
+/// label naming `runtime`, when given, after the state.
 pub fn agent_rows_with<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
     tabs: &[AgentId],
     intent_title: impl Fn(IntentId) -> Option<String>,
     programs: &RowPrograms,
+    shape: RuntimeShape,
+    runtime: Option<&str>,
 ) -> Vec<AgentRowVm> {
     agents
         .into_iter()
@@ -647,6 +762,8 @@ pub fn agent_rows_with<'a>(
                 initial: agent_initial(&agent.name),
                 state_label: state_label(kind),
                 state_kind: kind,
+                dot: agent_dot(kind, programs.warning_kind_of(agent.program)),
+                shape,
                 accent_hue: agent.color.h,
                 selected: selected == Some(agent.id),
                 has_open_tab: tabs.contains(&agent.id),
@@ -655,6 +772,7 @@ pub fn agent_rows_with<'a>(
                     agent.program,
                     programs.warning_kind_of(agent.program),
                     kind,
+                    runtime,
                     &marks,
                     title.as_deref(),
                 ),
@@ -669,15 +787,16 @@ pub fn agent_rows_with<'a>(
 /// What a blank name reads as in labels.
 const UNNAMED: &str = "Unnamed agent";
 
-/// "<name>, <program>, <state label>", then ", <mark>" for each mark, then
-/// ", <title>" when there is an intent title. A warned program reads
-/// "<program> is held" or "<program> cannot run" ([`ProgramWarning::words`]),
-/// never its warning's sentence.
+/// "<name>, <program>, <state label>", then ", on <runtime>" when `runtime`
+/// is given, then ", <mark>" for each mark, then ", <title>" when there is an
+/// intent title. A warned program reads "<program> is held" or "<program>
+/// cannot run" ([`ProgramWarning::words`]), never its warning's sentence.
 fn agent_label(
     name: &str,
     program: AgentProgram,
     warning: Option<ProgramWarning>,
     kind: StateKind,
+    runtime: Option<&str>,
     marks: &[AgentMark],
     title: Option<&str>,
 ) -> String {
@@ -693,6 +812,10 @@ fn agent_label(
     }
     label.push_str(", ");
     label.push_str(state_label(kind));
+    if let Some(runtime) = runtime {
+        label.push_str(", on ");
+        label.push_str(runtime);
+    }
     for mark in marks {
         label.push_str(", ");
         label.push_str(mark.label());

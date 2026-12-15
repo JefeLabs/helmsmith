@@ -103,7 +103,7 @@ A tool is checked only once it is the default or an agent runs in it; until then
 
 An agent in a container takes no sandbox, and New agent offers none under a Container default; a request for one is refused with `A container already keeps the agent apart; a sandbox guards a folder or a worktree.`
 
-A sandbox is chosen when the agent is made, and the agent keeps it for its life. Its row and the bar above its chat carry its mark: `Strands Box` or `Docker Sandboxes`.
+A sandbox is chosen when the agent is made, and the agent keeps it for its life. The bar above its chat carries its mark, `Strands Box` or `Docker Sandboxes`, and so does its row while the row has room for it ([an agent's row](agent-programs.md#an-agents-row)).
 
 ## Strands Box
 

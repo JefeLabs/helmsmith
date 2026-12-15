@@ -65,8 +65,10 @@ use crate::view_models::{
 };
 use crate::views::command_slot::ShellCommandHost;
 use crate::views::rail::RailEntry;
-use crate::workspace_vm::{shown_name_or_id, THIS_COMPUTER_IN_SENTENCE};
-use crate::workspaces::{Place, Runtime, RuntimeId, Workspace, BUILT_IN_NAME};
+use crate::workspace_vm::{
+    runtime_shape, runtime_spoken, shown_name_or_id, THIS_COMPUTER_IN_SENTENCE,
+};
+use crate::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, Workspace, BUILT_IN_NAME};
 
 use super::chats::ChatsState;
 use super::facade::ShellState;
@@ -223,6 +225,23 @@ impl WorkspaceMeta {
     pub fn shown_runtime(&self) -> Option<&Runtime> {
         let shown = self.shown.as_ref()?;
         self.workspace.as_ref()?.find(shown)
+    }
+
+    /// The shape the shown runtime's dots are drawn in ([`runtime_shape`]):
+    /// the circle before `set_workspace`, or while the Workspace has fewer
+    /// than two usable runtimes.
+    pub fn shown_shape(&self) -> RuntimeShape {
+        match (&self.workspace, &self.shown) {
+            (Some(workspace), Some(shown)) => runtime_shape(workspace, shown),
+            _ => RuntimeShape::Circle,
+        }
+    }
+
+    /// How the agents' and intents' labels name the shown runtime
+    /// ([`runtime_spoken`]): `None` before `set_workspace`, or while the
+    /// Workspace has fewer than two usable runtimes.
+    pub fn shown_in_sentence(&self) -> Option<String> {
+        runtime_spoken(self.workspace.as_ref()?, self.shown.as_ref()?)
     }
 
     /// The open Workspace is now `workspace`, as the list holds it, shown at

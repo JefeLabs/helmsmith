@@ -11,23 +11,29 @@ use common::ui::agent;
 use smithagents_app::intent_vm::*;
 use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
+use smithagents_app::programs_vm::program_warnings;
 use smithagents_app::secrets_vm::{sends_to_secrets, OPEN_SECRETS_LABEL, SEE_SECRETS};
-use smithagents_app::view_models::{DotStyle, DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT};
+use smithagents_app::sign_ins_vm::Where;
+use smithagents_app::view_models::{
+    state_dot, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT,
+    NOT_CONNECTED_TEXT,
+};
+use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase};
 use smithagents_core::limits::{Hold, LimitsStatus, MachineStatus, PeriodUsage, UsageStatus};
-use smithagents_core::program::{HoldReason, ProgramState};
+use smithagents_core::program::{HoldReason, ProgramState, ProgramStatus};
 use smithagents_core::sign_ins::{SignInChoice, SignInHoldReason, SignInsOverview};
 
 fn utc(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
 }
 
-fn dot(token: &'static str, filled: bool, dimmed: bool) -> DotStyle {
+fn dot(token: &'static str, fill: DotFill, dimmed: bool) -> DotStyle {
     DotStyle {
         token,
-        filled,
+        fill,
         dimmed,
     }
 }
@@ -207,11 +213,23 @@ fn a_card_names_a_program_that_is_not_the_default() {
     let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
     queued.program = Some(AgentProgram::Agy);
     let parts = |default| -> Vec<String> {
-        intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, default)[0]
-            .meta
-            .split(" | ")
-            .map(str::to_owned)
-            .collect()
+        let programs = RowPrograms {
+            default: Some(default),
+            ..RowPrograms::default()
+        };
+        intent_cards_for(
+            &[&queued],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            &programs,
+            Circle,
+            None,
+        )[0]
+        .meta
+        .split(" | ")
+        .map(str::to_owned)
+        .collect()
     };
     // Right after the intent's state word.
     assert_eq!(&parts(AgentProgram::ClaudeCode)[1..3], ["Queued", "agy"]);
@@ -219,6 +237,33 @@ fn a_card_names_a_program_that_is_not_the_default() {
         .iter()
         .any(|part| part == "agy"));
     assert!(!parts(AgentProgram::Agy).iter().any(|part| part == "agy"));
+}
+
+#[test]
+fn a_card_carries_the_shape_it_is_given() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let sent = sent_by("Fix zoom", 5, &mercury);
+    let queued = intent("fix-pan", IntentState::Queued, Phase::Review);
+    let cards = intent_cards_for(
+        &[&sent, &queued],
+        &[&mercury],
+        IntentFilterChoice::All,
+        now,
+        &RowPrograms::default(),
+        Triangle,
+        None,
+    );
+    let shapes: Vec<_> = cards.iter().map(|card| card.shape).collect();
+    assert_eq!(shapes, [Triangle, Triangle]);
+    // The model's cards know nothing of the runtimes: circles.
+    let model = model_with(vec![queued.clone()], vec![], vec![]);
+    assert_eq!(
+        intent_cards(&model, IntentFilterChoice::All, now)[0].shape,
+        Circle
+    );
 }
 
 #[test]
@@ -239,7 +284,12 @@ fn a_sent_card_always_names_its_agents_program() {
             &[&mercury, &venus],
             IntentFilterChoice::All,
             now,
-            default,
+            &RowPrograms {
+                default: Some(default),
+                ..RowPrograms::default()
+            },
+            Circle,
+            None,
         );
         assert_eq!(cards.len(), 2);
         // Each agent's own program, after the state word and before the
@@ -259,6 +309,391 @@ fn a_sent_card_always_names_its_agents_program() {
             "{default:?}: {meta}"
         );
     }
+}
+
+#[test]
+fn a_queued_card_names_its_program_against_the_programs_default() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    queued.program = Some(AgentProgram::Agy);
+    let names_agy = |default: Option<AgentProgram>| {
+        let programs = RowPrograms {
+            default,
+            ..RowPrograms::default()
+        };
+        let cards = intent_cards_for(
+            &[&queued],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            &programs,
+            Circle,
+            None,
+        );
+        cards[0].meta.split(" | ").any(|part| part == "agy")
+    };
+    assert!(names_agy(Some(AgentProgram::ClaudeCode)));
+    assert!(
+        names_agy(None),
+        "the defaults not read: against the default program"
+    );
+    assert!(!names_agy(Some(AgentProgram::Agy)), "agy is the default");
+}
+
+/// `program` held, with `default` the runtime's default program.
+fn held_programs(program: AgentProgram, default: Option<AgentProgram>) -> RowPrograms {
+    RowPrograms {
+        default,
+        warnings: vec![(
+            program,
+            ProgramWarning::Held,
+            format!("{} is held: it refused its sign-in.", program.name()),
+        )],
+        ..RowPrograms::default()
+    }
+}
+
+#[test]
+fn a_queued_card_reads_its_program_s_warning() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let blocked = state_dot(StateKind::Dead);
+    let clear = dot("muted-foreground", DotFill::Ring, false);
+    let dot_of = |intent: &Intent, programs: &RowPrograms| {
+        intent_cards_for(
+            &[intent],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+            None,
+        )[0]
+        .dot
+    };
+    let mut of_agy = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    of_agy.program = Some(AgentProgram::Agy);
+    assert_eq!(
+        dot_of(&of_agy, &held_programs(AgentProgram::Agy, None)),
+        blocked
+    );
+    assert_eq!(
+        dot_of(&of_agy, &held_programs(AgentProgram::ClaudeCode, None)),
+        clear,
+        "another program held"
+    );
+    // With no program of its own, the runtime's default.
+    let of_default = intent("fix-pan", IntentState::Queued, Phase::Review);
+    let agy = Some(AgentProgram::Agy);
+    assert_eq!(
+        dot_of(&of_default, &held_programs(AgentProgram::Agy, agy)),
+        blocked
+    );
+    assert_eq!(
+        dot_of(&of_default, &held_programs(AgentProgram::ClaudeCode, agy)),
+        clear,
+        "a program other than the default held"
+    );
+}
+
+#[test]
+fn a_sent_card_s_dot_is_its_agent_s_blocked_too() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Done, false);
+    let sent = sent_by("Fix zoom", 5, &mercury);
+    let dot_of = |programs: &RowPrograms| {
+        intent_cards_for(
+            &[&sent],
+            &[&mercury],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+            None,
+        )[0]
+        .dot
+    };
+    // Done while its program is held: its agent is blocked, and so is its dot.
+    assert_eq!(
+        dot_of(&held_programs(mercury.program, None)),
+        state_dot(StateKind::Dead)
+    );
+    assert_eq!(dot_of(&RowPrograms::default()), state_dot(StateKind::Done));
+}
+
+/// The parts of a card's meta line.
+fn meta_parts(meta: &str) -> Vec<&str> {
+    meta.split(" | ").collect()
+}
+
+#[test]
+fn a_queued_card_of_a_warned_program_says_why_even_of_the_default() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let of_default = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let mut of_codex = intent("fix-the-pan", IntentState::Queued, Phase::Review);
+    of_codex.program = Some(AgentProgram::Codex);
+    let claude_code = Some(AgentProgram::ClaudeCode);
+    let card = |intent: &Intent, programs: &RowPrograms, runtime: Option<&str>| {
+        intent_cards_for(
+            &[intent],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+            runtime,
+        )
+        .remove(0)
+    };
+
+    // The default program fine (another is held): unnamed, the meta and the
+    // label as they were.
+    let fine = card(
+        &of_default,
+        &held_programs(AgentProgram::Agy, claude_code),
+        None,
+    );
+    let as_it_was = meta_parts(&fine.meta);
+    assert_eq!(as_it_was.len(), 3, "{}", fine.meta);
+    assert_eq!(as_it_was[1], "Queued", "{}", fine.meta);
+    assert_eq!(fine.a11y_label, "Fix the zoom, Queued");
+
+    // The runtime's default program, held: named, with why, first in the
+    // meta, then the intent's state, then the other parts in their order;
+    // and in the label, before the runtime.
+    let held = held_programs(AgentProgram::ClaudeCode, claude_code);
+    let blocked = card(&of_default, &held, None);
+    assert_eq!(blocked.dot, state_dot(StateKind::Dead));
+    assert_eq!(
+        meta_parts(&blocked.meta),
+        ["Claude Code (held)", "Queued", as_it_was[0], as_it_was[2]],
+        "{}",
+        blocked.meta
+    );
+    assert_eq!(
+        blocked.a11y_label,
+        "Fix the zoom, Queued, Claude Code is held"
+    );
+    assert_eq!(
+        card(&of_default, &held, Some("build box")).a11y_label,
+        "Fix the zoom, Queued, Claude Code is held, on build box"
+    );
+
+    // Its own program, fine: named after the state, as it was.
+    let codex_fine = card(
+        &of_codex,
+        &RowPrograms {
+            default: claude_code,
+            ..RowPrograms::default()
+        },
+        None,
+    );
+    let codex_as_it_was = meta_parts(&codex_fine.meta);
+    assert_eq!(
+        codex_as_it_was[1..3],
+        ["Queued", "Codex"],
+        "{}",
+        codex_fine.meta
+    );
+
+    // Its own program, which cannot run: first, then the state.
+    let cannot_run = RowPrograms {
+        default: claude_code,
+        warnings: vec![(
+            AgentProgram::Codex,
+            ProgramWarning::CannotRun,
+            "This version of SmithAgents cannot run Codex yet.".to_owned(),
+        )],
+        ..RowPrograms::default()
+    };
+    let codex = card(&of_codex, &cannot_run, None);
+    assert_eq!(
+        meta_parts(&codex.meta),
+        [
+            "Codex (cannot run)",
+            "Queued",
+            codex_as_it_was[0],
+            codex_as_it_was[3]
+        ],
+        "{}",
+        codex.meta
+    );
+    assert_eq!(codex.a11y_label, "Fix the pan, Queued, Codex cannot run");
+}
+
+#[test]
+fn a_sent_card_of_a_done_agent_whose_agy_is_held_says_why() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let venus = smithagents_core::agent::Agent {
+        program: AgentProgram::Agy,
+        ..agent_of(&me, "Venus", AgentState::Done, false)
+    };
+    let sent = sent_by("Fix the zoom", 5, &venus);
+    let card = |programs: &RowPrograms| {
+        intent_cards_for(
+            &[&sent],
+            &[&venus],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+            None,
+        )
+        .remove(0)
+    };
+    let claude_code = Some(AgentProgram::ClaudeCode);
+
+    // agy fine: its name alone after the state, and the label as it was.
+    let fine = card(&RowPrograms {
+        default: claude_code,
+        ..RowPrograms::default()
+    });
+    let as_it_was = meta_parts(&fine.meta);
+    assert_eq!(as_it_was[1..4], ["Sent", "agy", "done"], "{}", fine.meta);
+    assert_eq!(fine.a11y_label, "Fix the zoom, Sent");
+
+    // agy held: its words first, then the intent's state, then the other
+    // parts in their order.
+    let blocked = card(&held_programs(AgentProgram::Agy, claude_code));
+    assert_eq!(blocked.dot, state_dot(StateKind::Dead), "blocked");
+    assert_eq!(
+        meta_parts(&blocked.meta),
+        ["agy (held)", "Sent", as_it_was[0], "done", as_it_was[4]],
+        "{}",
+        blocked.meta
+    );
+    assert_eq!(blocked.a11y_label, "Fix the zoom, Sent, agy is held");
+}
+
+#[test]
+fn a_sent_card_of_a_done_agent_whose_agy_cannot_run_says_why_first() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let venus = smithagents_core::agent::Agent {
+        program: AgentProgram::Agy,
+        ..agent_of(&me, "Venus", AgentState::Done, false)
+    };
+    let sent = sent_by("Fix the zoom", 5, &venus);
+    let card = |programs: &RowPrograms| {
+        intent_cards_for(
+            &[&sent],
+            &[&venus],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+            None,
+        )
+        .remove(0)
+    };
+    let claude_code = Some(AgentProgram::ClaudeCode);
+    let fine = card(&RowPrograms {
+        default: claude_code,
+        ..RowPrograms::default()
+    });
+    let as_it_was = meta_parts(&fine.meta);
+    assert_eq!(as_it_was[1..4], ["Sent", "agy", "done"], "{}", fine.meta);
+
+    // agy unable to run: its words first, then the intent's state, then the
+    // other parts in their order.
+    let cannot_run = card(&RowPrograms {
+        default: claude_code,
+        warnings: vec![(
+            AgentProgram::Agy,
+            ProgramWarning::CannotRun,
+            "This version of SmithAgents cannot run agy yet.".to_owned(),
+        )],
+        ..RowPrograms::default()
+    });
+    assert_eq!(cannot_run.dot, state_dot(StateKind::Dead), "blocked");
+    assert_eq!(
+        meta_parts(&cannot_run.meta),
+        [
+            "agy (cannot run)",
+            "Sent",
+            as_it_was[0],
+            "done",
+            as_it_was[4]
+        ],
+        "{}",
+        cannot_run.meta
+    );
+    assert_eq!(cannot_run.a11y_label, "Fix the zoom, Sent, agy cannot run");
+}
+
+#[test]
+fn the_runtime_follows_the_state_in_a_card_s_label() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let sent = sent_by("Fix the zoom", 5, &mercury);
+    let label = |runtime: Option<&str>| {
+        intent_cards_for(
+            &[&sent],
+            &[&mercury],
+            IntentFilterChoice::All,
+            now,
+            &RowPrograms::default(),
+            Triangle,
+            runtime,
+        )
+        .remove(0)
+        .a11y_label
+    };
+    assert_eq!(label(Some("build box")), "Fix the zoom, Sent, on build box");
+    assert_eq!(label(None), "Fix the zoom, Sent", "no runtime: as it was");
+}
+
+#[test]
+fn a_card_s_debug_line_holds_no_runtime_name_or_text_of_the_intent() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let mut sent = sent_by("Fix the zoom", 5, &mercury);
+    sent.content.current_behavior = "## Crash\nThe app quits when a tab closes".into();
+    let card = intent_cards_for(
+        &[&sent],
+        &[&mercury],
+        IntentFilterChoice::All,
+        now,
+        &RowPrograms::default(),
+        Triangle,
+        Some("build box"),
+    )
+    .remove(0);
+    assert!(card.a11y_label.contains("build box"), "the label names it");
+    assert_eq!(card.preview.heading.as_deref(), Some("Crash"));
+    assert_eq!(
+        card.preview.line.as_deref(),
+        Some("The app quits when a tab closes")
+    );
+    let printed = format!("{card:?}");
+    let texts = [
+        "build box",
+        card.title.as_str(),
+        card.slug.as_str(),
+        card.meta.as_str(),
+        "Crash",
+        "The app quits when a tab closes",
+    ];
+    let leaked: Vec<&str> = texts
+        .into_iter()
+        .filter(|text| printed.contains(text))
+        .collect();
+    assert_eq!(leaked, Vec::<&str>::new(), "{printed}");
+    assert!(
+        printed.contains("Triangle"),
+        "the shape is still shown: {printed}"
+    );
 }
 
 #[test]
@@ -425,29 +860,92 @@ fn a_polishing_drafts_card_previews_its_seed() {
 fn dots_by_state() {
     let dots: Vec<_> = one_of_each()
         .iter()
-        .map(|(_, i)| intent_dot(i, None))
+        .map(|(_, i)| intent_dot(i, None, None))
         .collect();
+    // Green while something runs for it, yellow while it waits on the
+    // person, red when it failed, clear while nothing happens.
     assert_eq!(
         dots,
         [
-            dot("status-info", true, false),
-            dot("status-warn", true, false),
-            dot("status-warn", true, false),
-            dot("status-error", true, false),
-            dot("status-ok", false, false),
-            dot("muted-foreground", true, true),
-            dot("muted-foreground", false, false),
-            dot("status-ok", true, true),
+            dot("status-ok", DotFill::Solid, false),
+            dot("status-warn", DotFill::Half, false),
+            dot("status-warn", DotFill::Half, false),
+            dot("status-error", DotFill::Split, false),
+            dot("status-warn", DotFill::Half, false),
+            dot("muted-foreground", DotFill::Ring, false),
+            dot("muted-foreground", DotFill::Ring, false),
+            dot("muted-foreground", DotFill::Ring, true),
         ]
     );
+    // A Sent intent's dot is its agent's.
     let sent = intent("g", IntentState::Sent, Phase::Review);
+    let done = intent_dot(&sent, Some(state_dot(StateKind::Done)), None);
+    assert_eq!(done, state_dot(StateKind::Done));
+    assert_eq!(done, dot("status-warn", DotFill::Half, false));
+    let working = intent_dot(&sent, Some(state_dot(StateKind::Working)), None);
+    assert_eq!(working, state_dot(StateKind::Working));
+    assert_eq!(working, dot("status-ok", DotFill::Solid, false));
+    // A fill means one colour, the agents' dots among them: the same look
+    // means the same thing in both panes.
+    let states = [
+        StateKind::Idle,
+        StateKind::Working,
+        StateKind::Quiet,
+        StateKind::Done,
+        StateKind::Dead,
+    ]
+    .map(state_dot);
+    let all: Vec<DotStyle> = dots.into_iter().chain(states).collect();
+    for one in &all {
+        for two in &all {
+            assert!(
+                one.fill != two.fill || one.token == two.token,
+                "{one:?} and {two:?} share a fill with another colour"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_queued_intent_whose_program_is_held_is_blocked() {
+    let blocked = dot("status-error", DotFill::Split, false);
     assert_eq!(
-        intent_dot(&sent, Some(AgentState::Done)),
-        dot("status-ok", true, false)
+        blocked,
+        state_dot(StateKind::Dead),
+        "the stopped agent's dot"
     );
+    let warnings = [ProgramWarning::Held, ProgramWarning::CannotRun];
+    let queued = intent("f", IntentState::Queued, Phase::Review);
+    for warning in warnings {
+        assert_eq!(
+            intent_dot(&queued, None, Some(warning)),
+            blocked,
+            "{warning:?}"
+        );
+    }
     assert_eq!(
-        intent_dot(&sent, Some(AgentState::Working)),
-        dot("status-info", true, false)
+        intent_dot(&queued, None, None),
+        dot("muted-foreground", DotFill::Ring, false),
+        "its program fine: clear"
+    );
+    // A warning changes no other state's dot: a Sent intent's is its agent's.
+    let others = one_of_each()
+        .into_iter()
+        .filter(|(label, _)| *label != "Queued");
+    for (label, intent) in others {
+        for warning in warnings {
+            assert_eq!(
+                intent_dot(&intent, None, Some(warning)),
+                intent_dot(&intent, None, None),
+                "{label}, {warning:?}"
+            );
+        }
+    }
+    let sent = intent("g", IntentState::Sent, Phase::Review);
+    let done = Some(state_dot(StateKind::Done));
+    assert_eq!(
+        intent_dot(&sent, done, Some(ProgramWarning::Held)),
+        state_dot(StateKind::Done)
     );
 }
 
@@ -482,13 +980,13 @@ fn cards_are_filtered_and_ordered() {
     assert_eq!(all[0].preview.heading.as_deref(), Some("Heading"));
     assert_eq!(all[0].preview.line.as_deref(), Some("Body"));
     // The agent is Idle: the idle dot.
-    assert_eq!(all[1].dot, dot("muted-foreground", false, false));
+    assert_eq!(all[1].dot, dot("muted-foreground", DotFill::Ring, false));
 
     let only_sent = intent_cards(&model, IntentFilterChoice::Sent, now);
     assert_eq!(only_sent.len(), 2);
     assert_eq!(
         only_sent[1].dot,
-        dot("muted-foreground", false, false),
+        dot("muted-foreground", DotFill::Ring, false),
         "no agent in the model"
     );
     assert!(intent_cards(&model, IntentFilterChoice::Resolved, now).is_empty());
@@ -1073,6 +1571,7 @@ fn a_claude_code_intent_does_not_wait_for_agys_plan() {
         sign_ins: None,
         programs: None,
         default_program: AgentProgram::ClaudeCode,
+        warnings: &[],
     };
     let me = intent("me", IntentState::Queued, Phase::Review);
     let mut agy = me.clone();
@@ -1115,11 +1614,19 @@ fn a_held_program_waits_after_a_sign_in_hold_and_before_a_limits_hold() {
         resets_at: Some(utc("2026-11-28T18:10:00Z")),
         until: utc("2026-11-28T18:10:00Z"),
     }]);
+    let warnings = program_warnings(
+        Some(&programs),
+        &Where::ThisComputer,
+        Some(&plan),
+        now,
+        &zone,
+    );
     let holds = Holds {
         limits: Some(&plan),
         sign_ins: None,
         programs: Some(&programs),
         default_program: AgentProgram::ClaudeCode,
+        warnings: &warnings,
     };
     let mut agys = intent("agy-work", IntentState::Queued, Phase::Review);
     agys.program = Some(AgentProgram::Agy);
@@ -1155,6 +1662,202 @@ fn a_held_program_waits_after_a_sign_in_hold_and_before_a_limits_hold() {
         reason(while_probing, &agys),
         "Waiting: agy is being tried again with one intent first."
     );
+}
+
+/// `model` with `entries` loaded as its programs status.
+fn with_programs(mut model: ShellModel, entries: Vec<ProgramStatus>) -> ShellModel {
+    model.apply(Action::ProgramsLoaded(status_of(entries)));
+    model
+}
+
+/// A memory hold of the limits status, which holds every intent.
+fn memory_hold() -> Hold {
+    Hold::Memory {
+        available_bytes: 3_328_599_654,
+        min_free_gb: 4,
+    }
+}
+
+#[test]
+fn a_queued_intent_of_a_program_that_cannot_run_says_so() {
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mut of_codex = intent("fix-the-pan", IntentState::Queued, Phase::Review);
+    of_codex.program = Some(AgentProgram::Codex);
+    let mut of_agy = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    of_agy.program = Some(AgentProgram::Agy);
+    let intents = vec![me.clone(), of_codex.clone(), of_agy.clone()];
+    let model = with_programs(
+        model_with(intents, vec![], vec![]),
+        vec![
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+            program_entry(AgentProgram::Agy, ProgramState::Missing),
+            program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+        ],
+    );
+    assert_eq!(reason_now(&model, &of_codex), "Waiting: Codex cannot run.");
+    assert_eq!(reason_now(&model, &of_agy), "Waiting: agy cannot run.");
+    // Claude Code, the default, runs: the free slot.
+    assert_eq!(reason_now(&model, &me), SLOT_TEXT);
+    // Before a limits hold that applies to it.
+    assert_eq!(
+        reason_now(&held(model, vec![memory_hold()]), &of_codex),
+        "Waiting: Codex cannot run."
+    );
+
+    // An intent of no program of its own, when the default cannot run.
+    let model = with_programs(
+        model_with(vec![me.clone()], vec![], vec![]),
+        vec![program_entry(
+            AgentProgram::ClaudeCode,
+            ProgramState::TurnedOff,
+        )],
+    );
+    assert_eq!(reason_now(&model, &me), "Waiting: Claude Code cannot run.");
+}
+
+#[test]
+fn a_hold_with_no_end_says_its_program_is_held() {
+    let mut of_agy = intent("me", IntentState::Queued, Phase::Review);
+    of_agy.program = Some(AgentProgram::Agy);
+    let agy_held = |reason| {
+        with_programs(
+            model_with(vec![of_agy.clone()], vec![], vec![]),
+            vec![common::programs::held(
+                program_entry(AgentProgram::Agy, ProgramState::Ok),
+                reason,
+                None,
+            )],
+        )
+    };
+    // No end, so no time to wait for: its program is held, said before a
+    // limits hold that applies to it.
+    for reason in [
+        HoldReason::Limit,
+        HoldReason::Failing,
+        HoldReason::Unrecognised,
+    ] {
+        let model = agy_held(reason);
+        assert_eq!(
+            reason_now(&model, &of_agy),
+            "Waiting: agy is held.",
+            "{reason:?}"
+        );
+        assert_eq!(
+            reason_now(&held(model, vec![memory_hold()]), &of_agy),
+            "Waiting: agy is held.",
+            "{reason:?}, under a memory hold"
+        );
+    }
+
+    // A sign-in hold's sentence still comes first.
+    let mine = intent("mine", IntentState::Queued, Phase::Review);
+    let model = with_programs(
+        model_with(vec![mine.clone()], vec![], vec![]),
+        vec![common::programs::held(
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+            HoldReason::SignedOut,
+            None,
+        )],
+    );
+    assert_eq!(reason_now(&model, &mine), "Waiting: Claude Code is held.");
+    assert_eq!(
+        reason_now(&signed_out_of(model, SignInHoldReason::SignedOut), &mine),
+        "Waiting: Claude Code is not signed in. Sign-ins says how."
+    );
+}
+
+/// agy's status entries: held for each reason, with an end and without,
+/// being tried again or not; each state agy cannot run in; and too old with
+/// no versions and no sentence, which has no status line.
+fn agy_entries() -> Vec<ProgramStatus> {
+    let until = Some(utc("2026-11-28T19:40:00Z"));
+    let mut entries = Vec::new();
+    for reason in [
+        HoldReason::Limit,
+        HoldReason::Refused,
+        HoldReason::Failing,
+        HoldReason::AccountOnHold,
+        HoldReason::Organization,
+        HoldReason::SignedOut,
+        HoldReason::OtherSignIn,
+        HoldReason::Gone,
+        HoldReason::Unrecognised,
+    ] {
+        for end in [None, until] {
+            let entry = common::programs::held(
+                program_entry(AgentProgram::Agy, ProgramState::Ok),
+                reason,
+                end,
+            );
+            entries.push(probing(entry.clone()));
+            entries.push(entry);
+        }
+    }
+    for state in [
+        ProgramState::TurnedOff,
+        ProgramState::Unsupported,
+        ProgramState::Missing,
+        ProgramState::TooOld,
+    ] {
+        entries.push(program_entry(AgentProgram::Agy, state));
+    }
+    let mut unread = program_entry(AgentProgram::Agy, ProgramState::TooOld);
+    unread.version = None;
+    unread.minimum = None;
+    unread.message = None;
+    entries.push(unread);
+    entries
+}
+
+#[test]
+fn a_blocked_queued_card_never_waits_for_a_free_agent_slot() {
+    let (now, zone) = local(NOW);
+    let mut of_agy = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    of_agy.program = Some(AgentProgram::Agy);
+    let blocked = state_dot(StateKind::Dead);
+    let mut kinds = Vec::new();
+    for entry in agy_entries() {
+        let what = format!("{entry:?}");
+        let status = status_of(vec![
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+            entry,
+        ]);
+        // What the Intents pane reads: the card's dot and the opened
+        // intent's sentence, from one list of warnings.
+        let warnings = program_warnings(Some(&status), &Where::ThisComputer, None, now, &zone);
+        let programs = RowPrograms {
+            default: Some(AgentProgram::ClaudeCode),
+            warnings: warnings.clone(),
+            ..RowPrograms::default()
+        };
+        let card = intent_cards_for(
+            &[&of_agy],
+            &[],
+            IntentFilterChoice::All,
+            now.with_timezone(&zone),
+            &programs,
+            Circle,
+            None,
+        )
+        .remove(0);
+        let holds = Holds {
+            limits: None,
+            sign_ins: None,
+            programs: Some(&status),
+            default_program: AgentProgram::ClaudeCode,
+            warnings: &warnings,
+        };
+        let reason = queued_reason_for(&[&of_agy], &[], &[], holds, &of_agy, now, &zone);
+        let kind = programs.warning_kind_of(AgentProgram::Agy);
+        assert_eq!(card.dot == blocked, kind.is_some(), "{what}");
+        if kind.is_some() {
+            assert_ne!(reason, SLOT_TEXT, "{kind:?}, {what}");
+        }
+        kinds.extend(kind);
+    }
+    for kind in [ProgramWarning::Held, ProgramWarning::CannotRun] {
+        assert!(kinds.contains(&kind), "{kind:?} is walked: {kinds:?}");
+    }
 }
 
 #[test]
