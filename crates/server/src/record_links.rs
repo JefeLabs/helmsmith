@@ -1,10 +1,11 @@
 //! Which of this daemon's agents and intents a stored record links to.
 //!
 //! A record links to an open agent when the record's `worktree` equals the
-//! agent's worktree, or its `repository` and `branch` equal the agent's
-//! (the repository by the identity of its `origin`, as
-//! [`crate::repo_identity`] reads it). A container agent links by the
-//! second only: its folder is the daemon's own. It links to every intent made
+//! agent's worktree or the folder of one of its working copies, or its
+//! `repository` and `branch` equal those of one of its working copies (for an
+//! agent with no set, its own; the repository by the identity of its
+//! `origin`, as [`crate::repo_identity`] reads it). A container agent links
+//! by the second only: its folder is the daemon's own. It links to every intent made
 //! from it. It also links to the open agents and the intents that calls of
 //! prompt-based operations made on it. A link is read when asked, never
 //! stored, and has no event.
@@ -16,6 +17,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
 
 use smithagents_core::agent::{Agent, MAX_BRANCH_BYTES, MAX_REPOSITORY_BYTES};
@@ -138,9 +140,7 @@ async fn agent_links(
             // links by repository and branch only.
             called.contains(&agent.id)
                 || (works_on_host(agent) && worktree.is_some_and(|w| on_worktree(agent, w)))
-                || (branch.is_some()
-                    && agent.branch.as_deref() == branch
-                    && named.contains(&agent.repo_id))
+                || branch.is_some_and(|branch| on_branch(agent, branch, &named))
         })
         .collect();
     // Newest first; the id settles two made at the same moment.
@@ -183,15 +183,36 @@ fn works_on_host(agent: &Agent) -> bool {
     agent.works_on_host()
 }
 
-/// Whether `agent` works in the folder `worktree` (already as compared).
-fn on_worktree(agent: &Agent, worktree: &str) -> bool {
-    agent
-        .worktree_path
-        .to_str()
-        .is_some_and(|path| path.strip_suffix('/').unwrap_or(path) == worktree)
+/// The repository and branch pairs `agent` works on: each working copy's for
+/// an agent with a set; its row's own for any other (its one copy is built
+/// from that row, and is none when the repository's row cannot be read).
+fn branch_pairs(agent: &Agent) -> impl Iterator<Item = (RepoId, Option<&str>)> {
+    let row = (!agent.has_set).then_some((agent.repo_id, agent.branch.as_deref()));
+    let copies = agent
+        .working_copies
+        .iter()
+        .filter(|_| agent.has_set)
+        .map(|copy| (copy.repo_id, copy.branch.as_deref()));
+    row.into_iter().chain(copies)
 }
 
-/// The ids of the repositories of the agents on `branch` whose `origin`
+/// Whether `agent` works on `branch` in one of the repositories `named`.
+fn on_branch(agent: &Agent, branch: &str, named: &BTreeSet<RepoId>) -> bool {
+    branch_pairs(agent).any(|(repo_id, on)| on == Some(branch) && named.contains(&repo_id))
+}
+
+/// Whether `agent` works in the folder `worktree` (already as compared): its
+/// own folder, or the folder of one of its working copies.
+fn on_worktree(agent: &Agent, worktree: &str) -> bool {
+    let same = |folder: &Path| {
+        folder
+            .to_str()
+            .is_some_and(|path| path.strip_suffix('/').unwrap_or(path) == worktree)
+    };
+    same(&agent.worktree_path) || agent.copy_folders().iter().any(|folder| same(folder))
+}
+
+/// The ids of the repositories the agents work on `branch` in whose `origin`
 /// names `repository`. Each repository is read once.
 async fn repositories_named(
     store: &Store,
@@ -203,8 +224,9 @@ async fn repositories_named(
 ) -> Result<BTreeSet<RepoId>, StoreError> {
     let candidates: BTreeSet<RepoId> = agents
         .iter()
-        .filter(|agent| agent.branch.as_deref() == Some(branch))
-        .map(|agent| agent.repo_id)
+        .flat_map(branch_pairs)
+        .filter(|(_, on)| *on == Some(branch))
+        .map(|(repo_id, _)| repo_id)
         .collect();
     let mut repos = Vec::with_capacity(candidates.len());
     for id in candidates {
@@ -303,6 +325,18 @@ mod tests {
             working_copies: Vec::new(),
             has_set: false,
         }
+    }
+
+    #[test]
+    fn an_agent_without_a_set_works_on_its_row_s_branch_whatever_its_copies() {
+        // Its copies, built from its row, are none when its repository's row cannot be read.
+        let repo_id = RepoId::new();
+        let agent = agent_at(repo_id, Path::new("/path/to/wt"), Some("knob"));
+        assert!(agent.working_copies.is_empty() && !agent.has_set);
+
+        let pairs: Vec<(RepoId, Option<&str>)> = branch_pairs(&agent).collect();
+
+        assert_eq!(pairs, [(repo_id, Some("knob"))]);
     }
 
     #[test]

@@ -9,7 +9,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, MAX_BRANCH_BYTES,
 };
-use smithagents_core::ids::{AgentId, IntentId, ItemId, OperationCallId, RepoId};
+use smithagents_core::ids::{
+    AgentId, IntentId, ItemId, OperationCallId, RepoId, WorkSessionId, WorkingCopyId,
+};
 use smithagents_core::intent::{
     Content, Intent, IntentKind, IntentOrigin, IntentState, IntentVersion, Item, ItemStatus, Phase,
     Seed, SeedSource, VersionAuthor,
@@ -18,7 +20,7 @@ use smithagents_core::palette::palette;
 use smithagents_core::plugin::{RecordLinks, RecordRef};
 use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
 use smithagents_server::record_links::{links, LinkKeys, MAX_LINKS};
-use smithagents_server::store::Store;
+use smithagents_server::store::{NewCopy, Store};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::SqlitePool;
 use tempfile::TempDir;
@@ -387,6 +389,75 @@ async fn a_record_links_to_a_container_agent_by_repository_and_branch_never_by_f
     assert_eq!(
         agents(keys(None, Some("github.com/octo-org/widgets"), Some("box"))).await,
         [container.id]
+    );
+}
+
+/// A copy of `repo` named `name` in `unit`, the `worktree/` folder of a session's agent, on
+/// that agent's branch, at its place `ord` in the set.
+fn copy_in(unit: &Path, repo: &Repo, name: &str, ord: i64) -> NewCopy {
+    NewCopy {
+        id: WorkingCopyId::new(),
+        repo_id: repo.id,
+        name: name.into(),
+        path: unit.join(name),
+        branch: "agent/mercury-1a2b3c4d".into(),
+        base: "main".into(),
+        git_entry: None,
+        ord,
+    }
+}
+
+#[tokio::test]
+async fn a_record_links_an_agent_with_working_copies_through_any_copy() {
+    let world = world().await;
+    let store = &world.store;
+    let api = add_repo(
+        store,
+        &world._tmp,
+        "shop-api",
+        "https://github.com/octo-org/shop-api.git",
+    )
+    .await;
+    let ws = WorkSessionId::new();
+    let unit = world
+        ._tmp
+        .path()
+        .join(format!("home/worktrees/session-{ws}/worktree"));
+    let agent = Agent {
+        has_set: true,
+        work_session_id: Some(ws),
+        ..agent_at(world.widgets.id, &unit, Some("agent/mercury-1a2b3c4d"))
+    };
+    let copies = [
+        copy_in(&unit, &world.widgets, "widgets", 0),
+        copy_in(&unit, &api, "shop-api", 1),
+    ];
+    store
+        .insert_agent_with_copies(&agent, None, &copies, &[])
+        .await
+        .unwrap_or_else(|e| panic!("insert agent: {e}"));
+    let agents = |k: LinkKeys| agents_of(store, k);
+
+    assert_eq!(
+        agents(keys(Some(&text_of(&unit.join("shop-api"))), None, None)).await,
+        [agent.id]
+    );
+    assert_eq!(
+        agents(keys(Some(&text_of(&unit)), None, None)).await,
+        [agent.id]
+    );
+    assert_eq!(
+        agents(keys(Some(&text_of(&unit.join("shop-docs"))), None, None)).await,
+        Vec::<AgentId>::new()
+    );
+    assert_eq!(
+        agents(keys(
+            None,
+            Some("github.com/octo-org/shop-api"),
+            Some("agent/mercury-1a2b3c4d")
+        ))
+        .await,
+        [agent.id]
     );
 }
 

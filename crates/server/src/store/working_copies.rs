@@ -143,6 +143,31 @@ const LIVE_ROWS_OF_UNITS: &str = concat!(
     " AND removed_at IS NULL ORDER BY ord, created_at, id"
 );
 
+/// Whether the repository `?1` is in use ([`Store::repo_in_use`]): its open
+/// agents (their index of open agents by repository); its live copies (the
+/// copies' index by repository) joined to an open agent with a set of their
+/// unit, each kind of unit compared with `=` (a session's agent has no
+/// intent); and the intents not resolved that name it.
+const REPO_IN_USE: &str = "SELECT \
+     EXISTS (SELECT 1 FROM agents WHERE repo_id = ?1 AND closed_at IS NULL) \
+     OR EXISTS (SELECT 1 FROM working_copies c JOIN agents a ON a.intent_id = c.intent_id \
+         WHERE c.repo_id = ?1 AND c.removed_at IS NULL \
+         AND a.closed_at IS NULL AND a.has_set = 1) \
+     OR EXISTS (SELECT 1 FROM working_copies c \
+         JOIN agents a ON a.work_session_id = c.work_session_id \
+         WHERE c.repo_id = ?1 AND c.removed_at IS NULL \
+         AND a.closed_at IS NULL AND a.has_set = 1 AND a.intent_id IS NULL) \
+     OR EXISTS (SELECT 1 FROM intents i, json_each(i.more_repo_ids_json) j \
+         WHERE i.resolved_at IS NULL AND j.value = ?1)";
+
+/// The branches held in the repository `?1` ([`Store::held_branches`]):
+/// every agent row's, open or closed, and every live copy's (the copies'
+/// index by repository), each once.
+const HELD_BRANCHES: &str = "SELECT branch FROM agents \
+     WHERE repo_id = ?1 AND branch IS NOT NULL \
+     UNION SELECT branch FROM working_copies WHERE repo_id = ?1 AND removed_at IS NULL \
+     ORDER BY branch";
+
 /// The unit of `agent`'s copies: its intent's, else its session's; `None`
 /// for an agent with neither.
 pub(crate) fn unit_of(agent: &Agent) -> Option<UnitKey> {
@@ -400,6 +425,37 @@ impl Store {
         .await?)
     }
 
+    /// Whether repository `repo_id` is in use, so that its source control
+    /// may not be switched: an open agent of it; a live copy of it in the
+    /// unit of an open agent that works in its unit's copies (an intent's, or
+    /// a session's agent with no intent); or an intent not resolved that names
+    /// it among its other repositories. One read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn repo_in_use(&self, repo_id: RepoId) -> Result<bool, StoreError> {
+        let in_use: i64 = sqlx::query_scalar(REPO_IN_USE)
+            .bind(repo_id.to_string())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(in_use != 0)
+    }
+
+    /// The branches a container intent agent of `repo_id` passes over: every
+    /// agent row's branch of the repository, open or closed, and every live
+    /// copy's of it in any unit, each once, in order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn held_branches(&self, repo_id: RepoId) -> Result<Vec<String>, StoreError> {
+        Ok(sqlx::query_scalar(HELD_BRANCHES)
+            .bind(repo_id.to_string())
+            .fetch_all(self.state.reader())
+            .await?)
+    }
+
     /// The branch of intent `id`'s unit; `None` before it is fixed, or when
     /// there is no such intent.
     ///
@@ -629,5 +685,68 @@ impl Store {
                 .fetch_optional(self.state.reader())
                 .await?;
         created.as_deref().map(parse_ts).transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The steps of `sql`'s plan in the store's own SQLite, its one id bound.
+    async fn plan_of(store: &Store, sql: &str) -> Vec<String> {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+            .bind(RepoId::new().to_string())
+            .fetch_all(store.state.reader())
+            .await
+            .unwrap_or_else(|e| panic!("plan: {e}"));
+        let steps: Vec<String> = rows
+            .iter()
+            .map(|row| row.try_get::<String, _>("detail"))
+            .collect::<Result<_, _>>()
+            .unwrap_or_else(|e| panic!("plan's detail: {e}"));
+        // Shown with `--nocapture`, to quote.
+        println!("{sql}\n{steps:#?}");
+        steps
+    }
+
+    #[tokio::test]
+    async fn what_holds_a_repository_reads_its_copies_and_open_agents_by_index() {
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("store: {e}"));
+        let steps = plan_of(&store, REPO_IN_USE).await;
+        let has = |start: &str| steps.iter().any(|s| s.starts_with(start));
+        assert!(
+            has("SEARCH agents USING INDEX agents_repo_open (repo_id=?)"),
+            "{steps:?}"
+        );
+        // Each kind of unit's live copies through that kind's own index.
+        assert!(
+            has("SEARCH c USING INDEX working_copies_intent (intent_id=?"),
+            "{steps:?}"
+        );
+        assert!(
+            has("SEARCH c USING INDEX working_copies_session (work_session_id=?"),
+            "{steps:?}"
+        );
+        // The agents only through their index of open agents; no copy but by an index.
+        assert!(
+            !steps
+                .iter()
+                .any(|s| s == "SCAN a" || s == "SCAN agents" || s.starts_with("SCAN c")),
+            "{steps:?}"
+        );
+
+        let steps = plan_of(&store, HELD_BRANCHES).await;
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.starts_with("SEARCH working_copies USING INDEX working_copies_repo")),
+            "{steps:?}"
+        );
+        assert!(
+            !steps.iter().any(|s| s.starts_with("SCAN working_copies")),
+            "{steps:?}"
+        );
     }
 }

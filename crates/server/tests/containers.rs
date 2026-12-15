@@ -21,7 +21,7 @@ use smithagents_core::agent::{
     TurnMode, INVALID_ISOLATION, KEY_SOURCE_NOTICE,
 };
 use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{AgentId, IntentId, ItemId};
+use smithagents_core::ids::{AgentId, IntentId, ItemId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{
     AgentDefaults, ContainerSettings, Content, Intent, IntentKind, IntentState, IntentVersion,
     IsolationSettings, Item, ItemStatus, Phase, Seed, SeedSource, VersionAuthor,
@@ -51,7 +51,7 @@ use smithagents_server::service::{
     DELIVERY_HOST_NOT_PLAIN, UNDELIVERED_WORK, WORK_MISSING,
 };
 use smithagents_server::sign_ins::turn::TurnSignal;
-use smithagents_server::store::Store;
+use smithagents_server::store::{NewCopy, Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use smithagents_test_support::{FakeDocker, FakeDockerCall};
 use tempfile::TempDir;
@@ -3384,6 +3384,40 @@ async fn an_intent_under_a_container_default_starts_a_container_agent() {
         Some(format!("intent/fix-auth-{}", &hex[..6]).as_str())
     );
     assert_eq!(wait_done(&cx, second.id).await, AgentState::Done);
+}
+
+#[tokio::test]
+async fn a_container_intent_s_branch_passes_over_a_live_copy_s_branch() {
+    let cx = container_fixture().await;
+    claude_inside(&cx, None);
+    let repo = cx.repo(Remote::Https).await;
+    cx.set_default_isolation(Isolation::Container).await;
+    // A live copy of repo on intent/fix-login in a session's unit; no agent row holds that name.
+    let held = NewCopy {
+        id: WorkingCopyId::new(),
+        repo_id: repo.id,
+        name: "repo".into(),
+        path: PathBuf::from("/path/to/home/worktrees/session-x/worktree/repo"),
+        branch: "intent/fix-login".into(),
+        base: "main".into(),
+        git_entry: None,
+        ord: 0,
+    };
+    cx.store
+        .insert_copies(UnitKey::Session(WorkSessionId::new()), &[held], Utc::now())
+        .await
+        .unwrap();
+    let x = cx.intent(&repo, "fix-login", None).await;
+
+    let agent = cx.agent_of(&cx.intents.start(x.id).await.unwrap()).await;
+
+    let hex = x.id.0.simple().to_string();
+    assert_eq!(agent.isolation, Isolation::Container);
+    assert_eq!(
+        agent.branch,
+        Some(format!("intent/fix-login-{}", &hex[..6]))
+    );
+    assert_eq!(wait_done(&cx, agent.id).await, AgentState::Done);
 }
 
 #[tokio::test]

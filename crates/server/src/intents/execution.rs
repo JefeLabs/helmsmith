@@ -1,5 +1,6 @@
 use super::*;
 use crate::service::StartGate;
+use crate::working_copies::{gets_set, unit_branch};
 
 impl IntentService {
     /// Sends a `Complete` intent to a new agent, writing its `Send` version.
@@ -78,7 +79,9 @@ impl IntentService {
     /// limits can fail or hold a start. Else, when the gate has no hold on
     /// every intent, `next_startable` with the held folders, the gate's
     /// repositories and the intents of the programs the gate names (a plan
-    /// hold: they take no slot), of which only the first while starts are
+    /// hold: they take no slot) and those whose working copies would be made
+    /// in one of the gate's repositories ([`Self::hold_sets_on_low_disks`])
+    /// left out, of which only the first while starts are
     /// spaced (so Send and the scheduler start the same, oldest intent); with
     /// a hold on every intent, none. `waiting` counts the ids of the first
     /// list that are not in the second. A gate that cannot read the store is
@@ -93,6 +96,7 @@ impl IntentService {
             queue_limit: limit,
             limits,
             program: default_program,
+            isolation,
             ..
         } = self.agent_defaults().await?;
         let mut held = self.held_folders().await?;
@@ -120,7 +124,7 @@ impl IntentService {
         let mut now = if gate.all.is_empty() {
             // A repository whose disk is under the floor waits as a held
             // folder does: its intents take no slot.
-            held.extend(gate.repos);
+            held.extend(gate.repos.iter().copied());
             // The same for a program a plan hold keeps waiting: its intents
             // (under the intent's own program, else the default) take no slot.
             let (mut open, _) = queue::apply_program_holds(
@@ -134,6 +138,8 @@ impl IntentService {
                     .programs
                     .contains(&i.program.unwrap_or(default_program))
             });
+            self.hold_sets_on_low_disks(&mut open, &gate.repos, &isolation)
+                .await?;
             queue::next_startable(&open, resolved, running, limit, &held)
         } else {
             Vec::new()
@@ -149,6 +155,36 @@ impl IntentService {
             waiting,
             program_waiting,
         })
+    }
+
+    /// Takes out of `open` each intent whose start would make working copies
+    /// ([`would_get_set`], by the runtime's isolation defaults) while one of
+    /// its other repositories, or META, is among `low`, the repositories
+    /// whose disk is under the floor: it waits, and takes no slot, as an
+    /// intent of such a repository does. The repositories and META are read
+    /// once, and not at all with no such repository.
+    async fn hold_sets_on_low_disks(
+        &self,
+        open: &mut Vec<Intent>,
+        low: &HashSet<RepoId>,
+        isolation: &IsolationSettings,
+    ) -> Result<(), IntentError> {
+        if low.is_empty() {
+            return Ok(());
+        }
+        let store = &self.inner.store;
+        let repos = store.list_repos().await?;
+        let meta = crate::feedback::meta_repo(store, &repos).await?;
+        let with_source_control: HashSet<RepoId> = repos
+            .iter()
+            .filter(|repo| !repo.is_plain())
+            .map(|repo| repo.id)
+            .collect();
+        open.retain(|intent| {
+            let primary = with_source_control.contains(&intent.repo_id);
+            !waits_for_a_low_disk(intent, primary, meta, low, isolation)
+        });
+        Ok(())
     }
 
     /// Plain repositories the queue may not start an intent on now. Their
@@ -479,13 +515,10 @@ impl IntentService {
             Isolation::Folder => agents.create_agent_with(repo.id, options(None)).await,
             Isolation::Container => {
                 // No host branch exists for a container agent, so git never
-                // says a branch is taken: the rows are asked instead.
-                let rows = self.inner.store.list_agents(true).await?;
-                let held: Vec<&str> = rows
-                    .iter()
-                    .filter(|row| row.repo_id == repo.id)
-                    .filter_map(|row| row.branch.as_deref())
-                    .collect();
+                // says a branch is taken: the rows and the live working
+                // copies are asked instead.
+                let held = self.inner.store.held_branches(repo.id).await?;
+                let held: Vec<&str> = held.iter().map(String::as_str).collect();
                 let branch = container_intent_branch(&intent.slug, intent.id, &held)
                     .map_err(ServiceError::Git)?;
                 agents
@@ -726,6 +759,44 @@ pub(super) fn intent_sandbox(
     }
 }
 
+/// Whether `intent` waits for the disk of one of its working copies: its
+/// start would make them ([`would_get_set`]) and one of its other
+/// repositories, or `meta`, is among `low`, the repositories whose disk is
+/// under the floor. Its own repository's disk is the held folders' part.
+fn waits_for_a_low_disk(
+    intent: &Intent,
+    primary_has_source_control: bool,
+    meta: Option<RepoId>,
+    low: &HashSet<RepoId>,
+    defaults: &IsolationSettings,
+) -> bool {
+    would_get_set(intent, primary_has_source_control, defaults)
+        && intent
+            .more_repo_ids
+            .iter()
+            .chain(meta.iter())
+            .any(|id| low.contains(id))
+}
+
+/// Whether `intent`'s start would make working copies ([`gets_set`]), its
+/// primary having source control or not, by the isolation and the sandbox
+/// its start chooses from `defaults` ([`intent_isolation`],
+/// [`intent_sandbox`]).
+fn would_get_set(
+    intent: &Intent,
+    primary_has_source_control: bool,
+    defaults: &IsolationSettings,
+) -> bool {
+    let from_local_branch = intent.base_branch.is_some() || intent.feedback_origin().is_some();
+    let isolation = intent_isolation(
+        !primary_has_source_control,
+        from_local_branch,
+        defaults.default,
+    );
+    let sandbox = intent_sandbox(isolation, defaults.sandbox.default);
+    gets_set(primary_has_source_control, isolation, sandbox)
+}
+
 /// The isolation of an intent's agent: a plain repository's works in its
 /// folder; one from a branch of this computer (a base branch, or a feedback
 /// intent) in a worktree; any other as `default`, a stored `folder` default
@@ -764,8 +835,7 @@ pub(super) fn container_intent_branch(
     if !held.contains(&branch.as_str()) {
         return Ok(branch);
     }
-    let hex = intent.0.simple().to_string();
-    let suffixed = format!("{branch}-{}", &hex[..BRANCH_SUFFIX_HEX]);
+    let suffixed = unit_branch(slug, intent, true);
     if held.contains(&suffixed.as_str()) {
         return Err(GitError::BranchExists(suffixed));
     }
@@ -987,6 +1057,83 @@ mod tests {
         assert!(matches!(
             container_intent_branch("fix-login", id, &["intent/fix-login", suffixed.as_str()]),
             Err(GitError::BranchExists(held)) if held == suffixed
+        ));
+    }
+
+    /// An intent of `primary` that also works in `more`.
+    fn intent_naming(primary: RepoId, more: Vec<RepoId>) -> Intent {
+        let now = Utc::now();
+        Intent {
+            id: IntentId::new(),
+            repo_id: primary,
+            more_repo_ids: more,
+            slug: "fix-login".into(),
+            state: IntentState::Queued,
+            phase: Phase::Review,
+            seed: Seed {
+                source: SeedSource::Text,
+                text: "seed".into(),
+                kind: None,
+            },
+            content: Content {
+                title: "Fix login".into(),
+                kind: IntentKind::Bug,
+                current_behavior: String::new(),
+                questions: vec![],
+                preconditions: vec![],
+                criteria: vec![],
+                stories: vec![],
+                depends_on: vec![],
+            },
+            agent_id: None,
+            created_at: now,
+            updated_at: now,
+            queued_at: Some(now),
+            sent_at: None,
+            resolved_at: None,
+            last_start_error: None,
+            base_branch: None,
+            origin: None,
+            program: None,
+        }
+    }
+
+    #[test]
+    fn an_intent_waits_for_a_low_disk_of_its_set_only_when_its_start_makes_one() {
+        let (web, api, meta) = (RepoId::new(), RepoId::new(), RepoId::new());
+        let worktree = IsolationSettings {
+            default: Isolation::Worktree,
+            ..IsolationSettings::default()
+        };
+        let low_api = HashSet::from([api]);
+        let low_meta = HashSet::from([meta]);
+        let alone = intent_naming(web, vec![]);
+        let both = intent_naming(web, vec![api]);
+        // Its primary with source control, under the worktree default.
+        let waits = |intent: &Intent, meta: Option<RepoId>, low: &HashSet<RepoId>| {
+            waits_for_a_low_disk(intent, true, meta, low, &worktree)
+        };
+
+        assert!(waits(&both, None, &low_api));
+        // META is in every set, named or not.
+        assert!(waits(&alone, Some(meta), &low_meta));
+        assert!(!waits(&alone, None, &low_meta));
+        // Its own repository's disk holds it as a held folder does, not here.
+        assert!(!waits(&both, Some(meta), &HashSet::from([web])));
+        // A start that makes no set: a plain primary, a container, a sandbox.
+        let plain = waits_for_a_low_disk(&both, false, Some(meta), &low_api, &worktree);
+        assert!(!plain);
+        let container = IsolationSettings {
+            default: Isolation::Container,
+            ..worktree.clone()
+        };
+        assert!(!waits_for_a_low_disk(
+            &both, true, None, &low_api, &container
+        ));
+        let mut sandboxed = worktree.clone();
+        sandboxed.sandbox.default = Some(SandboxKind::StrandsBox);
+        assert!(!waits_for_a_low_disk(
+            &both, true, None, &low_api, &sandboxed
         ));
     }
 }

@@ -8,18 +8,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use smithagents_core::agent::{AddSourceControl, Agent, AgentCopy, Repo, SourceControl};
 use smithagents_core::event::{Event, EventKind};
-use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use smithagents_core::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{CreateIntentRequest, Intent, SeedInput};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::harness::fake::FakeHarness;
 use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use smithagents_server::paths::Paths;
 use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{NewCopy, Store, StoreError};
+use smithagents_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use smithagents_server::store::{NewCopy, Store, StoreError, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio::sync::broadcast;
@@ -127,6 +127,17 @@ impl Fx {
             .await
             .unwrap_or_else(|e| panic!("the repository was not stored: {e:?}"));
         repo
+    }
+
+    /// Waits until no turn of agent `id` is in flight.
+    async fn wait_turn_over(&self, id: AgentId) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.agents.turn_in_flight(id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the turn did not end"));
     }
 }
 
@@ -422,4 +433,98 @@ async fn the_changes_route_answers_one_copy_for_an_agent_without_a_set() {
     assert_eq!(body["copies"][0]["name"], "shop-web", "{body}");
     assert_eq!(body["copies"][0]["state"], "read", "{body}");
     assert_eq!(body["copies"][0]["files"][0]["path"], "a.txt", "{body}");
+}
+
+/// The names of the copies [`agent_with_a_set`] stores, in the set's order.
+const SET_NAMES: [&str; 3] = ["shop-web", "shop-api", "shop-meta"];
+
+/// An open agent of `repos[0]`, made at `made_at`, stored with its session's live copies of
+/// `repos` named [`SET_NAMES`] in that order; no folder is made.
+async fn agent_with_a_set(
+    fx: &Fx,
+    repos: [&Repo; 3],
+    made_at: DateTime<Utc>,
+) -> (Agent, WorkSessionId) {
+    let ws = WorkSessionId::new();
+    let unit_dir = fx
+        .tmp
+        .path()
+        .join(format!("home/worktrees/session-{ws}/worktree"));
+    let agent = Agent {
+        has_set: true,
+        work_session_id: Some(ws),
+        worktree_path: unit_dir.clone(),
+        created_at: made_at,
+        ..agent_row(repos[0], None)
+    };
+    let copies: Vec<NewCopy> = repos
+        .iter()
+        .zip(SET_NAMES)
+        .zip(0..)
+        .map(|((repo, name), ord)| NewCopy {
+            ord,
+            ..set_copy(&unit_dir, repo, name)
+        })
+        .collect();
+    fx.store
+        .insert_agent_with_copies(&agent, None, &copies, &[])
+        .await
+        .unwrap_or_else(|e| panic!("the agent was not stored: {e:?}"));
+    (agent, ws)
+}
+
+#[tokio::test]
+async fn turning_source_control_off_waits_for_a_set_s_copy() {
+    let fx = fx().await;
+    let web = fx.stored_repo("shop-web").await;
+    let api = fx.git_repo("shop-api").await;
+    let meta = fx.stored_repo("shop-meta").await;
+    // An open agent of shop-web whose set holds a copy of shop-api.
+    let (agent, _) = agent_with_a_set(&fx, [&web, &api, &meta], Utc::now()).await;
+
+    let refused = fx.agents.set_source_control(api.id, false).await;
+
+    assert!(
+        matches!(refused, Err(ServiceError::RepoInUse)),
+        "{refused:?}"
+    );
+    fx.store.close_agent(agent.id, Utc::now()).await.unwrap();
+    let off = fx.agents.set_source_control(api.id, false).await.unwrap();
+    assert!(off.is_plain());
+}
+
+#[tokio::test]
+async fn a_turn_s_end_touches_every_live_copy_of_the_unit() {
+    let fx = fx().await;
+    let web = fx.stored_repo("shop-web").await;
+    let api = fx.stored_repo("shop-api").await;
+    let meta = fx.stored_repo("shop-meta").await;
+    // Made an hour ago: its copies were last used then.
+    let made_at = Utc::now() - chrono::Duration::hours(1);
+    let (agent, ws) = agent_with_a_set(&fx, [&web, &api, &meta], made_at).await;
+    for name in SET_NAMES {
+        std::fs::create_dir_all(agent.worktree_path.join(name))
+            .unwrap_or_else(|e| panic!("no copy: {e}"));
+    }
+    let unit = UnitKey::Session(ws);
+    let before = fx.store.live_copies(unit).await.unwrap();
+    assert!(before.iter().all(|copy| copy.last_used_at == made_at));
+
+    // The harness has no turn scripted: the turn fails, and still ends.
+    fx.agents
+        .send_message(agent.id, "hello".into())
+        .await
+        .unwrap();
+    fx.wait_turn_over(agent.id).await;
+
+    let after = fx.store.live_copies(unit).await.unwrap();
+    assert_eq!(after.len(), 3);
+    assert!(
+        after.iter().all(|copy| copy.last_used_at > made_at),
+        "{:?}",
+        after
+            .iter()
+            .map(|copy| (&copy.name, copy.last_used_at))
+            .collect::<Vec<_>>()
+    );
 }

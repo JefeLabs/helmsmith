@@ -13,7 +13,7 @@ use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, Effort, Isolation, Repo, Role, SourceControl,
 };
 use smithagents_core::event::EventKind;
-use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
+use smithagents_core::feedback::{FeedbackOrigin, FeedbackSettings, IdeaPackage};
 use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
 use smithagents_core::intent::{
     AgentDefaults, Answer, AnswerInput, ContainerSettings, CreateIntentRequest, Intent,
@@ -22,7 +22,7 @@ use smithagents_core::intent::{
     SeedInput, SeedSource, VersionAuthor,
 };
 use smithagents_core::limits::{
-    Hold, Limits, MemoryReading, PlanStatus, RateLimitReading, TurnUsage, GIB,
+    DiskReading, Hold, Limits, MemoryReading, PlanStatus, RateLimitReading, TurnUsage, GIB,
 };
 use smithagents_core::plugin::RecordRef;
 use smithagents_server::brief::{compose, Place, PLAIN_SYSTEM_APPEND};
@@ -1994,6 +1994,89 @@ async fn send_with_every_limit_off_reads_nothing_of_the_limits() {
         .await
         .unwrap();
     assert_eq!(f.svc.send(x.id).await.unwrap().state, IntentState::Sent);
+}
+
+#[tokio::test]
+async fn an_intent_waits_while_a_repository_of_its_set_is_under_the_disk_floor() {
+    let f = real_fx().await;
+    let (web, api) = (f.repo("shop-web").await, f.repo("shop-api").await);
+    f.probe.set_disks(Some(DiskReading {
+        available_bytes: 500 * GIB,
+        total_bytes: 1000 * GIB,
+    }));
+    f.probe.set_disk(
+        &api.path,
+        Some(DiskReading {
+            available_bytes: GIB,
+            total_bytes: 1000 * GIB,
+        }),
+    );
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap();
+    let mut both = f.complete_intent(&web, None, None).await;
+    both.more_repo_ids = vec![api.id];
+    f.store.save_intent(&both).await.unwrap();
+    assert_eq!(
+        f.svc.send(both.id).await.unwrap().state,
+        IntentState::Queued
+    );
+    // An intent of the same repository that does not name shop-api is not held by its disk.
+    let alone = f.complete_intent(&web, None, None).await;
+    assert_eq!(f.svc.send(alone.id).await.unwrap().state, IntentState::Sent);
+}
+
+#[tokio::test]
+async fn an_intent_waits_while_the_runtime_s_meta_is_under_the_disk_floor() {
+    let f = real_fx().await;
+    let (web, meta) = (f.repo("shop-web").await, f.repo("shop-meta").await);
+    f.probe.set_disks(Some(DiskReading {
+        available_bytes: 500 * GIB,
+        total_bytes: 1000 * GIB,
+    }));
+    f.probe.set_disk(
+        &meta.path,
+        Some(DiskReading {
+            available_bytes: GIB,
+            total_bytes: 1000 * GIB,
+        }),
+    );
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap();
+    // shop-meta chosen as META in Feedback's setting (of two repositories with source control,
+    // none is META by being the only one): every set has it, named or not.
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+
+    let x = f.complete_intent(&web, None, None).await;
+
+    assert_eq!(f.svc.send(x.id).await.unwrap().state, IntentState::Queued);
 }
 
 /// Pass 1 fails with whatever is scripted (or panics); retry then succeeds.

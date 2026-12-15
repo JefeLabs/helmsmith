@@ -1,11 +1,15 @@
 //! The working copies of a unit of work in the store: the order they are read in, a removed
 //! copy, one live copy of a repository in a unit, touching a unit, an intent's unit branch,
-//! and the live copies' branches of a repository. No git runs.
+//! the live copies' branches of a repository, the branches a container intent passes over,
+//! and what holds a repository in use. No git runs.
+
+mod common;
 
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{Repo, SourceControl};
+use common::agent_row;
+use smithagents_core::agent::{Agent, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
@@ -76,6 +80,18 @@ fn first_version(i: &Intent) -> IntentVersion {
         content: i.content.clone(),
         at: Utc::now(),
     }
+}
+
+/// An intent of `repo_id` named `add-search` (the world's own is `fix-login`) that also
+/// works in `more`, and its first version.
+fn intent_naming(repo_id: RepoId, more: Vec<RepoId>) -> (Intent, IntentVersion) {
+    let intent = Intent {
+        more_repo_ids: more,
+        slug: "add-search".into(),
+        ..intent_of(repo_id)
+    };
+    let first = first_version(&intent);
+    (intent, first)
 }
 
 /// A copy of `repo` named `name` at `path`, at its place `ord` in its set.
@@ -465,6 +481,105 @@ async fn live_copy_branches_of_a_repository() {
     let mut got = w.store.live_copy_branches(w.web_repo.id).await.unwrap();
     got.sort();
     assert_eq!(got, [BRANCH, "intent/fix-login"]);
+}
+
+#[tokio::test]
+async fn a_live_copy_of_an_open_agent_holds_its_repository_in_use() {
+    // The world's copies web and api are unit's (session ws): an open agent with a set works
+    // there.
+    let w = World::stored().await.unwrap();
+    let agent = Agent {
+        has_set: true,
+        work_session_id: Some(w.ws),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store
+        .insert_agent_with_copies(&agent, None, &[], &[])
+        .await
+        .unwrap();
+    assert!(w.store.repo_in_use(w.api_repo.id).await.unwrap());
+    w.store.close_agent(agent.id, Utc::now()).await.unwrap();
+    assert!(!w.store.repo_in_use(w.api_repo.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_live_copy_of_an_open_intent_agent_with_a_set_holds_its_repository_in_use() {
+    let w = World::empty().await.unwrap();
+    w.store
+        .insert_copies(w.intent_unit(), &w.intent_copies(), w.at)
+        .await
+        .unwrap();
+    // An agent of the intent that does not work in its set (one made before sets) holds only
+    // its own repository.
+    let before = agent_row(&w.web_repo, Some(w.intent.id));
+    w.store.insert_agent(&before).await.unwrap();
+    assert!(!w.store.repo_in_use(w.api_repo.id).await.unwrap());
+    let agent = Agent {
+        has_set: true,
+        ..agent_row(&w.web_repo, Some(w.intent.id))
+    };
+    w.store.insert_agent(&agent).await.unwrap();
+    assert!(w.store.repo_in_use(w.api_repo.id).await.unwrap());
+    w.store.close_agent(agent.id, Utc::now()).await.unwrap();
+    assert!(!w.store.repo_in_use(w.api_repo.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn an_unresolved_intent_naming_a_repository_holds_it_in_use() {
+    // No agent anywhere.
+    let w = World::empty().await.unwrap();
+    let (mut i, first) = intent_naming(w.web_repo.id, vec![w.api_repo.id]);
+    w.store.insert_intent(&i, &first).await.unwrap();
+    assert!(w.store.repo_in_use(w.api_repo.id).await.unwrap());
+    i.resolved_at = Some(Utc::now());
+    w.store.save_intent(&i).await.unwrap();
+    assert!(!w.store.repo_in_use(w.api_repo.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_container_intent_passes_over_a_set_s_branch() {
+    // web_repo: a live copy on intent/fix-login in another intent's unit (no agent row holds
+    // that name), a closed agent row on agent/old-1a2b3c4d, and a removed copy on intent/gone.
+    let w = World::empty().await.unwrap();
+    let [web, _] = w.intent_copies();
+    w.store
+        .insert_copies(w.intent_unit(), &[web], w.at)
+        .await
+        .unwrap();
+    let closed = Agent {
+        branch: Some("agent/old-1a2b3c4d".into()),
+        closed_at: Some(w.at),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store.insert_agent(&closed).await.unwrap();
+    let mut gone = w.copy_of(&w.web_repo, "shop-web", 0);
+    gone.branch = "intent/gone".into();
+    w.store
+        .insert_copies(w.unit, std::slice::from_ref(&gone), w.at)
+        .await
+        .unwrap();
+    w.store
+        .mark_copies_removed(&[gone.id], w.later)
+        .await
+        .unwrap();
+    // A name held twice is answered once; another repository's rows hold nothing of
+    // web_repo's.
+    let mut twice = copy_in(w.other_unit, &w.web_repo, "shop-web", 0);
+    twice.branch = "intent/fix-login".into();
+    w.store
+        .insert_copies(w.other_unit, &[twice], w.at)
+        .await
+        .unwrap();
+    let other = Agent {
+        branch: Some("agent/other-1a2b3c4d".into()),
+        ..agent_row(&w.api_repo, None)
+    };
+    w.store.insert_agent(&other).await.unwrap();
+
+    let mut held = w.store.held_branches(w.web_repo.id).await.unwrap();
+    held.sort();
+
+    assert_eq!(held, ["agent/old-1a2b3c4d", "intent/fix-login"]);
 }
 
 #[test]

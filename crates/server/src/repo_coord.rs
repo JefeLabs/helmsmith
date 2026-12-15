@@ -215,7 +215,7 @@ impl RepoCoordinator {
             return Ok(repo);
         }
         self.refuse_in_flight(&canonical(&repo.path).await)?;
-        if store.has_open_agent_in_repo(id).await? {
+        if store.repo_in_use(id).await? {
             return Err(ServiceError::RepoInUse);
         }
         let source_control = if on {
