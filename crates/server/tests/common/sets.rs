@@ -10,7 +10,8 @@ use std::time::Duration;
 use chrono::Utc;
 use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo};
 use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::ids::{AgentId, IntentId, RepoId};
+use smithagents_core::intent::IntentState;
 use smithagents_core::palette::AgentColor;
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::events::{DeltaHub, EventBus};
@@ -20,7 +21,7 @@ use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunn
 use smithagents_server::paths::Paths;
 use smithagents_server::repo_coord::RepoCoordinator;
 use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::Store;
+use smithagents_server::store::{CopyRow, Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 
@@ -229,6 +230,64 @@ impl SetFx {
         scratch_git(copy, &["branch", "--show-current"])
             .trim()
             .to_owned()
+    }
+
+    /// `intents.start(id)`, and its agent read back.
+    pub async fn start(&self, id: IntentId) -> Agent {
+        let started = self
+            .intents
+            .start(id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent did not start: {e:?} {e}"));
+        let agent = started
+            .agent_id
+            .unwrap_or_else(|| panic!("the intent started with no agent"));
+        self.store
+            .get_agent(agent)
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not read: {e:?}"))
+            .unwrap_or_else(|| panic!("no agent {agent}"))
+    }
+
+    /// Leaves things as a failed start leaves them, so the intent can be started again:
+    /// `agent` closed with `close_agent` once its first turn is over, the intent saved
+    /// `Complete` with no agent.
+    pub async fn as_after_a_failed_start(&self, id: IntentId, agent: &Agent) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.agents.turn_in_flight(agent.id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the agent's turn did not end"));
+        self.agents
+            .close_agent(agent.id)
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not closed: {e:?}"));
+        let mut intent = self
+            .store
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not read: {e:?}"))
+            .unwrap_or_else(|| panic!("no intent {id}"));
+        intent.state = IntentState::Complete;
+        intent.agent_id = None;
+        intent.sent_at = None;
+        self.store
+            .save_intent(&intent)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not saved: {e:?}"));
+    }
+
+    /// The live row of `repo` in the intent's unit.
+    pub async fn live_row(&self, id: IntentId, repo: RepoId) -> CopyRow {
+        self.store
+            .live_copies(UnitKey::Intent(id))
+            .await
+            .unwrap_or_else(|e| panic!("the copies were not read: {e:?}"))
+            .into_iter()
+            .find(|row| row.repo_id == repo)
+            .unwrap_or_else(|| panic!("no live copy of {repo}"))
     }
 }
 

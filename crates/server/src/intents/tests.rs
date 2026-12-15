@@ -1,5 +1,32 @@
+use super::execution::agent_start_error;
 use super::polish::PassFailure;
 use super::*;
+use crate::service::{ContainerCode, ContainerRefusal};
+use crate::working_copies::{stopping, unusable, Unusable};
+
+#[test]
+fn a_set_cut_by_the_daemon_s_stop_records_what_a_container_s_records() {
+    let stops = "The daemon is stopping.";
+    let container = IntentError::Service(ServiceError::Container(ContainerRefusal {
+        code: ContainerCode::Unavailable,
+        sentence: stops.to_owned(),
+    }));
+    let set = IntentError::Service(ServiceError::Set(stopping(stops)));
+    assert_eq!(
+        agent_start_error(&set),
+        "could not start the agent: The daemon is stopping."
+    );
+    assert_eq!(agent_start_error(&set), agent_start_error(&container));
+    // Any other refusal of a set is its sentence alone: it names the repository.
+    let gone = IntentError::Service(ServiceError::Set(unusable(
+        Some("shop-api"),
+        Unusable::FolderGone,
+    )));
+    assert_eq!(
+        agent_start_error(&gone),
+        "shop-api cannot be used for this intent: its folder is gone."
+    );
+}
 
 #[test]
 fn a_pass_failure_is_logged_as_its_own_error() {

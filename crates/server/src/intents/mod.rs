@@ -526,6 +526,7 @@ mod polish;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use error::named_repo;
 pub use error::IntentError;
 #[cfg(test)]
 pub(crate) use execution::close_after_turn;

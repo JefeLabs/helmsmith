@@ -29,9 +29,10 @@ use smithagents_core::limits::{
 use smithagents_core::program::{HoldReason, ProgramHold};
 use smithagents_core::sign_ins::SignInChoice;
 use smithagents_plugin_host::{CommandFinder, StaticSecrets};
-use smithagents_server::brief::{compose, DepSummary, Place, OUTSIDE_TICKET_MARK};
+use smithagents_server::brief::{
+    compose, CopyLine, DepSummary, Place, SetBrief, OUTSIDE_TICKET_MARK,
+};
 use smithagents_server::events::{DeltaHub, EventBus};
-use smithagents_server::git::GitError;
 use smithagents_server::harness::agy::AgyKeyUse;
 use smithagents_server::harness::{
     Harness, HarnessError, HarnessEvent, StructuredRequest, StructuredResult, TurnRequest,
@@ -466,6 +467,20 @@ fn accepted(text: &str, target: Option<IntentId>) -> Item {
     }
 }
 
+/// Where an intent agent of the fixture's repository works: its set, of that repository
+/// alone, on `branch`.
+fn set_of_repo(branch: &str) -> Place {
+    Place::Set(SetBrief {
+        copies: vec![CopyLine {
+            name: "repo".into(),
+            branch: branch.into(),
+            base: "main".into(),
+        }],
+        meta: None,
+        left_out: 0,
+    })
+}
+
 fn hex6(id: IntentId) -> String {
     id.0.simple().to_string()[..6].to_string()
 }
@@ -806,7 +821,7 @@ async fn send_starts_an_agent_with_the_brief() {
     assert_eq!(agent.branch.as_deref(), Some("intent/fix-login"));
     assert_eq!(agent.intent_id, Some(x.id));
     assert!(agent.worktree_path.is_dir());
-    let brief = compose(&x, &[], Place::Worktree, &[]);
+    let brief = compose(&x, &[], set_of_repo("intent/fix-login"), &[]);
     let first = &f.messages(agent.id).await[0];
     assert_eq!(
         (first.role, first.text.as_str()),
@@ -998,7 +1013,13 @@ async fn resolving_the_dependency_starts_the_dependent() {
     let first = &f.messages(agent.id).await[0];
     assert_eq!(
         first.text,
-        compose(&x, &[dep], Place::Worktree, &[]).first_message
+        compose(
+            &x,
+            &[dep],
+            set_of_repo(agent.branch.as_deref().unwrap()),
+            &[]
+        )
+        .first_message
     );
     assert!(
         first.text.contains("Title of base (base)"),
@@ -1631,12 +1652,10 @@ async fn branch_collision_retries_once_with_a_suffix() {
     );
     let err = f.svc.send(y.id).await.unwrap_err();
     assert!(
-        matches!(
-            err,
-            IntentError::Service(ServiceError::Git(GitError::BranchExists(_)))
-        ),
+        matches!(err, IntentError::Service(ServiceError::Set(_))),
         "{err:?}"
     );
+    assert_eq!(err.status_and_code().1, "branch_exists");
     let now = f.get(y.id).await;
     assert_eq!(now.state, IntentState::Complete);
     assert!(now.last_start_error.is_some());
@@ -1657,13 +1676,17 @@ async fn moved_repository_keeps_the_intent_and_records_the_error() {
     let seq = f.bus.latest_seq();
     let err = f.svc.send(x.id).await.unwrap_err();
     assert!(
-        matches!(err, IntentError::Service(ServiceError::Git(_))),
+        matches!(err, IntentError::Service(ServiceError::Set(_))),
         "{err:?}"
     );
+    assert_eq!(err.status_and_code().1, "repository_unusable");
     let now = f.get(x.id).await;
     assert_eq!(now.state, IntentState::Complete);
     assert_eq!(now.agent_id, None);
-    assert!(now.last_start_error.is_some());
+    assert_eq!(
+        now.last_start_error.as_deref(),
+        Some("repo cannot be used for this intent: its folder is gone.")
+    );
     assert_eq!(f.authors(x.id).await, [VersionAuthor::Seed]);
     assert_eq!(f.updates_since(seq, x.id).last(), Some(&now));
 
@@ -1684,6 +1707,40 @@ async fn moved_repository_keeps_the_intent_and_records_the_error() {
     let sent = f.svc.send(x.id).await.unwrap();
     assert_eq!(sent.state, IntentState::Sent);
     assert_eq!(sent.last_start_error, None);
+}
+
+#[tokio::test]
+async fn a_set_whose_other_repository_fails_in_git_waits_queued_with_its_sentence() {
+    let f = fx().await;
+    let api = f.git_repo("shop-api").await;
+    // shop-api's default branch is renamed, so git cannot cut its copy from `main`.
+    common::git(&api.path, &["branch", "-m", "main", "trunk"]);
+    let sentence = "shop-api cannot be set up: git could not make its working copy.";
+
+    let mut x = f.intent("now", &[]).await;
+    x.more_repo_ids = vec![api.id];
+    f.store.save_intent(&x).await.unwrap();
+    let err = f.svc.send(x.id).await.unwrap_err();
+    assert_eq!(err.status_and_code().1, "git_error");
+    assert_eq!(err.to_string(), sentence);
+    assert_eq!(
+        f.get(x.id).await.last_start_error.as_deref(),
+        Some(sentence),
+        "no prefix"
+    );
+
+    // The queue: the start fails, the intent stays Queued with that start error.
+    let base = f.intent("base", &[]).await;
+    let mut q = f.intent("queued", &[base.id]).await;
+    q.more_repo_ids = vec![api.id];
+    f.store.save_intent(&q).await.unwrap();
+    assert_eq!(f.svc.send(q.id).await.unwrap().state, IntentState::Queued);
+    f.mark_resolved(base.id).await;
+    f.sched().run_pass().await;
+    let now = f.get(q.id).await;
+    assert_eq!(now.state, IntentState::Queued);
+    assert_eq!(now.last_start_error.as_deref(), Some(sentence));
+    assert!(f.all_agents().await.is_empty());
 }
 
 #[tokio::test]
@@ -1725,7 +1782,7 @@ async fn failed_save_after_the_start_closes_the_agent() {
     assert_eq!(sent.state, IntentState::Sent);
     assert_eq!(sent.last_start_error, None);
     let agent = f.agent(sent.agent_id.unwrap()).await;
-    assert_eq!(agent.branch, Some(format!("intent/x-{}", hex6(x.id))));
+    assert_eq!(agent.branch, Some("intent/x".into()));
 }
 
 // ---------------------------------------------------------------- recording

@@ -12,7 +12,9 @@ use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
-pub use refusal::{branch_taken, copy_failed, in_the_way, unusable, SetCode, SetRefusal, Unusable};
+pub use refusal::{
+    branch_taken, copy_failed, in_the_way, stopping, unusable, SetCode, SetRefusal, Unusable,
+};
 
 use crate::git;
 use crate::intents::BRANCH_SUFFIX_HEX;
@@ -110,17 +112,15 @@ pub fn session_members(
 
 /// Each member's copy name, in order. A name a row of the unit already gives
 /// the repository (`stored`) is kept, and never changes. Else the repository
-/// folder's last name ("repo" when its path has none), with `-<first 8 hex of
-/// its id>` when a member added earlier (by `created_at`, then by id) has
-/// that name, or a stored name is it, compared without case: two such
-/// folders are one on a disk that ignores case.
+/// folder's last name ("repo" when its path has none) as a prompt can write
+/// it ([`written_folder`]), with `-<first 8 hex of its id>` when a member
+/// added earlier (by `created_at`, then by id) has that name, or a stored name
+/// is it, compared without case: two such folders are one on a disk that
+/// ignores case.
 #[must_use]
 pub fn copy_names(members: &[Member], stored: &HashMap<RepoId, String>) -> Vec<String> {
     let taken: HashSet<String> = stored.values().map(|name| name.to_lowercase()).collect();
-    let folders: Vec<String> = members
-        .iter()
-        .map(|m| repo_folder_name(&m.repo.path))
-        .collect();
+    let folders: Vec<String> = members.iter().map(|m| written_folder(&m.repo)).collect();
     members
         .iter()
         .zip(&folders)
@@ -133,13 +133,33 @@ pub fn copy_names(members: &[Member], stored: &HashMap<RepoId, String>) -> Vec<S
                 added_before(&other.repo, &member.repo) && name.to_lowercase() == alike
             });
             if earlier_has_it || taken.contains(&alike) {
-                let hex = member.repo.id.0.simple().to_string();
-                format!("{folder}-{}", &hex[..NAME_SUFFIX_HEX])
+                format!("{folder}-{}", id_hex(member.repo.id))
             } else {
                 folder.clone()
             }
         })
         .collect()
+}
+
+/// `repo`'s folder name as a copy is named: its last name, or `repo-<first 8
+/// hex of its id>` when a prompt would write that name otherwise
+/// ([`name_text`](crate::brief::name_text): a hidden character, white space
+/// other than one plain space between words, a backtick, a name past the
+/// length a prompt writes), so the folder an agent is told of is the folder
+/// on disk.
+fn written_folder(repo: &Repo) -> String {
+    let folder = repo_folder_name(&repo.path);
+    if crate::brief::name_text(&folder) == folder {
+        folder
+    } else {
+        format!("repo-{}", id_hex(repo.id))
+    }
+}
+
+/// The first [`NAME_SUFFIX_HEX`] hex digits of `id`.
+fn id_hex(id: RepoId) -> String {
+    let hex = id.0.simple().to_string();
+    hex[..NAME_SUFFIX_HEX].to_owned()
 }
 
 /// Whether `a` was added before `b`: by `created_at`, then by id.
@@ -389,6 +409,53 @@ mod tests {
             copy_names(&m, &stored),
             [format!("shop-web-{}", hex8(web.id)), "shop-api".to_string()]
         );
+    }
+
+    #[test]
+    fn a_folder_name_a_prompt_would_write_otherwise_takes_a_plain_name() {
+        // Each changed by `name_text`: a backtick, a tab, a joiner, a variation selector, a
+        // no-break space, a second line, and a name past the length a prompt writes.
+        let long = "a".repeat(121);
+        let odd = [
+            "shop`web",
+            "shop\tweb",
+            "shop\u{200c}web",
+            "shop\u{200d}web",
+            "shop\u{fe0f}web",
+            "shop\u{a0}web",
+            "shop\nweb",
+            long.as_str(),
+        ];
+        for (minute, folder) in (0_i64..).zip(odd) {
+            let primary = repo(&format!("/path/to/{folder}"), minute);
+            let m = intent_members(primary.clone(), Vec::new(), None);
+            assert_eq!(
+                copy_names(&m, &HashMap::new()),
+                [format!("repo-{}", hex8(primary.id))],
+                "{folder:?}"
+            );
+        }
+        // An ordinary name is kept as it is.
+        let (web, _, _) = shop();
+        let m = intent_members(web, Vec::new(), None);
+        assert_eq!(copy_names(&m, &HashMap::new()), ["shop-web"]);
+    }
+
+    #[test]
+    fn clashes_are_found_on_the_names_as_written() {
+        // A folder whose plain name is another folder's name as it is written.
+        let odd = repo("/path/to/shop`web", 1);
+        let plain = format!("repo-{}", hex8(odd.id));
+        let earlier = repo(&format!("/path/to/a/{}", plain.to_uppercase()), 0);
+        let m = intent_members(odd.clone(), vec![earlier.clone()], None);
+        assert_eq!(
+            copy_names(&m, &HashMap::new()),
+            [format!("{plain}-{}", hex8(odd.id)), plain.to_uppercase()]
+        );
+        // A stored name is kept as it was written, whatever the folder's name is now.
+        let stored = HashMap::from([(odd.id, "shop'web".to_owned())]);
+        let m = intent_members(odd.clone(), Vec::new(), None);
+        assert_eq!(copy_names(&m, &stored), ["shop'web"]);
     }
 
     #[test]

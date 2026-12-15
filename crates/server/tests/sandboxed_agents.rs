@@ -1267,6 +1267,16 @@ async fn an_intent_s_agent_takes_the_default_sandbox() {
             policy: Some(BoxPolicy::Open)
         })
     );
+    // A sandboxed agent of an intent gets no set: one worktree of its own repository, where
+    // it was before, and no unit folder.
+    assert!(!agent.has_set);
+    assert!(agent
+        .worktree_path
+        .starts_with(sx.paths.repo_worktrees_dir(&sx.git)));
+    assert!(!sx
+        .paths
+        .unit_dir(&smithagents_server::store::UnitKey::Intent(queued.id))
+        .exists());
     let calls = sx.fake.calls();
     assert_eq!(
         calls.get(..2),

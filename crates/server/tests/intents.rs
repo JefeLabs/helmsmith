@@ -40,7 +40,7 @@ use smithagents_server::polish::MAX_SEED_BYTES;
 use smithagents_server::programs::ProgramServiceHandle;
 use smithagents_server::repo_coord::RepoCoordinator;
 use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{RunKind, Store};
+use smithagents_server::store::{RunKind, Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio::sync::Semaphore;
@@ -2263,6 +2263,25 @@ async fn a_low_disk_past_unreadable_rows(f: &Fx, low: &Repo, unreadable: &[&Repo
         .unwrap_or_else(|e| panic!("the floor was not set: {e:?}"));
 }
 
+/// A folder made read-only for a test, its mode put back when it drops.
+struct ReadOnly(PathBuf);
+
+impl ReadOnly {
+    fn new(dir: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+            .unwrap_or_else(|e| panic!("the folder was not made read-only: {e}"));
+        Self(dir)
+    }
+}
+
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
 /// Whether `sent`, a Send's answer, is an intent that waits with no start error.
 fn waits(sent: &Result<Intent, IntentError>) -> bool {
     matches!(sent, Ok(i) if i.state == IntentState::Queued && i.last_start_error.is_none())
@@ -2315,6 +2334,89 @@ async fn every_intent_that_would_make_a_set_waits_while_meta_cannot_be_read_and_
     let sent = f.svc.send(x.id).await;
 
     assert!(waits(&sent), "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_set_with_a_repository_whose_row_cannot_be_read_is_refused_by_its_code() {
+    let _logs = logs();
+    let f = file_fx(true).await;
+    let (web, api) = (f.repo("shop-web").await, f.repo("shop-api").await);
+    let mut x = f.complete_intent(&web, None, None).await;
+    x.more_repo_ids = vec![api.id];
+    f.store.save_intent(&x).await.unwrap();
+    write_unreadable(&f, &api).await;
+    // The disk floor is set, and no disk can be read: nothing holds the start.
+    f.probe.set_disks(None);
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap();
+
+    let refused = f.svc.send(x.id).await.unwrap_err();
+
+    assert_eq!(
+        refused.status_and_code(),
+        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+    );
+    assert_eq!(refused.to_string(), UNREADABLE_NAMED);
+    let now = f.svc.get(x.id).await.unwrap();
+    assert_eq!(
+        now.last_start_error.as_deref(),
+        Some(format!("could not start the agent: {UNREADABLE_NAMED}").as_str())
+    );
+    assert!(f.store.list_agents(true).await.unwrap().is_empty());
+    assert!(!f.paths.unit_dir(&UnitKey::Intent(x.id)).exists());
+    let lines = logs().lines_with(&[&api.id.to_string(), "cannot be read"]);
+    assert!(!lines.is_empty(), "the row is logged by its id");
+    assert!(
+        lines.iter().all(|line| !line.contains("unknown variant")),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn meta_whose_row_cannot_be_read_is_left_out_of_the_set() {
+    let _logs = logs();
+    let f = file_fx(true).await;
+    let (web, meta) = (f.repo("shop-web").await, f.repo("shop-meta").await);
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    let x = f.complete_intent(&web, None, None).await;
+    write_unreadable(&f, &meta).await;
+
+    let sent = f.svc.send(x.id).await.unwrap();
+
+    assert_eq!(sent.state, IntentState::Sent);
+    let agent = f
+        .store
+        .get_agent(sent.agent_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let names: Vec<&str> = agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert!(agent.has_set, "the agent works in a set");
+    assert_eq!(names, ["shop-web"]);
+    let lines = logs().lines_with(&[&meta.id.to_string(), "cannot be read"]);
+    assert!(!lines.is_empty(), "the row is logged by its id");
 }
 
 #[tokio::test]
@@ -3960,7 +4062,10 @@ async fn send_starts_the_agent_from_the_base_branch() {
         .unwrap();
     assert_eq!(agent.branch, Some(format!("intent/{}", x.slug)));
     assert_eq!(agent.branch.as_deref(), Some("intent/fix-the-zoom"));
-    assert!(agent.worktree_path.join("docs/issues/x/issue.md").is_file());
+    assert!(agent
+        .primary_copy_folder()
+        .join("docs/issues/x/issue.md")
+        .is_file());
     let ancestor = [
         "merge-base",
         "--is-ancestor",
@@ -3977,7 +4082,9 @@ async fn send_starts_the_agent_from_the_base_branch() {
     // The brief tells the agent where the evidence is.
     let first = f.first_message(&agent).await;
     assert!(
-        first.contains("## Evidence\n\nThe feedback files are in `docs/issues/x/` on this branch."),
+        first.contains(
+            "## Evidence\n\nThe feedback files are in `r1/docs/issues/x/` on this branch."
+        ),
         "{first}"
     );
 }
@@ -4016,7 +4123,10 @@ async fn a_missing_base_branch_is_a_start_error() {
         .await
         .unwrap()
         .unwrap();
-    assert!(agent.worktree_path.join("docs/issues/x/issue.md").is_file());
+    assert!(agent
+        .primary_copy_folder()
+        .join("docs/issues/x/issue.md")
+        .is_file());
 }
 
 #[tokio::test]
@@ -4036,7 +4146,8 @@ async fn an_intent_without_a_base_branch_starts_from_the_default_branch() {
         .unwrap()
         .unwrap();
     assert_eq!(agent.branch.as_deref(), Some("intent/fix-the-zoom"));
-    assert!(!agent.worktree_path.join("docs").exists());
+    assert!(agent.primary_copy_folder().join(".git").exists());
+    assert!(!agent.primary_copy_folder().join("docs").exists());
     assert_eq!(
         git_out(&dir, &["rev-parse", agent.branch.as_deref().unwrap()]),
         git_out(&dir, &["rev-parse", "refs/heads/main"])
@@ -4397,20 +4508,14 @@ async fn a_fixed_dependency_keeps_the_intent_in_its_repository() {
 
 #[tokio::test]
 async fn a_base_branch_that_cannot_be_checked_out_is_a_fixed_sentence() {
-    // A-M7: git's words (here a path) never reach the start error. Both
-    // worktree directories the start tries are in the way.
+    // git's words (here a path) never reach the start error. The primary copy cannot be
+    // made: the repository's `.git/worktrees` may not be written, so git cannot register it.
     let f = real_fx().await;
-    let (repo, _dir) = f.feedback_repo().await;
+    let (repo, dir) = f.feedback_repo().await;
     let x = f.complete_intent(&repo, Some("feedback/x"), None).await;
-    let hex = x.id.0.simple().to_string();
-    for name in [
-        "intent-fix-the-zoom".to_owned(),
-        format!("intent-fix-the-zoom-{}", &hex[..6]),
-    ] {
-        let taken = f.paths.repo_worktrees_dir(&repo).join(name);
-        std::fs::create_dir_all(&taken).unwrap();
-        std::fs::write(taken.join("LEAK.txt"), "in the way").unwrap();
-    }
+    let registry = dir.join(".git/worktrees");
+    std::fs::create_dir_all(&registry).unwrap();
+    let _read_only = ReadOnly::new(registry);
 
     let err = f.svc.send(x.id).await.unwrap_err();
 
@@ -5809,12 +5914,19 @@ mod agent_env {
 
         assert_eq!(err.status_and_code().1, "branch_exists");
         let start_error = fx.get(x.id).await.last_start_error.unwrap();
-        assert!(start_error.contains(slug), "{start_error}");
+        assert_eq!(
+            start_error,
+            format!(
+                "r1 cannot be set up: its branch intent/{slug}-{} is already there for other \
+                 work. Make a new intent to work on another branch.",
+                &hex[..6]
+            )
+        );
         let id = format!("intent_id={}", x.id);
         assert_eq!(
             logs.lines_with(&[
                 &id,
-                "could not start the intent's agent: git failed: branch_exists"
+                "could not start the intent's agent: refused: branch_exists"
             ])
             .len(),
             1

@@ -21,6 +21,9 @@ pub enum SetCode {
     BranchExists,
     /// git could not make a copy, for any other reason.
     GitFailed,
+    /// The daemon is stopping: the making was cut, and what it made taken
+    /// back.
+    Unavailable,
 }
 
 impl SetCode {
@@ -32,6 +35,7 @@ impl SetCode {
             Self::WorktreeExists => "worktree_exists",
             Self::BranchExists => "branch_exists",
             Self::GitFailed => "git_error",
+            Self::Unavailable => "working_copies_unavailable",
         }
     }
 
@@ -40,9 +44,10 @@ impl SetCode {
     pub fn status(self) -> StatusCode {
         match self {
             Self::GitFailed => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::RepositoryUnusable | Self::WorktreeExists | Self::BranchExists => {
-                StatusCode::CONFLICT
-            }
+            Self::RepositoryUnusable
+            | Self::WorktreeExists
+            | Self::BranchExists
+            | Self::Unavailable => StatusCode::CONFLICT,
         }
     }
 }
@@ -122,6 +127,16 @@ pub fn branch_taken(name: &str, branch: &str) -> SetRefusal {
         sentence: format!(
             "{name} cannot be set up: its branch {branch} is already there for other work. Make a new intent to work on another branch."
         ),
+    }
+}
+
+/// The daemon is stopping, so the set is not made: `sentence` is the
+/// daemon's own for that.
+#[must_use]
+pub fn stopping(sentence: &str) -> SetRefusal {
+    SetRefusal {
+        code: SetCode::Unavailable,
+        sentence: sentence.to_owned(),
     }
 }
 

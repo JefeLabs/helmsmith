@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use smithagents_core::agent::AgentCopy;
-use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
+use smithagents_core::ids::{IntentId, WorkSessionId, WorkingCopyId};
+use smithagents_core::intent::Intent;
 
 use super::agents::agent_branch;
 use super::containers::Making;
@@ -16,14 +17,32 @@ use crate::brief::{session_append, CopyLine, SetBrief};
 use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
-    branch_taken, copy_failed, copy_names, in_the_way, session_members, unusable, Member, Unusable,
+    branch_taken, copy_failed, copy_names, in_the_way, intent_members, session_members, stopping,
+    unit_branch, unusable, Member, Unusable,
 };
 
 /// Where a copy of the set is, or will be.
 pub(crate) enum CopyPlace {
-    /// A copy made by this creation, on the unit's branch made from its
-    /// `start`.
-    New,
+    /// A copy made by this creation, at the place no row of the unit holds.
+    New(Cut),
+    /// The unit's live copy, its folder there: kept as it is, nothing made.
+    Reuse(CopyRow),
+    /// The unit's live copy whose folder is gone: made again by this
+    /// creation, its old row marked removed when the new one is saved.
+    Remake(CopyRow, Cut),
+    /// A worktree of the repository left at the place on the unit's branch,
+    /// with no row: given one, nothing made.
+    Adopt,
+}
+
+/// How a copy this creation makes gets its branch.
+#[derive(Clone, Copy)]
+pub(crate) enum Cut {
+    /// The unit's branch is made here, from the member's `start`.
+    FromStart,
+    /// The unit's branch is already in the repository, and checked out as it
+    /// is: never deleted by this creation.
+    OnBranch,
 }
 
 /// One repository of a set, decided and checked.
@@ -40,6 +59,8 @@ pub(crate) struct Planned {
     /// A git error while this copy is made passes through as `ServiceError::Git`, as a single
     /// worktree's did: the primary of an agent made from a branch, or of an intent with a base branch.
     pub git_error_passes: bool,
+    /// Its row's place in the unit's order.
+    pub ord: i64,
 }
 
 /// A set decided and checked before anything is made: its members in the
@@ -93,16 +114,19 @@ struct Held {
     worktree: PathBuf,
 }
 
-/// A copy this creation made.
+/// A copy this creation made, or adopted: each gets a row.
 struct Made {
     /// Its member's place in the set.
     at: usize,
     place: PathBuf,
     /// Its entry in the repository's git folder, read once it was made.
     git_entry: Option<String>,
-    /// The commit its branch pointed at once it was made; `None` when it
-    /// could not be read, and the branch is then kept by a take-back.
+    /// The commit its branch pointed at once this creation made the branch;
+    /// `None` when it made no branch, or the commit could not be read, and a
+    /// take-back then keeps the branch.
     made_at: Option<String>,
+    /// Whether this creation made its folder: only those are taken back.
+    made_here: bool,
 }
 
 impl AgentService {
@@ -154,7 +178,8 @@ impl AgentService {
         let members = members
             .into_iter()
             .zip(names)
-            .map(|(member, name)| session_copy(member, name, commit.as_deref()))
+            .zip(0_i64..)
+            .map(|((member, name), ord)| session_copy(member, name, ord, commit.as_deref()))
             .collect();
         let plan = SetPlan {
             unit: None,
@@ -239,27 +264,30 @@ impl AgentService {
             .await
     }
 
-    /// Reserves the agent's name and colour, makes the plan's new copies one repository at a
-    /// time, and saves the agent, its session and its copies in one transaction; on a failure
-    /// from the making on, takes back what it made.
+    /// Reserves the agent's name and colour, makes the plan's copies one repository at a
+    /// time (each new copy, and each made again; an adopted one given its row; one kept as
+    /// it is untouched), and saves the agent, its session and its copies in one transaction;
+    /// on a failure from the making on, takes back what it made.
     ///
     /// The repositories are checked (each read again, with source control,
     /// its folder there, and no sandboxed folder agent holding its git
     /// folders) under the creation lock when the name is reserved and again
     /// just before the rows are saved. No copy is made under the creation
-    /// lock, and each under its own repository's git lock alone. What is
-    /// taken back, after the creation lock is dropped and newest first, is
-    /// only what this call made: each copy (its folder whole, then its
-    /// branch while it still points at the commit it was made at), then the
-    /// unit's `worktree/` folder and the unit's folder while they are empty.
+    /// lock, and each under its own repository's git lock alone, whose wait
+    /// the daemon's stop cuts short. What is taken back, after the creation
+    /// lock is dropped and newest first, is only what this call made: each
+    /// copy (its folder whole, then the branch this call made while it still
+    /// points at the commit it was made at), then the unit's `worktree/`
+    /// folder and the unit's folder while they are empty.
     ///
     /// # Errors
     ///
     /// A set's refusals ([`ServiceError::Set`]): `repository_unusable`,
     /// `worktree_exists`, `branch_exists` and `git_error`, each logged by its
-    /// code and the git error's; a git error of a copy whose errors pass
-    /// through, as git gave it; the sandboxed folder agents' refusal; the
-    /// store's.
+    /// code and the git error's, and `working_copies_unavailable` while the
+    /// daemon stops, logged by its code; a git error of a copy whose errors
+    /// pass through, as git gave it; the sandboxed folder agents' refusal;
+    /// the store's.
     pub(crate) async fn make_set_agent(
         &self,
         plan: SetPlan,
@@ -280,8 +308,12 @@ impl AgentService {
     }
 
     /// What [`Self::make_set_agent`] does once the name is held: the unit's
-    /// folders, each new copy in the set's order, then the agent saved.
-    /// `saved` is set once the rows are stored.
+    /// folders, each copy in the set's order (made, made again, adopted, or
+    /// kept as it is), then the agent saved. `saved` is set once the rows are
+    /// stored. The daemon's stop is looked at before each copy and before the
+    /// save, and raced with each wait for a repository's git lock: a stop
+    /// ends the making with [`stopped`], and the caller takes back what it
+    /// made.
     async fn make_and_save(
         &self,
         plan: &SetPlan,
@@ -292,11 +324,40 @@ impl AgentService {
     ) -> Result<Agent, ServiceError> {
         self.make_unit_folders(plan, held).await?;
         for (at, member) in plan.members.iter().enumerate() {
-            match member.place {
-                CopyPlace::New => self.make_copy(member, at, held, made).await?,
+            self.unless_stopping(held.id)?;
+            match &member.place {
+                CopyPlace::New(cut) | CopyPlace::Remake(_, cut) => {
+                    self.make_copy(member, at, *cut, held, made).await?;
+                }
+                CopyPlace::Adopt => self.adopt_copy(member, at, held, made).await?,
+                CopyPlace::Reuse(_) => {}
             }
         }
+        self.unless_stopping(held.id)?;
         self.save_set_agent(plan, opts, held, made, saved).await
+    }
+
+    /// [`stopped`] once the daemon is stopping, logged by its code for the
+    /// creation of the agent `agent_id`.
+    fn unless_stopping(&self, agent_id: AgentId) -> Result<(), ServiceError> {
+        if self.inner.tasks.is_cancelled() {
+            return Err(stopped(agent_id));
+        }
+        Ok(())
+    }
+
+    /// `repo`'s git lock, its wait raced with the daemon's stop, which ends
+    /// it with [`stopped`].
+    async fn git_lock_or_stop(
+        &self,
+        repo: &Repo,
+        agent_id: AgentId,
+    ) -> Result<Option<crate::repo_lock::RepoGuard>, ServiceError> {
+        tokio::select! {
+            biased;
+            () = self.inner.tasks.token().cancelled() => Err(stopped(agent_id)),
+            held = self.inner.repo_coord.git_lock_of(repo) => Ok(held),
+        }
     }
 
     /// Under the creation lock: the repositories checked, then the name,
@@ -306,7 +367,7 @@ impl AgentService {
         self.inner
             .repo_coord
             .with_create_lock(|| async {
-                self.check_set_repos(&plan.members).await?;
+                self.check_set_repos(&members_of(plan)).await?;
                 let open = self.inner.store.list_agents(false).await?;
                 let (names, colors) = self.inner.taken(&open);
                 let name = next_agent_name(&PLANETS, &names);
@@ -333,32 +394,42 @@ impl AgentService {
             .await
     }
 
-    /// Each member's repository read again: gone, without source control or
-    /// with no folder at its path is `repository_unusable`; then refused
-    /// while an open sandboxed folder agent holds one of its git folders.
-    /// The caller holds the creation lock.
-    async fn check_set_repos(&self, members: &[Planned]) -> Result<(), ServiceError> {
+    /// Each member's repository (its copy's name, its repository), the
+    /// primary first, read again: gone, without source control or with no
+    /// folder at its path is `repository_unusable`; then refused while an
+    /// open sandboxed folder agent holds one of its git folders, or it cannot
+    /// be checked against one: for a member other than the primary, that
+    /// refusal's sentence starts with the member's name (the log says its
+    /// code and the repository's id). The caller holds the creation lock.
+    async fn check_set_repos(&self, members: &[(&str, &Repo)]) -> Result<(), ServiceError> {
         let store = &self.inner.store;
-        for member in members {
-            let why = match store.get_repo(member.repo.id).await? {
+        for (at, &(name, member)) in members.iter().enumerate() {
+            let why = match store.get_repo(member.id).await? {
                 None => Some(Unusable::NotOnThisRuntime),
                 Some(repo) if repo.is_plain() => Some(Unusable::NoSourceControl),
                 Some(repo) if !is_folder(&repo.path).await => Some(Unusable::FolderGone),
                 Some(_) => None,
             };
             if let Some(why) = why {
-                let refused = ServiceError::Set(unusable(Some(&member.name), why));
+                let refused = ServiceError::Set(unusable(Some(name), why));
                 tracing::debug!("{}", refused.logged());
                 return Err(refused);
             }
             crate::repo_coord::refuse_repo_under_folder_agents(
                 store,
-                Some(member.repo.id),
-                &member.repo.path,
+                Some(member.id),
+                &member.path,
                 crate::repo_coord::GIT_FOLDER_OPEN,
                 crate::repo_coord::COULD_NOT_CHECK,
             )
-            .await?;
+            .await
+            .map_err(|e| match e {
+                ServiceError::Sandbox(refusal) if at > 0 => ServiceError::Sandbox(SandboxRefusal {
+                    sentence: format!("{name}: {}", refusal.sentence),
+                    ..refusal
+                }),
+                other => other,
+            })?;
         }
         Ok(())
     }
@@ -385,18 +456,21 @@ impl AgentService {
         made.map_err(|e| GitError::Io(e).into())
     }
 
-    /// Makes `member`'s new copy in the unit's `worktree/` folder, under its
+    /// Makes `member`'s copy in the unit's `worktree/` folder, under its
     /// repository's git lock alone, and reads its git entry; a copy made is
     /// added to `made` before its entry is read.
     ///
-    /// git makes a `-b` add's branch before it registers the copy, and keeps
-    /// it when the add then fails: that branch is deleted under the same
-    /// lock while it still points at the commit `start` named just before
-    /// the add, after any failure but a time-out (which takes back what it
-    /// made) and a branch that was there before. A copy made keeps the
-    /// commit its branch points at, read just after the add, for the
-    /// take-back's compare. A place whose folder is gone while git still has
-    /// it registered has that one registration removed first.
+    /// `cut` says how it gets the unit's branch. Made from `start`: git makes
+    /// a `-b` add's branch before it registers the copy, and keeps it when
+    /// the add then fails, so that branch is deleted under the same lock
+    /// while it still points at the commit `start` named just before the add,
+    /// after any failure but a time-out (which takes back what it made) and a
+    /// branch that was there before; a copy made keeps the commit its branch
+    /// points at, read just after the add, for the take-back's compare. On a
+    /// branch already there: the branch is checked out as it is
+    /// ([`git::add_worktree_on_branch`]) and never deleted, whatever happens.
+    /// Either way, a place whose folder is gone while git still has it
+    /// registered has that one registration removed first.
     ///
     /// The repository's git lock is held for this copy alone and given back
     /// before the next copy's is taken: a set's making never holds two
@@ -405,26 +479,23 @@ impl AgentService {
         &self,
         member: &Planned,
         at: usize,
+        cut: Cut,
         held: &Held,
         made: &mut Vec<Made>,
     ) -> Result<(), ServiceError> {
         let place = held.worktree.join(&member.name);
         let repo = member.repo.path.as_path();
-        let _git = self.inner.repo_coord.git_lock_of(&member.repo).await;
+        let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
         forget_stale_registration(repo, &place, held.id).await;
-        let start_was = git::rev_parse(repo, &member.start).await.ok().flatten();
-        let added =
-            git::create_worktree_at(repo, &place, &held.branch, &member.start, member.checkout)
-                .await;
-        if let Err(e) = added {
-            if let Some(commit) = start_was.as_deref() {
-                if !matches!(e, GitError::TimedOut | GitError::BranchExists(_)) {
-                    delete_branch_still_at(repo, &held.branch, commit, held.id).await;
-                }
+        let made_at = match cut {
+            Cut::FromStart => Some(self.cut_from_start(member, &place, held).await?),
+            Cut::OnBranch => {
+                git::add_worktree_on_branch(repo, &place, &held.branch)
+                    .await
+                    .map_err(|e| copy_refused(member, held, e))?;
+                None
             }
-            return Err(copy_refused(member, held, e));
-        }
-        let made_at = tip_of_new_branch(repo, &held.branch, held.id).await;
+        };
         let entry = git::worktree_entry_of(repo, &place).await;
         let (git_entry, unread) = match entry {
             Ok(entry) => (entry, None),
@@ -434,7 +505,8 @@ impl AgentService {
             at,
             place,
             git_entry,
-            made_at,
+            made_at: made_at.flatten(),
+            made_here: true,
         });
         match unread {
             Some(e) => Err(copy_refused(member, held, e)),
@@ -442,10 +514,62 @@ impl AgentService {
         }
     }
 
+    /// `member`'s copy added at `place` on the unit's new branch, made from
+    /// its `start`, as [`Self::make_copy`] says; answers the commit the
+    /// branch points at once made. The caller holds the repository's git
+    /// lock.
+    async fn cut_from_start(
+        &self,
+        member: &Planned,
+        place: &Path,
+        held: &Held,
+    ) -> Result<Option<String>, ServiceError> {
+        let repo = member.repo.path.as_path();
+        let start_was = git::rev_parse(repo, &member.start).await.ok().flatten();
+        let added =
+            git::create_worktree_at(repo, place, &held.branch, &member.start, member.checkout)
+                .await;
+        if let Err(e) = added {
+            if let Some(commit) = start_was.as_deref() {
+                if !matches!(e, GitError::TimedOut | GitError::BranchExists(_)) {
+                    delete_branch_still_at(repo, &held.branch, commit, held.id).await;
+                }
+            }
+            return Err(copy_refused(member, held, e));
+        }
+        Ok(tip_of_new_branch(repo, &held.branch, held.id).await)
+    }
+
+    /// Gives `member`'s worktree left at its place a row: its git entry read
+    /// under its repository's git lock alone. Nothing is made, so nothing of
+    /// it is ever taken back.
+    async fn adopt_copy(
+        &self,
+        member: &Planned,
+        at: usize,
+        held: &Held,
+        made: &mut Vec<Made>,
+    ) -> Result<(), ServiceError> {
+        let place = held.worktree.join(&member.name);
+        let _git = self.git_lock_or_stop(&member.repo, held.id).await?;
+        let git_entry = git::worktree_entry_of(&member.repo.path, &place)
+            .await
+            .map_err(|e| copy_refused(member, held, e))?;
+        made.push(Made {
+            at,
+            place,
+            git_entry,
+            made_at: None,
+            made_here: false,
+        });
+        Ok(())
+    }
+
     /// Under the creation lock: the repositories checked again, then the
-    /// agent saved with its system append, its session and a row for each
-    /// copy made, in one transaction, and published. A failure returns out
-    /// of the lock, and nothing is taken back under it.
+    /// agent saved with its system append, its session, a row for each copy
+    /// made or adopted, and each copy made again marked removed in its old
+    /// row, in one transaction, and published. A failure returns out of the
+    /// lock, and nothing is taken back under it.
     async fn save_set_agent(
         &self,
         plan: &SetPlan,
@@ -461,6 +585,14 @@ impl AgentService {
             .iter()
             .filter_map(|copy| new_row(plan, held, copy))
             .collect();
+        let removed: Vec<WorkingCopyId> = plan
+            .members
+            .iter()
+            .filter_map(|member| match &member.place {
+                CopyPlace::Remake(old, _) => Some(old.id),
+                _ => None,
+            })
+            .collect();
         let session = match held.unit {
             UnitKey::Session(id) => Some(id),
             UnitKey::Intent(_) => None,
@@ -472,7 +604,7 @@ impl AgentService {
         self.inner
             .repo_coord
             .with_create_lock(|| async {
-                self.check_set_repos(&plan.members).await?;
+                self.check_set_repos(&members_of(plan)).await?;
                 let agent = Agent {
                     id: held.id,
                     name: held.name.clone(),
@@ -497,7 +629,7 @@ impl AgentService {
                 };
                 self.inner
                     .store
-                    .insert_agent_with_copies(&agent, append.as_deref(), &rows, &[])
+                    .insert_agent_with_copies(&agent, append.as_deref(), &rows, &removed)
                     .await?;
                 *saved = true;
                 let held_copies = rows.iter().map(copy_of_row).collect();
@@ -506,14 +638,14 @@ impl AgentService {
             .await
     }
 
-    /// Takes back, newest first, each copy this creation made, under its
-    /// repository's git lock alone: its folder whole and its registration,
-    /// then its branch while it still points at the commit it was made at. A
-    /// copy that cannot be removed keeps its branch. Then the unit's
-    /// `worktree/` folder and the unit's folder, each only when empty. Logs
-    /// codes only.
+    /// Takes back, newest first, each copy this creation made (never one it
+    /// kept or adopted), under its repository's git lock alone: its folder
+    /// whole and its registration, then the branch this creation made while
+    /// it still points at the commit it was made at. A copy that cannot be
+    /// removed keeps its branch. Then the unit's `worktree/` folder and the
+    /// unit's folder, each only when empty. Logs codes only.
     async fn take_back_set(&self, plan: &SetPlan, held: &Held, made: &[Made]) {
-        for copy in made.iter().rev() {
+        for copy in made.iter().rev().filter(|copy| copy.made_here) {
             let Some(member) = plan.members.get(copy.at) else {
                 continue;
             };
@@ -535,11 +667,395 @@ impl AgentService {
     }
 }
 
-/// `member` of a session's set, named `name`, as a new copy: cut from its
-/// repository's default branch, which its changes are counted against; but
-/// the primary's, with `commit`, from that commit in an untrusted checkout,
-/// its git errors passing through.
-fn session_copy(member: Member, name: String, commit: Option<&str>) -> Planned {
+/// What an intent's start knows of its unit while its set is planned.
+struct UnitView<'a> {
+    intent: IntentId,
+    unit: UnitKey,
+    /// The unit's branch.
+    branch: &'a str,
+    /// The unit's `worktree/` folder.
+    worktree: PathBuf,
+    /// Every row the unit has had, the removed ones included.
+    rows: &'a [CopyRow],
+}
+
+impl AgentService {
+    /// The set of `intent`'s start, decided and checked before anything is made: its
+    /// repositories, their places, the unit's branch (stored at the first start).
+    ///
+    /// In order: the repositories, `primary` (read by the caller) first, then each one the
+    /// intent names, then META, each once ([`intent_members`]). One this runtime does not
+    /// have, one with no source control, or one whose folder is gone refuses the start, named
+    /// by its folder; a row that cannot be read refuses it with a fixed sentence. META is left
+    /// out when its folder is gone, and when a row that cannot be read could be it. Then each
+    /// copy's name, the one a row of the unit gives its repository kept ([`copy_names`]); the
+    /// sandboxed folder agents' test, under the creation lock and before git runs in any of
+    /// them; the unit's branch ([`Self::unit_branch_of`]); each member's place
+    /// ([`Self::place_of`]). The unit's live copies of repositories outside the set are kept
+    /// as they are, and never checked. Each copy is cut from its repository's default branch,
+    /// which its changes are counted against; the primary's from `base` when the intent has
+    /// one, and then its git errors pass through as a single worktree's did.
+    ///
+    /// # Errors
+    ///
+    /// A set's refusals ([`ServiceError::Set`]): `repository_unusable`, `worktree_exists`,
+    /// `branch_exists` and `git_error`; the sandboxed folder agents' refusal; a git error of
+    /// the primary of an intent with a base, as git gave it; the store's.
+    pub(crate) async fn plan_intent_set(
+        &self,
+        intent: &Intent,
+        primary: &Repo,
+        base: Option<&str>,
+    ) -> Result<SetPlan, ServiceError> {
+        let unit = UnitKey::Intent(intent.id);
+        let members = self.intent_set_members(intent, primary).await?;
+        let rows = self.inner.store.copies_of_unit(unit).await?;
+        let names = copy_names(&members, &stored_names(&rows));
+        let pairs: Vec<(&str, &Repo)> = members
+            .iter()
+            .zip(&names)
+            .map(|(member, name)| (name.as_str(), &member.repo))
+            .collect();
+        self.inner
+            .repo_coord
+            .with_create_lock(|| self.check_set_repos(&pairs))
+            .await?;
+        let from_base = base.is_some();
+        let branch = self
+            .unit_branch_of(intent, &members, &names, from_base)
+            .await?;
+        let view = UnitView {
+            intent: intent.id,
+            unit,
+            branch: &branch,
+            worktree: self.inner.paths.unit_worktree_dir(&unit),
+            rows: &rows,
+        };
+        // A copy with no row yet comes after every row the unit has had.
+        let mut next_ord = rows
+            .iter()
+            .map(|row| row.ord)
+            .max()
+            .map_or(0, |ord| ord.saturating_add(1));
+        let mut planned = Vec::with_capacity(members.len());
+        for (at, (member, name)) in members.iter().zip(&names).enumerate() {
+            let primary_base = base.filter(|_| at == 0);
+            let passes = primary_base.is_some();
+            let place = self.place_of(&view, &member.repo, name, passes).await?;
+            let copy = IntentCopy {
+                repo: member.repo.clone(),
+                name: name.clone(),
+                place,
+                base: primary_base,
+            };
+            planned.push(copy.planned(&mut next_ord));
+        }
+        let meta = members
+            .iter()
+            .zip(&names)
+            .find(|(member, _)| member.meta && !member.primary)
+            .map(|(_, name)| name.clone());
+        let outside = rows
+            .iter()
+            .filter(|row| row.removed_at.is_none())
+            .filter(|row| !members.iter().any(|member| member.repo.id == row.repo_id))
+            .cloned()
+            .collect();
+        Ok(SetPlan {
+            unit: Some(unit),
+            branch: Some(branch.clone()),
+            members: planned,
+            outside,
+            meta,
+            left_out: 0,
+        })
+    }
+
+    /// The members of `intent`'s set, as [`Self::plan_intent_set`] reads them.
+    async fn intent_set_members(
+        &self,
+        intent: &Intent,
+        primary: &Repo,
+    ) -> Result<Vec<Member>, ServiceError> {
+        let primary = usable_member(Some(primary.clone())).await?;
+        let mut more = Vec::with_capacity(intent.more_repo_ids.len());
+        for id in &intent.more_repo_ids {
+            let read = crate::intents::named_repo(&self.inner.store, *id).await?;
+            more.push(usable_member(read).await?);
+        }
+        let meta = self.usable_meta().await?;
+        Ok(intent_members(primary, more, meta))
+    }
+
+    /// The runtime's META as a member of an intent's set: none when none is
+    /// chosen, when a row that cannot be read could be it (that row is logged
+    /// by its id and class where the rows are read), or when it has no source
+    /// control or its folder is gone.
+    async fn usable_meta(&self) -> Result<Option<Repo>, ServiceError> {
+        let store = &self.inner.store;
+        let read = store.readable_repos().await?;
+        let ReadMeta::Known(Some(id)) = readable_meta_repo(store, &read).await? else {
+            return Ok(None);
+        };
+        let Some(meta) = read.repos.into_iter().find(|repo| repo.id == id) else {
+            return Ok(None);
+        };
+        let usable = !meta.is_plain() && is_folder(&meta.path).await;
+        Ok(usable.then_some(meta))
+    }
+
+    /// The unit's branch: the one stored at the intent's first start, else
+    /// decided now and stored, and the stored one used (the first writer's
+    /// stays). Decided: `intent/<slug>` unless a member's repository holds it
+    /// ([`Self::holder_of`]), else `intent/<slug>-<6 hex of the intent's
+    /// id>`; both held is `branch_exists`, naming the first repository that
+    /// holds the second.
+    async fn unit_branch_of(
+        &self,
+        intent: &Intent,
+        members: &[Member],
+        names: &[String],
+        primary_passes: bool,
+    ) -> Result<String, ServiceError> {
+        let store = &self.inner.store;
+        if let Some(stored) = store.intent_work_branch(intent.id).await? {
+            return Ok(stored);
+        }
+        let plain = unit_branch(&intent.slug, intent.id, false);
+        let held = self
+            .holder_of(intent.id, members, names, &plain, primary_passes)
+            .await?;
+        let chosen = if held.is_none() {
+            plain
+        } else {
+            let suffixed = unit_branch(&intent.slug, intent.id, true);
+            let held = self
+                .holder_of(intent.id, members, names, &suffixed, primary_passes)
+                .await?;
+            if let Some(name) = held {
+                return Err(ServiceError::Set(branch_taken(name, &suffixed)));
+            }
+            suffixed
+        };
+        let stored = store.fix_intent_work_branch(intent.id, &chosen).await?;
+        Ok(stored.unwrap_or(chosen))
+    }
+
+    /// The name of the first member whose repository holds `branch`: as a
+    /// local branch, or as the branch of an agent row of it (open or closed)
+    /// or of a live copy of it in any unit. git's failure to say is that
+    /// member's `git_error` ([`plan_failed`]); the primary's passes through
+    /// when `primary_passes`.
+    async fn holder_of<'a>(
+        &self,
+        intent: IntentId,
+        members: &[Member],
+        names: &'a [String],
+        branch: &str,
+        primary_passes: bool,
+    ) -> Result<Option<&'a str>, ServiceError> {
+        for (at, (member, name)) in members.iter().zip(names).enumerate() {
+            let held = self.inner.store.held_branches(member.repo.id).await?;
+            let holds = held.iter().any(|held| held == branch)
+                || git::branch_exists(&member.repo.path, branch)
+                    .await
+                    .map_err(|e| plan_failed(intent, name, at == 0 && primary_passes, e))?;
+            if holds {
+                return Ok(Some(name));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `repo`'s place in the unit, its copy named `name`. Its live row with
+    /// its folder there is kept as it is (`Reuse`); a live row whose folder
+    /// is gone is made again (`Remake`), on the unit's branch when the
+    /// repository has it, else from its start. With no live row: nothing at
+    /// the place is `New`, from its start, or on the unit's branch when the
+    /// repository has it already and a removed row of this unit of the
+    /// repository was on it, else `branch_exists`; something at the place is
+    /// `Adopt` when git has a worktree of the repository there on the unit's
+    /// branch, else `worktree_exists`. git's failure to say is the member's
+    /// `git_error`, or passes through when `passes`.
+    async fn place_of(
+        &self,
+        view: &UnitView<'_>,
+        repo: &Repo,
+        name: &str,
+        passes: bool,
+    ) -> Result<CopyPlace, ServiceError> {
+        let failed = |e: GitError| plan_failed(view.intent, name, passes, e);
+        let mut rows = view.rows.iter().filter(|row| row.repo_id == repo.id);
+        let live = rows.clone().find(|row| row.removed_at.is_none());
+        if let Some(live) = live {
+            if let Some(path) = &live.path {
+                if is_folder(path).await {
+                    return Ok(CopyPlace::Reuse(live.clone()));
+                }
+            }
+            let cut = match git::branch_exists(&repo.path, view.branch).await {
+                Ok(true) => Cut::OnBranch,
+                Ok(false) => Cut::FromStart,
+                Err(e) => return Err(failed(e)),
+            };
+            return Ok(CopyPlace::Remake(live.clone(), cut));
+        }
+        let place = view.worktree.join(name);
+        match tokio::fs::symlink_metadata(&place).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => {
+                let left = left_on_branch(&repo.path, &place, view.branch).await;
+                return match left {
+                    Ok(true) => Ok(CopyPlace::Adopt),
+                    Ok(false) => Err(ServiceError::Set(in_the_way(name, &view.unit, name))),
+                    Err(e) => Err(failed(e)),
+                };
+            }
+            Err(e) => return Err(failed(GitError::Io(e))),
+        }
+        // Only removed rows are left: one on the unit's branch made that branch.
+        let ours = rows.any(|row| row.branch == view.branch);
+        match git::branch_exists(&repo.path, view.branch).await {
+            Ok(false) => Ok(CopyPlace::New(Cut::FromStart)),
+            Ok(true) if ours => Ok(CopyPlace::New(Cut::OnBranch)),
+            Ok(true) => Err(ServiceError::Set(branch_taken(name, view.branch))),
+            Err(e) => Err(failed(e)),
+        }
+    }
+}
+
+/// One repository of an intent's set, decided.
+struct IntentCopy<'a> {
+    repo: Repo,
+    name: String,
+    place: CopyPlace,
+    /// The intent's base branch, for the primary of an intent with one.
+    base: Option<&'a str>,
+}
+
+impl IntentCopy<'_> {
+    /// Planned: cut from `refs/heads/<base>` with a base, else from its
+    /// repository's default branch, which its changes are then counted
+    /// against; a copy kept, or made again on its branch, is counted against
+    /// what its row says. A copy with no row yet takes the place `next_ord`,
+    /// which moves on.
+    fn planned(self, next_ord: &mut i64) -> Planned {
+        let IntentCopy {
+            repo,
+            name,
+            place,
+            base,
+        } = self;
+        let counted = crate::hosts::base_branch_of(base, &repo);
+        let start = base.map_or_else(
+            || crate::hosts::base_branch_of(None, &repo),
+            |base| format!("refs/heads/{base}"),
+        );
+        let (ord, counted) = match &place {
+            CopyPlace::Reuse(row) | CopyPlace::Remake(row, Cut::OnBranch) => {
+                (row.ord, row.base.clone())
+            }
+            CopyPlace::Remake(row, Cut::FromStart) => (row.ord, counted),
+            CopyPlace::New(_) | CopyPlace::Adopt => {
+                let ord = *next_ord;
+                *next_ord = next_ord.saturating_add(1);
+                (ord, counted)
+            }
+        };
+        Planned {
+            git_error_passes: base.is_some(),
+            repo,
+            name,
+            base: counted,
+            start,
+            checkout: git::Checkout::Configured,
+            place,
+            ord,
+        }
+    }
+}
+
+/// `repo`, read as a member of an intent's set: refused when this runtime
+/// does not have it (`None`), when it has no source control, or when its
+/// folder is gone, named by its folder.
+async fn usable_member(repo: Option<Repo>) -> Result<Repo, ServiceError> {
+    let Some(repo) = repo else {
+        return Err(ServiceError::Set(unusable(
+            None,
+            Unusable::NotOnThisRuntime,
+        )));
+    };
+    let why = if repo.is_plain() {
+        Some(Unusable::NoSourceControl)
+    } else if !is_folder(&repo.path).await {
+        Some(Unusable::FolderGone)
+    } else {
+        None
+    };
+    match why {
+        Some(why) => {
+            let folder = crate::paths::repo_folder_name(&repo.path);
+            Err(ServiceError::Set(unusable(Some(&folder), why)))
+        }
+        None => Ok(repo),
+    }
+}
+
+/// The name each repository's newest row of the unit gives its copy.
+fn stored_names(rows: &[CopyRow]) -> HashMap<RepoId, String> {
+    let mut newest: HashMap<RepoId, &CopyRow> = HashMap::new();
+    for row in rows {
+        let kept = newest.entry(row.repo_id).or_insert(row);
+        if row.created_at >= kept.created_at {
+            *kept = row;
+        }
+    }
+    newest
+        .into_iter()
+        .map(|(id, row)| (id, row.name.clone()))
+        .collect()
+}
+
+/// Whether git has a worktree of the repository at `repo` registered at
+/// exactly `place` (compared on canonical paths), on `branch`.
+async fn left_on_branch(repo: &Path, place: &Path, branch: &str) -> Result<bool, GitError> {
+    let Some(here) = canonical_place(place).await else {
+        return Ok(false);
+    };
+    for entry in git::list_worktrees(repo).await? {
+        if entry.branch.as_deref() == Some(branch)
+            && canonical_place(&entry.path).await.as_ref() == Some(&here)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `e`, git's failure while the set of intent `intent` was planned, at the
+/// member named `name`: as it is when `passes`, else that member's
+/// `git_error`, logged by the intent's id, the refusal's code and the git
+/// error's code, never git's words or a path.
+fn plan_failed(intent: IntentId, name: &str, passes: bool, e: GitError) -> ServiceError {
+    if passes {
+        return ServiceError::Git(e);
+    }
+    let git = ServiceError::Git(e);
+    let refused = ServiceError::Set(copy_failed(name));
+    tracing::warn!(
+        intent_id = %intent,
+        "a working copy could not be planned: {}, {}",
+        refused.logged(),
+        git.logged()
+    );
+    refused
+}
+
+/// `member` of a session's set, named `name` and `ord`-th in it, as a new
+/// copy: cut from its repository's default branch, which its changes are
+/// counted against; but the primary's, with `commit`, from that commit in an
+/// untrusted checkout, its git errors passing through.
+fn session_copy(member: Member, name: String, ord: i64, commit: Option<&str>) -> Planned {
     let base = crate::hosts::base_branch_of(None, &member.repo);
     let from_commit = commit.filter(|_| member.primary);
     Planned {
@@ -550,10 +1066,11 @@ fn session_copy(member: Member, name: String, commit: Option<&str>) -> Planned {
             git::Checkout::Configured
         },
         git_error_passes: from_commit.is_some(),
-        place: CopyPlace::New,
+        place: CopyPlace::New(Cut::FromStart),
         repo: member.repo,
         name,
         base,
+        ord,
     }
 }
 
@@ -602,7 +1119,7 @@ async fn is_folder(path: &Path) -> bool {
         .is_ok_and(|meta| meta.is_dir())
 }
 
-/// The row of `copy`, made by this creation, in `held`'s unit.
+/// The row of `copy`, made or adopted by this creation, in `held`'s unit.
 fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCopy> {
     let member = plan.members.get(copy.at)?;
     Some(NewCopy {
@@ -613,8 +1130,25 @@ fn new_row(plan: &SetPlan, held: &Held, copy: &Made) -> Option<NewCopy> {
         branch: held.branch.clone(),
         base: member.base.clone(),
         git_entry: copy.git_entry.clone(),
-        ord: i64::try_from(copy.at).unwrap_or(i64::MAX),
+        ord: member.ord,
     })
+}
+
+/// Each member of `plan`: its copy's name and its repository, the primary
+/// first.
+fn members_of(plan: &SetPlan) -> Vec<(&str, &Repo)> {
+    plan.members
+        .iter()
+        .map(|member| (member.name.as_str(), &member.repo))
+        .collect()
+}
+
+/// The set's refusal while the daemon is stopping, logged by its code for
+/// the creation of the agent `agent_id`.
+fn stopped(agent_id: AgentId) -> ServiceError {
+    let refused = ServiceError::Set(stopping(super::containers::DAEMON_STOPPING));
+    tracing::debug!(%agent_id, "{}", refused.logged());
+    refused
 }
 
 /// The wire's entry of a copy stored from `row`.

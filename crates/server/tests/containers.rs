@@ -3351,6 +3351,14 @@ async fn an_intent_under_a_container_default_starts_a_container_agent() {
         (agent.isolation, agent.branch.as_deref()),
         (Isolation::Container, Some("intent/fix-login"))
     );
+    // A container agent of an intent gets no set: its folder is where it was before, and no
+    // unit folder is made.
+    assert!(!agent.has_set);
+    assert_eq!(agent.worktree_path, cx.paths.agent_container_dir(agent.id));
+    assert!(!cx
+        .paths
+        .unit_dir(&smithagents_server::store::UnitKey::Intent(x.id))
+        .exists());
     let append = cx.store.agent_system_prompt_append(agent.id).await.unwrap();
     assert_eq!(append.as_deref(), Some(CONTAINER_SYSTEM_APPEND));
     // Its first turn ran in the container.

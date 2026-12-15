@@ -1709,7 +1709,7 @@ async fn a_sandboxed_agent_answered_from_its_row_is_answered_as_a_read_gives_it(
 /// The plan of a set of `fx`'s one repository, as a new copy named
 /// `my-repo` in `unit`.
 fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
-    use super::sets::{CopyPlace, Planned, SetPlan};
+    use super::sets::{CopyPlace, Cut, Planned, SetPlan};
     SetPlan {
         unit: Some(unit),
         branch: None,
@@ -1719,8 +1719,9 @@ fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
             base: "main".into(),
             start: "main".into(),
             checkout: git::Checkout::Configured,
-            place: CopyPlace::New,
+            place: CopyPlace::New(Cut::FromStart),
             git_error_passes: false,
+            ord: 0,
         }],
         outside: Vec::new(),
         meta: None,
@@ -1847,6 +1848,70 @@ async fn a_repository_whose_worktrees_cannot_be_listed_says_so_and_not_that_a_re
     assert!(lines[0].contains("git failed: "), "{lines:?}");
     assert!(log.lines("stale registration").is_empty());
     assert!(log.lines(&fx.tmp.path().to_string_lossy()).is_empty());
+}
+
+#[tokio::test]
+async fn a_set_cut_by_the_daemon_s_stop_takes_back_what_it_made() {
+    let fx = fixture(vec![]).await;
+    let other_dir = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other_dir).unwrap();
+    git(&other_dir, &["init", "-b", "main"]);
+    git(&other_dir, &["commit", "--allow-empty", "-m", "init"]);
+    let other = fx
+        .svc
+        .add_repo(&other_dir, AddSourceControl::Git)
+        .await
+        .unwrap();
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let first = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    let mut plan = one_copy_plan(&fx, unit);
+    let second = super::sets::Planned {
+        repo: other.clone(),
+        name: "other-repo".into(),
+        ord: 1,
+        ..one_copy_plan(&fx, unit).members.remove(0)
+    };
+    plan.members.push(second);
+    // The second copy's repository is held, as another making would hold it.
+    let held = fx.repo_coord.git_lock_of(&other).await;
+    let making = tokio::spawn({
+        let svc = fx.svc.clone();
+        async move {
+            svc.make_set_agent(plan, CreateAgentOptions::default())
+                .await
+        }
+    });
+    for _ in 0..400 {
+        if first.join(".git").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(first.join(".git").exists(), "the first copy was never made");
+
+    fx.tasks.cancel();
+    let made = tokio::time::timeout(Duration::from_secs(10), making).await;
+    drop(held);
+
+    let made = made
+        .unwrap_or_else(|_| panic!("the making never answered"))
+        .unwrap();
+    let Err(ServiceError::Set(refusal)) = made else {
+        panic!("the making was not refused: {made:?}")
+    };
+    assert_eq!(refusal.code.code(), "working_copies_unavailable");
+    assert_eq!(refusal.sentence, "The daemon is stopping.");
+    assert!(!first.exists(), "the first copy is taken back");
+    assert!(!fx.paths.unit_dir(&unit).exists());
+    assert_eq!(branches(&fx), ["main"]);
+    assert_eq!(
+        git(&other_dir, &["branch", "--format=%(refname:short)"]),
+        "main"
+    );
+    for dir in [&fx.repo_dir, &other_dir] {
+        let worktrees = git(dir, &["worktree", "list", "--porcelain"]);
+        assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+    }
 }
 
 #[tokio::test]
@@ -4242,10 +4307,15 @@ fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
 #[test]
 fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
     use crate::working_copies::{
-        branch_taken, copy_failed, in_the_way, unusable, UnitKey, Unusable,
+        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKey, Unusable,
     };
     let unit = UnitKey::Intent(IntentId::new());
     for (refusal, status, code) in [
+        (
+            stopping(super::containers::DAEMON_STOPPING),
+            StatusCode::CONFLICT,
+            "working_copies_unavailable",
+        ),
         (
             unusable(Some("shop-api"), Unusable::FolderGone),
             StatusCode::CONFLICT,

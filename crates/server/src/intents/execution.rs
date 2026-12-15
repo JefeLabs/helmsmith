@@ -1,9 +1,9 @@
 use super::polish::folder_names;
 use super::*;
 use crate::feedback::ReadMeta;
-use crate::service::StartGate;
+use crate::service::{SetPlan, StartGate};
 use crate::store::ReadableRepos;
-use crate::working_copies::{gets_set, unit_branch};
+use crate::working_copies::{gets_set, unit_branch, SetCode};
 
 impl IntentService {
     /// Sends a `Complete` intent to a new agent, writing its `Send` version.
@@ -347,10 +347,15 @@ impl IntentService {
     }
 
     /// Creates the intent's agent and sends it the brief. On a repository
-    /// with source control the agent works on `intent/<slug>` (or, if that
-    /// branch or its worktree folder is taken, `intent/<slug>-<6 hex of the
-    /// id>`) from the intent's base branch (else the repository's default
-    /// branch). On a plain repository it works in the folder itself, on no
+    /// with source control, in a worktree with no sandbox, the agent works in
+    /// its unit's folder, in a working copy of each repository of the
+    /// intent's set, all on the unit's branch: the set is decided and checked
+    /// before anything is made ([`AgentService::plan_intent_set`]), and its
+    /// primary's copy is cut from the intent's base branch (else the
+    /// repository's default branch). An agent in a sandbox's worktree works
+    /// on `intent/<slug>` (or, if that branch or its worktree folder is
+    /// taken, `intent/<slug>-<6 hex of the id>`) from the same branch. On a
+    /// plain repository it works in the folder itself, on no
     /// branch, and no git runs; an intent there that names a base branch or
     /// has a feedback origin is `NeedsSourceControl`, before anything is made.
     /// With a `container` default isolation, an intent that starts from no
@@ -380,10 +385,7 @@ impl IntentService {
         &self,
         intent: &Intent,
     ) -> Result<(AgentId, Option<StartGate>), IntentError> {
-        let repo = self
-            .inner
-            .store
-            .get_repo(intent.repo_id)
+        let repo = named_repo(&self.inner.store, intent.repo_id)
             .await?
             .ok_or(IntentError::RepoNotFound)?;
         let in_place = repo.is_plain();
@@ -436,8 +438,10 @@ impl IntentService {
             },
             (Isolation::Container, _) => Place::Container,
         };
-        let left_out = self.left_out_names(intent).await;
-        let brief = brief::compose(intent, &self.dep_summaries(intent).await?, place, &left_out);
+        let set = gets_set(!in_place, isolation, sandbox);
+        let (brief, plan) = self
+            .plan_and_compose(intent, &repo, base.as_deref(), place, set)
+            .await?;
         // Asked again: a hold made while the environment resolved stops the
         // start here, before anything is made.
         self.admit_again(program)?;
@@ -449,6 +453,7 @@ impl IntentService {
             isolation,
             sandbox,
             env: &env,
+            plan,
         };
         let agents = &self.inner.agents;
         let agent = self.create_intent_agent(intent, made).await?;
@@ -472,9 +477,39 @@ impl IntentService {
         Ok((agent.id, gate))
     }
 
-    /// Makes the agent of an intent's start as `made` says. A container
-    /// agent's refusal is the start's error, its sentence unchanged: nothing
-    /// retries it as a worktree.
+    /// The brief of `intent`'s start in `place`; when the start makes a set
+    /// (`set`), the set's plan too, decided and checked before anything is
+    /// made ([`AgentService::plan_intent_set`]), and the brief then names
+    /// each copy on the unit's branch. `base` is the intent's base branch,
+    /// checked.
+    async fn plan_and_compose(
+        &self,
+        intent: &Intent,
+        repo: &Repo,
+        base: Option<&str>,
+        place: Place,
+        set: bool,
+    ) -> Result<(brief::Brief, Option<SetPlan>), IntentError> {
+        let deps = self.dep_summaries(intent).await?;
+        if !set {
+            let left_out = self.left_out_names(intent).await;
+            return Ok((brief::compose(intent, &deps, place, &left_out), None));
+        }
+        let plan = self
+            .inner
+            .agents
+            .plan_intent_set(intent, repo, base)
+            .await
+            .map_err(|e| start_failed(intent, base.is_some(), e))?;
+        let branch = plan.branch.clone().unwrap_or_default();
+        let brief = brief::compose(intent, &deps, Place::Set(plan.brief(&branch)), &[]);
+        Ok((brief, Some(plan)))
+    }
+
+    /// Makes the agent of an intent's start as `made` says: with a set's
+    /// plan, the set ([`AgentService::make_set_agent`]). A container agent's
+    /// refusal is the start's error, its sentence unchanged: nothing retries
+    /// it as a worktree.
     async fn create_intent_agent(
         &self,
         intent: &Intent,
@@ -488,6 +523,7 @@ impl IntentService {
             isolation,
             sandbox,
             env,
+            plan,
         } = made;
         let agents = &self.inner.agents;
         let options = |branch: Option<String>| CreateAgentOptions {
@@ -522,40 +558,28 @@ impl IntentService {
                     .create_agent_with(repo.id, options(Some(branch)))
                     .await
             }
-            Isolation::Worktree => {
-                let branch = git::branch_name_for_intent(&intent.slug);
-                match agents
-                    .create_agent_with(repo.id, options(Some(branch.clone())))
-                    .await
-                {
-                    Err(ServiceError::Git(
-                        GitError::BranchExists(_) | GitError::WorktreeExists(_),
-                    )) => {
-                        let hex = intent.id.0.simple().to_string();
-                        let suffixed = format!("{branch}-{}", &hex[..BRANCH_SUFFIX_HEX]);
-                        agents
-                            .create_agent_with(repo.id, options(Some(suffixed)))
-                            .await
+            Isolation::Worktree => match plan {
+                Some(plan) => agents.make_set_agent(plan, options(None)).await,
+                None => {
+                    let branch = unit_branch(&intent.slug, intent.id, false);
+                    match agents
+                        .create_agent_with(repo.id, options(Some(branch)))
+                        .await
+                    {
+                        Err(ServiceError::Git(
+                            GitError::BranchExists(_) | GitError::WorktreeExists(_),
+                        )) => {
+                            let suffixed = unit_branch(&intent.slug, intent.id, true);
+                            agents
+                                .create_agent_with(repo.id, options(Some(suffixed)))
+                                .await
+                        }
+                        other => other,
                     }
-                    other => other,
                 }
-            }
+            },
         };
-        match created {
-            Ok(agent) => Ok(agent),
-            // What git said of a branch the user's repository holds is never
-            // kept: the start error is a fixed sentence, the log a code.
-            Err(ServiceError::Git(_)) if base.is_some() => {
-                let e = IntentError::BaseBranchFailed;
-                if repeats_start_error(intent, &agent_start_error(&e)) {
-                    tracing::debug!(intent_id = %intent.id, code = e.code(), "the agent's worktree could not be made");
-                } else {
-                    tracing::warn!(intent_id = %intent.id, code = e.code(), "the agent's worktree could not be made");
-                }
-                Err(e)
-            }
-            Err(e) => Err(e.into()),
-        }
+        created.map_err(|e| start_failed(intent, base.is_some(), e))
     }
 
     /// What starting an intent of `program` asks of the program: the first
@@ -764,6 +788,28 @@ struct NewIntentAgent<'a> {
     sandbox: Option<SandboxKind>,
     /// The environment the start resolved, which the first message is given.
     env: &'a AgentEnv,
+    /// The plan of its set, for a start that makes one.
+    plan: Option<SetPlan>,
+}
+
+/// `e`, met while `intent`'s agent was made or its set planned, as the
+/// start's error. What git said of a branch the user's repository holds is
+/// never kept: with the intent's base branch (`from_base`), a git error is
+/// `BaseBranchFailed`, a fixed sentence, logged by its code. Any other is as
+/// it is.
+fn start_failed(intent: &Intent, from_base: bool, e: ServiceError) -> IntentError {
+    match e {
+        ServiceError::Git(_) if from_base => {
+            let e = IntentError::BaseBranchFailed;
+            if repeats_start_error(intent, &agent_start_error(&e)) {
+                tracing::debug!(intent_id = %intent.id, code = e.code(), "the agent's worktree could not be made");
+            } else {
+                tracing::warn!(intent_id = %intent.id, code = e.code(), "the agent's worktree could not be made");
+            }
+            e
+        }
+        e => e.into(),
+    }
 }
 
 /// An intent agent's sandbox: `default` for a folder or worktree agent, none
@@ -1020,9 +1066,19 @@ fn env_refusal(e: ServiceError) -> IntentError {
     }
 }
 
-/// The start error saved when an intent's agent could not be started.
+/// The start error saved when an intent's agent could not be started: a
+/// set's refusal is its sentence alone, which names the repository; the
+/// daemon's stop, as a container's or a sandbox's making cut by it, and any
+/// other error follow `could not start the agent: `.
 pub(super) fn agent_start_error(e: &IntentError) -> String {
-    format!("could not start the agent: {e}")
+    match e {
+        IntentError::Service(ServiceError::Set(refusal))
+            if refusal.code != SetCode::Unavailable =>
+        {
+            refusal.sentence.clone()
+        }
+        _ => format!("could not start the agent: {e}"),
+    }
 }
 
 /// Whether `message` is the start error `intent` has recorded already.
