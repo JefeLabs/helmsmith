@@ -16,6 +16,7 @@ use smithagents_app::view_models::{
     state_dot, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT,
     NOT_CONNECTED_TEXT,
 };
+use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Answer, Intent, IntentKind, IntentState, Item, ItemStatus, Phase};
@@ -214,11 +215,18 @@ fn a_card_names_a_program_that_is_not_the_default() {
             default: Some(default),
             ..RowPrograms::default()
         };
-        intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, &programs)[0]
-            .meta
-            .split(" | ")
-            .map(str::to_owned)
-            .collect()
+        intent_cards_for(
+            &[&queued],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            &programs,
+            Circle,
+        )[0]
+        .meta
+        .split(" | ")
+        .map(str::to_owned)
+        .collect()
     };
     // Right after the intent's state word.
     assert_eq!(&parts(AgentProgram::ClaudeCode)[1..3], ["Queued", "agy"]);
@@ -226,6 +234,32 @@ fn a_card_names_a_program_that_is_not_the_default() {
         .iter()
         .any(|part| part == "agy"));
     assert!(!parts(AgentProgram::Agy).iter().any(|part| part == "agy"));
+}
+
+#[test]
+fn a_card_carries_the_shape_it_is_given() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let sent = sent_by("Fix zoom", 5, &mercury);
+    let queued = intent("fix-pan", IntentState::Queued, Phase::Review);
+    let cards = intent_cards_for(
+        &[&sent, &queued],
+        &[&mercury],
+        IntentFilterChoice::All,
+        now,
+        &RowPrograms::default(),
+        Triangle,
+    );
+    let shapes: Vec<_> = cards.iter().map(|card| card.shape).collect();
+    assert_eq!(shapes, [Triangle, Triangle]);
+    // The model's cards know nothing of the runtimes: circles.
+    let model = model_with(vec![queued.clone()], vec![], vec![]);
+    assert_eq!(
+        intent_cards(&model, IntentFilterChoice::All, now)[0].shape,
+        Circle
+    );
 }
 
 #[test]
@@ -250,6 +284,7 @@ fn a_sent_card_always_names_its_agents_program() {
                 default: Some(default),
                 ..RowPrograms::default()
             },
+            Circle,
         );
         assert_eq!(cards.len(), 2);
         // Each agent's own program, after the state word and before the
@@ -282,7 +317,14 @@ fn a_queued_card_names_its_program_against_the_programs_default() {
             default,
             ..RowPrograms::default()
         };
-        let cards = intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, &programs);
+        let cards = intent_cards_for(
+            &[&queued],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            &programs,
+            Circle,
+        );
         cards[0].meta.split(" | ").any(|part| part == "agy")
     };
     assert!(names_agy(Some(AgentProgram::ClaudeCode)));
@@ -313,7 +355,15 @@ fn a_queued_card_reads_its_program_s_warning() {
     let blocked = state_dot(StateKind::Dead);
     let clear = dot("muted-foreground", DotFill::Ring, false);
     let dot_of = |intent: &Intent, programs: &RowPrograms| {
-        intent_cards_for(&[intent], &[], IntentFilterChoice::All, now, programs)[0].dot
+        intent_cards_for(
+            &[intent],
+            &[],
+            IntentFilterChoice::All,
+            now,
+            programs,
+            Circle,
+        )[0]
+        .dot
     };
     let mut of_agy = intent("fix-zoom", IntentState::Queued, Phase::Review);
     of_agy.program = Some(AgentProgram::Agy);
@@ -354,6 +404,7 @@ fn a_sent_card_s_dot_is_its_agent_s_blocked_too() {
             IntentFilterChoice::All,
             now,
             programs,
+            Circle,
         )[0]
         .dot
     };

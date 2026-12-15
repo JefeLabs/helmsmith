@@ -28,6 +28,8 @@ use smithagents_core::parts::{NoticeSeverity, PartKind};
 use smithagents_core::program::{ModelOption, ProgramStatus, ProgramsStatus};
 use smithagents_core::sandbox::SandboxKind;
 
+use crate::view_models::{program_text, ProgramWarning};
+
 /// The live reply before any of its text has come.
 pub const WORKING: &str = "Working…";
 /// A message sent while the agent's last turn still runs.
@@ -480,10 +482,16 @@ pub fn run_settings(agent: &Agent, defaults: Option<&AgentDefaults>) -> RunSetti
 
 /// The header's detail: the agent's program, then the model and the
 /// thinking effort it runs with, its own before the program's defaults
-/// ([`run_settings`]).
-pub fn header_detail(agent: &Agent, defaults: Option<&AgentDefaults>) -> String {
+/// ([`run_settings`]). While `warning` says the program is held or cannot
+/// run, the program reads as the agent's row names it, in any state:
+/// "agy (held) · …", "Codex (cannot run) · …" ([`program_text`]).
+pub fn header_detail(
+    agent: &Agent,
+    defaults: Option<&AgentDefaults>,
+    warning: Option<ProgramWarning>,
+) -> String {
     let settings = run_settings(agent, defaults);
-    let mut detail = settings.program.to_owned();
+    let mut detail = program_text(settings.program, warning);
     if let Some(model) = &settings.model {
         detail.push_str(" · ");
         detail.push_str(model);

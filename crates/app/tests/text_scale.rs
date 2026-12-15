@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::intents::intent;
-use common::ui::{agent, fake_connection, open_shell_options};
+use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
@@ -27,17 +27,20 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{ShellOptions, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{center_rect, LeftPaneMode, StatusMessage};
+use smithagents_app::view_models::{center_rect, DotFill, LeftPaneMode, StatusMessage};
 use smithagents_app::views::agents::{
-    agent_marker_id, agent_row_id, AGENT_CARD_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    agent_marker_id, agent_name_id, agent_row_id, AGENT_CARD_ID, ROW_DETAIL_ID, STATUS_DOT_ID,
+    SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::settings::{
     picture_half_id, picture_part_id, PicturePart, THEME_OPTIONS_ID,
 };
 use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
+use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
+use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::Agent;
 use smithagents_core::intent::{IntentState, Phase};
@@ -209,6 +212,64 @@ fn agent_rows_hold_their_two_lines_and_never_overlap_at_the_largest_text(cx: &mu
 #[gpui_kit::test]
 fn agent_rows_hold_their_two_lines_at_the_smallest_text(cx: &mut TestAppContext) {
     assert_agent_rows_hold_their_two_lines(cx, SMALLEST);
+}
+
+/// How far a shape may reach from its dot's centre: 0.7 of the 8 px box.
+const SHAPE_REACH: f32 = 0.7 * 8.;
+
+/// At `scale`, with build box shown, each row's dot is build box's triangle,
+/// and the square a shape may reach about the dot's centre lies inside the
+/// row and left of the name.
+fn assert_a_shape_lies_inside_its_row(cx: &mut TestAppContext, scale: f64) {
+    let agents = planets();
+    let (window, state) = open_at(cx, &agents, scale);
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        for agent in &agents {
+            let id = agent_row_id(agent.id);
+            let look = dot_look_id(RuntimeShape::Triangle, DotFill::Ring);
+            assert!(
+                window
+                    .within(id.clone())
+                    .within(STATUS_DOT_ID)
+                    .try_find(look.clone())
+                    .is_some(),
+                "{}: the dot holds {look:?}",
+                agent.name
+            );
+            let row = window.find(id.clone()).bounds();
+            let centre = window
+                .within(id.clone())
+                .find(STATUS_DOT_ID)
+                .bounds()
+                .center();
+            let reach = px(SHAPE_REACH);
+            let region = Bounds::from_corners(
+                point(centre.x - reach, centre.y - reach),
+                point(centre.x + reach, centre.y + reach),
+            );
+            assert_inside(region, row, "the shape's reach");
+            let name = window.within(id).find(agent_name_id(agent.id)).bounds();
+            assert!(
+                region.right() < name.left(),
+                "{}: the shape's reach {region:?} meets the name {name:?}",
+                agent.name
+            );
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn a_shape_lies_inside_its_row_at_the_smallest_text(cx: &mut TestAppContext) {
+    assert_a_shape_lies_inside_its_row(cx, SMALLEST);
+}
+
+#[gpui_kit::test]
+fn a_shape_lies_inside_its_row_at_the_largest_text(cx: &mut TestAppContext) {
+    assert_a_shape_lies_inside_its_row(cx, LARGEST);
 }
 
 /// At `scale`, the card of an agent on a branch of 200 characters, working

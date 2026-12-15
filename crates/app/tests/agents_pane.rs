@@ -21,7 +21,8 @@ use common::steps::{click, disabled, menu_entry, menu_open, with_window};
 use common::tools::github_status;
 use common::ui::{
     agent, below_centre, dark_native, fake_connection, open_shell, open_shell_options, paint_at,
-    painted_at, quad_at, theme_state, todays_surface, token_background,
+    painted_at, quad_at, show_runtime, studio_of_two, theme_state, todays_surface,
+    token_background,
 };
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
@@ -2184,6 +2185,110 @@ fn each_state_draws_its_own_fill_on_a_circle(cx: &mut TestAppContext) {
         &light,
         Background::from(selected_row),
         agent_row_id,
+    );
+}
+
+/// Whether the status dot inside `item` holds the look of `fill` on `shape`.
+fn dot_holds(
+    window: &mut gpui_kit::Window,
+    item: ElementId,
+    shape: RuntimeShape,
+    fill: DotFill,
+) -> bool {
+    window
+        .within(item)
+        .within(STATUS_DOT_ID)
+        .try_find(dot_look_id(shape, fill))
+        .is_some()
+}
+
+#[gpui_kit::test]
+fn the_second_runtime_s_dots_are_its_shape(cx: &mut TestAppContext) {
+    let working = agent_with("Mercury", 0, 200.0, AgentState::Working);
+    let done = agent_with("Venus", 1, 260.0, AgentState::Done);
+    let fake = Rc::new(FakeCommands::default());
+    let model = connected(vec![working.clone(), done.clone()], vec![]);
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    let (list, studio, here, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    let native = dark_native();
+    let surface = todays_surface(&native, Region::LeftPane);
+    let check = |window: &mut gpui_kit::Window, item_of: fn(AgentId) -> ElementId| {
+        for (agent, fill) in [(&working, DotFill::Solid), (&done, DotFill::Half)] {
+            let item = item_of(agent.id);
+            assert!(
+                dot_holds(window, item.clone(), RuntimeShape::Triangle, fill),
+                "{}: the dot is build box's triangle, {fill:?}",
+                agent.name
+            );
+            let dot = window.within(item).find(STATUS_DOT_ID).bounds();
+            assert_eq!(
+                paint_at(window, dot.center()),
+                surface,
+                "{}: no circle's quad is painted",
+                agent.name
+            );
+        }
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        check(window, agent_row_id);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    compact(cx, window, &state);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        check(window, agent_marker_id);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+
+    // Showing this computer: its dots are circles.
+    show_runtime(cx, &state, &list, &studio, &here);
+    let ok = token_background(&native, "status-ok");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let item = agent_marker_id(working.id);
+        assert!(dot_holds(
+            window,
+            item.clone(),
+            RuntimeShape::Circle,
+            DotFill::Solid
+        ));
+        let dot = window.within(item).find(STATUS_DOT_ID).bounds();
+        assert_eq!(paint_at(window, dot.center()), ok);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn the_open_shell_s_dots_follow_the_workspace_s_runtimes(cx: &mut TestAppContext) {
+    let working = agent_with("Mercury", 0, 200.0, AgentState::Working);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) =
+        open_with_commands(cx, connected(vec![working.clone()], vec![]), &fake, None);
+    let (mut list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    let row_holds = |cx: &mut TestAppContext, shape: RuntimeShape| {
+        with_window(cx, window, |window, _| {
+            dot_holds(window, agent_row_id(working.id), shape, DotFill::Solid)
+        })
+    };
+    assert!(
+        row_holds(cx, RuntimeShape::Triangle),
+        "build box's triangle"
+    );
+
+    // This computer is removed: build box is left alone, and so the circle,
+    // with no switch.
+    let first = list
+        .get(&studio)
+        .map(|workspace| workspace.runtimes()[0].reference(0))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(list.remove_runtime(&studio, &first), Ok(()));
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    assert!(
+        row_holds(cx, RuntimeShape::Circle),
+        "the one runtime left is the circle"
     );
 }
 

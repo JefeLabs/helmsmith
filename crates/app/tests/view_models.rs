@@ -19,6 +19,7 @@ use smithagents_app::view_models::{
     CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
     OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
 };
+use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
@@ -791,18 +792,39 @@ fn agent_named(name: &str, program: AgentProgram, state: AgentState) -> Agent {
 #[test]
 fn a_row_names_its_program_in_its_label() {
     let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Working);
-    let row = agent_rows_with([&codex], None, &[], |_| None, &RowPrograms::default()).remove(0);
+    let none = RowPrograms::default();
+    let row = agent_rows_with([&codex], None, &[], |_| None, &none, Circle).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Codex, working");
     let claude = agent_named("Venus", AgentProgram::ClaudeCode, AgentState::Idle);
-    let row = agent_rows_with([&claude], None, &[], |_| None, &RowPrograms::default()).remove(0);
+    let row = agent_rows_with([&claude], None, &[], |_| None, &none, Circle).remove(0);
     assert_eq!(row.a11y_label, "Venus, Claude Code, idle");
+}
+
+#[test]
+fn a_row_carries_the_shape_it_is_given() {
+    let mercury = agent_named("Mercury", AgentProgram::ClaudeCode, AgentState::Working);
+    let venus = agent_named("Venus", AgentProgram::Codex, AgentState::Idle);
+    let rows = agent_rows_with(
+        [&mercury, &venus],
+        None,
+        &[],
+        |_| None,
+        &RowPrograms::default(),
+        Triangle,
+    );
+    let shapes: Vec<_> = rows.iter().map(|row| row.shape).collect();
+    assert_eq!(shapes, [Triangle, Triangle]);
+    // Rows made with nothing known of the runtimes are circles.
+    let rows = agent_rows_from([&mercury], None, &[], |_| None);
+    assert_eq!(rows[0].shape, Circle);
 }
 
 #[test]
 fn a_rows_program_name_is_warned_muted_or_left_out() {
     let agy = agent_named("Mercury", AgentProgram::Agy, AgentState::Working);
-    let row =
-        |programs: &RowPrograms| agent_rows_with([&agy], None, &[], |_| None, programs).remove(0);
+    let row = |programs: &RowPrograms| {
+        agent_rows_with([&agy], None, &[], |_| None, programs, Circle).remove(0)
+    };
     let held = vec![(
         AgentProgram::Agy,
         ProgramWarning::Held,
@@ -880,7 +902,7 @@ fn a_row_of_a_program_that_cannot_run_carries_its_line() {
         )],
         notes: vec![],
     };
-    let row = agent_rows_with([&codex], None, &[], |_| None, &programs).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &programs, Circle).remove(0);
     assert_eq!(
         programs.warning_of(AgentProgram::Codex),
         Some("This daemon cannot run Codex yet.")
@@ -905,7 +927,7 @@ fn a_blocked_row_keeps_its_state_s_words() {
     };
     let row_of = |state: AgentState, programs: &RowPrograms| {
         let mercury = agent_named("Mercury", AgentProgram::ClaudeCode, state);
-        agent_rows_with([&mercury], None, &[], |_| None, programs).remove(0)
+        agent_rows_with([&mercury], None, &[], |_| None, programs, Circle).remove(0)
     };
     // Done while its program is held: the dot says blocked, the words say done.
     let done = row_of(AgentState::Done, &held);
@@ -945,7 +967,7 @@ fn a_warned_program_s_line_1_text_says_why() {
     };
     let program_of = |program: AgentProgram, state: AgentState| {
         let agent = agent_named("Mercury", program, state);
-        agent_rows_with([&agent], None, &[], |_| None, &programs)
+        agent_rows_with([&agent], None, &[], |_| None, &programs, Circle)
             .remove(0)
             .program
             .unwrap_or_else(|| panic!("{program:?} is drawn on line 1"))
@@ -980,14 +1002,14 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
         ProgramWarning::Held,
         "Claude Code is held: it refused its sign-in.",
     );
-    let row = agent_rows_with([&claude], None, &[], |_| None, &held).remove(0);
+    let row = agent_rows_with([&claude], None, &[], |_| None, &held, Circle).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Claude Code is held, working");
     // The marks keep their place after the state.
     let in_a_container = Agent {
         isolation: Isolation::Container,
         ..claude.clone()
     };
-    let row = agent_rows_with([&in_a_container], None, &[], |_| None, &held).remove(0);
+    let row = agent_rows_with([&in_a_container], None, &[], |_| None, &held, Circle).remove(0);
     assert_eq!(
         row.a11y_label,
         "Mercury, Claude Code is held, working, Container"
@@ -1004,7 +1026,7 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
         ProgramWarning::CannotRun,
         "This daemon cannot run Codex yet.",
     );
-    let row = agent_rows_with([&codex], None, &[], title, &cannot_run).remove(0);
+    let row = agent_rows_with([&codex], None, &[], title, &cannot_run, Circle).remove(0);
     assert_eq!(
         row.a11y_label,
         "Mercury, Codex cannot run, working, Fix the zoom"
@@ -1012,7 +1034,7 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
 
     // Another program's warning, or a note, leaves the label as it is.
     let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Working);
-    let row = agent_rows_with([&codex], None, &[], |_| None, &held).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &held, Circle).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Codex, working");
     let noted = RowPrograms {
         notes: vec![(
@@ -1021,7 +1043,7 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
         )],
         ..RowPrograms::default()
     };
-    let row = agent_rows_with([&codex], None, &[], |_| None, &noted).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &noted, Circle).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Codex, working");
 }
 

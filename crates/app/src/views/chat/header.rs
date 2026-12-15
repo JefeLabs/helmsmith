@@ -1,6 +1,8 @@
-//! The chat's header: the agent's state as the agents pane draws it, in a
-//! ring of the agent's hue, its name, and its program with the runtime's
-//! defaults for it. It has no ×: the tab has its own close.
+//! The chat's header: the agent's state as the agents pane draws it, in the
+//! shown runtime's shape and a ring of the agent's hue, its name, and its
+//! program with the runtime's defaults for it, the program named as the
+//! agents pane names it while it is held or cannot run. It has no ×: the tab
+//! has its own close.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::component::label::Label;
@@ -13,18 +15,21 @@ use smithagents_core::agent::Agent;
 use super::{Paint, CHAT_DETAIL_ID, CHAT_HEADER_ID, CHAT_RING_ID, CHAT_TITLE_ID};
 use crate::view_models::DotStyle;
 use crate::views::status_dot::status_dot;
+use crate::workspaces::RuntimeShape;
 
 /// The ring's size, and the status dot's inside it, in px.
 const RING: f32 = 16.;
 const DOT: f32 = 8.;
 
-/// The header for `agent`; `detail` is its program and defaults
-/// ([`crate::chat_vm::header_detail`]), and `dot` its status dot
-/// ([`crate::view_models::agent_dot`]), painted in `paint.dot`.
+/// The header for `agent`; `detail` is its program, with why while it is
+/// held or cannot run, and defaults ([`crate::chat_vm::header_detail`]), and
+/// `dot` its status dot ([`crate::view_models::agent_dot`]), drawn in
+/// `shape` and painted in `paint.dot`.
 pub(super) fn header(
     agent: &Agent,
     detail: &str,
     dot: DotStyle,
+    shape: RuntimeShape,
     paint: &Paint,
 ) -> impl IntoElement {
     h_flex()
@@ -48,7 +53,7 @@ pub(super) fn header(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(status_dot(dot, DOT, paint.dot)),
+                .child(status_dot(dot, shape, DOT, paint.dot)),
         )
         .child(
             Label::new(agent.name.clone())

@@ -603,6 +603,19 @@ pub fn runtime_to_show<'a>(
         .or_else(|| workspace.first_usable())
 }
 
+/// The shape the dots of runtime `id` of `workspace` are drawn in: the
+/// circle while `workspace` has fewer than two usable runtimes (as
+/// [`selector_vm`] counts them) or `id` is none of them; else that
+/// runtime's [`Runtime::shape`].
+pub fn runtime_shape(workspace: &Workspace, id: &RuntimeId) -> RuntimeShape {
+    if workspace.usable().count() < 2 {
+        return RuntimeShape::Circle;
+    }
+    workspace
+        .find(id)
+        .map_or(RuntimeShape::Circle, |runtime| runtime.shape)
+}
+
 /// Its name as [`shown_name`] cleans it, else (no name, or nothing of it
 /// left) its default ([`runtime_default_name`]). The runtime keeps its name
 /// as read: only what is shown is cleaned.

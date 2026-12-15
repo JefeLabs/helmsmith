@@ -498,9 +498,11 @@ pub struct Runtime {
     /// Settings on it; only `Container` is ever written by the form, and
     /// only `"container"` is read.
     pub isolation: Option<Isolation>,
-    /// The shape its status dots are drawn in: given when it is added or
-    /// read, and kept through the other runtimes' adds and removals (see the
-    /// module's doc).
+    /// The shape its status dots are drawn in while its Workspace has two or
+    /// more usable runtimes, else the circle
+    /// ([`runtime_shape`](crate::workspace_vm::runtime_shape)): given when it
+    /// is added or read, and kept through the other runtimes' adds and
+    /// removals (see the module's doc).
     pub shape: RuntimeShape,
 }
 

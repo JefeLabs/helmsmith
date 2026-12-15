@@ -70,7 +70,7 @@ use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices}
 use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
-use crate::view_models::{agent_dot, state_dot, state_kind, DotStyle, StateKind};
+use crate::view_models::{agent_dot, state_dot, state_kind, DotStyle, ProgramWarning, StateKind};
 use crate::views::row_programs::row_programs;
 
 /// Element id of the chat's root.
@@ -165,7 +165,7 @@ pub struct ChatView {
     /// The live reply's state.
     live: Option<Entity<TextViewState>>,
     swap: Option<Swap>,
-    /// The header's program and defaults.
+    /// The header's program, with why while it is warned of, and defaults.
     detail: String,
     /// The header's status dot.
     dot: DotStyle,
@@ -245,15 +245,17 @@ fn agent_of(event: &ChatsEvent) -> AgentId {
     }
 }
 
-/// The header's program and defaults for `agent`; empty for an agent the
-/// agents domain does not hold.
+/// The header's program and defaults for `agent`, the program named as the
+/// agents pane's row names it while it is held or cannot run
+/// ([`header_detail`], from [`row_programs`]); empty for an agent the agents
+/// domain does not hold.
 fn detail_of(services: &ShellServices, agent: AgentId, cx: &App) -> String {
     let defaults = services.intents.read(cx).agent_defaults();
     services
         .agents
         .read(cx)
         .agent(agent)
-        .map(|agent| header_detail(agent, defaults))
+        .map(|agent| header_detail(agent, defaults, warning_of(services, agent, cx)))
         .unwrap_or_default()
 }
 
@@ -265,15 +267,18 @@ fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
     let Some(agent) = services.agents.read(cx).agent(agent) else {
         return state_dot(StateKind::Idle);
     };
-    let programs = row_programs(
+    agent_dot(state_kind(agent.state), warning_of(services, agent, cx))
+}
+
+/// Why `agent`'s program is warned of, as the agents pane's row reads it
+/// ([`row_programs`]); `None` while it is fine.
+fn warning_of(services: &ShellServices, agent: &Agent, cx: &App) -> Option<ProgramWarning> {
+    row_programs(
         services.meta.read(cx),
         services.intents.read(cx),
         services.connection.read(cx),
-    );
-    agent_dot(
-        state_kind(agent.state),
-        programs.warning_kind_of(agent.program),
     )
+    .warning_kind_of(agent.program)
 }
 
 /// The composer's model and thinking dropdowns; `None` is one left out.
@@ -377,7 +382,8 @@ impl ChatView {
             }),
             // The agent defaults change the header and the dropdowns' first
             // items; the programs status, the header's dot (a hold blocks an
-            // idle or done agent) and the modes, models and thinking levels
+            // idle or done agent), its detail's words (a held program reads
+            // so in any state) and the modes, models and thinking levels
             // offered.
             cx.observe(&services.intents, |this, _, cx| {
                 let detail = detail_of(&this.services, this.agent, cx);
@@ -399,6 +405,8 @@ impl ChatView {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             // Send is off while the app is not connected.
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
+            // The header's dot is drawn in the shown runtime's shape.
+            cx.observe(&services.meta, |_, _, cx| cx.notify()),
         ];
         let rows = rows(services.chats.read(cx).transcript(agent), &[]);
         let count = rows.len();
@@ -750,7 +758,13 @@ impl Render for ChatView {
             .test_support()
             .size_full()
             .min_h_0()
-            .child(header::header(agent, &self.detail, self.dot, &paint))
+            .child(header::header(
+                agent,
+                &self.detail,
+                self.dot,
+                self.services.meta.read(cx).shown_shape(),
+                &paint,
+            ))
             .child(self.body(agent, ready, &paint))
             .child(
                 v_flex()

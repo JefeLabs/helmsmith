@@ -1,9 +1,10 @@
 //! Helpers shared by the headless shell tests (`shell_ui`, `agents_pane`,
 //! `status_bar`, `settings_pane`): opening the shell in a test window, test
-//! agents, a fake OS appearance, and reading the colors the last frame
-//! painted.
+//! agents, a Workspace of two runtimes, a fake OS appearance, and reading the
+//! colors the last frame painted.
 
 use std::cell::{Cell, RefCell};
+use std::fs;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
@@ -14,13 +15,17 @@ use gpui_kit::{
     Role, ScaledPixels, Subscription, TestAppContext, Window, WindowBounds, WindowHandle,
     WindowOptions,
 };
+use serde_json::json;
 use smithagents_app::model::ShellModel;
 use smithagents_app::shell::{Shell, ShellOptions};
-use smithagents_app::shell_state::ConnectionInfoSource;
+use smithagents_app::shell_state::{ConnectionInfoSource, ShellState};
 use smithagents_app::theme_adapter::{
     srgb_to_hsla, AppearanceListener, Region, SystemAppearanceSource,
 };
 use smithagents_app::views::settings::TEXT_SIZE_ID;
+use smithagents_app::workspaces::{
+    RuntimeId, WorkspaceId, WorkspaceList, WorkspacesStore, WORKSPACES_FILE,
+};
 use smithagents_core::agent::{Agent, AgentProgram, AgentState, Isolation};
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::palette::AgentColor;
@@ -334,6 +339,55 @@ pub fn dark_native() -> NativeTheme {
         .native(&theme_state(Appearance::Dark).theme)
         .unwrap()
         .unwrap()
+}
+
+/// Studio's id in [`studio_of_two`].
+const STUDIO_ID: &str = "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11";
+/// build box's runtime id in [`studio_of_two`].
+const BUILD_BOX_ID: &str = "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0e";
+
+/// Studio, loaded from a scratch file as workspace_runtimes.rs's `load` does:
+/// this computer, then "build box" (ssh, build@box.example), neither with a
+/// shape, so the circle and the triangle. It is the list, Studio's id, then
+/// this computer's runtime id and build box's.
+pub fn studio_of_two() -> (WorkspaceList, WorkspaceId, RuntimeId, RuntimeId) {
+    let home = tempfile::tempdir().unwrap_or_else(|e| panic!("a scratch app home: {e}"));
+    let build_box = json!({"id": BUILD_BOX_ID, "name": "build box", "kind": "ssh",
+        "destination": "build@box.example", "port": null, "home": "~/.smithagents",
+        "data_path": "auto", "https_port": 7443, "https_listen": "0.0.0.0",
+        "https_address": null});
+    let file = json!({"version": 1, "last_opened": null, "workspaces": [
+        {"id": STUDIO_ID, "name": "Studio", "runtime": {"kind": "local"},
+            "more_runtimes": [build_box]},
+    ]});
+    fs::write(home.path().join(WORKSPACES_FILE), file.to_string())
+        .unwrap_or_else(|e| panic!("write the list: {e}"));
+    let loaded = WorkspacesStore::new(home.path()).load();
+    assert_eq!(loaded.notice, None, "the list is read");
+    let studio =
+        WorkspaceId::parse(STUDIO_ID).unwrap_or_else(|| panic!("{STUDIO_ID} is a Workspace id"));
+    let build_box =
+        RuntimeId::parse(BUILD_BOX_ID).unwrap_or_else(|| panic!("{BUILD_BOX_ID} is a runtime id"));
+    let here = RuntimeId::of_workspace(&studio);
+    (loaded.list, studio, here, build_box)
+}
+
+/// Makes Workspace `workspace` of `list` the shell's open one, shown at its
+/// runtime `shown`, as the root does when it opens or switches; no frame is
+/// drawn.
+pub fn show_runtime(
+    cx: &mut TestAppContext,
+    state: &Entity<ShellState>,
+    list: &WorkspaceList,
+    workspace: &WorkspaceId,
+    shown: &RuntimeId,
+) {
+    let workspace = list
+        .get(workspace)
+        .cloned()
+        .unwrap_or_else(|| panic!("the list holds Workspace {}", workspace.as_str()));
+    let meta = state.read_with(cx, |state, _| state.services().meta.clone());
+    meta.update(cx, |meta, cx| meta.set_workspace(workspace, shown, cx));
 }
 
 /// A row of Changes is tall and its pane is low: this scrolls the list of

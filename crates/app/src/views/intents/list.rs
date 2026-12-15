@@ -18,7 +18,7 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, rems, Anchor, Context, FontWeight, InteractiveElement as _, IntoElement,
+    div, px, rems, Anchor, App, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     WeakEntity,
 };
@@ -54,13 +54,15 @@ impl IntentsPane {
             let intents = intents_state.intents();
             let agents = self.services.agents.read(cx).agents();
             let conn = self.services.connection.read(cx);
+            let meta = self.services.meta.read(cx);
             (
                 intent_cards_for(
                     &intents,
                     &agents,
                     self.filter,
                     conn.now(),
-                    &row_programs(self.services.meta.read(cx), intents_state, conn),
+                    &row_programs(meta, intents_state, conn),
+                    meta.shown_shape(),
                 ),
                 list_empty_text_for(
                     &intents,
@@ -171,6 +173,7 @@ impl IntentsPane {
             .accent_hue
             .and_then(|hue| paint.accent(hue))
             .unwrap_or(paint.border);
+        let dot = card_dot(&card, paint, cx);
         h_flex()
             .id(intent_card_id(id))
             .role(Role::Button)
@@ -211,11 +214,7 @@ impl IntentsPane {
                             .min_w_0()
                             .gap_1p5()
                             .items_center()
-                            .child(
-                                status_dot(card.dot, CARD_DOT, paint.token(card.dot.token, cx))
-                                    .id(CARD_DOT_ID)
-                                    .test_support(),
-                            )
+                            .child(dot)
                             .child(
                                 Tag::secondary()
                                     .small()
@@ -267,6 +266,18 @@ impl IntentsPane {
                     }),
             )
     }
+}
+
+/// `card`'s status dot, in its shape and its dot's colour.
+fn card_dot(card: &IntentCardVm, paint: &Paint, cx: &App) -> impl IntoElement {
+    status_dot(
+        card.dot,
+        card.shape,
+        CARD_DOT,
+        paint.token(card.dot.token, cx),
+    )
+    .id(CARD_DOT_ID)
+    .test_support()
 }
 
 /// The filter menu, labelled "Show": the five choices, the current one

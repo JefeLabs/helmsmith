@@ -358,6 +358,8 @@ impl AgentsPane {
             }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
+            // The dots are drawn in the shown runtime's shape.
+            cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
@@ -620,22 +622,21 @@ impl AgentsPane {
     }
 
     /// The rows of the agents, each with what the runtime's programs status
-    /// and agent defaults say of its program ([`row_programs`]).
+    /// and agent defaults say of its program ([`row_programs`]), and its dot
+    /// in the shown runtime's shape.
     fn rows(&self, cx: &App) -> Vec<AgentRowVm> {
         let services = &self.services;
         let agents = services.agents.read(cx);
         let intents = services.intents.read(cx);
-        let programs = row_programs(
-            services.meta.read(cx),
-            intents,
-            services.connection.read(cx),
-        );
+        let meta = services.meta.read(cx);
+        let programs = row_programs(meta, intents, services.connection.read(cx));
         agent_rows_with(
             agents.agents(),
             agents.selected(),
             agents.tabs(),
             |id| intents.intent(id).map(|i| i.content.title.clone()),
             &programs,
+            meta.shown_shape(),
         )
     }
 
@@ -805,9 +806,14 @@ impl AgentsPane {
                     .rounded_full()
                     .bg(paint.surface)
                     .child(
-                        status_dot(dot_style, MARKER_DOT - 2. * MARKER_DOT_GAP, dot_color)
-                            .id(STATUS_DOT_ID)
-                            .test_support(),
+                        status_dot(
+                            dot_style,
+                            row.shape,
+                            MARKER_DOT - 2. * MARKER_DOT_GAP,
+                            dot_color,
+                        )
+                        .id(STATUS_DOT_ID)
+                        .test_support(),
                     ),
             )
             .context_menu(self.close_menu(id, row.name, cx))
@@ -1103,7 +1109,8 @@ fn agent_card_view(card: AgentCardVm, warn: Hsla, cx: &App) -> impl IntoElement 
 }
 
 /// A row's line 1: its status dot ([`AgentRowVm::dot`], from
-/// [`agent_dot`](crate::view_models::agent_dot)), its name in `name_color`,
+/// [`agent_dot`](crate::view_models::agent_dot), in [`AgentRowVm::shape`]),
+/// its name in `name_color`,
 /// its program's words when the row draws them ([`AgentRowVm::program`], in
 /// its token, the name followed by why while it is warned of), then its
 /// marks. In a narrow row the name and the program's words give way first:
@@ -1116,7 +1123,7 @@ fn row_first_line(row: &AgentRowVm, name_color: Hsla, paint: &Paint, cx: &App) -
         .gap_1p5()
         .items_center()
         .child(
-            status_dot(style, ROW_DOT, color)
+            status_dot(style, row.shape, ROW_DOT, color)
                 .id(STATUS_DOT_ID)
                 .test_support(),
         )

@@ -257,6 +257,8 @@ impl IntentsPane {
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
             cx.observe(&services.connection, |_, _, cx| cx.notify()),
+            // The cards' dots are drawn in the shown runtime's shape.
+            cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {

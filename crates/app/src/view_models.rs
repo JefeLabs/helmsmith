@@ -25,6 +25,7 @@ use crate::link::{LinkError, LinkErrorKind, LinkFailure};
 use crate::model::{Connection, ShellModel};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
+use crate::workspaces::RuntimeShape;
 
 /// How the connection banner is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -435,6 +436,9 @@ pub struct AgentRowVm {
     /// stopped agent's) while it is idle or done and its program is held or
     /// cannot run.
     pub dot: DotStyle,
+    /// The shape its dot is drawn in: its runtime's, while its Workspace has
+    /// two or more usable runtimes; else the circle.
+    pub shape: RuntimeShape,
     /// The agent color's hue in degrees, unchanged; the theme supplies the
     /// lightness and chroma.
     pub accent_hue: f32,
@@ -476,12 +480,19 @@ impl RowProgramVm {
     }
 
     /// What line 1 draws: "<name> (held)", "<name> (cannot run)", or the
-    /// name alone.
+    /// name alone ([`program_text`]).
     pub fn text(&self) -> String {
-        match self.warning {
-            Some(warning) => format!("{} ({})", self.name, warning.word()),
-            None => self.name.to_owned(),
-        }
+        program_text(self.name, self.warning)
+    }
+}
+
+/// A program's name as an agent's row (line 1) and its chat's header draw
+/// it: `"<name> (held)"` or `"<name> (cannot run)"` while `warning` says why
+/// it is warned of, else the name alone.
+pub fn program_text(name: &str, warning: Option<ProgramWarning>) -> String {
+    match warning {
+        Some(warning) => format!("{name} ({})", warning.word()),
+        None => name.to_owned(),
     }
 }
 
@@ -609,6 +620,7 @@ impl std::fmt::Debug for AgentRowVm {
             .field("state_label", &self.state_label)
             .field("state_kind", &self.state_kind)
             .field("dot", &self.dot)
+            .field("shape", &self.shape)
             .field("accent_hue", &self.accent_hue)
             .field("selected", &self.selected)
             .field("has_open_tab", &self.has_open_tab)
@@ -678,7 +690,8 @@ pub fn agent_rows(model: &ShellModel) -> Vec<AgentRowVm> {
 /// Every open agent in `agents`'s order. `intent_title` gives the title of
 /// the intent an agent was started for, `None` when the app does not have
 /// that intent; it is asked only for an agent with an intent. Nothing is
-/// known of the programs: line 1 draws no program's name.
+/// known of the programs: line 1 draws no program's name. Every dot is the
+/// circle.
 pub fn agent_rows_from<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
@@ -691,18 +704,20 @@ pub fn agent_rows_from<'a>(
         tabs,
         intent_title,
         &RowPrograms::default(),
+        RuntimeShape::Circle,
     )
 }
 
 /// [`agent_rows_from`], each row with what `programs` says of its agent's
 /// program: its name on line 1 ([`AgentRowVm::program`]), and whether its
-/// label says it is held or cannot run.
+/// label says it is held or cannot run; and each dot drawn in `shape`.
 pub fn agent_rows_with<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
     tabs: &[AgentId],
     intent_title: impl Fn(IntentId) -> Option<String>,
     programs: &RowPrograms,
+    shape: RuntimeShape,
 ) -> Vec<AgentRowVm> {
     agents
         .into_iter()
@@ -723,6 +738,7 @@ pub fn agent_rows_with<'a>(
                 state_label: state_label(kind),
                 state_kind: kind,
                 dot: agent_dot(kind, programs.warning_kind_of(agent.program)),
+                shape,
                 accent_hue: agent.color.h,
                 selected: selected == Some(agent.id),
                 has_open_tab: tabs.contains(&agent.id),

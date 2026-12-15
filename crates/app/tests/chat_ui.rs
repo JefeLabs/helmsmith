@@ -24,7 +24,10 @@ use chrono::Utc;
 use common::chat::{message, message_as, notice, FakeChat};
 use common::programs::{held, program_entry, programs_with_models, status_of};
 use common::steps::{drawn, frame, label_of, with_window};
-use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
+use common::ui::{
+    agent, dark_native, fake_connection, open_shell_options, painted_at, show_runtime,
+    studio_of_two,
+};
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::base::Root;
 use gpui_kit::component::text::TextViewState;
@@ -52,7 +55,8 @@ use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::{CenterTabHost, RecordingHost};
 use smithagents_client::ReplyChunk;
 use smithagents_core::agent::{
-    Agent, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
+    Agent, AgentProgram, AgentState, ChatMessage, Effort, Role, TurnMode, KEY_SOURCE_NOTICE,
+    SETTINGS_KEY_NOTICE,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
@@ -335,7 +339,8 @@ fn the_header_dot_follows_a_hold_with_no_frame_drawn(cx: &mut TestAppContext) {
     let h = reading(cx, &earth, vec![]);
     let fine = || program_entry(earth.program, ProgramState::Ok);
     // A usage limit's hold leaves the program's state, so the modes and the
-    // menus offered stay as they were: only the dot changes.
+    // menus offered stay as they were: only the dot and the detail's words
+    // change.
     let on_hold = || held(fine(), HoldReason::Limit, None);
     let loaded = |entry: ProgramStatus| Action::ProgramsLoaded(status_of(vec![entry]));
     let header_dot = |cx: &mut TestAppContext| {
@@ -361,6 +366,88 @@ fn the_header_dot_follows_a_hold_with_no_frame_drawn(cx: &mut TestAppContext) {
     assert!(drawn(cx, DotFill::Half), "done");
     h.dispatch(cx, loaded(on_hold()));
     assert!(drawn(cx, DotFill::Split), "blocked");
+}
+
+/// An agent of agy named `name`, in `state`, and agent defaults that give
+/// agy a model and a thinking level.
+fn agy_agent(name: &str, state: AgentState) -> (Agent, AgentDefaults) {
+    let mut mars = agent(name);
+    mars.program = AgentProgram::Agy;
+    mars.state = state;
+    let mut defaults = AgentDefaults::default();
+    defaults.programs.agy = ProgramDefaults {
+        model: Some("gemini-test".to_owned()),
+        effort: Some(Effort::High),
+    };
+    (mars, defaults)
+}
+
+#[gpui_kit::test]
+fn the_header_detail_names_a_held_program_in_any_state(cx: &mut TestAppContext) {
+    let (mars, defaults) = agy_agent("Mars", AgentState::Idle);
+    let h = reading(cx, &mars, vec![]);
+    h.act(cx, Action::AgentDefaultsLoaded(defaults));
+    let on_hold = held(
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+        HoldReason::Refused,
+        None,
+    );
+    h.act(cx, Action::ProgramsLoaded(status_of(vec![on_hold])));
+    // Idle while agy is held: the dot is red, and the words say why, as the
+    // row's line 1 does; a screen reader hears them.
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("agy (held) · gemini-test · thinking high"),
+        "idle"
+    );
+    h.set_state(cx, &mars, AgentState::Working);
+    assert_eq!(
+        label_of(cx, h.window, CHAT_DETAIL_ID).as_deref(),
+        Some("agy (held) · gemini-test · thinking high"),
+        "working: the dot is green, and the words stay"
+    );
+}
+
+#[gpui_kit::test]
+fn the_header_detail_s_words_follow_a_hold_after_the_first_frame(cx: &mut TestAppContext) {
+    // Working: a hold leaves the dot green, so only the detail changes.
+    let (mars, defaults) = agy_agent("Mars", AgentState::Working);
+    let h = reading(cx, &mars, vec![]);
+    h.act(cx, Action::AgentDefaultsLoaded(defaults));
+    let fine = || program_entry(AgentProgram::Agy, ProgramState::Ok);
+    let loaded = |entry: ProgramStatus| Action::ProgramsLoaded(status_of(vec![entry]));
+    let detail = |cx: &mut TestAppContext| label_of(cx, h.window, CHAT_DETAIL_ID);
+    h.act(cx, loaded(fine()));
+    assert_eq!(
+        detail(cx).as_deref(),
+        Some("agy · gemini-test · thinking high")
+    );
+    h.dispatch(cx, loaded(held(fine(), HoldReason::Limit, None)));
+    assert_eq!(
+        detail(cx).as_deref(),
+        Some("agy (held) · gemini-test · thinking high"),
+        "held"
+    );
+    h.dispatch(cx, loaded(fine()));
+    assert_eq!(
+        detail(cx).as_deref(),
+        Some("agy · gemini-test · thinking high"),
+        "the hold lifted: the words go"
+    );
+}
+
+#[gpui_kit::test]
+fn the_header_ring_holds_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
+    let earth = agent("Earth");
+    let h = reading(cx, &earth, vec![]);
+    let state = h.shell.read_with(cx, |shell, _| shell.state().clone());
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    let look = dot_look_id(RuntimeShape::Triangle, DotFill::Ring);
+    let held = with_window(cx, h.window, |window, _| {
+        window.within(CHAT_RING_ID).try_find(look.clone()).is_some()
+    });
+    assert!(held, "the header's dot holds {look:?}");
 }
 
 #[gpui_kit::test]

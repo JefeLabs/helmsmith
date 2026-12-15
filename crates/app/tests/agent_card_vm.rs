@@ -236,7 +236,7 @@ fn the_card_and_the_header_agree() {
             parts.extend(value(&card, "Thinking").map(|effort| format!("thinking {effort}")));
             assert_eq!(
                 parts.join(" · "),
-                header_detail(one, defaults),
+                header_detail(one, defaults, None),
                 "{defaults:?}"
             );
         }

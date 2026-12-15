@@ -26,6 +26,7 @@ use crate::view_models::{
     ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT,
     FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
 };
+use crate::workspaces::RuntimeShape;
 
 // ---- Kinds -------------------------------------------------------------------
 
@@ -370,6 +371,9 @@ pub struct IntentCardVm {
     pub meta: String,
     pub preview: BodyPreview,
     pub dot: DotStyle,
+    /// The shape its dot is drawn in: the runtime's, while its Workspace has
+    /// two or more usable runtimes; else the circle.
+    pub shape: RuntimeShape,
     /// The hue of the agent a Sent intent started, when the model has it.
     pub accent_hue: Option<f32>,
     pub a11y_label: String,
@@ -380,12 +384,14 @@ pub struct IntentCardVm {
 /// when it is not the runtime's default (`programs.default`, else
 /// [`AgentProgram::default`] until the defaults are read). Its dot
 /// ([`intent_dot`]) reads `programs`' warnings: a Sent intent's agent's, and
-/// a Queued intent's program's, its own or the default.
+/// a Queued intent's program's, its own or the default; it is drawn in
+/// `shape`.
 fn card(
     agents: &[&Agent],
     intent: &Intent,
     now: DateTime<FixedOffset>,
     programs: &RowPrograms,
+    shape: RuntimeShape,
 ) -> IntentCardVm {
     let default_program = programs.default.unwrap_or_default();
     let agent = intent
@@ -423,13 +429,17 @@ fn card(
             agent.map(|a| agent_dot(state_kind(a.state), programs.warning_kind_of(a.program))),
             programs.warning_kind_of(intent.program.unwrap_or(default_program)),
         ),
+        shape,
         accent_hue: agent.map(|a| a.color.h),
         a11y_label: format!("{}, {state}", intent.content.title),
     }
 }
 
-/// The cards the list draws, in the model's order, for `filter`, against
-/// the model's default program.
+/// The model's cards, in its order, for `filter`, against the model's
+/// default program. It reads the agent defaults only, no programs status, so
+/// no card is blocked here, and every dot is the circle: the list draws
+/// [`intent_cards_for`] with what `row_programs` reads and the shown
+/// runtime's shape.
 pub fn intent_cards(
     model: &ShellModel,
     filter: IntentFilterChoice,
@@ -441,25 +451,34 @@ pub fn intent_cards(
         default: model.agent_defaults().map(|defaults| defaults.program),
         ..RowPrograms::default()
     };
-    intent_cards_for(&intents, &agents, filter, now, &programs)
+    intent_cards_for(
+        &intents,
+        &agents,
+        filter,
+        now,
+        &programs,
+        RuntimeShape::Circle,
+    )
 }
 
 /// The cards the list draws from pre-fetched `intents` and `agents`, against
 /// what `programs` knows of the runtime's programs: its default program, so
 /// a Queued intent's card names its own program when it is not the default,
-/// and their warnings, so a card's dot shows what they block.
+/// and their warnings, so a card's dot shows what they block. Each dot is
+/// drawn in `shape`.
 pub fn intent_cards_for(
     intents: &[&Intent],
     agents: &[&Agent],
     filter: IntentFilterChoice,
     now: DateTime<FixedOffset>,
     programs: &RowPrograms,
+    shape: RuntimeShape,
 ) -> Vec<IntentCardVm> {
     intents
         .iter()
         .copied()
         .filter(|intent| filter.matches(intent))
-        .map(|intent| card(agents, intent, now, programs))
+        .map(|intent| card(agents, intent, now, programs, shape))
         .collect()
 }
 

@@ -16,7 +16,10 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::programs::{held, program_entry, status_of};
-use common::ui::{agent, below_centre, dark_native, open_shell_options, quad_at, token_background};
+use common::ui::{
+    agent, below_centre, dark_native, open_shell_options, quad_at, show_runtime, studio_of_two,
+    token_background,
+};
 use futures::FutureExt as _;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -415,6 +418,70 @@ fn a_sent_card_of_a_blocked_agent_is_split(cx: &mut TestAppContext) {
             .is_some()
     });
     assert!(drawn, "the card's dot holds {look:?}");
+}
+
+/// Whether the dot of `intent`'s card holds the look of `fill` on `shape`.
+fn card_dot_holds(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    intent: IntentId,
+    shape: RuntimeShape,
+    fill: DotFill,
+) -> bool {
+    with_window(cx, window, |window, _| {
+        window
+            .within(intent_card_id(intent))
+            .within(CARD_DOT_ID)
+            .try_find(dot_look_id(shape, fill))
+            .is_some()
+    })
+}
+
+#[gpui_kit::test]
+fn a_hold_after_the_first_frame_blocks_a_sent_card(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Done;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let mut model = model_with(vec![sent.clone()], vec![mercury.clone()], vec![]);
+    let fine = || program_entry(mercury.program, ProgramState::Ok);
+    model.apply(Action::ProgramsLoaded(status_of(vec![fine()])));
+    let opened = Setup::with_model(model).open(cx);
+    let window = opened.window;
+    assert!(
+        card_dot_holds(cx, window, sent.id, RuntimeShape::Circle, DotFill::Half),
+        "done: yellow"
+    );
+
+    // Its agent's program is held after the card's first frame.
+    let on_hold = held(fine(), HoldReason::Refused, None);
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(status_of(vec![on_hold])), cx)
+    });
+    assert!(
+        card_dot_holds(cx, window, sent.id, RuntimeShape::Circle, DotFill::Split),
+        "done while its program is held: blocked"
+    );
+}
+
+#[gpui_kit::test]
+fn a_card_s_dot_is_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Working;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let queued = intent("fix-the-pan", IntentState::Queued, Phase::Review);
+    let opened = Setup::new(vec![sent.clone(), queued.clone()], vec![mercury]).open(cx);
+    let window = opened.window;
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &opened.state, &list, &studio, &build_box);
+    for (intent, fill) in [(&sent, DotFill::Solid), (&queued, DotFill::Ring)] {
+        assert!(
+            card_dot_holds(cx, window, intent.id, RuntimeShape::Triangle, fill),
+            "{}: build box's triangle, {fill:?}",
+            intent.slug
+        );
+    }
 }
 
 #[gpui_kit::test]

@@ -155,7 +155,7 @@ use crate::workspace_vm::{
     workspace_menu, CardChoiceVm, CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM,
     NEW_WORKSPACE_ITEM, RUNTIMES_ITEM, WORKSPACES_ITEM,
 };
-use crate::workspaces::{RuntimeId, Workspace, WorkspaceId};
+use crate::workspaces::{RuntimeId, RuntimeShape, Workspace, WorkspaceId};
 
 /// Element id of the card's Workspace button, which opens its menu, in both
 /// modes.
@@ -916,9 +916,14 @@ fn expanded(vm: CardVm, paint: &Paint) -> Button {
                 .gap_2()
                 .items_center()
                 .child(
-                    status_dot(card_dot(vm.status), CARD_DOT, paint.dot)
-                        .id(CARD_DOT_ID)
-                        .test_support(),
+                    status_dot(
+                        card_dot(vm.status),
+                        RuntimeShape::Circle,
+                        CARD_DOT,
+                        paint.dot,
+                    )
+                    .id(CARD_DOT_ID)
+                    .test_support(),
                 )
                 .child(
                     div()
@@ -1158,6 +1163,7 @@ fn marker_button(
                 .child(
                     status_dot(
                         card_dot(status),
+                        RuntimeShape::Circle,
                         MARKER_DOT - 2. * MARKER_DOT_GAP,
                         paint.dot,
                     )
@@ -1217,9 +1223,14 @@ fn runtime_selector(
         .gap_2()
         .items_center()
         .child(
-            status_dot(card_dot(vm.status), CARD_DOT, paint.dot)
-                .id(RUNTIME_DOT_ID)
-                .test_support(),
+            status_dot(
+                card_dot(vm.status),
+                RuntimeShape::Circle,
+                CARD_DOT,
+                paint.dot,
+            )
+            .id(RUNTIME_DOT_ID)
+            .test_support(),
         )
         .child(
             Label::new(vm.runtime_line.clone())

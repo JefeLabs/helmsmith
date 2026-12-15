@@ -21,6 +21,7 @@ use smithagents_app::chat_vm::{
     program_model_menu, send_allowed, status_sentence, ChatItem, Menu, Settled, Transcript, LOST,
     NO_ANSWER, SEND_LABEL, STILL_WORKING, WORKING,
 };
+use smithagents_app::view_models::ProgramWarning;
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, ChatMessage, Effort, Isolation, Role, TurnMode,
     KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE,
@@ -594,30 +595,56 @@ fn the_empty_state_names_the_agent_and_its_session() {
 #[test]
 fn the_header_detail_is_the_program_then_the_defaults() {
     let earth = agent("Earth");
-    assert_eq!(header_detail(&earth, None), "Claude Code");
+    assert_eq!(header_detail(&earth, None, None), "Claude Code");
     let mut defaults = AgentDefaults::default();
-    assert_eq!(header_detail(&earth, Some(&defaults)), "Claude Code");
+    assert_eq!(header_detail(&earth, Some(&defaults), None), "Claude Code");
 
     defaults.programs.claude_code = ProgramDefaults {
         model: Some("opus".to_owned()),
         effort: Some(Effort::High),
     };
     assert_eq!(
-        header_detail(&earth, Some(&defaults)),
+        header_detail(&earth, Some(&defaults), None),
         "Claude Code · opus · thinking high"
     );
     // Another program's agent shows its own program's defaults.
     let mut mars = agent("Mars");
     mars.program = AgentProgram::Agy;
-    assert_eq!(header_detail(&mars, Some(&defaults)), "agy");
+    assert_eq!(header_detail(&mars, Some(&defaults), None), "agy");
 
     defaults.programs.claude_code = ProgramDefaults {
         model: None,
         effort: Some(Effort::Max),
     };
     assert_eq!(
-        header_detail(&earth, Some(&defaults)),
+        header_detail(&earth, Some(&defaults), None),
         "Claude Code · thinking max"
+    );
+}
+
+#[test]
+fn the_header_detail_begins_with_a_warned_program_s_words() {
+    let mut defaults = AgentDefaults::default();
+    defaults.programs.agy = ProgramDefaults {
+        model: Some("gemini-test".to_owned()),
+        effort: Some(Effort::High),
+    };
+    let mut mars = agent("Mars");
+    mars.program = AgentProgram::Agy;
+    assert_eq!(
+        header_detail(&mars, Some(&defaults), Some(ProgramWarning::Held)),
+        "agy (held) · gemini-test · thinking high"
+    );
+    let mut venus = agent("Venus");
+    venus.program = AgentProgram::Codex;
+    assert_eq!(
+        header_detail(&venus, None, Some(ProgramWarning::CannotRun)),
+        "Codex (cannot run)"
+    );
+    // A program that is fine reads its name alone, as line 1 draws it.
+    assert_eq!(
+        header_detail(&mars, Some(&defaults), None),
+        "agy · gemini-test · thinking high"
     );
 }
 
@@ -959,7 +986,7 @@ fn the_header_follows_the_agent_s_own_choice() {
         ..agent("Earth")
     };
     assert_eq!(
-        header_detail(&earth, Some(&defaults)),
+        header_detail(&earth, Some(&defaults), None),
         "Claude Code · sonnet · thinking high"
     );
     let mercury = Agent {
@@ -967,11 +994,11 @@ fn the_header_follows_the_agent_s_own_choice() {
         ..agent("Mercury")
     };
     assert_eq!(
-        header_detail(&mercury, Some(&defaults)),
+        header_detail(&mercury, Some(&defaults), None),
         "Claude Code · opus · thinking low"
     );
     assert_eq!(
-        header_detail(&earth, None),
+        header_detail(&earth, None, None),
         "Claude Code · sonnet",
         "with no defaults"
     );
