@@ -41,7 +41,7 @@ use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operations::OperationsRead;
 use smithagents_app::programs_vm::new_agent_item_text;
-use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, LEFT_PANE_RESIZE_ID};
+use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
@@ -1136,6 +1136,8 @@ fn a_held_programs_name_sits_after_the_agents_and_a_done_agent_is_blocked(cx: &m
     ))));
     let fake = Rc::new(FakeCommands::default());
     let (window, state) = open_with_commands(cx, model, &fake, None);
+    // Room for the name, "agy (held)" and the mark whole on line 1.
+    state.update(cx, |state, cx| state.set_left_expanded_width(px(280.), cx));
     let native = dark_native();
     let row = agent_row_id(mercury.id);
     cx.update_window(window.into(), |_, window, cx| {
@@ -1278,81 +1280,287 @@ fn a_warned_program_is_named_in_its_label_and_blocks_an_idle_agent(cx: &mut Test
     .unwrap_or_else(|e| panic!("the window: {e}"));
 }
 
-#[gpui_kit::test]
-fn a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves(cx: &mut TestAppContext) {
-    let mercury = Agent {
-        program: AgentProgram::Codex,
+/// What a row's line 1 draws besides its dot and its name: the program's
+/// words (whole, or its warning alone), and whether its mark is drawn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LineOne {
+    program: Option<String>,
+    mark: bool,
+}
+
+/// An agent of a walk down the pane's widths, with what its line 1 can
+/// draw: its program's words whole, its warning alone (`None` for a program
+/// that is fine) and its mark.
+struct Walked {
+    agent: Agent,
+    words: &'static str,
+    warning: Option<&'static str>,
+    mark: AgentMark,
+}
+
+/// The gap between line 1's parts (`gap_1p5`), in rems.
+const LINE_GAP: f32 = 0.375;
+/// A row's status dot, in px.
+const ROW_DOT: f32 = 8.;
+
+/// Five agents with a mark each, their names longer than 4 rem: agy held in
+/// a container, in Strands Box and in Docker Sandboxes; Codex, the
+/// runtime's default, which cannot run, in a container; and Claude Code,
+/// fine and not the default, in a container.
+fn walked() -> Vec<Walked> {
+    let contained = |name: &str, minutes: i64, program: AgentProgram| Agent {
+        program,
         isolation: Isolation::Container,
-        ..agent_with("Mercury of the long afternoon", 0, 200.0, AgentState::Idle)
+        ..agent_with(name, minutes, 200.0, AgentState::Idle)
     };
-    let mut model = connected(vec![mercury.clone()], vec![]);
+    let sandboxed = |name: &str, minutes: i64, provider: SandboxKind| Agent {
+        program: AgentProgram::Agy,
+        sandbox: Some(AgentSandbox {
+            provider,
+            policy: None,
+        }),
+        ..agent_with(name, minutes, 200.0, AgentState::Idle)
+    };
+    let walked = |agent, words, warning, mark| Walked {
+        agent,
+        words,
+        warning,
+        mark,
+    };
+    let held_alone = Some("(held)");
+    vec![
+        walked(
+            contained("Andromeda-1", 0, AgentProgram::Agy),
+            "agy (held)",
+            held_alone,
+            AgentMark::Container,
+        ),
+        walked(
+            contained("Andromeda-2", 1, AgentProgram::Codex),
+            "Codex (cannot run)",
+            Some("(cannot run)"),
+            AgentMark::Container,
+        ),
+        walked(
+            sandboxed("Andromeda-3", 2, SandboxKind::StrandsBox),
+            "agy (held)",
+            held_alone,
+            AgentMark::StrandsBox,
+        ),
+        walked(
+            sandboxed("Andromeda-4", 3, SandboxKind::DockerSandboxes),
+            "agy (held)",
+            held_alone,
+            AgentMark::DockerSandboxes,
+        ),
+        walked(
+            contained("Andromeda-5", 4, AgentProgram::ClaudeCode),
+            "Claude Code",
+            None,
+            AgentMark::Container,
+        ),
+    ]
+}
+
+/// Opens the pane on `rows`' agents at `scale`, Codex the runtime's
+/// default: agy is held and Codex cannot run.
+fn open_walk(
+    cx: &mut TestAppContext,
+    rows: &[Walked],
+    scale: f32,
+) -> (WindowHandle<Root>, Entity<ShellState>) {
+    let mut model = connected(rows.iter().map(|row| row.agent.clone()).collect(), vec![]);
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults {
+        program: AgentProgram::Codex,
+        ..AgentDefaults::default()
+    }));
     model.apply(Action::ProgramsLoaded(status_of(vec![
         program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        held(
+            program_entry(AgentProgram::Agy, ProgramState::Ok),
+            HoldReason::Refused,
+            None,
+        ),
         program_entry(AgentProgram::Codex, ProgramState::Unsupported),
     ])));
     let fake = Rc::new(FakeCommands::default());
-    let (window, _) = open_with_commands(cx, model, &fake, None);
-    // A narrow pane: its edge dragged left. Not its narrowest: there the
-    // row's parts that are never cut (the dot, the gaps and the Container
-    // mark) are wider than its content already.
-    let narrow = px(130.);
-    assert!(narrow > MIN_LEFT_PANE_WIDTH);
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    state.update(cx, |state, cx| {
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = f64::from(scale);
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    (window, state)
+}
+
+/// What `row`'s line 1 draws as it narrows, widest first, each with the
+/// width of line 1 it needs: the dot, then each part one gap after the one
+/// before, the name at its least (whole beside the program's words, then
+/// min(its width, 4 rem) beside the warning and the mark, then min(its
+/// width, 2 rem) beside the warning), and last the name alone. Each text
+/// takes its shaped width in the theme's font, rounded up as its box is.
+fn stages_of(window: &gpui_kit::Window, cx: &gpui_kit::App, row: &Walked) -> Vec<(LineOne, f32)> {
+    let rem = f32::from(window.rem_size());
+    let gap = LINE_GAP * rem;
+    let boxed = |text: &str, size: f32| f32::from(run_width(window, cx, text, size)).ceil();
+    let name = boxed(&row.agent.name, TEXT_SM);
+    let words = gap + boxed(row.words, TEXT_XS);
+    let warning = row.warning.map_or(0., |alone| gap + boxed(alone, TEXT_XS));
+    let mark = gap + boxed(row.mark.label(), TEXT_XS);
+    let start = ROW_DOT + gap;
+    let alone = row.warning.map(str::to_owned);
+    let stage = |program: Option<String>, marked: bool| LineOne {
+        program,
+        mark: marked,
+    };
+    vec![
+        (
+            stage(Some(row.words.to_owned()), true),
+            start + name + words + mark,
+        ),
+        (
+            stage(alone.clone(), true),
+            start + name.min(4. * rem) + warning + mark,
+        ),
+        (stage(alone, false), start + name.min(2. * rem) + warning),
+        (stage(None, false), 0.),
+    ]
+}
+
+/// The width of line 1 of `agent`'s row: from its dot's left edge to the
+/// row's right edge, less the row's 1 px border and its right padding
+/// (0.5 rem).
+fn line_one_width(window: &mut gpui_kit::Window, agent: AgentId) -> f32 {
+    let row = window.find(agent_row_id(agent)).bounds();
+    let dot = window
+        .within(agent_row_id(agent))
+        .find(STATUS_DOT_ID)
+        .bounds();
+    f32::from(row.right() - dot.left()) - 1. - 0.5 * f32::from(window.rem_size())
+}
+
+/// What line 1 of `row`'s agent draws, read from the elements drawn (a
+/// part's text is listed even when its box is 0 px wide).
+fn line_one(window: &mut gpui_kit::Window, row: &Walked) -> LineOne {
+    let id = row.agent.id;
+    let program = window
+        .try_find(agent_program_id(id))
+        .is_some()
+        .then(|| shown_within(window, &agent_program_id(id)).concat());
+    let mark = window.try_find(agent_mark_id(id, row.mark)).is_some();
+    LineOne { program, mark }
+}
+
+/// Each part `drawn` holds is whole: at least as wide as its words in one
+/// run, with float slack only (a label narrower than its words is cut). The
+/// name is whole beside the program's words, else at least its floor less
+/// 1 px: min(its width, 4 rem) beside the mark, min(its width, 2 rem)
+/// beside the warning alone.
+fn assert_parts_whole(
+    window: &mut gpui_kit::Window,
+    cx: &gpui_kit::App,
+    row: &Walked,
+    drawn: &LineOne,
+    what: &str,
+) {
+    let id = row.agent.id;
+    let rem = f32::from(window.rem_size());
+    let name_run = f32::from(run_width(window, cx, &row.agent.name, TEXT_SM));
+    let mark_run = f32::from(run_width(window, cx, row.mark.label(), TEXT_XS));
+    let words_run = drawn
+        .program
+        .as_deref()
+        .map(|text| f32::from(run_width(window, cx, text, TEXT_XS)));
+    let width = |window: &mut gpui_kit::Window, element: ElementId| {
+        f32::from(window.find(element).bounds().size.width)
+    };
+    if let Some(run) = words_run {
+        let drawn = width(window, agent_program_id(id));
+        assert!(
+            drawn >= run - 0.01,
+            "{what}: the words are {drawn} of {run}"
+        );
+    }
+    if drawn.mark {
+        let drawn = width(window, agent_mark_id(id, row.mark));
+        assert!(
+            drawn >= mark_run - 0.01,
+            "{what}: the mark is {drawn} of {mark_run}"
+        );
+    }
+    let least = if drawn.program.as_deref() == Some(row.words) {
+        name_run - 0.01
+    } else if drawn.mark {
+        name_run.ceil().min(4. * rem) - 1.
+    } else if drawn.program.is_some() {
+        name_run.ceil().min(2. * rem) - 1.
+    } else {
+        0.
+    };
+    let name = width(window, agent_name_id(id));
+    assert!(name >= least, "{what}: the name is {name}, under {least}");
+}
+
+/// Walks the pane at `scale` from wider than any row's whole line 1 down to
+/// its narrowest, two pixels at a time. At each width each row draws the first
+/// of its stages ([`stages_of`]) whose need fits (where line 1 is more than
+/// 1.5 px from every need: boxes are rounded), whole
+/// ([`assert_parts_whole`]). Over the walk each row draws its stages in
+/// their order, each once: no part leaves out of turn, and none comes back.
+fn assert_line_one_s_parts_leave_in_order(cx: &mut TestAppContext, scale: f32) {
+    let rows = walked();
+    let (window, state) = open_walk(cx, &rows, scale);
+    let mut stages = Vec::new();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        // The edge follows the pointer.
-        let left = window.find(LEFT_PANE_ID).bounds().left();
-        let from = window.find(LEFT_PANE_RESIZE_ID).bounds().center();
-        window.drag(from, point(left + narrow, from.y), cx);
+        assert_eq!(window.rem_size(), px(16. * scale), "the text scale");
+        stages = rows.iter().map(|row| stages_of(window, cx, row)).collect();
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let pane = window.find(LEFT_PANE_ID).bounds();
-        assert_eq!(pane.size.width, narrow);
-        let row = window.find(agent_row_id(mercury.id)).bounds();
-        let inside = |b: Bounds<Pixels>| b.left() >= row.left() && b.right() <= row.right();
-        let dot = window
-            .within(agent_row_id(mercury.id))
-            .find(STATUS_DOT_ID)
-            .bounds();
-        let name = window.find(agent_name_id(mercury.id)).bounds();
-        let program = window.find(agent_program_id(mercury.id)).bounds();
-        let mark = window
-            .find(agent_mark_id(mercury.id, AgentMark::Container))
-            .bounds();
-        assert!(inside(dot), "the dot {dot:?} lies inside the row {row:?}");
-        assert!(
-            inside(mark),
-            "the mark {mark:?} lies inside the row {row:?}"
-        );
-        // Neither is cut: the dot keeps its 8 px, and the mark its word.
-        assert_eq!(dot.size.width, px(8.), "the dot keeps its width");
-        let mark_run = run_width(window, cx, "Container", TEXT_XS);
-        assert!(
-            mark.size.width >= mark_run - px(1.),
-            "the mark is {:?} of {mark_run:?}",
-            mark.size.width
-        );
-        assert!(name.right() <= program.left(), "the program after the name");
-        assert!(
-            program.right() <= mark.left(),
-            "the program before the mark"
-        );
-        // Both are cut: each is narrower than its words in one run.
-        let name_run = run_width(window, cx, &mercury.name, TEXT_SM);
-        let program_run = run_width(window, cx, "Codex (cannot run)", TEXT_XS);
-        assert!(
-            name.size.width + px(1.) <= name_run,
-            "the name is {:?} of {name_run:?}",
-            name.size.width
-        );
-        assert!(
-            program.size.width + px(1.) <= program_run,
-            "the program's words are {:?} of {program_run:?}",
-            program.size.width
-        );
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
+    // Around line 1 a row has its two 1 px borders, its 3 px accent bar, the
+    // gap after it and its right padding (0.5 rem each).
+    let widest = stages.iter().map(|row| row[0].1).fold(0., f32::max);
+    let mut width = (widest + 5. + 16. * scale).ceil() + 2.;
+    let mut seen: Vec<Vec<LineOne>> = vec![Vec::new(); rows.len()];
+    while width >= f32::from(MIN_LEFT_PANE_WIDTH) {
+        state.update(cx, |state, cx| state.set_left_expanded_width(px(width), cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let pane = window.find(LEFT_PANE_ID).bounds().size.width;
+            assert_eq!(pane, px(width), "the pane is drawn as wide as asked");
+            for ((row, stages), seen) in rows.iter().zip(&stages).zip(&mut seen) {
+                let line = line_one_width(window, row.agent.id);
+                let drawn = line_one(window, row);
+                let what = format!("{} at line 1 {line} px", row.agent.name);
+                if stages.iter().all(|(_, need)| (line - need).abs() > 1.5) {
+                    let first = stages.iter().find(|(_, need)| *need <= line);
+                    assert_eq!(Some(&drawn), first.map(|(stage, _)| stage), "{what}");
+                }
+                assert_parts_whole(window, cx, row, &drawn, &what);
+                if seen.last() != Some(&drawn) {
+                    seen.push(drawn);
+                }
+            }
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+        width -= 2.;
+    }
+    for ((row, stages), seen) in rows.iter().zip(&stages).zip(&seen) {
+        let mut order: Vec<LineOne> = stages.iter().map(|(stage, _)| stage.clone()).collect();
+        order.dedup();
+        assert_eq!(seen, &order, "{}: line 1 as it narrowed", row.agent.name);
+    }
+}
+
+#[gpui_kit::test]
+fn as_line_1_narrows_its_parts_leave_in_order_and_none_comes_back(cx: &mut TestAppContext) {
+    assert_line_one_s_parts_leave_in_order(cx, 1.);
+}
+
+#[gpui_kit::test]
+fn at_the_largest_text_line_1_s_parts_leave_in_order_too(cx: &mut TestAppContext) {
+    assert_line_one_s_parts_leave_in_order(cx, 1.5);
 }
 
 #[gpui_kit::test]

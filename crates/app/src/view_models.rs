@@ -486,6 +486,12 @@ impl RowProgramVm {
     pub fn text(&self) -> String {
         program_text(self.name, self.warning)
     }
+
+    /// What line 1 draws of the program once its name has gone from a
+    /// narrow row: "(held)" or "(cannot run)"; `None` while it is fine.
+    pub fn warning_text(&self) -> Option<String> {
+        self.warning.map(|warning| format!("({})", warning.word()))
+    }
 }
 
 /// A program's name as an agent's row (line 1) and its chat's header draw

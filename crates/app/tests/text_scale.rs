@@ -14,23 +14,25 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::intents::intent;
+use common::programs::{held, program_entry, status_of};
 use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    point, px, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext, WindowHandle,
+    point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
+    WindowHandle,
 };
 use smithagents_app::layout_store::{status_bar_height, title_bar_height};
 use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{ShellOptions, SETTINGS_PANEL};
+use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{center_rect, DotFill, LeftPaneMode, StatusMessage};
+use smithagents_app::view_models::{center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage};
 use smithagents_app::views::agents::{
-    agent_marker_id, agent_name_id, agent_row_id, AGENT_CARD_ID, ROW_DETAIL_ID, STATUS_DOT_ID,
-    SWATCH_ID,
+    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
+    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::settings::{
@@ -42,8 +44,10 @@ use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
-use smithagents_core::agent::Agent;
-use smithagents_core::intent::{IntentState, Phase};
+use smithagents_core::agent::{Agent, AgentProgram, Isolation};
+use smithagents_core::intent::{AgentDefaults, IntentState, Phase};
+use smithagents_core::program::{HoldReason, ProgramState};
+use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 use smithagents_theme::tokens::Appearance;
 
 /// The largest text scale the design tokens allow.
@@ -260,6 +264,124 @@ fn assert_a_shape_lies_inside_its_row(cx: &mut TestAppContext, scale: f64) {
         }
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// Six agents, one of each kind of line 1, named longer than 4 rem: plain;
+/// in a container; in a container with agy held; in a container with Codex,
+/// which cannot run; in Strands Box with agy held; in Docker Sandboxes with
+/// agy held.
+fn six_kinds_of_line_1() -> Vec<Agent> {
+    let named = |n: usize, program: AgentProgram| Agent {
+        program,
+        ..agent(&format!("Andromeda-{n}"))
+    };
+    let contained = |n: usize, program: AgentProgram| Agent {
+        isolation: Isolation::Container,
+        ..named(n, program)
+    };
+    let sandboxed = |n: usize, provider: SandboxKind| Agent {
+        sandbox: Some(AgentSandbox {
+            provider,
+            policy: None,
+        }),
+        ..named(n, AgentProgram::Agy)
+    };
+    vec![
+        named(1, AgentProgram::ClaudeCode),
+        contained(2, AgentProgram::ClaudeCode),
+        contained(3, AgentProgram::Agy),
+        contained(4, AgentProgram::Codex),
+        sandboxed(5, SandboxKind::StrandsBox),
+        sandboxed(6, SandboxKind::DockerSandboxes),
+    ]
+}
+
+/// Each part of line 1 of `agent`'s row that is drawn (its dot, its name,
+/// its program's words and its mark) and each text painted in the row lies
+/// inside the row.
+fn assert_line_1_inside(window: &mut gpui_kit::Window, agent: &Agent, what: &str) {
+    let id = agent_row_id(agent.id);
+    let row = window.find(id.clone()).bounds();
+    let dot = window.within(id.clone()).find(STATUS_DOT_ID).bounds();
+    assert_inside(dot, row, &format!("{what}: the dot"));
+    let mut parts = vec![
+        ("the name", agent_name_id(agent.id)),
+        ("the program", agent_program_id(agent.id)),
+    ];
+    parts.extend(
+        [
+            AgentMark::Container,
+            AgentMark::StrandsBox,
+            AgentMark::DockerSandboxes,
+        ]
+        .map(|mark| (mark.label(), agent_mark_id(agent.id, mark))),
+    );
+    for (part, element) in parts {
+        if let Some(drawn) = window.try_find(element) {
+            assert_inside(drawn.bounds(), row, &format!("{what}: {part}"));
+        }
+    }
+    for (text, bounds) in texts_within(window, &id) {
+        assert_inside(bounds, row, &format!("{what}: {text}"));
+    }
+}
+
+/// At `scale`, with Claude Code the runtime's default, agy held and Codex
+/// unable to run, line 1 of each of the six kinds of row lies inside its
+/// row with the pane at 240, 130 and 100 px, and with the pane drawn
+/// narrower than its width in a window too narrow for it beside the center.
+fn assert_line_1_stays_inside_its_row(cx: &mut TestAppContext, scale: f64) {
+    let agents = six_kinds_of_line_1();
+    let (window, state) = open_at(cx, &agents, scale);
+    let programs = status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        held(
+            program_entry(AgentProgram::Agy, ProgramState::Ok),
+            HoldReason::Refused,
+            None,
+        ),
+        program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+    ]);
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::AgentDefaultsLoaded(AgentDefaults::default()), cx);
+        state.dispatch(Action::ProgramsLoaded(programs), cx);
+    });
+    for width in [240., 130., 100.] {
+        state.update(cx, |state, cx| state.set_left_expanded_width(px(width), cx));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let pane = window.find(LEFT_PANE_ID).bounds().size.width;
+            assert_eq!(pane, px(width), "the pane is drawn as wide as asked");
+            for agent in &agents {
+                assert_line_1_inside(window, agent, &format!("{} at {width} px", agent.name));
+            }
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+    }
+    state.update(cx, |state, cx| state.set_left_expanded_width(px(240.), cx));
+    cx.simulate_window_resize(window.into(), size(px(560.), px(800.)));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let pane = window.find(LEFT_PANE_ID).bounds().size.width;
+        assert!(pane < px(240.), "the pane is drawn narrower: {pane:?}");
+        for agent in &agents {
+            assert_line_1_inside(window, agent, &format!("{} at {pane:?}", agent.name));
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    let kept = state.read_with(cx, |state, _| state.left_pane_layout().expanded_width);
+    assert_eq!(kept, px(240.), "the pane keeps its width");
+}
+
+#[gpui_kit::test]
+fn line_1_stays_inside_its_row_at_every_width(cx: &mut TestAppContext) {
+    assert_line_1_stays_inside_its_row(cx, 1.0);
+}
+
+#[gpui_kit::test]
+fn line_1_stays_inside_its_row_at_every_width_at_the_largest_text(cx: &mut TestAppContext) {
+    assert_line_1_stays_inside_its_row(cx, LARGEST);
 }
 
 #[gpui_kit::test]

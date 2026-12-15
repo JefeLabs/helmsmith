@@ -2,14 +2,16 @@
 //!
 //! - **Expanded:** a header with the title and a New agent button, then one
 //!   row per agent: a left accent bar in the agent's color; on its first line
-//!   the status dot, the name (always shown, truncated only if it must be),
-//!   the agent's program's name when the row draws it ([`AgentRowVm::program`]:
-//!   in `status-warn`, followed by "(held)" or "(cannot run)", while the
-//!   program is held or cannot run, else muted when it is not the runtime's
-//!   default program; in a narrow row it is cut, as the name is, while the
-//!   dot and the marks keep their size) and the marks; on its second,
-//!   starting under the name, the title of the agent's intent, else the
-//!   state's words, on one line cut to the row.
+//!   the status dot, the name (always shown), the agent's program's name
+//!   when the row draws it ([`AgentRowVm::program`]: in `status-warn`,
+//!   followed by "(held)" or "(cannot run)", while the program is held or
+//!   cannot run, else muted when it is not the runtime's default program)
+//!   and the marks; on its second, starting under the name, the title of the
+//!   agent's intent, else the state's words, on one line cut to the row. As
+//!   a row narrows, its first line's parts leave in a fixed order
+//!   ([`row_first_line`]): the program's name first, its warning staying
+//!   alone, then the marks, then the warning; the name stays, cut to the
+//!   row, and nothing passes the row's edge.
 //! - **Compact** (the fixed 56 px strip, about 55 px of content): an icon-only
 //!   New agent button, then one marker per agent: the agent's color as an
 //!   outline around its initial, and its status dot. The accessibility
@@ -84,6 +86,7 @@
 //! and the agent accent ([`agent_accent`]).
 
 mod close;
+mod first_line;
 mod new_agent;
 
 use std::cmp::Ordering;
@@ -97,11 +100,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, Div, ElementId,
-    Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyBinding, KeyboardButton, KeyboardClickEvent, ParentElement as _, Pixels, Render, Role,
-    ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement, Styled as _,
-    Subscription, TestSupportExt as _, Window,
+    container_query, div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context,
+    Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, KeyBinding, KeyboardButton, KeyboardClickEvent, ParentElement as _, Pixels,
+    Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled as _, Subscription, TestSupportExt as _, Window,
 };
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::AgentId;
@@ -125,6 +128,7 @@ use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::views::row_programs::row_programs;
 use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
+use first_line::FirstLine;
 
 gpui_kit::actions!(
     smithagents_agents,
@@ -206,10 +210,12 @@ pub const CONFIRM_DISCARD_ID: &str = "confirm-discard";
 /// What the expanded pane says when there is no agent.
 pub const NO_AGENTS_TEXT: &str = "No agents yet";
 
-/// The least height of an expanded row, in rems: its two lines of text (a
-/// `Label` line is 1.25 rem), 40 px at 100%. The row grows with its content,
-/// so the text scale never makes rows overlap.
+/// The least height of an expanded row, in rems: its two lines of text
+/// ([`LINE_REMS`] each), 40 px at 100%. The row grows with its content, so
+/// the text scale never makes rows overlap.
 const ROW_MIN_HEIGHT_REMS: f32 = 2.5;
+/// A `Label` line's height, in rems: a row's line 1 is one.
+const LINE_REMS: f32 = 1.25;
 const ACCENT_BAR_WIDTH: f32 = 3.;
 const ROW_DOT: f32 = 8.;
 /// A compact marker's box: a 2 px selection ring, 2 px of space, then the
@@ -1113,57 +1119,21 @@ fn agent_card_view(card: AgentCardVm, warn: Hsla, cx: &App) -> impl IntoElement 
 
 /// A row's line 1: its status dot ([`AgentRowVm::dot`], from
 /// [`agent_dot`](crate::view_models::agent_dot), in [`AgentRowVm::shape`]),
-/// its name in `name_color`,
-/// its program's words when the row draws them ([`AgentRowVm::program`], in
-/// its token, the name followed by why while it is warned of), then its
-/// marks. In a narrow row the name and the program's words give way first:
-/// they are cut, and the dot and the marks keep their size.
-fn row_first_line(row: &AgentRowVm, name_color: Hsla, paint: &Paint, cx: &App) -> Div {
-    let id = row.id;
-    let (style, color) = paint.dot(row, cx);
-    h_flex()
-        .min_w_0()
-        .gap_1p5()
-        .items_center()
-        .child(
-            status_dot(style, row.shape, ROW_DOT, color)
-                .id(STATUS_DOT_ID)
-                .test_support(),
-        )
-        .child(
-            div().id(agent_name_id(id)).test_support().min_w_0().child(
-                Label::new(row.name.clone())
-                    .text_sm()
-                    .text_color(name_color)
-                    .truncate(),
-            ),
-        )
-        .when_some(row.program, |this, program| {
-            let color = paint.token(program.token, cx);
-            this.child(
-                div()
-                    .id(agent_program_id(id))
-                    .test_support()
-                    .min_w_0()
-                    .child(
-                        Label::new(program.text())
-                            .text_xs()
-                            .text_color(color)
-                            .truncate(),
-                    ),
-            )
-        })
-        .children(row.marks.iter().map(|mark| {
-            div()
-                .id(agent_mark_id(id, *mark))
-                .test_support()
-                .flex_none()
-                .child(
-                    Label::new(mark.label())
-                        .text_xs()
-                        .text_color(paint.muted_foreground),
-                )
-        }))
+/// its name in `name_color`, its program's words when the row draws them
+/// ([`AgentRowVm::program`], in its token, the name followed by why while it
+/// is warned of), then its marks. It is built once its own width is known,
+/// and as it narrows its parts leave in a fixed order ([`first_line`]): the
+/// program's name goes, and its warning ("(held)", "(cannot run)") stays
+/// alone; the name is cut down to min(its width, 4 rem); the marks go; the
+/// name is cut down to 2 rem; the warning goes, and the name stands alone,
+/// cut to the row. A part that has gone does not come back while the line
+/// narrows, and no part passes the row's edge.
+fn row_first_line(row: &AgentRowVm, name_color: Hsla, paint: &Paint, cx: &App) -> impl IntoElement {
+    let line = FirstLine::new(row, name_color, paint, cx);
+    // Its contents are built after layout, so its height is set: one line.
+    container_query(move |size, window, _| line.draw(size.width, window))
+        .w_full()
+        .h(rems(LINE_REMS))
 }
 
 /// The colors one frame of the pane paints with, all from the theme.
