@@ -598,7 +598,7 @@ async fn a_nested_repository_is_a_folder_with_its_own_ignores_and_one_change() {
 }
 
 #[tokio::test]
-async fn changes_past_git_s_time_answer_agent_files_timeout() {
+async fn changes_past_git_s_time_answer_their_copy_timed_out() {
     let w = World::new().await;
     let dir = w.folder("work");
     write(&dir, "keep.rs", "");
@@ -606,8 +606,13 @@ async fn changes_past_git_s_time_answer_agent_files_timeout() {
     let agent = w.agent(&dir, true).await;
     write(&w.git_dir, "slow", "");
 
-    let answer = with_git_timeout(Duration::from_millis(500), w.get(&changes(agent.id))).await;
-    assert_eq!(refusal(answer), (504, "agent_files_timeout".to_owned()));
+    let (status, copy) =
+        first_copy(with_git_timeout(Duration::from_millis(500), w.get(&changes(agent.id))).await);
+    assert_eq!(status, 200, "{copy}");
+    assert_eq!(
+        (&copy["state"], &copy["files"]),
+        (&json!("timed_out"), &json!([]))
+    );
 }
 
 // ------------------------------------------------------- the folder read through its own handle
@@ -890,9 +895,9 @@ async fn files_past_64_mib_in_one_answer_have_no_counts() {
 }
 
 /// The agent's folder, under git, gone once the agent is stored, and a file in its place when
-/// `a_file`: `route` answers `invalid_path`, git never starts there, and git is never recorded
-/// as missing.
-async fn refused_once_the_folder_is_gone(route: impl Fn(AgentId) -> String, a_file: bool) {
+/// `a_file`: `route`'s answer, once git never started there and was never recorded as
+/// missing.
+async fn once_the_folder_is_gone(route: impl Fn(AgentId) -> String, a_file: bool) -> (u16, Value) {
     let w = World::new().await;
     let dir = w.folder("work");
     write(&dir, "keep.rs", "");
@@ -903,10 +908,7 @@ async fn refused_once_the_folder_is_gone(route: impl Fn(AgentId) -> String, a_fi
         write(&w.root, "work", "a file now\n");
     }
 
-    assert_eq!(
-        refusal(w.get(&route(agent.id)).await),
-        (400, "invalid_path".to_owned())
-    );
+    let answer = w.get(&route(agent.id)).await;
     assert!(
         !w.git_dir.join("calls").exists(),
         "the daemon's git started"
@@ -916,21 +918,35 @@ async fn refused_once_the_folder_is_gone(route: impl Fn(AgentId) -> String, a_fi
         Some(false),
         "git was recorded as missing"
     );
+    answer
 }
 
 #[tokio::test]
 async fn a_file_where_the_agent_s_folder_was_is_refused_by_the_files_route() {
-    refused_once_the_folder_is_gone(|id| files(id, ""), true).await;
+    assert_eq!(
+        refusal(once_the_folder_is_gone(|id| files(id, ""), true).await),
+        (400, "invalid_path".to_owned())
+    );
 }
 
 #[tokio::test]
-async fn a_file_where_the_agent_s_folder_was_is_refused_by_the_changes_route() {
-    refused_once_the_folder_is_gone(changes, true).await;
+async fn a_file_where_the_agent_s_folder_was_is_a_gone_copy_in_the_changes() {
+    let (status, copy) = first_copy(once_the_folder_is_gone(changes, true).await);
+    assert_eq!(status, 200, "{copy}");
+    assert_eq!(
+        (&copy["state"], &copy["files"]),
+        (&json!("gone"), &json!([]))
+    );
 }
 
 #[tokio::test]
-async fn the_changes_of_an_agent_s_folder_that_is_gone_are_refused_before_git_starts() {
-    refused_once_the_folder_is_gone(changes, false).await;
+async fn the_changes_of_an_agent_s_folder_that_is_gone_say_gone_before_git_starts() {
+    let (status, copy) = first_copy(once_the_folder_is_gone(changes, false).await);
+    assert_eq!(status, 200, "{copy}");
+    assert_eq!(
+        (&copy["state"], &copy["files"]),
+        (&json!("gone"), &json!([]))
+    );
 }
 
 #[tokio::test]

@@ -145,7 +145,7 @@ const LIVE_ROWS_OF_UNITS: &str = concat!(
 
 /// The unit of `agent`'s copies: its intent's, else its session's; `None`
 /// for an agent with neither.
-fn unit_of(agent: &Agent) -> Option<UnitKey> {
+pub(crate) fn unit_of(agent: &Agent) -> Option<UnitKey> {
     match (agent.intent_id, agent.work_session_id) {
         (Some(intent), _) => Some(UnitKey::Intent(intent)),
         (None, Some(session)) => Some(UnitKey::Session(session)),

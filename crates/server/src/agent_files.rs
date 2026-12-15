@@ -1,8 +1,8 @@
-//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what its
-//! branch changes, for `GET /v1/agents/{id}/changes`. A path is relative to the agent's
-//! folder and never leaves it; a link is listed and never followed. The agent's folder
-//! itself is found by its path, so a folder that is itself a link is followed to its
-//! target (git runs there too); below it, nothing is followed. It is opened once, and
+//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what each of
+//! its working copies changes, for `GET /v1/agents/{id}/changes`. A path is relative to the
+//! agent's folder (or a copy's) and never leaves it; a link is listed and never followed.
+//! The folder itself is found by its path, so a folder that is itself a link is followed to
+//! its target (git runs there too); below it, nothing is followed. It is opened once, and
 //! everything in it is read through that handle, one folder at a time and never through a
 //! link, so a folder inside it that the agent swaps for a link meanwhile is never read.
 //! Nothing here logs: a path, a name, a branch and what a folder holds are the person's own.
@@ -12,14 +12,16 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use smithagents_core::agent::{Agent, Repo};
 use smithagents_core::agent_files::{
-    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
-    MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
+    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
+    FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
 };
+use smithagents_core::ids::RepoId;
 use tokio::io::AsyncReadExt;
 
 use crate::git::{self, GitError};
@@ -71,7 +73,7 @@ const ANSWER_READ_MAX: u64 = 64 * 1024 * 1024;
 
 /// The folder `path` names in the agent's folder, its entries sorted and cut at
 /// [`MAX_FOLDER_ENTRIES`]. Git's own folder is left out at every level, and what git ignores
-/// there when the repository is under source control (a plain folder runs no git).
+/// there when [`reads_ignores`] says git is read (a plain folder runs no git).
 pub(crate) async fn list_folder_of(
     agent: &Agent,
     repo: &Repo,
@@ -83,7 +85,7 @@ pub(crate) async fn list_folder_of(
     let mut entries = blocking(move || read_entries(&handle))
         .await?
         .map_err(refused)?;
-    if !repo.is_plain() {
+    if reads_ignores(agent, repo, &segments) {
         let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
         let ignored = git::ignored_names(&folder.path, &names)
             .await
@@ -99,26 +101,116 @@ pub(crate) async fn list_folder_of(
     Ok(listing)
 }
 
-/// What `agent`'s branch changes since it left `base`, against its folder as it is now: the
-/// committed, uncommitted and untracked files (not those git ignores), by path in byte
-/// order, cut at [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no
+/// Whether git's ignores are read in the folder `segments` names. For an agent with working
+/// copies, only in a copy's folder or below it (the path's first part is a copy's name): the
+/// folder that holds the copies, and anything the agent left beside them, runs no git. For
+/// any other agent, when its repository is under source control.
+fn reads_ignores(agent: &Agent, repo: &Repo, segments: &[&str]) -> bool {
+    if !agent.has_set {
+        return !repo.is_plain();
+    }
+    segments
+        .first()
+        .is_some_and(|first| agent.working_copies.iter().any(|copy| copy.name == *first))
+}
+
+/// The most time one copy's changes may take: under the client's 30-second read, so the
+/// others are still answered.
+pub(crate) const COPY_READ_TIME: Duration = Duration::from_secs(20);
+
+/// One copy to read: its name, repository, folder, base, and whether it has source control.
+pub(crate) struct CopyToRead {
+    pub name: String,
+    pub repo_id: RepoId,
+    pub folder: PathBuf,
+    pub base: Option<String>,
+    pub git: bool,
+}
+
+/// Each copy's changes, all read at once in this task, each within
+/// `min(local_timeout(), COPY_READ_TIME)`, in the given order. A copy without source control
+/// answers `git: false` and runs nothing; one whose folder is not a folder answers `gone` and
+/// runs no git; one whose read runs past its time answers `timed_out`, with no files. The
+/// untracked files of all the copies are read from [`ANSWER_READ_MAX`], shared evenly. Any
+/// other error of one copy fails the whole answer.
+pub(crate) async fn changes_of(copies: Vec<CopyToRead>) -> Result<AgentChanges, ServiceError> {
+    let shares = u64::try_from(copies.len()).unwrap_or(u64::MAX).max(1);
+    let read_max = ANSWER_READ_MAX / shares;
+    let time = git::local_timeout().min(COPY_READ_TIME);
+    // In this task, not spawned: each read keeps the task's git and its time.
+    let reads = copies
+        .into_iter()
+        .map(|copy| copy_changes(copy, read_max, time));
+    let copies = futures::future::join_all(reads)
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AgentChanges { copies })
+}
+
+/// One copy's changes, as [`changes_of`] reads it: its untracked files from at most
+/// `read_max` bytes, and within `time`.
+async fn copy_changes(
+    copy: CopyToRead,
+    read_max: u64,
+    time: Duration,
+) -> Result<CopyChanges, ServiceError> {
+    let (listing, state) = if !copy.git {
+        (ChangesListing::plain(), CopyState::Read)
+    } else if !is_folder(&copy.folder).await {
+        (unread(&copy), CopyState::Gone)
+    } else {
+        let base = copy.base.as_deref().unwrap_or_default();
+        match tokio::time::timeout(time, list_changes_in(&copy.folder, base, read_max)).await {
+            Ok(Ok(listing)) => (listing, CopyState::Read),
+            Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
+                (unread(&copy), CopyState::TimedOut)
+            }
+            Ok(Err(e)) => return Err(e),
+        }
+    };
+    Ok(CopyChanges {
+        name: copy.name,
+        repo_id: copy.repo_id,
+        git: listing.git,
+        base: listing.base,
+        files: listing.files,
+        truncated: listing.truncated,
+        state,
+    })
+}
+
+/// Whether `folder` is a folder now, a link to one included, as [`open_folder`] follows it.
+async fn is_folder(folder: &Path) -> bool {
+    tokio::fs::metadata(folder)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+}
+
+/// The answer of a copy under source control that was not read: no files.
+fn unread(copy: &CopyToRead) -> ChangesListing {
+    ChangesListing {
+        git: true,
+        base: copy.base.clone(),
+        files: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// What the copy in `folder` changes since its branch left `base`, against the folder as it
+/// is now: the committed, uncommitted and untracked files (not those git ignores), by path in
+/// byte order, cut at [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no
 /// commit with the folder's `HEAD`, they are counted from `HEAD`, and `base` is still named.
 /// Only the untracked files kept after the cut are read, to count their lines: at most
-/// [`FILE_READ_MAX`] bytes of one and [`ANSWER_READ_MAX`] of all. A repository added without
-/// source control runs no git.
-pub(crate) async fn list_changes_of(
-    agent: &Agent,
-    repo: &Repo,
+/// [`FILE_READ_MAX`] bytes of one and `read_max` of all. Only for a copy under source control.
+pub(crate) async fn list_changes_in(
+    folder: &Path,
     base: &str,
+    read_max: u64,
 ) -> Result<ChangesListing, ServiceError> {
-    // A stated defence: the route answers a plain repository before it reads the intent, and
-    // this keeps any other caller from running git in one.
-    if repo.is_plain() {
-        return Ok(ChangesListing::plain());
-    }
-    // The agent's folder is opened before git runs there: one that is gone, or a file in its
-    // place, is refused first.
-    let folder = open_folder(&agent.worktree_path, &[]).await?;
+    // The folder is opened before git runs there: one that is gone, or a file in its place,
+    // is refused first.
+    let folder = open_folder(folder, &[]).await?;
     let start = git::start_of(&folder.path, base)
         .await
         .map_err(git_refused)?;
@@ -138,7 +230,7 @@ pub(crate) async fn list_changes_of(
     changes.sort_by(|a, b| a.path().cmp(b.path()));
     let truncated = changes.len() > MAX_CHANGED_FILES;
     changes.truncate(MAX_CHANGED_FILES);
-    let mut left = ANSWER_READ_MAX;
+    let mut left = read_max;
     let mut files = Vec::with_capacity(changes.len());
     for change in changes {
         files.push(match change {

@@ -40,6 +40,7 @@ pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
+pub(crate) use working_copies::unit_of;
 pub use working_copies::{CopyRow, NewCopy, UnitKey};
 
 #[derive(Debug, thiserror::Error)]

@@ -1,18 +1,17 @@
-use smithagents_core::agent_files::{
-    AgentChanges, ChangesListing, CopyChanges, CopyState, FolderListing,
-};
+use smithagents_core::agent_files::{AgentChanges, FolderListing};
 
 use super::*;
-use crate::agent_files::{list_changes_of, list_folder_of, FilesRefusal};
+use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
 use crate::git::GitError;
 use crate::paths::repo_folder_name;
+use crate::store::unit_of;
 
 // ------------------------------------------------------- the agent's folder
 //
-// One folder of an agent's folder, and what its branch changes, read by the daemon the agent
-// runs on. These handlers log nothing: a path, a name, a branch and what a folder holds are
-// the person's own. A refusal answered with a 5xx is logged by its code alone, as every one
-// is.
+// One folder of an agent's folder, and what each of its working copies changes, read by the
+// daemon the agent runs on. These handlers log nothing: a path, a name, a branch and what a
+// folder holds are the person's own. A refusal answered with a 5xx is logged by its code
+// alone, as every one is.
 
 /// `GET /v1/agents/{id}/files?path=<rel>`: one folder of the agent's folder; `path` empty or
 /// absent is the agent's folder itself. The whole read, git included, answers within the time
@@ -31,41 +30,74 @@ pub(super) async fn agent_files(
 }
 
 /// `GET /v1/agents/{id}/changes`: what each of the agent's working copies changes since it
-/// left its base, in the order of its `working_copies`. The one copy of an agent with no set
-/// is its folder, counted against its intent's base branch, else the repository's default
-/// branch. A repository added without source control answers `git: false` and runs no git. In
-/// time as [`agent_files`].
+/// left its base, in the order of its `working_copies`: for an agent with working copies, each
+/// live copy of its unit, counted against the copy's own base; for any other, its one copy,
+/// its folder, counted against its intent's base branch, else the repository's default
+/// branch. A repository added without source control answers `git: false` and runs no git.
+/// The copies are read at once, each within its own time ([`changes_of`]): one past it
+/// answers `timed_out`, one whose folder is gone answers `gone`, and the others are still
+/// answered.
 pub(super) async fn agent_changes(
     State(s): State<AppState>,
     ApiPath(id): ApiPath<String>,
 ) -> Result<Json<AgentChanges>, ApiError> {
     let (agent, repo) = readable_agent(&s, &id).await?;
-    let listing = if repo.is_plain() {
-        ChangesListing::plain()
+    let copies = if agent.has_set {
+        set_copies(&s, &agent).await?
+    } else {
+        vec![own_copy(&s, &agent, &repo).await?]
+    };
+    Ok(Json(changes_of(copies).await?))
+}
+
+/// The live copies of the unit of `agent`, which has working copies, in the set's order, each
+/// against its own base. A copy with no folder of its own here (inside a sandbox) is left
+/// out, and an agent with no unit has none.
+async fn set_copies(s: &AppState, agent: &Agent) -> Result<Vec<CopyToRead>, ApiError> {
+    let Some(unit) = unit_of(agent) else {
+        return Ok(Vec::new());
+    };
+    let rows = s.store.live_copies(unit).await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            Some(CopyToRead {
+                folder: row.path?,
+                name: row.name,
+                repo_id: row.repo_id,
+                base: Some(row.base),
+                git: true,
+            })
+        })
+        .collect())
+}
+
+/// The one copy of `agent`, which has no working copies: its folder, named as its
+/// `working_copies` names it, counted against its intent's base branch, else the
+/// repository's default branch; with no base and no git for a repository added without
+/// source control.
+async fn own_copy(s: &AppState, agent: &Agent, repo: &Repo) -> Result<CopyToRead, ApiError> {
+    let base = if repo.is_plain() {
+        None
     } else {
         // An intent the store no longer has reads as no intent.
         let intent = match agent.intent_id {
             Some(intent) => s.store.get_intent(intent).await?,
             None => None,
         };
-        let base = crate::hosts::base_branch(intent.as_ref(), &repo);
-        in_time(list_changes_of(&agent, &repo, &base)).await?
+        Some(crate::hosts::base_branch(intent.as_ref(), repo))
     };
     let name = agent
         .working_copies
         .first()
         .map_or_else(|| repo_folder_name(&repo.path), |copy| copy.name.clone());
-    Ok(Json(AgentChanges {
-        copies: vec![CopyChanges {
-            name,
-            repo_id: agent.repo_id,
-            git: listing.git,
-            base: listing.base,
-            files: listing.files,
-            truncated: listing.truncated,
-            state: CopyState::Read,
-        }],
-    }))
+    Ok(CopyToRead {
+        name,
+        repo_id: agent.repo_id,
+        folder: agent.worktree_path.clone(),
+        base,
+        git: !repo.is_plain(),
+    })
 }
 
 /// Open agent `id`, whose folder the daemon reads, and its repository: an unknown agent is

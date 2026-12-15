@@ -1,0 +1,265 @@
+//! Files and Changed files of an agent with working copies of two repositories: the folder
+//! that holds the copies is listed with no git, a copy's folder leaves out what that copy's
+//! git ignores, and every copy's changes are read at once, each within its own time, so the
+//! others are still answered beside a slow copy or a gone one. Git runs only in the test's own
+//! repositories: the daemon's as `common::agent_files::World`'s stand-in, else as
+//! `common::sets::daemon_git` makes it.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::json;
+use smithagents_core::agent::{Agent, Repo};
+use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
+use smithagents_server::git::with_git_timeout;
+use smithagents_server::store::NewCopy;
+
+use common::agent_files::{changes, files, mkdir, names, paths as paths_of, write, World};
+use common::agent_row;
+
+/// The agent's branch, each copy's.
+const BRANCH: &str = "agent/mercury-1a2b3c4d";
+
+/// The world of each test: `shop-web` and `shop-api`, each a repository on `main`, and an
+/// agent of a session whose `worktree/` folder holds a copy of each on the agent's branch,
+/// `shop-web` first.
+struct Fx {
+    world: World,
+    agent: Agent,
+    /// The session's `worktree/` folder, the agent's folder.
+    worktree: PathBuf,
+    web_copy: PathBuf,
+    api_copy: PathBuf,
+}
+
+async fn fx() -> Fx {
+    common::sets::daemon_git();
+    let world = World::new().await;
+    let session = WorkSessionId::new();
+    let worktree = world
+        .root
+        .join(format!("worktrees/session-{session}/worktree"));
+    let (web, web_row) = copy_of(&world, &worktree, "shop-web", 0).await;
+    let (_, api_row) = copy_of(&world, &worktree, "shop-api", 1).await;
+    let (web_copy, api_copy) = (web_row.path.clone(), api_row.path.clone());
+    let agent = Agent {
+        has_set: true,
+        work_session_id: Some(session),
+        worktree_path: worktree.clone(),
+        ..agent_row(&web, None)
+    };
+    world
+        .store
+        .insert_agent_with_copies(&agent, None, &[web_row, api_row], &[])
+        .await
+        .unwrap_or_else(|e| panic!("the agent and its copies were not stored: {e:?}"));
+    Fx {
+        world,
+        agent,
+        worktree,
+        web_copy,
+        api_copy,
+    }
+}
+
+/// The repository `<root>/<name>` on `main`, stored, and its copy `<worktree>/<name>` made by
+/// git on a new branch, as the row that stores it at place `ord` with base `main`.
+async fn copy_of(world: &World, worktree: &Path, name: &str, ord: i64) -> (Repo, NewCopy) {
+    let dir = world.folder(name);
+    world.commit_all(&dir);
+    let copy = worktree.join(name);
+    let place = copy
+        .to_str()
+        .unwrap_or_else(|| panic!("the scratch folder's path is not UTF-8"));
+    world.git_in(&dir, &["worktree", "add", "-q", "-b", BRANCH, place]);
+    let repo = world.repo(&dir, true).await;
+    let row = NewCopy {
+        id: WorkingCopyId::new(),
+        repo_id: repo.id,
+        name: name.into(),
+        path: copy,
+        branch: BRANCH.into(),
+        base: "main".into(),
+        git_entry: None,
+        ord,
+    };
+    (repo, row)
+}
+
+/// The number of git commands the world's stand-in ran so far.
+fn calls(world: &World) -> usize {
+    std::fs::read_to_string(world.git_dir.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+#[tokio::test]
+async fn files_lists_the_root_without_git() {
+    let Fx {
+        world,
+        agent,
+        worktree,
+        ..
+    } = fx().await;
+    std::fs::write(worktree.join("notes.txt"), "the agent's").unwrap();
+
+    let (status, listing) = world.get(&files(agent.id, "")).await;
+
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(names(&listing), ["shop-api", "shop-web", "notes.txt"]);
+    assert!(
+        !world.git_dir.join("calls").exists(),
+        "no git ran for the root"
+    );
+}
+
+#[tokio::test]
+async fn files_below_a_copy_leaves_out_what_it_ignores() {
+    let Fx {
+        world,
+        agent,
+        web_copy,
+        ..
+    } = fx().await;
+    write(&web_copy, ".gitignore", "target/\n");
+    mkdir(&web_copy, "target");
+    mkdir(&web_copy, "src");
+
+    let (status, listing) = world.get(&files(agent.id, "shop-web")).await;
+
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(names(&listing), ["src", ".gitignore"]);
+}
+
+#[tokio::test]
+async fn files_beside_the_copies_are_listed_without_git() {
+    let Fx {
+        world,
+        agent,
+        worktree,
+        ..
+    } = fx().await;
+    let notes = mkdir(&worktree, "notes");
+    write(&notes, "todo.txt", "the agent's");
+
+    let (status, listing) = world.get(&files(agent.id, "notes")).await;
+
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(names(&listing), ["todo.txt"]);
+    assert!(
+        !world.git_dir.join("calls").exists(),
+        "no git ran outside the copies"
+    );
+}
+
+#[tokio::test]
+async fn changes_answers_each_copy_in_the_set_s_order() {
+    let Fx {
+        world,
+        agent,
+        web_copy,
+        api_copy,
+        ..
+    } = fx().await;
+    write(&web_copy, "a.txt", "changed");
+    write(&api_copy, "b.rs", "new");
+
+    let (status, body) = world.get(&changes(agent.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    let copies = body["copies"].as_array().unwrap();
+    assert_eq!(
+        (copies[0]["name"].as_str(), copies[1]["name"].as_str()),
+        (Some("shop-web"), Some("shop-api"))
+    );
+    assert_eq!(paths_of(&copies[0]), ["a.txt"]);
+    assert_eq!(paths_of(&copies[1]), ["b.rs"]);
+    assert!(
+        copies
+            .iter()
+            .all(|c| c["state"] == "read" && c["base"] == "main"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_slow_copy_times_out_and_the_others_are_answered() {
+    let Fx { world, agent, .. } = fx().await;
+    // shop-api is held with World's `slow` file: a stand-in that, in shop-api's copy only,
+    // waits before `git merge-base` while the file is there (20 s at most, as World's
+    // stand-in waits); the test removes the file once answered, so the held git ends.
+    let slow = world.git_dir.join("slow");
+    std::fs::write(&slow, "").unwrap();
+    let wait = format!(
+        "case \"$PWD\" in */shop-api) n=0; while [ -e '{}' ] && [ \"$n\" -lt 400 ]; \
+         do sleep 0.05; n=$((n + 1)); done ;; esac",
+        slow.display()
+    );
+    let held = world.stand_in_around("merge-base", &wait, "");
+
+    let (status, body) = with_git_timeout(
+        Duration::from_secs(2),
+        world.get_with(&held, &changes(agent.id)),
+    )
+    .await;
+    std::fs::remove_file(&slow).unwrap();
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][0]["state"], "read", "{body}");
+    assert_eq!(body["copies"][1]["state"], "timed_out", "{body}");
+    assert_eq!(body["copies"][1]["files"], json!([]), "{body}");
+}
+
+#[tokio::test]
+async fn a_gone_copy_is_gone_and_runs_no_git() {
+    let Fx {
+        world,
+        agent,
+        web_copy,
+        api_copy,
+        ..
+    } = fx().await;
+    std::fs::remove_dir_all(&api_copy).unwrap(); // the test's own scratch copy
+
+    let (status, body) = world.get(&changes(agent.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][1]["state"], "gone", "{body}");
+    assert_eq!(body["copies"][0]["state"], "read", "{body}");
+    // With both copies gone, a read adds no line to the stand-in's `<git_dir>/calls`.
+    let before = calls(&world);
+    std::fs::remove_dir_all(&web_copy).unwrap();
+    let (status, body) = world.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        (
+            body["copies"][0]["state"].as_str(),
+            body["copies"][1]["state"].as_str()
+        ),
+        (Some("gone"), Some("gone"))
+    );
+    assert_eq!(calls(&world), before, "no git ran for a gone copy");
+}
+
+#[tokio::test]
+async fn an_agent_without_a_set_answers_its_one_copy_as_before() {
+    let Fx { world, .. } = fx().await;
+    let docs = world.folder("shop-docs");
+    world.commit_all(&docs);
+    let lone = world.agent(&docs, true).await; // World's own row: no set
+    write(&lone.worktree_path, "c.txt", "changed");
+
+    let (status, body) = world.get(&changes(lone.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    let copies = body["copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        (copies[0]["name"].as_str(), copies[0]["state"].as_str()),
+        (Some("shop-docs"), Some("read"))
+    );
+    assert_eq!(paths_of(&copies[0]), ["c.txt"]);
+}
