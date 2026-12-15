@@ -82,14 +82,18 @@ impl Unusable {
     }
 }
 
+/// The sentence for a repository this runtime does not know.
+const NOT_KNOWN: &str =
+    "One of the repositories this intent names cannot be used: it is not on this runtime.";
+
 /// A repository of the set that cannot be used, named by its folder's name;
-/// `None` for one this runtime does not know, which has no name to give.
+/// `None` for one this runtime does not know, which has no name to give and
+/// whose sentence says only that, whatever `why` is.
 #[must_use]
 pub fn unusable(name: Option<&str>, why: Unusable) -> SetRefusal {
-    let why = why.why();
     let sentence = match name {
-        Some(name) => format!("{name} cannot be used for this intent: {why}."),
-        None => format!("One of the repositories this intent names cannot be used: {why}."),
+        Some(name) => format!("{name} cannot be used for this intent: {}.", why.why()),
+        None => NOT_KNOWN.to_owned(),
     };
     SetRefusal {
         code: SetCode::RepositoryUnusable,

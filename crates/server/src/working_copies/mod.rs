@@ -248,6 +248,18 @@ mod tests {
     }
 
     #[test]
+    fn meta_named_in_the_intent_s_list_keeps_its_place_there() {
+        let (web, api, meta) = shop();
+        let m = intent_members(
+            web.clone(),
+            vec![meta.clone(), api.clone()],
+            Some(meta.clone()),
+        );
+        assert_eq!(ids(&m), [web.id, meta.id, api.id]);
+        assert!(m[1].meta && !m[2].meta);
+    }
+
+    #[test]
     fn an_intent_with_no_meta_has_none() {
         let (web, api, _) = shop();
         let m = intent_members(web.clone(), vec![api.clone()], None);
@@ -287,13 +299,14 @@ mod tests {
 
     #[test]
     fn a_session_of_32_keeps_the_order_added() {
+        // META is the last of the 32, so it would move were the rule to move it at 32.
         let r = repos(32);
-        let (m, left) = session_members(r[5].clone(), r.clone(), Some(r[0].id));
+        let (m, left) = session_members(r[5].clone(), r.clone(), Some(r[31].id));
         let mut expected = vec![r[5].id];
         expected.extend(r.iter().map(|r| r.id).filter(|id| *id != r[5].id));
         assert_eq!(ids(&m), expected);
         assert_eq!(left, 0);
-        assert!(m[1].meta);
+        assert!(m[31].meta);
     }
 
     #[test]
@@ -443,6 +456,23 @@ mod tests {
             copy_failed("shop-api").sentence,
             "shop-api cannot be set up: git could not make its working copy."
         );
+    }
+
+    #[test]
+    fn a_repository_this_runtime_does_not_know_has_one_sentence_whatever_the_reason() {
+        for why in [
+            Unusable::FolderGone,
+            Unusable::NoSourceControl,
+            Unusable::NotOnThisRuntime,
+        ] {
+            let refused = unusable(None, why);
+            assert_eq!(refused.code, SetCode::RepositoryUnusable);
+            assert_eq!(
+                refused.sentence,
+                "One of the repositories this intent names cannot be used: it is not on this runtime.",
+                "{why:?}"
+            );
+        }
     }
 
     #[test]

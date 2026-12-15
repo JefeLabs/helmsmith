@@ -396,7 +396,7 @@ pub async fn create_worktree(
 /// `git push` would go there).
 ///
 /// The directory is `worktrees_dir/<branch with '/' replaced by '-'>`, and
-/// its checkout runs as `checkout` says.
+/// its checkout runs as `checkout` says ([`create_worktree_at`]).
 pub async fn create_worktree_with(
     repo_root: &Path,
     worktrees_dir: &Path,
@@ -404,19 +404,48 @@ pub async fn create_worktree_with(
     base: &str,
     checkout: Checkout,
 ) -> Result<PathBuf, GitError> {
+    let dir = worktrees_dir.join(branch.replace('/', "-"));
+    create_worktree_at(repo_root, &dir, branch, base, checkout).await?;
+    Ok(dir)
+}
+
+/// Creates `branch` from `base` in a new worktree at exactly `dir`, tracking
+/// nothing (`--no-track`: with `branch.autoSetupMerge=always` a local `base`
+/// would otherwise become the branch's upstream, and a bare `git push` would
+/// go there); the checkout runs as `checkout` says. A taken `dir` is
+/// [`GitError::WorktreeExists`] and an existing branch
+/// [`GitError::BranchExists`], both before git makes anything. The folders
+/// above `dir` are made first.
+///
+/// # Errors
+///
+/// [`GitError::BranchExists`] or [`GitError::WorktreeExists`] as above;
+/// [`GitError::TimedOut`] when the checkout outlasts its time (what it made
+/// is taken back); for an untrusted checkout, [`GitError::NotSafe`] and
+/// [`GitError::NotFetched`] ([`untrusted_worktree`]); any other failure of
+/// git, or of the folders above `dir`, as git or the file system reports it.
+pub async fn create_worktree_at(
+    repo_root: &Path,
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    checkout: Checkout,
+) -> Result<(), GitError> {
     let reference = format!("refs/heads/{branch}");
     if git_ok(repo_root, &["show-ref", "--verify", "--quiet", &reference]).await? {
         return Err(GitError::BranchExists(branch.to_string()));
     }
-    tokio::fs::create_dir_all(worktrees_dir).await?;
-    let dir = worktrees_dir.join(branch.replace('/', "-"));
+    if let Some(parent) = dir.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
     // git makes the branch before it looks at the folder, so a taken folder
     // is refused here: no branch is left behind for a worktree never made.
-    if is_taken(&dir).await? {
-        return Err(GitError::WorktreeExists(dir));
+    if is_taken(dir).await? {
+        return Err(GitError::WorktreeExists(dir.to_path_buf()));
     }
     if checkout == Checkout::Untrusted {
-        return untrusted_worktree(repo_root, dir, branch, base).await;
+        untrusted_worktree(repo_root, dir.to_path_buf(), branch, base).await?;
+        return Ok(());
     }
     let dir_arg = dir.to_string_lossy().into_owned();
     let added = run(
@@ -441,15 +470,133 @@ pub async fn create_worktree_with(
     let out = match added {
         Ok(out) => out,
         Err(GitError::TimedOut) => {
-            discard_unfinished_worktree(repo_root, &dir, branch, base).await;
+            discard_unfinished_worktree(repo_root, dir, branch, base).await;
             return Err(GitError::TimedOut);
         }
         Err(e) => return Err(e),
     };
     if out.status.success() {
-        return Ok(dir);
+        return Ok(());
     }
-    Err(worktree_add_failure(stderr_of(&out), branch, &dir))
+    Err(worktree_add_failure(stderr_of(&out), branch, dir))
+}
+
+/// Checks out the existing local `branch` in a new worktree at exactly `dir`,
+/// as the repository's configuration says ([`Checkout::Configured`]). A
+/// taken `dir` is [`GitError::WorktreeExists`], before git runs; a branch
+/// checked out in another worktree is [`GitError::BranchExists`]. git makes
+/// the folders above `dir` itself.
+///
+/// # Errors
+///
+/// [`GitError::WorktreeExists`] or [`GitError::BranchExists`] as above;
+/// [`GitError::TimedOut`] when the checkout outlasts its time, after the
+/// worktree's registration is taken back (never the branch, which this did
+/// not make); any other failure of git as [`worktree_add_failure`] reads it.
+pub async fn add_worktree_on_branch(
+    repo_root: &Path,
+    dir: &Path,
+    branch: &str,
+) -> Result<(), GitError> {
+    if is_taken(dir).await? {
+        return Err(GitError::WorktreeExists(dir.to_path_buf()));
+    }
+    let dir_arg = dir.to_string_lossy().into_owned();
+    let added = run(
+        Checkout::Configured.command(repo_root, &["worktree", "add", "--", &dir_arg, branch]),
+        checkout_timeout(),
+        None,
+        OUTPUT_MAX,
+    )
+    .await;
+    let out = match added {
+        Ok(out) => out,
+        Err(GitError::TimedOut) => {
+            let _ = git_ok(
+                repo_root,
+                &["worktree", "remove", "--force", "--force", "--", &dir_arg],
+            )
+            .await;
+            tracing::warn!("a checkout for a new worktree did not finish in time and was stopped");
+            return Err(GitError::TimedOut);
+        }
+        Err(e) => return Err(e),
+    };
+    if out.status.success() {
+        return Ok(());
+    }
+    let stderr = stderr_of(&out);
+    // git's words for a branch checked out elsewhere: "is already used by
+    // worktree at", or "is already checked out at" from an older git.
+    if stderr.contains("is already used by worktree at")
+        || stderr.contains("is already checked out at")
+    {
+        return Err(GitError::BranchExists(branch.to_string()));
+    }
+    Err(worktree_add_failure(stderr, branch, dir))
+}
+
+/// The most of a worktree entry's `gitdir` file that is read.
+const GITDIR_MAX: u64 = 4 * 1024;
+
+/// The name of the entry under the repository's `<common dir>/worktrees/`
+/// whose `gitdir` names `copy`'s `.git`, compared on canonical paths; read
+/// from the repository's side, never from the copy, whose own `.git` file
+/// whoever works there can change. None when no entry names it, or when
+/// `copy` is not there.
+///
+/// # Errors
+///
+/// git's failure to give the common folder ([`common_dir`]), or a failure to
+/// read `copy`'s path or the `worktrees/` folder, as the file system reports
+/// it. An entry that cannot be read, or whose folder is not there, is passed
+/// over.
+pub async fn worktree_entry_of(repo_root: &Path, copy: &Path) -> Result<Option<String>, GitError> {
+    let copy = match tokio::fs::canonicalize(copy).await {
+        Ok(copy) => copy,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let worktrees = common_dir(repo_root).await?.join("worktrees");
+    let mut entries = match tokio::fs::read_dir(&worktrees).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        // git names an entry after the worktree's folder; a copy's folder
+        // name is text.
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if gitdir_names(&entry.path(), &copy).await {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the first line of `<entry>/gitdir` (at most [`GITDIR_MAX`] of it
+/// read), a path ending `/.git`, has a parent whose canonical path is `copy`.
+/// A relative line, as git writes it with `worktree.useRelativePaths`, is
+/// read from `entry`.
+async fn gitdir_names(entry: &Path, copy: &Path) -> bool {
+    let Ok(file) = tokio::fs::File::open(entry.join("gitdir")).await else {
+        return false;
+    };
+    let mut text = Vec::new();
+    if file.take(GITDIR_MAX).read_to_end(&mut text).await.is_err() {
+        return false;
+    }
+    let line = text.split(|b| *b == b'\n').next().unwrap_or_default();
+    let Some(parent) = line.strip_suffix(b"/.git") else {
+        return false;
+    };
+    // An absolute line replaces `entry` whole.
+    let parent = entry.join(std::ffi::OsStr::from_bytes(parent));
+    tokio::fs::canonicalize(parent)
+        .await
+        .is_ok_and(|parent| parent == copy)
 }
 
 /// Whether `git worktree add` would refuse `dir`: a file, a link to nothing,
@@ -624,6 +771,9 @@ pub struct WorktreeEntry {
     pub path: PathBuf,
     /// The lock's reason (empty when it has none); `None` when not locked.
     pub locked: Option<String>,
+    /// The branch checked out there (`refs/heads/` taken off); none when
+    /// detached.
+    pub branch: Option<String>,
 }
 
 /// The repository's worktrees, the main one first: `git worktree list
@@ -637,12 +787,15 @@ pub async fn list_worktrees(repo_root: &Path) -> Result<Vec<WorktreeEntry>, GitE
             entries.push(WorktreeEntry {
                 path: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
                 locked: None,
+                branch: None,
             });
         } else if let Some(entry) = entries.last_mut() {
             if field == b"locked" {
                 entry.locked = Some(String::new());
             } else if let Some(reason) = field.strip_prefix(b"locked ") {
                 entry.locked = Some(String::from_utf8_lossy(reason).into_owned());
+            } else if let Some(name) = field.strip_prefix(b"branch refs/heads/") {
+                entry.branch = Some(String::from_utf8_lossy(name).into_owned());
             }
         }
     }
