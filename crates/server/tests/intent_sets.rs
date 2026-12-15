@@ -37,7 +37,11 @@ struct World {
 }
 
 async fn world() -> World {
-    let fx = SetFx::new().await;
+    world_in(SetFx::new().await).await
+}
+
+/// [`world`] in `fx`.
+async fn world_in(fx: SetFx) -> World {
     let web = fx.repo("shop-web").await;
     let api = fx.repo("shop-api").await;
     let meta = fx.repo("shop-meta").await;
@@ -895,6 +899,67 @@ async fn a_live_meta_copy_left_out_is_kept_and_not_named_in_the_brief() {
         ),
         "{append}"
     );
+}
+
+#[tokio::test]
+async fn a_live_meta_copy_whose_row_cannot_be_read_is_kept_and_not_named_in_the_brief() {
+    let _logs = logs();
+    let World { fx, meta, id, .. } = world_in(SetFx::on_disk().await).await;
+    let first = fx.start(id).await;
+    fx.as_after_a_failed_start(id, &first).await;
+    // shop-api is no longer named: its copy stays outside the set, as any other.
+    let mut i = fx.store.get_intent(id).await.unwrap().unwrap();
+    i.more_repo_ids = Vec::new();
+    fx.store.save_intent(&i).await.unwrap();
+    // The stored META setting still names shop-meta, whose row a later build has written.
+    fx.write_repo_unreadable(meta.id).await;
+
+    let second = fx.start(id).await;
+
+    // Both kept as they are, live copies of the unit; META's never named to the agent.
+    assert!(second.worktree_path.join("shop-meta/.git").exists());
+    assert_eq!(
+        names(&second.working_copies),
+        ["shop-web", "shop-api", "shop-meta"]
+    );
+    let append = append_of(&fx, &second).await;
+    for left in ["shop-meta", "META"] {
+        assert!(!append.contains(left), "{append}");
+    }
+    assert!(
+        append.contains(
+            "shop-web (branch intent/fix-login, from main), shop-api (branch intent/fix-login, from main)."
+        ),
+        "{append}"
+    );
+    // Left out once, by its id and a class, with the intent's id.
+    let lines = logs().lines_with(&[&meta.id.to_string(), "META repository is left out"]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(&id.to_string()), "{lines:?}");
+    assert!(lines[0].contains("unreadable"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn a_named_meta_whose_row_cannot_be_read_refuses_by_its_code() {
+    let fx = SetFx::on_disk().await;
+    let web = fx.repo("shop-web").await;
+    let meta = fx.repo("shop-meta").await;
+    fx.set_meta(&meta).await;
+    let id = complete_intent(&fx, &web, vec![meta.id]).await;
+    fx.write_repo_unreadable(meta.id).await;
+
+    let e = fx.intents.start(id).await.unwrap_err();
+
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+    );
+    assert_eq!(
+        e.to_string(),
+        "corrupt stored value: a repository this intent names cannot be read"
+    );
+    assert!(!fx.paths.unit_dir(&UnitKey::Intent(id)).exists());
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
 }
 
 #[tokio::test]

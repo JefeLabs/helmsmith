@@ -92,11 +92,29 @@ pub struct SetFx {
 impl SetFx {
     /// Calls [`daemon_git`] first.
     pub async fn new() -> SetFx {
+        Self::build(false).await
+    }
+
+    /// As [`Self::new`], with the store in a file of the scratch folder, so that a test can
+    /// write a row the store cannot read ([`Self::write_repo_unreadable`]).
+    pub async fn on_disk() -> SetFx {
+        Self::build(true).await
+    }
+
+    /// The store's file of a world made [`Self::on_disk`].
+    fn db_file(tmp: &TempDir) -> PathBuf {
+        tmp.path().join("smithagents.db")
+    }
+
+    async fn build(on_disk: bool) -> SetFx {
         daemon_git();
         let tmp = TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
-        let store = Store::open_in_memory()
-            .await
-            .unwrap_or_else(|e| panic!("no store: {e:?}"));
+        let store = if on_disk {
+            Store::open(&Self::db_file(&tmp)).await
+        } else {
+            Store::open_in_memory().await
+        }
+        .unwrap_or_else(|e| panic!("no store: {e:?}"));
         let bus = EventBus::new(256);
         let tasks = TaskScope::new();
         let paths = Paths {
@@ -277,6 +295,25 @@ impl SetFx {
             .save_intent(&intent)
             .await
             .unwrap_or_else(|e| panic!("the intent was not saved: {e:?}"));
+    }
+
+    /// The row of repository `id` written as a later build could, with a kind of source
+    /// control this build does not read, through a connection of its own to the store's file:
+    /// for a world made [`Self::on_disk`].
+    pub async fn write_repo_unreadable(&self, id: RepoId) {
+        let raw = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(Self::db_file(&self.tmp)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("no connection to the store's file: {e}"));
+        let written = sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+            .bind(r#"{"jj":{"default_branch":"main"}}"#)
+            .bind(id.to_string())
+            .execute(&raw)
+            .await
+            .unwrap_or_else(|e| panic!("the row was not written: {e}"));
+        assert_eq!(written.rows_affected(), 1, "no row of {id}");
+        raw.close().await;
     }
 
     /// The live row of `repo` in the intent's unit.

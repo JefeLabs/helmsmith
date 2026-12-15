@@ -14,7 +14,7 @@ use smithagents_core::sandbox::SandboxKind;
 pub use crate::store::UnitKey;
 pub use refusal::{
     branch_checked_out, branch_taken, copy_failed, in_the_way, stopping, unusable, SetCode,
-    SetRefusal, Unusable,
+    SetRefusal, UnitKind, Unusable,
 };
 
 use crate::git;
@@ -496,21 +496,35 @@ mod tests {
     #[test]
     fn the_refusals_say_the_design_s_sentences() {
         let id = IntentId::new();
+        let api = |kind, why| unusable(kind, Some("shop-api"), why).sentence;
         assert_eq!(
-            unusable(Some("shop-api"), Unusable::FolderGone).sentence,
+            api(UnitKind::Intent, Unusable::FolderGone),
             "shop-api cannot be used for this intent: its folder is gone."
         );
         assert_eq!(
-            unusable(Some("shop-api"), Unusable::NoSourceControl).sentence,
+            api(UnitKind::Intent, Unusable::NoSourceControl),
             "shop-api cannot be used for this intent: it has no source control."
         );
         assert_eq!(
-            unusable(Some("shop-api"), Unusable::NotOnThisRuntime).sentence,
+            api(UnitKind::Intent, Unusable::NotOnThisRuntime),
             "shop-api cannot be used for this intent: it is not on this runtime."
         );
         assert_eq!(
-            unusable(None, Unusable::NotOnThisRuntime).sentence,
+            unusable(UnitKind::Intent, None, Unusable::NotOnThisRuntime).sentence,
             "One of the repositories this intent names cannot be used: it is not on this runtime."
+        );
+        // A chat agent's: the same reasons, with no intent to name.
+        assert_eq!(
+            api(UnitKind::Session, Unusable::FolderGone),
+            "shop-api cannot be used: its folder is gone."
+        );
+        assert_eq!(
+            api(UnitKind::Session, Unusable::NoSourceControl),
+            "shop-api cannot be used: it has no source control."
+        );
+        assert_eq!(
+            api(UnitKind::Session, Unusable::NotOnThisRuntime),
+            "shop-api cannot be used: it is not on this runtime."
         );
         assert_eq!(
             in_the_way("shop-api", &UnitKey::Intent(id), "shop-api").sentence,
@@ -533,7 +547,7 @@ mod tests {
             Unusable::NoSourceControl,
             Unusable::NotOnThisRuntime,
         ] {
-            let refused = unusable(None, why);
+            let refused = unusable(UnitKind::Intent, None, why);
             assert_eq!(refused.code, SetCode::RepositoryUnusable);
             assert_eq!(
                 refused.sentence,

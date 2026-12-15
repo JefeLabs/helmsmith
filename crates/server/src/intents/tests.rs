@@ -2,7 +2,7 @@ use super::execution::agent_start_error;
 use super::polish::PassFailure;
 use super::*;
 use crate::service::{ContainerCode, ContainerRefusal};
-use crate::working_copies::{stopping, unusable, Unusable};
+use crate::working_copies::{stopping, unusable, UnitKind, Unusable};
 
 #[test]
 fn a_set_cut_by_the_daemon_s_stop_records_what_a_container_s_records() {
@@ -19,6 +19,7 @@ fn a_set_cut_by_the_daemon_s_stop_records_what_a_container_s_records() {
     assert_eq!(agent_start_error(&set), agent_start_error(&container));
     // Any other refusal of a set is its sentence alone: it names the repository.
     let gone = IntentError::Service(ServiceError::Set(unusable(
+        UnitKind::Intent,
         Some("shop-api"),
         Unusable::FolderGone,
     )));

@@ -4406,7 +4406,7 @@ fn a_model_s_or_a_thinking_level_s_refusal_is_logged_by_its_code() {
 #[test]
 fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
     use crate::working_copies::{
-        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKey, Unusable,
+        branch_taken, copy_failed, in_the_way, stopping, unusable, UnitKey, UnitKind, Unusable,
     };
     let unit = UnitKey::Intent(IntentId::new());
     for (refusal, status, code) in [
@@ -4416,7 +4416,7 @@ fn a_set_s_refusal_is_answered_and_logged_by_its_code() {
             "working_copies_unavailable",
         ),
         (
-            unusable(Some("shop-api"), Unusable::FolderGone),
+            unusable(UnitKind::Intent, Some("shop-api"), Unusable::FolderGone),
             StatusCode::CONFLICT,
             "repository_unusable",
         ),

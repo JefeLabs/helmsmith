@@ -5,6 +5,7 @@
 
 mod common;
 
+use axum::http::StatusCode;
 use smithagents_core::agent::{Agent, AgentCopy};
 use smithagents_server::git;
 use smithagents_server::store::UnitKey;
@@ -245,6 +246,41 @@ async fn a_chat_agent_s_own_repository_with_no_commit_still_refuses() {
     assert_eq!(refused.status_and_code().1, "git_error");
     assert!(fx.store.list_agents(true).await.unwrap().is_empty());
     assert_eq!(scratch_git(&api.path, &["branch", "--list", "agent/*"]), "");
+    assert_eq!(
+        std::fs::read_dir(fx.paths.worktrees_dir()).unwrap().count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_chat_agent_whose_repository_s_folder_is_gone_is_refused_naming_it() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    // shop-web's folder is moved away after it was added.
+    let moved = fx.tmp.path().join("moved");
+    std::fs::rename(&web.path, &moved).unwrap();
+
+    let refused = fx.agents.create_agent(web.id).await.unwrap_err();
+
+    assert_eq!(
+        refused.status_and_code(),
+        (StatusCode::CONFLICT, "repository_unusable")
+    );
+    assert_eq!(
+        refused.to_string(),
+        "shop-web cannot be used: its folder is gone."
+    );
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+    for folder in [&moved, &api.path] {
+        assert_eq!(scratch_git(folder, &["branch", "--list", "agent/*"]), "");
+        assert_eq!(
+            scratch_git(folder, &["worktree", "list", "--porcelain"])
+                .matches("worktree ")
+                .count(),
+            1
+        );
+    }
     assert_eq!(
         std::fs::read_dir(fx.paths.worktrees_dir()).unwrap().count(),
         0

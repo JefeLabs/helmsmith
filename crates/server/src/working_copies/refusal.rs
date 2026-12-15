@@ -88,18 +88,34 @@ impl Unusable {
     }
 }
 
+/// What a set is made for, as a refusal's sentence says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitKind {
+    /// An intent's agent.
+    Intent,
+    /// A chat agent, in its session.
+    Session,
+}
+
 /// The sentence for a repository this runtime does not know.
 const NOT_KNOWN: &str =
     "One of the repositories this intent names cannot be used: it is not on this runtime.";
 
-/// A repository of the set that cannot be used, named by its folder's name;
-/// `None` for one this runtime does not know, which has no name to give and
-/// whose sentence says only that, whatever `why` is.
+/// A repository of the set made for `kind` that cannot be used, named by
+/// its folder's name: `{name} cannot be used for this intent: {why}.` for an
+/// intent, `{name} cannot be used: {why}.` for a chat agent. `None` is for a
+/// repository an intent names that this runtime does not know, which has no
+/// name to give and whose sentence says only that, whatever `why` is; a
+/// chat agent's set is read from this runtime's own repositories, so its
+/// refusal always has a name.
 #[must_use]
-pub fn unusable(name: Option<&str>, why: Unusable) -> SetRefusal {
-    let sentence = match name {
-        Some(name) => format!("{name} cannot be used for this intent: {}.", why.why()),
-        None => NOT_KNOWN.to_owned(),
+pub fn unusable(kind: UnitKind, name: Option<&str>, why: Unusable) -> SetRefusal {
+    let sentence = match (name, kind) {
+        (Some(name), UnitKind::Intent) => {
+            format!("{name} cannot be used for this intent: {}.", why.why())
+        }
+        (Some(name), UnitKind::Session) => format!("{name} cannot be used: {}.", why.why()),
+        (None, _) => NOT_KNOWN.to_owned(),
     };
     SetRefusal {
         code: SetCode::RepositoryUnusable,

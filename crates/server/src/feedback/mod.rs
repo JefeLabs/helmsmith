@@ -45,7 +45,7 @@ use crate::store::{ReadableRepos, Store, StoreError, Submission};
 use crate::tasks::{DetachedError, TaskScope};
 
 /// Settings key of [`FeedbackSettings`].
-const FEEDBACK_KEY: &str = "feedback";
+pub(crate) const FEEDBACK_KEY: &str = "feedback";
 
 /// The runtime's META repository as Feedback reads it: the stored setting
 /// through [`effective_meta_repo`] over `repos`, the runtime's repositories.

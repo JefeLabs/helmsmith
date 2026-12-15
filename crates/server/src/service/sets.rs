@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use smithagents_core::agent::AgentCopy;
+use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::Intent;
 
@@ -14,11 +15,11 @@ use super::agents::agent_branch;
 use super::containers::Making;
 use super::*;
 use crate::brief::{session_append, CopyLine, SetBrief};
-use crate::feedback::{readable_meta_repo, ReadMeta};
+use crate::feedback::{readable_meta_repo, ReadMeta, FEEDBACK_KEY};
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
     branch_checked_out, branch_taken, copy_failed, copy_names, in_the_way, intent_members,
-    session_members, stopping, unit_branch, unusable, Member, Unusable,
+    session_members, stopping, unit_branch, unusable, Member, UnitKind, Unusable,
 };
 
 /// What a set's member whose repository's row cannot be read is answered
@@ -101,6 +102,15 @@ pub(crate) struct SetPlan {
 }
 
 impl SetPlan {
+    /// What the set is made for: an intent's unit, else a chat agent's
+    /// session (a new one when the plan names no unit).
+    fn kind(&self) -> UnitKind {
+        match self.unit {
+            Some(UnitKey::Intent(_)) => UnitKind::Intent,
+            Some(UnitKey::Session(_)) | None => UnitKind::Session,
+        }
+    }
+
     /// The brief's view of the set once its branch is known: every live copy, the set's
     /// first, but a copy of META when it was left out.
     pub(crate) fn brief(&self, branch: &str) -> SetBrief {
@@ -379,7 +389,7 @@ impl AgentService {
         self.inner
             .repo_coord
             .with_create_lock(|| async {
-                self.check_set_repos(&members_of(plan)).await?;
+                self.check_set_repos(plan.kind(), &members_of(plan)).await?;
                 let open = self.inner.store.list_agents(false).await?;
                 let (names, colors) = self.inner.taken(&open);
                 let name = next_agent_name(&PLANETS, &names);
@@ -410,12 +420,17 @@ impl AgentService {
     /// primary first, read again: a row that cannot be read is the store's
     /// error with [`UNREADABLE_SET_REPOSITORY`], logged by the repository's
     /// id and the error's class; gone, without source control or with no
-    /// folder at its path is `repository_unusable`; then refused while an
-    /// open sandboxed folder agent holds one of its git folders, or it cannot
-    /// be checked against one: for a member other than the primary, that
-    /// refusal's sentence starts with the member's name (the log says its
-    /// code and the repository's id). The caller holds the creation lock.
-    async fn check_set_repos(&self, members: &[(&str, &Repo)]) -> Result<(), ServiceError> {
+    /// folder at its path is `repository_unusable`, its sentence the one for
+    /// a set made for `kind`; then refused while an open sandboxed folder
+    /// agent holds one of its git folders, or it cannot be checked against
+    /// one: for a member other than the primary, that refusal's sentence
+    /// starts with the member's name (the log says its code and the
+    /// repository's id). The caller holds the creation lock.
+    async fn check_set_repos(
+        &self,
+        kind: UnitKind,
+        members: &[(&str, &Repo)],
+    ) -> Result<(), ServiceError> {
         let store = &self.inner.store;
         for (at, &(name, member)) in members.iter().enumerate() {
             let read = match store.get_repo(member.id).await {
@@ -433,7 +448,7 @@ impl AgentService {
                 Some(_) => None,
             };
             if let Some(why) = why {
-                let refused = ServiceError::Set(unusable(Some(name), why));
+                let refused = ServiceError::Set(unusable(kind, Some(name), why));
                 tracing::debug!("{}", refused.logged());
                 return Err(refused);
             }
@@ -458,10 +473,10 @@ impl AgentService {
 
     /// The unit's folder and its `worktree/`, made where they are missing.
     /// Either one there that is not a folder (a file, a link) is in the way
-    /// of the set's first copy.
+    /// of the set's first copy: both are looked at, links not followed,
+    /// before anything is made, so nothing is made inside a link's target.
     async fn make_unit_folders(&self, plan: &SetPlan, held: &Held) -> Result<(), ServiceError> {
         let unit_dir = self.inner.paths.unit_dir(&held.unit);
-        let made = tokio::fs::create_dir_all(&held.worktree).await;
         for dir in [unit_dir.as_path(), held.worktree.as_path()] {
             match tokio::fs::symlink_metadata(dir).await {
                 Ok(meta) if meta.is_dir() => {}
@@ -475,7 +490,9 @@ impl AgentService {
                 Err(e) => return Err(GitError::Io(e).into()),
             }
         }
-        made.map_err(|e| GitError::Io(e).into())
+        tokio::fs::create_dir_all(&held.worktree)
+            .await
+            .map_err(|e| GitError::Io(e).into())
     }
 
     /// Makes `member`'s copy in the unit's `worktree/` folder, under its
@@ -629,7 +646,7 @@ impl AgentService {
         self.inner
             .repo_coord
             .with_create_lock(|| async {
-                self.check_set_repos(&members_of(plan)).await?;
+                self.check_set_repos(plan.kind(), &members_of(plan)).await?;
                 let agent = Agent {
                     id: held.id,
                     name: held.name.clone(),
@@ -743,7 +760,7 @@ impl AgentService {
             .collect();
         self.inner
             .repo_coord
-            .with_create_lock(|| self.check_set_repos(&pairs))
+            .with_create_lock(|| self.check_set_repos(UnitKind::Intent, &pairs))
             .await?;
         let from_base = base.is_some();
         let branch = self
@@ -811,7 +828,7 @@ impl AgentService {
             let read = crate::intents::named_repo_of_start(&self.inner.store, *id, intent).await?;
             more.push(usable_member(read).await?);
         }
-        let (meta_id, meta) = self.runtime_meta().await?;
+        let (meta_id, meta) = self.runtime_meta(intent).await?;
         let named = |id: RepoId| id == primary.id || intent.more_repo_ids.contains(&id);
         let meta = match meta {
             Some(meta) if !named(meta.id) => self.intent_meta(intent, meta).await?,
@@ -820,15 +837,33 @@ impl AgentService {
         Ok((intent_members(primary, more, meta), meta_id))
     }
 
-    /// The runtime's META as an intent's start reads it: its id, when one is
-    /// chosen and no row that cannot be read could be it (that row is logged
-    /// by its id and class where the rows are read); and its repository,
-    /// when its row is read, it has source control and its folder is there.
-    async fn runtime_meta(&self) -> Result<(Option<RepoId>, Option<Repo>), ServiceError> {
+    /// The runtime's META as a start of `intent` reads it: its id, when one
+    /// is chosen and no row that cannot be read could be it, or when the
+    /// stored choice names a row that cannot be read (that row is then META,
+    /// left out, and logged once by its id and a fixed class, besides the
+    /// line where the rows are read); and its repository, when its row is
+    /// read, it has source control and its folder is there. With no stored
+    /// choice, a row that cannot be read is not known to be META: neither is
+    /// given.
+    async fn runtime_meta(
+        &self,
+        intent: &Intent,
+    ) -> Result<(Option<RepoId>, Option<Repo>), ServiceError> {
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
-        let ReadMeta::Known(Some(id)) = readable_meta_repo(store, &read).await? else {
-            return Ok((None, None));
+        let id = match readable_meta_repo(store, &read).await? {
+            ReadMeta::Known(Some(id)) => id,
+            ReadMeta::Known(None) => return Ok((None, None)),
+            ReadMeta::Unreadable => {
+                let stored: Option<FeedbackSettings> = store.get_setting(FEEDBACK_KEY).await?;
+                let unread = stored
+                    .and_then(|s| s.meta_repo_id)
+                    .filter(|id| read.cannot_read(*id));
+                if let Some(id) = unread {
+                    LeftOut::Unreadable.log_meta(intent, id);
+                }
+                return Ok((unread, None));
+            }
         };
         let Some(meta) = read.repos.into_iter().find(|repo| repo.id == id) else {
             return Ok((Some(id), None));
@@ -1053,6 +1088,7 @@ impl IntentCopy<'_> {
 async fn usable_member(repo: Option<Repo>) -> Result<Repo, ServiceError> {
     let Some(repo) = repo else {
         return Err(ServiceError::Set(unusable(
+            UnitKind::Intent,
             None,
             Unusable::NotOnThisRuntime,
         )));
@@ -1067,7 +1103,11 @@ async fn usable_member(repo: Option<Repo>) -> Result<Repo, ServiceError> {
     match why {
         Some(why) => {
             let folder = crate::paths::repo_folder_name(&repo.path);
-            Err(ServiceError::Set(unusable(Some(&folder), why)))
+            Err(ServiceError::Set(unusable(
+                UnitKind::Intent,
+                Some(&folder),
+                why,
+            )))
         }
         None => Ok(repo),
     }
@@ -1157,6 +1197,8 @@ enum LeftOut {
     FolderAgent,
     /// git says its default branch names no commit.
     NoCommit,
+    /// META only: the stored choice names it, and its row cannot be read.
+    Unreadable,
 }
 
 impl LeftOut {
@@ -1164,6 +1206,7 @@ impl LeftOut {
         match self {
             Self::FolderAgent => "folder_agent",
             Self::NoCommit => "no_commit",
+            Self::Unreadable => "unreadable",
         }
     }
 
