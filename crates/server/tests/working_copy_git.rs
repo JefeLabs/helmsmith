@@ -6,10 +6,12 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use rustix::fs::{Mode, OFlags};
 use smithagents_core::ids::WorkSessionId;
 use smithagents_server::git::{
-    add_worktree_on_branch, create_worktree_at, list_worktrees, with_git_program,
+    add_worktree_on_branch, create_worktree_at, list_worktrees, with_git_program, with_git_timeout,
     worktree_entry_of, Checkout, GitError,
 };
 use smithagents_server::paths::Paths;
@@ -244,12 +246,169 @@ async fn a_copy_s_entry_is_found_where_git_writes_relative_paths() {
                 "main",
             ],
         );
+        // The entry's line really is relative: a git that does not know the setting writes
+        // an absolute one, which would test nothing here.
+        let line = std::fs::read_to_string(web.join(".git/worktrees/shop-web/gitdir")).unwrap();
+        assert!(!line.starts_with('/'), "{line}");
         assert_eq!(
             worktree_entry_of(&web, &place).await.unwrap().as_deref(),
             Some("shop-web")
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_pipe_at_an_entry_s_gitdir_is_passed_over_at_once() {
+    let Fx {
+        world, web, place, ..
+    } = fx().await;
+    with_git_program(world.git.clone(), async {
+        create_worktree_at(&web, &place, "intent/a", "main", Checkout::Configured)
+            .await
+            .unwrap();
+        let planted = web.join(".git/worktrees/planted");
+        std::fs::create_dir_all(&planted).unwrap();
+        let pipe = planted.join("gitdir");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let _release = Release(pipe);
+        // Every entry is read for a folder no entry names, the pipe's among them.
+        let elsewhere = world.folder("elsewhere");
+        for (copy, entry) in [(&place, Some("shop-web")), (&elsewhere, None)] {
+            let found =
+                tokio::time::timeout(Duration::from_secs(20), worktree_entry_of(&web, copy))
+                    .await
+                    .expect("the read waited on the pipe")
+                    .unwrap();
+            assert_eq!(found.as_deref(), entry);
+        }
+    })
+    .await;
+}
+
+/// Opens the pipe for writing when dropped, so a read that waits on it ends.
+struct Release(PathBuf);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let _ = rustix::fs::open(
+            &self.0,
+            OFlags::WRONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_branch_only_on_a_remote_is_not_guessed() {
+    let Fx {
+        world, web, place, ..
+    } = fx().await;
+    with_git_program(world.git.clone(), async {
+        let at = web.display().to_string();
+        world.git_in(&web, &["remote", "add", "origin", &at]);
+        world.git_in(
+            &web,
+            &["update-ref", "refs/remotes/origin/intent/fix-login", "HEAD"],
+        );
+        let e = add_worktree_on_branch(&web, &place, "intent/fix-login")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, GitError::BranchMissing), "{e:?}");
+        assert_nothing_made(&world, &web, &place).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tag_of_the_branch_s_name_is_not_checked_out() {
+    let Fx {
+        world, web, place, ..
+    } = fx().await;
+    with_git_program(world.git.clone(), async {
+        world.git_in(&web, &["tag", "intent/fix-login"]);
+        let e = add_worktree_on_branch(&web, &place, "intent/fix-login")
+            .await
+            .unwrap_err();
+        assert!(matches!(e, GitError::BranchMissing), "{e:?}");
+        assert_nothing_made(&world, &web, &place).await;
+    })
+    .await;
+}
+
+/// No folder at `place`, no worktree registered but the main one, and no local branch
+/// `intent/fix-login`.
+async fn assert_nothing_made(world: &World, web: &Path, place: &Path) {
+    assert!(!place.exists(), "a folder was made at the place");
+    let listed = list_worktrees(web)
+        .await
+        .unwrap_or_else(|e| panic!("no list of worktrees: {e}"));
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(
+        world.git_in(web, &["branch", "--list", "intent/fix-login"]),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn a_checkout_that_outlasts_its_time_leaves_no_folder_and_keeps_the_branch() {
+    let Fx {
+        world, web, place, ..
+    } = fx().await;
+    // git makes and registers the copy, then the stand-in outlasts the time.
+    let git = world.stand_in_around("add", "", "sleep 30");
+    timed_out_add_takes_back_the_place(&world, &git, &web, &place).await;
+}
+
+#[tokio::test]
+async fn a_checkout_stopped_before_git_registers_it_leaves_no_folder() {
+    let Fx {
+        world, web, place, ..
+    } = fx().await;
+    // A part-made folder that git does not know yet, then the stand-in outlasts the time.
+    let at = place.display();
+    let git = world.stand_in_around(
+        "add",
+        &format!("mkdir -p '{at}' && printf 'x\\n' > '{at}/part.txt'; sleep 30"),
+        "",
+    );
+    timed_out_add_takes_back_the_place(&world, &git, &web, &place).await;
+}
+
+/// `add_worktree_on_branch` of `intent/fix-login`, a branch with no commit of its own, with
+/// `git` as the daemon's git and a few seconds' time: it times out, and nothing is left at
+/// the place or registered, while the branch stays where it was.
+async fn timed_out_add_takes_back_the_place(world: &World, git: &Path, web: &Path, place: &Path) {
+    world.git_in(web, &["branch", "intent/fix-login"]);
+    let tip = world.git_in(web, &["rev-parse", "intent/fix-login"]);
+    let added = with_git_program(
+        git.to_path_buf(),
+        with_git_timeout(
+            Duration::from_secs(5),
+            add_worktree_on_branch(web, place, "intent/fix-login"),
+        ),
+    )
+    .await;
+    assert!(matches!(added, Err(GitError::TimedOut)), "{added:?}");
+    assert!(!place.exists(), "the place still holds a folder");
+    let listed = with_git_program(world.git.clone(), list_worktrees(web))
+        .await
+        .unwrap_or_else(|e| panic!("no list of worktrees: {e}"));
+    assert!(listed.iter().all(|e| e.path != place), "{listed:?}");
+    let now = world.git_in(
+        web,
+        &[
+            "branch",
+            "--list",
+            "--format=%(objectname)",
+            "intent/fix-login",
+        ],
+    );
+    assert_eq!(now, tip, "the branch was not kept as it was");
 }
 
 #[test]

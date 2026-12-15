@@ -3684,12 +3684,18 @@ fn a_git_error_is_logged_by_its_code() {
             "git_error",
         ),
         (GitError::NotInstalled, "git_not_installed"),
+        (GitError::BranchMissing, "git_error"),
     ];
     for (error, code) in errors {
         let e = ServiceError::Git(error);
         assert_eq!(e.logged(), format!("git failed: {code}"));
         assert_eq!(e.status_and_code().1, code);
     }
+    // A branch that is not a local one is git's failure, not a branch in the way.
+    assert_eq!(
+        ServiceError::Git(GitError::BranchMissing).status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
     let e = ServiceError::Git(GitError::BranchExists(named.into()));
     assert!(e.to_string().contains(named), "the message is as before");
     // Another error is logged as its message.

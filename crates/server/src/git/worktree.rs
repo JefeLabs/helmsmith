@@ -483,16 +483,25 @@ pub async fn create_worktree_at(
 
 /// Checks out the existing local `branch` in a new worktree at exactly `dir`,
 /// as the repository's configuration says ([`Checkout::Configured`]). A
-/// taken `dir` is [`GitError::WorktreeExists`], before git runs; a branch
-/// checked out in another worktree is [`GitError::BranchExists`]. git makes
-/// the folders above `dir` itself.
+/// taken `dir` is [`GitError::WorktreeExists`] and a `branch` that is not a
+/// local branch [`GitError::BranchMissing`], both before git adds anything:
+/// git would otherwise make a branch from a remote's of that name, or check
+/// out a tag of that name with no branch. A branch checked out in another
+/// worktree is [`GitError::BranchExists`]. git makes the folders above `dir`
+/// itself.
+///
+/// Anything at `dir` but an empty folder is refused before git runs, so what
+/// is there when the checkout outlasts its time is this call's: the folder
+/// and its registration are taken back ([`take_back_folder`]; an empty
+/// folder that was there goes with them, as under a stopped checkout of
+/// [`create_worktree_at`]), never the branch, which this did not make.
 ///
 /// # Errors
 ///
-/// [`GitError::WorktreeExists`] or [`GitError::BranchExists`] as above;
-/// [`GitError::TimedOut`] when the checkout outlasts its time, after the
-/// worktree's registration is taken back (never the branch, which this did
-/// not make); any other failure of git as [`worktree_add_failure`] reads it.
+/// [`GitError::WorktreeExists`], [`GitError::BranchMissing`] or
+/// [`GitError::BranchExists`] as above; [`GitError::TimedOut`] when the
+/// checkout outlasts its time; any other failure of git as
+/// [`worktree_add_failure`] reads it.
 pub async fn add_worktree_on_branch(
     repo_root: &Path,
     dir: &Path,
@@ -500,6 +509,10 @@ pub async fn add_worktree_on_branch(
 ) -> Result<(), GitError> {
     if is_taken(dir).await? {
         return Err(GitError::WorktreeExists(dir.to_path_buf()));
+    }
+    let reference = format!("refs/heads/{branch}");
+    if !git_ok(repo_root, &["show-ref", "--verify", "--quiet", &reference]).await? {
+        return Err(GitError::BranchMissing);
     }
     let dir_arg = dir.to_string_lossy().into_owned();
     let added = run(
@@ -512,12 +525,8 @@ pub async fn add_worktree_on_branch(
     let out = match added {
         Ok(out) => out,
         Err(GitError::TimedOut) => {
-            let _ = git_ok(
-                repo_root,
-                &["worktree", "remove", "--force", "--force", "--", &dir_arg],
-            )
-            .await;
-            tracing::warn!("a checkout for a new worktree did not finish in time and was stopped");
+            take_back_folder(repo_root, dir).await;
+            note_unfinished_checkout();
             return Err(GitError::TimedOut);
         }
         Err(e) => return Err(e),
@@ -579,11 +588,19 @@ pub async fn worktree_entry_of(repo_root: &Path, copy: &Path) -> Result<Option<S
 /// Whether the first line of `<entry>/gitdir` (at most [`GITDIR_MAX`] of it
 /// read), a path ending `/.git`, has a parent whose canonical path is `copy`.
 /// A relative line, as git writes it with `worktree.useRelativePaths`, is
-/// read from `entry`.
+/// read from `entry`. Anything there but a file names nothing.
 async fn gitdir_names(entry: &Path, copy: &Path) -> bool {
-    let Ok(file) = tokio::fs::File::open(entry.join("gitdir")).await else {
+    let mut options = tokio::fs::OpenOptions::new();
+    options.read(true);
+    // Opening a pipe waits for a writer; without waiting it opens, and is
+    // then passed over as no file. On a file the flag does nothing.
+    options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    let Ok(file) = options.open(entry.join("gitdir")).await else {
         return false;
     };
+    if !file.metadata().await.is_ok_and(|meta| meta.is_file()) {
+        return false;
+    }
     let mut text = Vec::new();
     if file.take(GITDIR_MAX).read_to_end(&mut text).await.is_err() {
         return false;
@@ -644,14 +661,28 @@ pub(super) async fn discard_unfinished_worktree(
     base: &str,
 ) {
     take_back_worktree(repo_root, dir, branch, base).await;
+    note_unfinished_checkout();
+}
+
+/// Logs that a checkout for a new worktree was stopped at its time.
+fn note_unfinished_checkout() {
     tracing::warn!("a checkout for a new worktree did not finish in time and was stopped");
 }
 
-/// Removes a new worktree and what made it: the folder, its registration,
-/// and the new branch while it holds nothing that `base` does not (so
-/// nothing committed on it is lost). Best effort: what cannot be removed
-/// stays, and a later start uses another branch and folder.
+/// Removes a new worktree and what made it: the folder, its registration
+/// ([`take_back_folder`]), and the new branch while it holds nothing that
+/// `base` does not (so nothing committed on it is lost). Best effort: what
+/// cannot be removed stays, and a later start uses another branch and
+/// folder.
 pub(super) async fn take_back_worktree(repo_root: &Path, dir: &Path, branch: &str, base: &str) {
+    take_back_folder(repo_root, dir).await;
+    let _ = delete_branch_made_from(repo_root, branch, base).await;
+}
+
+/// Removes a new worktree's folder and its registration, and nothing else:
+/// `dir` was free before the checkout that made it began, so what is in it
+/// now is that checkout's. Best effort.
+async fn take_back_folder(repo_root: &Path, dir: &Path) {
     let dir_arg = dir.to_string_lossy().into_owned();
     // `--force` twice: a worktree stopped before its checkout ended is
     // still locked.
@@ -673,7 +704,6 @@ pub(super) async fn take_back_worktree(repo_root: &Path, dir: &Path, branch: &st
         )
         .await;
     }
-    let _ = delete_branch_made_from(repo_root, branch, base).await;
 }
 
 /// Removes a worktree (and its directory), discarding uncommitted changes.
