@@ -385,13 +385,15 @@ pub struct IntentCardVm {
 /// [`AgentProgram::default`] until the defaults are read). Its dot
 /// ([`intent_dot`]) reads `programs`' warnings: a Sent intent's agent's, and
 /// a Queued intent's program's, its own or the default; it is drawn in
-/// `shape`.
+/// `shape`. Its label is "<title>, <state>", then ", on <runtime>" when
+/// `runtime` is given.
 fn card(
     agents: &[&Agent],
     intent: &Intent,
     now: DateTime<FixedOffset>,
     programs: &RowPrograms,
     shape: RuntimeShape,
+    runtime: Option<&str>,
 ) -> IntentCardVm {
     let default_program = programs.default.unwrap_or_default();
     let agent = intent
@@ -417,6 +419,11 @@ fn card(
         _ => intent.updated_at,
     };
     meta.push(age_text(since, now.with_timezone(&Utc)));
+    let mut a11y_label = format!("{}, {state}", intent.content.title);
+    if let Some(runtime) = runtime {
+        a11y_label.push_str(", on ");
+        a11y_label.push_str(runtime);
+    }
     IntentCardVm {
         id: intent.id,
         slug: intent.slug.clone(),
@@ -431,15 +438,15 @@ fn card(
         ),
         shape,
         accent_hue: agent.map(|a| a.color.h),
-        a11y_label: format!("{}, {state}", intent.content.title),
+        a11y_label,
     }
 }
 
 /// The model's cards, in its order, for `filter`, against the model's
 /// default program. It reads the agent defaults only, no programs status, so
-/// no card is blocked here, and every dot is the circle: the list draws
-/// [`intent_cards_for`] with what `row_programs` reads and the shown
-/// runtime's shape.
+/// no card is blocked here, every dot is the circle and no label names a
+/// runtime: the list draws [`intent_cards_for`] with what `row_programs`
+/// reads and the shown runtime's shape and words.
 pub fn intent_cards(
     model: &ShellModel,
     filter: IntentFilterChoice,
@@ -458,6 +465,7 @@ pub fn intent_cards(
         now,
         &programs,
         RuntimeShape::Circle,
+        None,
     )
 }
 
@@ -465,7 +473,8 @@ pub fn intent_cards(
 /// what `programs` knows of the runtime's programs: its default program, so
 /// a Queued intent's card names its own program when it is not the default,
 /// and their warnings, so a card's dot shows what they block. Each dot is
-/// drawn in `shape`.
+/// drawn in `shape`, and each label names `runtime`, when given, after the
+/// state.
 pub fn intent_cards_for(
     intents: &[&Intent],
     agents: &[&Agent],
@@ -473,12 +482,13 @@ pub fn intent_cards_for(
     now: DateTime<FixedOffset>,
     programs: &RowPrograms,
     shape: RuntimeShape,
+    runtime: Option<&str>,
 ) -> Vec<IntentCardVm> {
     intents
         .iter()
         .copied()
         .filter(|intent| filter.matches(intent))
-        .map(|intent| card(agents, intent, now, programs, shape))
+        .map(|intent| card(agents, intent, now, programs, shape, runtime))
         .collect()
 }
 

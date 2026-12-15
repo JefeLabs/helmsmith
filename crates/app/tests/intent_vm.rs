@@ -222,6 +222,7 @@ fn a_card_names_a_program_that_is_not_the_default() {
             now,
             &programs,
             Circle,
+            None,
         )[0]
         .meta
         .split(" | ")
@@ -251,6 +252,7 @@ fn a_card_carries_the_shape_it_is_given() {
         now,
         &RowPrograms::default(),
         Triangle,
+        None,
     );
     let shapes: Vec<_> = cards.iter().map(|card| card.shape).collect();
     assert_eq!(shapes, [Triangle, Triangle]);
@@ -285,6 +287,7 @@ fn a_sent_card_always_names_its_agents_program() {
                 ..RowPrograms::default()
             },
             Circle,
+            None,
         );
         assert_eq!(cards.len(), 2);
         // Each agent's own program, after the state word and before the
@@ -324,6 +327,7 @@ fn a_queued_card_names_its_program_against_the_programs_default() {
             now,
             &programs,
             Circle,
+            None,
         );
         cards[0].meta.split(" | ").any(|part| part == "agy")
     };
@@ -362,6 +366,7 @@ fn a_queued_card_reads_its_program_s_warning() {
             now,
             programs,
             Circle,
+            None,
         )[0]
         .dot
     };
@@ -405,6 +410,7 @@ fn a_sent_card_s_dot_is_its_agent_s_blocked_too() {
             now,
             programs,
             Circle,
+            None,
         )[0]
         .dot
     };
@@ -414,6 +420,30 @@ fn a_sent_card_s_dot_is_its_agent_s_blocked_too() {
         state_dot(StateKind::Dead)
     );
     assert_eq!(dot_of(&RowPrograms::default()), state_dot(StateKind::Done));
+}
+
+#[test]
+fn the_runtime_follows_the_state_in_a_card_s_label() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let sent = sent_by("Fix the zoom", 5, &mercury);
+    let label = |runtime: Option<&str>| {
+        intent_cards_for(
+            &[&sent],
+            &[&mercury],
+            IntentFilterChoice::All,
+            now,
+            &RowPrograms::default(),
+            Triangle,
+            runtime,
+        )
+        .remove(0)
+        .a11y_label
+    };
+    assert_eq!(label(Some("build box")), "Fix the zoom, Sent, on build box");
+    assert_eq!(label(None), "Fix the zoom, Sent", "no runtime: as it was");
 }
 
 #[test]

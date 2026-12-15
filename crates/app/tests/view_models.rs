@@ -793,10 +793,10 @@ fn agent_named(name: &str, program: AgentProgram, state: AgentState) -> Agent {
 fn a_row_names_its_program_in_its_label() {
     let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Working);
     let none = RowPrograms::default();
-    let row = agent_rows_with([&codex], None, &[], |_| None, &none, Circle).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &none, Circle, None).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Codex, working");
     let claude = agent_named("Venus", AgentProgram::ClaudeCode, AgentState::Idle);
-    let row = agent_rows_with([&claude], None, &[], |_| None, &none, Circle).remove(0);
+    let row = agent_rows_with([&claude], None, &[], |_| None, &none, Circle, None).remove(0);
     assert_eq!(row.a11y_label, "Venus, Claude Code, idle");
 }
 
@@ -811,6 +811,7 @@ fn a_row_carries_the_shape_it_is_given() {
         |_| None,
         &RowPrograms::default(),
         Triangle,
+        None,
     );
     let shapes: Vec<_> = rows.iter().map(|row| row.shape).collect();
     assert_eq!(shapes, [Triangle, Triangle]);
@@ -823,7 +824,7 @@ fn a_row_carries_the_shape_it_is_given() {
 fn a_rows_program_name_is_warned_muted_or_left_out() {
     let agy = agent_named("Mercury", AgentProgram::Agy, AgentState::Working);
     let row = |programs: &RowPrograms| {
-        agent_rows_with([&agy], None, &[], |_| None, programs, Circle).remove(0)
+        agent_rows_with([&agy], None, &[], |_| None, programs, Circle, None).remove(0)
     };
     let held = vec![(
         AgentProgram::Agy,
@@ -902,7 +903,7 @@ fn a_row_of_a_program_that_cannot_run_carries_its_line() {
         )],
         notes: vec![],
     };
-    let row = agent_rows_with([&codex], None, &[], |_| None, &programs, Circle).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &programs, Circle, None).remove(0);
     assert_eq!(
         programs.warning_of(AgentProgram::Codex),
         Some("This daemon cannot run Codex yet.")
@@ -927,7 +928,7 @@ fn a_blocked_row_keeps_its_state_s_words() {
     };
     let row_of = |state: AgentState, programs: &RowPrograms| {
         let mercury = agent_named("Mercury", AgentProgram::ClaudeCode, state);
-        agent_rows_with([&mercury], None, &[], |_| None, programs, Circle).remove(0)
+        agent_rows_with([&mercury], None, &[], |_| None, programs, Circle, None).remove(0)
     };
     // Done while its program is held: the dot says blocked, the words say done.
     let done = row_of(AgentState::Done, &held);
@@ -967,7 +968,7 @@ fn a_warned_program_s_line_1_text_says_why() {
     };
     let program_of = |program: AgentProgram, state: AgentState| {
         let agent = agent_named("Mercury", program, state);
-        agent_rows_with([&agent], None, &[], |_| None, &programs, Circle)
+        agent_rows_with([&agent], None, &[], |_| None, &programs, Circle, None)
             .remove(0)
             .program
             .unwrap_or_else(|| panic!("{program:?} is drawn on line 1"))
@@ -1002,14 +1003,15 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
         ProgramWarning::Held,
         "Claude Code is held: it refused its sign-in.",
     );
-    let row = agent_rows_with([&claude], None, &[], |_| None, &held, Circle).remove(0);
+    let row = agent_rows_with([&claude], None, &[], |_| None, &held, Circle, None).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Claude Code is held, working");
     // The marks keep their place after the state.
     let in_a_container = Agent {
         isolation: Isolation::Container,
         ..claude.clone()
     };
-    let row = agent_rows_with([&in_a_container], None, &[], |_| None, &held, Circle).remove(0);
+    let row =
+        agent_rows_with([&in_a_container], None, &[], |_| None, &held, Circle, None).remove(0);
     assert_eq!(
         row.a11y_label,
         "Mercury, Claude Code is held, working, Container"
@@ -1026,7 +1028,7 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
         ProgramWarning::CannotRun,
         "This daemon cannot run Codex yet.",
     );
-    let row = agent_rows_with([&codex], None, &[], title, &cannot_run, Circle).remove(0);
+    let row = agent_rows_with([&codex], None, &[], title, &cannot_run, Circle, None).remove(0);
     assert_eq!(
         row.a11y_label,
         "Mercury, Codex cannot run, working, Fix the zoom"
@@ -1034,7 +1036,7 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
 
     // Another program's warning, or a note, leaves the label as it is.
     let codex = agent_named("Mercury", AgentProgram::Codex, AgentState::Working);
-    let row = agent_rows_with([&codex], None, &[], |_| None, &held, Circle).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &held, Circle, None).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Codex, working");
     let noted = RowPrograms {
         notes: vec![(
@@ -1043,8 +1045,73 @@ fn a_warned_programs_label_says_it_is_held_or_cannot_run() {
         )],
         ..RowPrograms::default()
     };
-    let row = agent_rows_with([&codex], None, &[], |_| None, &noted, Circle).remove(0);
+    let row = agent_rows_with([&codex], None, &[], |_| None, &noted, Circle, None).remove(0);
     assert_eq!(row.a11y_label, "Mercury, Codex, working");
+}
+
+#[test]
+fn the_runtime_follows_the_state_in_a_row_s_label() {
+    let id = IntentId::new();
+    let mercury = Agent {
+        intent_id: Some(id),
+        ..agent_named("Mercury", AgentProgram::ClaudeCode, AgentState::Working)
+    };
+    let title = |asked: IntentId| (asked == id).then(|| "Fix the zoom".to_owned());
+    let label = |agent: &Agent, programs: &RowPrograms, runtime: Option<&str>| {
+        agent_rows_with([agent], None, &[], title, programs, Circle, runtime)
+            .remove(0)
+            .a11y_label
+    };
+    let none = RowPrograms::default();
+    assert_eq!(
+        label(&mercury, &none, Some("build box")),
+        "Mercury, Claude Code, working, on build box, Fix the zoom"
+    );
+    assert_eq!(
+        label(&mercury, &none, None),
+        "Mercury, Claude Code, working, Fix the zoom",
+        "no runtime: the label as it was"
+    );
+    // The program's part is unchanged.
+    let held = RowPrograms {
+        warnings: vec![(
+            AgentProgram::ClaudeCode,
+            ProgramWarning::Held,
+            "Claude Code is held: it refused its sign-in.".into(),
+        )],
+        ..RowPrograms::default()
+    };
+    assert_eq!(
+        label(&mercury, &held, Some("build box")),
+        "Mercury, Claude Code is held, working, on build box, Fix the zoom"
+    );
+    // The marks follow the runtime.
+    let in_a_container = Agent {
+        isolation: Isolation::Container,
+        ..mercury.clone()
+    };
+    assert_eq!(
+        label(&in_a_container, &none, Some("build box")),
+        "Mercury, Claude Code, working, on build box, Container, Fix the zoom"
+    );
+}
+
+#[test]
+fn a_row_s_debug_line_holds_no_runtime_name() {
+    let mercury = agent_named("Mercury", AgentProgram::ClaudeCode, AgentState::Working);
+    let row = agent_rows_with(
+        [&mercury],
+        None,
+        &[],
+        |_| None,
+        &RowPrograms::default(),
+        Triangle,
+        Some("build box"),
+    )
+    .remove(0);
+    assert!(row.a11y_label.contains("build box"), "the label names it");
+    let printed = format!("{row:?}");
+    assert!(!printed.contains("build box"), "{printed}");
 }
 
 #[test]

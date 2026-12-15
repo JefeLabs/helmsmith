@@ -45,7 +45,9 @@ use smithagents_app::workspace_vm::{
     RUNTIMES_ITEM, RUNTIME_LABEL, RUNTIME_NAME_LABEL, SAVE_LABEL, SHOW_ANOTHER_FIRST,
     SSH_PORT_LABEL, THIS_COMPUTER, THIS_COMPUTER_IN_SENTENCE, UNREADABLE_TEXT, WORKSPACES_ITEM,
 };
-use smithagents_app::workspace_vm::{card_with_sign_ins, runtime_shape, with_held_program};
+use smithagents_app::workspace_vm::{
+    card_with_sign_ins, runtime_shape, runtime_spoken, with_held_program,
+};
 use smithagents_app::workspace_vm::{
     connected_text, daemon_version_text, CardVm, CARD_NOT_CONNECTED_TEXT, CONNECTED_TEXT,
     CONNECTING_TEXT, FORWARD_CONNECTED_TEXT, RECONNECTING_TEXT,
@@ -3501,6 +3503,60 @@ fn a_runtime_s_shape_shows_only_with_two_usable_runtimes() {
         .unwrap_or_else(|| panic!("Studio's first runtime is usable"));
     assert_eq!(first.shape, RuntimeShape::Square, "kept as read");
     assert_eq!(runtime_shape(lone, &first.id), Circle);
+}
+
+#[test]
+fn a_runtime_is_spoken_only_with_two_usable_runtimes() {
+    let runtime =
+        |text: &str| RuntimeId::parse(text).unwrap_or_else(|| panic!("{text} is a runtime id"));
+    let list = studio_of_three();
+    let workspace = |id: &WorkspaceId| {
+        list.get(id)
+            .unwrap_or_else(|| panic!("the list holds {}", id.as_str()))
+    };
+    let main = workspace(&WorkspaceId::local());
+    assert_eq!(
+        runtime_spoken(main, &first_shown(main)),
+        None,
+        "one runtime"
+    );
+    let studio = workspace(&id(STUDIO));
+    // Studio's first runtime, in each list below.
+    let first = RuntimeId::of_workspace(&id(STUDIO));
+    assert_eq!(runtime_spoken(studio, &first).as_deref(), Some("Laptop"));
+    assert_eq!(
+        runtime_spoken(studio, &runtime(BUILD_BOX_RUNTIME)).as_deref(),
+        Some("build box")
+    );
+    assert_eq!(
+        runtime_spoken(studio, &runtime(ORBITAL_RUNTIME)),
+        None,
+        "the kept runtime is none of the usable ones"
+    );
+
+    // An unnamed this computer beside build box reads as a sentence says it.
+    let here = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local"},
+            "more_runtimes": [build_box_runtime()]},
+    ]));
+    let here = here
+        .get(&id(STUDIO))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(
+        runtime_spoken(here, &first).as_deref(),
+        Some("this computer")
+    );
+
+    // One usable runtime beside a kept one: a kept runtime does not count
+    // toward the two.
+    let lone = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
+            "more_runtimes": [{"id": ORBITAL_RUNTIME, "kind": "orbital"}]},
+    ]));
+    let lone = lone
+        .get(&id(STUDIO))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(runtime_spoken(lone, &first), None);
 }
 
 #[test]

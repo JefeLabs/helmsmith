@@ -65,7 +65,9 @@ use crate::view_models::{
 };
 use crate::views::command_slot::ShellCommandHost;
 use crate::views::rail::RailEntry;
-use crate::workspace_vm::{runtime_shape, shown_name_or_id, THIS_COMPUTER_IN_SENTENCE};
+use crate::workspace_vm::{
+    runtime_shape, runtime_spoken, shown_name_or_id, THIS_COMPUTER_IN_SENTENCE,
+};
 use crate::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, Workspace, BUILT_IN_NAME};
 
 use super::chats::ChatsState;
@@ -233,6 +235,13 @@ impl WorkspaceMeta {
             (Some(workspace), Some(shown)) => runtime_shape(workspace, shown),
             _ => RuntimeShape::Circle,
         }
+    }
+
+    /// How the agents' and intents' labels name the shown runtime
+    /// ([`runtime_spoken`]): `None` before `set_workspace`, or while the
+    /// Workspace has fewer than two usable runtimes.
+    pub fn shown_in_sentence(&self) -> Option<String> {
+        runtime_spoken(self.workspace.as_ref()?, self.shown.as_ref()?)
     }
 
     /// The open Workspace is now `workspace`, as the list holds it, shown at

@@ -604,8 +604,9 @@ pub fn runtime_to_show<'a>(
 }
 
 /// Whether `workspace` has two or more runtimes this version can use: then,
-/// and only then, the card's line is the Runtime selector and each runtime's
-/// shape is drawn. A kept runtime does not count toward the two.
+/// and only then, the card's line is the Runtime selector, each runtime's
+/// shape is drawn and the labels name the runtime. A kept runtime does not
+/// count toward the two.
 fn shows_shapes(workspace: &Workspace) -> bool {
     workspace.usable().count() >= 2
 }
@@ -621,6 +622,17 @@ pub fn runtime_shape(workspace: &Workspace, id: &RuntimeId) -> RuntimeShape {
     workspace
         .find(id)
         .map_or(RuntimeShape::Circle, |runtime| runtime.shape)
+}
+
+/// How an agent's and an intent's labels name runtime `id` of `workspace`,
+/// after the state: [`runtime_in_sentence`] of it while `workspace` has two
+/// or more usable runtimes (as [`runtime_shape`] counts them); else, or when
+/// `id` is none of them, `None`.
+pub fn runtime_spoken(workspace: &Workspace, id: &RuntimeId) -> Option<String> {
+    if !shows_shapes(workspace) {
+        return None;
+    }
+    workspace.find(id).map(runtime_in_sentence)
 }
 
 /// Its name as [`shown_name`] cleans it, else (no name, or nothing of it

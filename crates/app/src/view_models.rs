@@ -444,9 +444,11 @@ pub struct AgentRowVm {
     pub accent_hue: f32,
     pub selected: bool,
     pub has_open_tab: bool,
-    /// "<name>, <program>, <state label>", then ", <mark>" for each mark and
-    /// ", <intent title>" when there is one: the accessibility label of the
-    /// row and of the compact marker, so colliding initials are told apart.
+    /// "<name>, <program>, <state label>", then ", on <runtime>" while its
+    /// Workspace has two or more usable runtimes, then ", <mark>" for each
+    /// mark and ", <intent title>" when there is one: the accessibility label
+    /// of the row and of the compact marker, so colliding initials are told
+    /// apart.
     /// It names the program whether or not line 1 draws it, as "<program> is
     /// held" or "<program> cannot run" while it is warned of.
     pub a11y_label: String,
@@ -691,7 +693,7 @@ pub fn agent_rows(model: &ShellModel) -> Vec<AgentRowVm> {
 /// the intent an agent was started for, `None` when the app does not have
 /// that intent; it is asked only for an agent with an intent. Nothing is
 /// known of the programs: line 1 draws no program's name. Every dot is the
-/// circle.
+/// circle, and no label names a runtime.
 pub fn agent_rows_from<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
@@ -705,12 +707,14 @@ pub fn agent_rows_from<'a>(
         intent_title,
         &RowPrograms::default(),
         RuntimeShape::Circle,
+        None,
     )
 }
 
 /// [`agent_rows_from`], each row with what `programs` says of its agent's
 /// program: its name on line 1 ([`AgentRowVm::program`]), and whether its
-/// label says it is held or cannot run; and each dot drawn in `shape`.
+/// label says it is held or cannot run; each dot drawn in `shape`; and each
+/// label naming `runtime`, when given, after the state.
 pub fn agent_rows_with<'a>(
     agents: impl IntoIterator<Item = &'a Agent>,
     selected: Option<AgentId>,
@@ -718,6 +722,7 @@ pub fn agent_rows_with<'a>(
     intent_title: impl Fn(IntentId) -> Option<String>,
     programs: &RowPrograms,
     shape: RuntimeShape,
+    runtime: Option<&str>,
 ) -> Vec<AgentRowVm> {
     agents
         .into_iter()
@@ -747,6 +752,7 @@ pub fn agent_rows_with<'a>(
                     agent.program,
                     programs.warning_kind_of(agent.program),
                     kind,
+                    runtime,
                     &marks,
                     title.as_deref(),
                 ),
@@ -761,15 +767,16 @@ pub fn agent_rows_with<'a>(
 /// What a blank name reads as in labels.
 const UNNAMED: &str = "Unnamed agent";
 
-/// "<name>, <program>, <state label>", then ", <mark>" for each mark, then
-/// ", <title>" when there is an intent title. A warned program reads
-/// "<program> is held" or "<program> cannot run" ([`ProgramWarning::words`]),
-/// never its warning's sentence.
+/// "<name>, <program>, <state label>", then ", on <runtime>" when `runtime`
+/// is given, then ", <mark>" for each mark, then ", <title>" when there is an
+/// intent title. A warned program reads "<program> is held" or "<program>
+/// cannot run" ([`ProgramWarning::words`]), never its warning's sentence.
 fn agent_label(
     name: &str,
     program: AgentProgram,
     warning: Option<ProgramWarning>,
     kind: StateKind,
+    runtime: Option<&str>,
     marks: &[AgentMark],
     title: Option<&str>,
 ) -> String {
@@ -785,6 +792,10 @@ fn agent_label(
     }
     label.push_str(", ");
     label.push_str(state_label(kind));
+    if let Some(runtime) = runtime {
+        label.push_str(", on ");
+        label.push_str(runtime);
+    }
     for mark in marks {
         label.push_str(", ");
         label.push_str(mark.label());

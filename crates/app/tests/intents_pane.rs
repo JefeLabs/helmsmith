@@ -508,6 +508,34 @@ fn a_card_s_dot_is_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_card_s_label_names_the_shown_runtime(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Working;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let opened = Setup::new(vec![sent.clone()], vec![mercury]).open(cx);
+    let window = opened.window;
+    let label_of = |window: &mut gpui_kit::Window| {
+        window
+            .find(intent_card_id(sent.id))
+            .label()
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        with_window(cx, window, |window, _| label_of(window)).as_deref(),
+        Some("Fix the zoom, Sent"),
+        "one runtime: no runtime is named"
+    );
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &opened.state, &list, &studio, &build_box);
+    assert_eq!(
+        as_drawn(cx, window, |window, _| label_of(window)).as_deref(),
+        Some("Fix the zoom, Sent, on build box"),
+        "in the frame the app drew"
+    );
+}
+
+#[gpui_kit::test]
 fn a_card_leaves_out_what_it_lacks(cx: &mut TestAppContext) {
     // No agent, so no accent; a blank body, so the seed's text (as the
     // detail shows it), which has no heading.

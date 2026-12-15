@@ -3627,7 +3627,7 @@ fn the_selector_its_menu_and_the_popover_show_the_runtime_s_shape(cx: &mut TestA
     assert!(!drawn(cx, window, "popup-menu"));
 
     // The popover, held open by the focus on the selector: its runtime line
-    // starts with the shape and reads the runtime's name alone. The
+    // reads the runtime's name alone, and the popover holds the shape. The
     // popover's name and the selector's description are the lines after
     // the runtime's, as they were: they leave the runtime's line out.
     tab_to(cx, window, CARD_ID);
@@ -3652,7 +3652,7 @@ fn the_selector_its_menu_and_the_popover_show_the_runtime_s_shape(cx: &mut TestA
     );
     assert!(
         holds_shape(cx, window, RUNTIME_INFO_ID, Triangle),
-        "the popover's runtime line starts with build box's shape"
+        "the popover holds build box's shape"
     );
 }
 

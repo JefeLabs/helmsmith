@@ -358,7 +358,8 @@ impl AgentsPane {
             }),
             cx.observe(&services.appearance, |_, _, cx| cx.notify()),
             cx.observe(&services.chrome, |_, _, cx| cx.notify()),
-            // The dots are drawn in the shown runtime's shape.
+            // The dots are drawn in the shown runtime's shape, and the
+            // labels name it.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
@@ -622,8 +623,9 @@ impl AgentsPane {
     }
 
     /// The rows of the agents, each with what the runtime's programs status
-    /// and agent defaults say of its program ([`row_programs`]), and its dot
-    /// in the shown runtime's shape.
+    /// and agent defaults say of its program ([`row_programs`]), its dot in
+    /// the shown runtime's shape, and its label naming the shown runtime
+    /// while there are two or more to tell apart.
     fn rows(&self, cx: &App) -> Vec<AgentRowVm> {
         let services = &self.services;
         let agents = services.agents.read(cx);
@@ -637,6 +639,7 @@ impl AgentsPane {
             |id| intents.intent(id).map(|i| i.content.title.clone()),
             &programs,
             meta.shown_shape(),
+            meta.shown_in_sentence().as_deref(),
         )
     }
 

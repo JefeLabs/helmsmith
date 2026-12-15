@@ -63,6 +63,7 @@ impl IntentsPane {
                     conn.now(),
                     &row_programs(meta, intents_state, conn),
                     meta.shown_shape(),
+                    meta.shown_in_sentence().as_deref(),
                 ),
                 list_empty_text_for(
                     &intents,

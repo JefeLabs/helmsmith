@@ -17,7 +17,7 @@ use common::intents::{intent, model_with};
 use common::operations::{call, loaded};
 use common::programs::{held, program_entry, programs_status, status_of};
 use common::sandboxes::{tool_status, with_tools};
-use common::steps::{click, disabled, menu_entry, menu_open, with_window};
+use common::steps::{as_drawn, click, disabled, menu_entry, menu_open, with_window};
 use common::tools::github_status;
 use common::ui::{
     agent, below_centre, dark_native, fake_connection, open_shell, open_shell_options, paint_at,
@@ -2314,6 +2314,70 @@ fn the_agents_pane_is_told_when_the_workspace_s_runtimes_change(cx: &mut TestApp
     let (list, studio, _, build_box) = studio_of_two();
     show_runtime(cx, &state, &list, &studio, &build_box);
     assert!(told.get() > 0, "the agents pane is told to redraw");
+}
+
+#[gpui_kit::test]
+fn the_label_follows_the_workspace_s_runtimes(cx: &mut TestAppContext) {
+    let working = agent_with("Mercury", 0, 200.0, AgentState::Working);
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) =
+        open_with_commands(cx, connected(vec![working.clone()], vec![]), &fake, None);
+    let (mut list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    let label_of = |window: &mut gpui_kit::Window, item: ElementId| {
+        window.find(item).label().map(str::to_owned)
+    };
+    let on_build_box = "Mercury, Claude Code, working, on build box";
+    assert_eq!(
+        with_window(cx, window, |window, _| label_of(
+            window,
+            agent_row_id(working.id)
+        ))
+        .as_deref(),
+        Some(on_build_box),
+        "the row"
+    );
+    compact(cx, window, &state);
+    assert_eq!(
+        with_window(cx, window, |window, _| label_of(
+            window,
+            agent_marker_id(working.id)
+        ))
+        .as_deref(),
+        Some(on_build_box),
+        "the compact marker"
+    );
+
+    // This computer is removed: build box is left alone, so its name is no
+    // longer said, with no switch and no frame forced.
+    let first = list
+        .get(&studio)
+        .map(|workspace| workspace.runtimes()[0].reference(0))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(list.remove_runtime(&studio, &first), Ok(()));
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    let alone = "Mercury, Claude Code, working";
+    assert_eq!(
+        as_drawn(cx, window, |window, _| label_of(
+            window,
+            agent_marker_id(working.id)
+        ))
+        .as_deref(),
+        Some(alone),
+        "the compact marker, in the frame the app drew"
+    );
+    state.update(cx, |state, cx| {
+        state.set_left_pane_mode(LeftPaneMode::Expanded, cx)
+    });
+    assert_eq!(
+        with_window(cx, window, |window, _| label_of(
+            window,
+            agent_row_id(working.id)
+        ))
+        .as_deref(),
+        Some(alone),
+        "the row"
+    );
 }
 
 #[gpui_kit::test]
