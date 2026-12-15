@@ -478,6 +478,22 @@ fn a_copy_says_why_it_draws_no_rows() {
         ..copy("notes", CopyState::Read, vec![])
     };
     assert_eq!(copy_note(&plain), Some(NO_SOURCE_CONTROL));
+    for (state, note) in [
+        (CopyState::TimedOut, COPY_TIMED_OUT),
+        (CopyState::Gone, COPY_GONE),
+        (CopyState::Unreadable, COPY_UNREADABLE),
+    ] {
+        let not_read_plain = CopyChanges {
+            git: false,
+            base: None,
+            ..copy("notes", state, vec![])
+        };
+        assert_eq!(
+            copy_note(&not_read_plain),
+            Some(note),
+            "the state's line comes before the source control's: {state:?}"
+        );
+    }
     assert_eq!(
         copy_note(&copy("shop-api", CopyState::Read, vec![])),
         Some(NO_CHANGES)
@@ -503,6 +519,17 @@ fn an_agent_with_a_set_draws_a_section_per_copy_and_one_without_draws_as_before(
         ],
     };
     assert_eq!(changes_view(&two, true), ChangesView::Sections(&two.copies));
+    let first_timed_out = AgentChanges {
+        copies: vec![
+            copy("shop-api", CopyState::TimedOut, vec![]),
+            copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+        ],
+    };
+    assert_eq!(
+        changes_view(&first_timed_out, true),
+        ChangesView::Sections(&first_timed_out.copies),
+        "a set's first copy not read hides none of the others"
+    );
     let one = AgentChanges {
         copies: vec![copy("shop-web", CopyState::Read, vec![file("a.rs")])],
     };
@@ -557,4 +584,13 @@ fn the_title_counts_the_files_of_every_copy_read() {
         "Changed files 3"
     );
     assert_eq!(changes_count(&AgentChanges { copies: vec![] }), 0);
+    for state in [CopyState::TimedOut, CopyState::Gone, CopyState::Unreadable] {
+        let one_read = AgentChanges {
+            copies: vec![
+                copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+                copy("shop-api", state, vec![file("b.rs"), file("c.rs")]),
+            ],
+        };
+        assert_eq!(changes_count(&one_read), 1, "{state:?} is not counted");
+    }
 }

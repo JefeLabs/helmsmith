@@ -307,16 +307,17 @@ pub fn copy_note(copy: &CopyChanges) -> Option<&'static str> {
 pub enum ChangesView<'a> {
     /// One line alone.
     Line(&'static str),
-    /// An agent with no set: today's list, of its one copy.
+    /// An agent with no set, its one copy read: the line naming its base, then its rows, with
+    /// no heading.
     One(&'a CopyChanges),
     /// An agent with a set: a section per copy, in the answer's order.
     Sections(&'a [CopyChanges]),
 }
 
 /// What Changed files draws of `answer`. An agent with a set (`has_set`, a set of one copy
-/// too) draws a section per copy, or [`NO_CHANGES`] alone with no copies. An agent with no
-/// set draws its one copy as before: [`READ_FAILED`] when it was not read,
-/// [`NO_SOURCE_CONTROL`] without source control, else its list.
+/// too) draws a section per copy. An agent with no set draws its one copy with no heading:
+/// [`READ_FAILED`] when it was not read, [`NO_SOURCE_CONTROL`] without source control, else
+/// its list. An answer with no copies draws [`NO_CHANGES`] alone.
 pub fn changes_view(answer: &AgentChanges, has_set: bool) -> ChangesView<'_> {
     if has_set {
         return if answer.copies.is_empty() {
