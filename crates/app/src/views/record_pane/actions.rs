@@ -39,7 +39,7 @@ use crate::record_actions_vm::{
 };
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};
-use crate::view_models::StatusMessage;
+use crate::view_models::{create_wait_placed, StatusMessage};
 use crate::views::answered;
 use crate::views::command_slot::CommandOutcome;
 use crate::views::question::{self, Question};
@@ -624,6 +624,10 @@ impl RecordPanel {
     /// Asks the daemon for an idle agent on a new branch cut from `start`'s
     /// branch, in the repository its match named: what the question named,
     /// whatever is selected by then. Nothing while another command waits.
+    /// It is waited for as New agent waits for an agent of a repository
+    /// with source control by the runtime's defaults
+    /// ([`create_wait_placed`]): a worktree agent's working copies of every
+    /// repository are made before the answer.
     fn start_agent(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_slot.is_busy() {
             tracing::debug!("a command is already in flight");
@@ -631,11 +635,12 @@ impl RecordPanel {
         }
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
+            let defaults = self.services.intents.read(cx).agent_defaults();
             (
                 conn.tool_commands().map(|commands| {
                     commands.create_agent_from_branch(start.repo_id, &start.offered.branch)
                 }),
-                conn.command_timeout(),
+                create_wait_placed(None, None, true, defaults, conn.command_timeout()),
             )
         };
         let Some(command) = command else {

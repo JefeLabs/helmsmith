@@ -1572,6 +1572,140 @@ async fn an_agent_of_one_worktree_whose_read_back_fails_is_answered_and_announce
     );
 }
 
+/// An agent of `repo` with no set, as its creator saves it before its
+/// read-back: the fields a copy is read from (`branch`, `intent_id`) are
+/// the caller's to set.
+fn agent_with_no_set(repo: &Repo, worktree_path: PathBuf) -> Agent {
+    Agent {
+        id: AgentId::new(),
+        name: "Mercury".into(),
+        color: palette()[0],
+        repo_id: repo.id,
+        isolation: Isolation::Worktree,
+        worktree_path,
+        branch: Some("agent/mercury-1".into()),
+        harness_session_id: None,
+        state: AgentState::Idle,
+        created_at: Utc::now(),
+        closed_at: None,
+        intent_id: None,
+        program: AgentProgram::ClaudeCode,
+        delivery: None,
+        sandbox: None,
+        model: None,
+        effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
+    }
+}
+
+/// `agent`'s working copies as a read of its row, saved now, gives them.
+async fn copies_read_back(fx: &Fx, agent: &Agent) -> Vec<AgentCopy> {
+    if let Err(e) = fx.store.insert_agent(agent).await {
+        panic!("the agent was not saved: {e:?}");
+    }
+    fx.agent(agent.id).await.working_copies
+}
+
+/// An intent of `fx`'s repository whose base branch is `release`, saved.
+async fn intent_on_release(fx: &Fx) -> IntentId {
+    let mut intent = intent_in(fx.repo.id, "ship", IntentState::Queued, false);
+    intent.base_branch = Some("release".into());
+    insert_intent(&fx.store, &intent).await;
+    intent.id
+}
+
+#[tokio::test]
+async fn a_container_agent_answered_from_its_row_is_answered_as_a_read_gives_it() {
+    let fx = fixture(vec![]).await;
+    let release = intent_on_release(&fx).await;
+    let mut no_base = intent_in(fx.repo.id, "plain", IntentState::Queued, false);
+    no_base.base_branch = None;
+    insert_intent(&fx.store, &no_base).await;
+
+    // What the container creator answers when the read-back fails: the copy built from the
+    // repository and the intent's base the start was given.
+    for (intent_id, intent_base) in [
+        (None, None),
+        (Some(release), Some("release")),
+        (Some(no_base.id), None),
+    ] {
+        let id = AgentId::new();
+        let agent = Agent {
+            id,
+            isolation: Isolation::Container,
+            worktree_path: fx.paths.home.join("containers").join(id.to_string()),
+            intent_id,
+            ..agent_with_no_set(&fx.repo, PathBuf::new())
+        };
+
+        let answered = super::agents::copy_with_base(&fx.repo, &agent, intent_base);
+
+        assert_eq!(vec![answered], copies_read_back(&fx, &agent).await);
+    }
+}
+
+#[tokio::test]
+async fn a_sandboxed_agent_answered_from_its_row_is_answered_as_a_read_gives_it() {
+    use smithagents_core::sandbox::AgentSandbox;
+    let fx = fixture(vec![]).await;
+    let release = intent_on_release(&fx).await;
+    let notes_dir = fx.tmp.path().join("notes");
+    std::fs::create_dir(&notes_dir).unwrap();
+    let notes = fx
+        .svc
+        .add_repo(&notes_dir, AddSourceControl::None)
+        .await
+        .unwrap();
+    let boxed = Some(AgentSandbox {
+        provider: SandboxKind::StrandsBox,
+        policy: None,
+    });
+    let worktree = fx.paths.repo_worktrees_dir(&fx.repo).join("mercury");
+    let on_release = CreateAgentOptions {
+        intent_id: Some(release),
+        base: Some("release".into()),
+        ..Default::default()
+    };
+
+    // What the sandbox creator answers when the read-back fails: the copy built from the
+    // repository it read and the options it was given.
+    for (repo, agent, opts) in [
+        (
+            &fx.repo,
+            Agent {
+                sandbox: boxed,
+                ..agent_with_no_set(&fx.repo, worktree.clone())
+            },
+            CreateAgentOptions::default(),
+        ),
+        (
+            &fx.repo,
+            Agent {
+                sandbox: boxed,
+                intent_id: Some(release),
+                ..agent_with_no_set(&fx.repo, worktree.clone())
+            },
+            on_release,
+        ),
+        (
+            &notes,
+            Agent {
+                sandbox: boxed,
+                isolation: Isolation::Folder,
+                branch: None,
+                ..agent_with_no_set(&notes, notes.path.clone())
+            },
+            CreateAgentOptions::default(),
+        ),
+    ] {
+        let answered = super::agents::own_copy(repo, &agent, &opts);
+
+        assert_eq!(vec![answered], copies_read_back(&fx, &agent).await);
+    }
+}
+
 /// The plan of a set of `fx`'s one repository, as a new copy named
 /// `my-repo` in `unit`.
 fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
@@ -1650,6 +1784,41 @@ async fn a_copy_s_place_deleted_from_disk_but_still_registered_is_used() {
     ];
     expected.sort();
     assert_eq!(branches(&fx), expected);
+}
+
+#[tokio::test]
+async fn a_stale_registration_that_cannot_be_removed_is_logged_by_its_code() {
+    let fx = fixture(vec![]).await;
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let at = place.to_string_lossy().into_owned();
+    git(
+        &fx.repo_dir,
+        &["worktree", "add", "-q", "-b", "left-behind", "--", &at],
+    );
+    std::fs::remove_dir_all(&place).unwrap();
+    // git may not delete the registration: `.git/worktrees` may not be written.
+    let registry = fx.repo_dir.join(".git/worktrees");
+    let mode = |mode| std::fs::set_permissions(&registry, std::fs::Permissions::from_mode(mode));
+    mode(0o555).unwrap();
+    let (log, _capturing) = Log::capture();
+
+    let made = fx
+        .svc
+        .make_set_agent(one_copy_plan(&fx, unit), CreateAgentOptions::default())
+        .await;
+    mode(0o755).unwrap();
+
+    assert!(made.is_err());
+    let lines = log.lines("stale registration");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("could not be removed: git failed: "),
+        "{lines:?}"
+    );
+    assert!(log.lines(&fx.tmp.path().to_string_lossy()).is_empty());
+    assert!(log.lines("left-behind").is_empty());
 }
 
 #[tokio::test]

@@ -1,14 +1,18 @@
 //! What the tests of working copies share: the daemon's git, kept from the system's and the
 //! user's configuration for the whole test binary; a service world with its repositories
-//! ([`SetFx`]); and a folder made read-only for a test ([`ReadOnly`]).
+//! ([`SetFx`]); a folder made read-only for a test ([`ReadOnly`]); and a git that writes down
+//! where it ran ([`GitRuns`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use smithagents_core::agent::{AddSourceControl, Repo};
+use chrono::Utc;
+use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo};
 use smithagents_core::feedback::FeedbackSettings;
-use smithagents_core::ids::IntentId;
+use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::palette::AgentColor;
+use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git;
 use smithagents_server::harness::fake::FakeHarness;
@@ -144,6 +148,59 @@ impl SetFx {
             .unwrap_or_else(|e| panic!("the repository was not added: {e:?}"))
     }
 
+    /// A repository named `name` with source control on `main` and no commit yet (`git init`
+    /// alone), added as [`Self::repo`] adds one.
+    pub async fn repo_with_no_commit(&self, name: &str) -> Repo {
+        let dir = self.tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("no folder: {e}"));
+        scratch_git(&dir, &["init", "-q", "-b", "main"]);
+        self.agents
+            .add_repo(&dir, AddSourceControl::Git)
+            .await
+            .unwrap_or_else(|e| panic!("the repository was not added: {e:?}"))
+    }
+
+    /// An open agent in a sandbox (Strands Box) that works in `folder`, saved as a row as a
+    /// build of the daemon before the checks would have saved it; it belongs to a plain folder
+    /// added for it, `boxed`.
+    pub async fn sandboxed_folder_agent_in(&self, folder: &Path) -> Agent {
+        let boxed = self.plain("boxed").await;
+        let agent = Agent {
+            id: AgentId::new(),
+            name: "Mercury".into(),
+            color: AgentColor {
+                l: 0.5,
+                c: 0.25,
+                h: 180.0,
+            },
+            repo_id: boxed.id,
+            worktree_path: folder.to_path_buf(),
+            branch: None,
+            harness_session_id: None,
+            state: AgentState::Idle,
+            created_at: Utc::now(),
+            closed_at: None,
+            intent_id: None,
+            program: AgentProgram::ClaudeCode,
+            isolation: Isolation::Folder,
+            delivery: None,
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::StrandsBox,
+                policy: Some(BoxPolicy::Scoped),
+            }),
+            model: None,
+            effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set: false,
+        };
+        self.store
+            .insert_agent(&agent)
+            .await
+            .unwrap_or_else(|e| panic!("the agent was not saved: {e:?}"));
+        agent
+    }
+
     /// A plain folder named `name`, added without source control.
     pub async fn plain(&self, name: &str) -> Repo {
         let dir = self.tmp.path().join(name);
@@ -191,5 +248,42 @@ impl Drop for ReadOnly {
     fn drop(&mut self) {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// A git that writes, for each command, the folder it ran in (resolved) and its arguments
+/// on one line of a file, then runs the daemon's git ([`daemon_git`]): given to one task
+/// with `git::with_git_program`, for a test that asks where git ran.
+pub struct GitRuns {
+    pub program: PathBuf,
+    log: PathBuf,
+}
+
+impl GitRuns {
+    /// Written in `dir`, a folder of the test's own; calls [`daemon_git`] first.
+    pub fn new(dir: &Path) -> GitRuns {
+        daemon_git();
+        let daemon = git::program_file().unwrap_or_else(|| panic!("no daemon git"));
+        let log = dir.join("git-runs");
+        let body = format!(
+            "printf '%s|%s\\n' \"$(pwd -P)\" \"$*\" >> '{log}'\nexec '{daemon}' \"$@\"",
+            log = log.display(),
+            daemon = daemon.display(),
+        );
+        let program = smithagents_test_support::shell_script(&dir.join("git-recording"), &body);
+        GitRuns { program, log }
+    }
+
+    /// The arguments of each command run in `folder` itself (not below it), in order.
+    pub fn in_folder(&self, folder: &Path) -> Vec<String> {
+        let folder = std::fs::canonicalize(folder)
+            .unwrap_or_else(|e| panic!("the folder could not be resolved: {e}"));
+        let prefix = format!("{}|", folder.display());
+        std::fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect()
     }
 }

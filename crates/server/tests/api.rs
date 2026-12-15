@@ -1392,7 +1392,8 @@ async fn a_git_failure_answered_500_is_logged_by_its_code() {
             .any(|line| line.contains("request failed: refused: git_error")),
         "the failure is logged"
     );
-    for held in ["a1-api-git-folder", "agent/mercury"] {
+    // Whatever name the agent got, its branch begins `agent/`.
+    for held in ["a1-api-git-folder", "agent/"] {
         assert!(!text.contains(held), "{held:?} is in the log");
     }
 }

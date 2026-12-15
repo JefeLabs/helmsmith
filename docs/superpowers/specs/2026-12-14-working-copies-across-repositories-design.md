@@ -303,7 +303,9 @@ is refused (coordinator's call).
   base branch is gone waits today (coordinator's call).
 - **META is missing** (its folder is gone): the start goes on without it, and the brief does not name it
   (coordinator's call). META is the runtime's, not the intent's choice.
-- **A session's other repository** whose folder is gone is not available, so it is left out (coordinator's call).
+- **A session's other repository** that cannot join the set is left out, and the brief does not name it: its folder
+  is gone, an open sandboxed folder agent holds its git folders, or its default branch names no commit (coordinator's
+  call). The session's own repository is never left out: its trouble refuses the agent.
 - **Turning source control off** is refused with `repo_in_use` while an open agent has a live copy of the
   repository, or an intent that is not resolved names it in `more_repo_ids` (coordinator's call).
 
@@ -386,7 +388,9 @@ is refused (coordinator's call).
    has its folder, and passes today's checks of a new agent's repository. Of those, the one about folder agents
    refuses only a repository under the folder of an open sandboxed folder agent (`refuse_repo_under_folder_agents`
    and `open_sandboxed_folder_agents`, `crates/server/src/repo_coord.rs` ~782-834); no new refusal is added for
-   folder agents without a sandbox (coordinator's call). The branch name is decided at the first start, or read
+   folder agents without a sandbox (coordinator's call). A session leaves such a repository, other than its own, out
+   of the set when the set is decided (section 8.2), and only one held by an agent opened after that refuses the set
+   (coordinator's call). The branch name is decided at the first start, or read
    from the intent's row at a later one (section 8.4). The primary's base branch exists (`checked_base_branch`).
 2. **Choose and hold the agent's name and colour.** They are held as "being made" in the list container and
    sandboxed agents already use (`Making`, `crates/server/src/service/containers.rs:411-431`). So the checkouts run

@@ -6,10 +6,12 @@
 mod common;
 
 use smithagents_core::agent::{Agent, AgentCopy};
+use smithagents_server::git;
 use smithagents_server::store::UnitKey;
 
+use common::logs::logs;
 use common::scratch_git;
-use common::sets::{ReadOnly, SetFx};
+use common::sets::{GitRuns, ReadOnly, SetFx};
 
 /// The names of `copies`, in order.
 fn names(copies: &[AgentCopy]) -> Vec<&str> {
@@ -91,14 +93,147 @@ async fn a_session_leaves_out_a_repository_whose_folder_is_gone() {
     assert_eq!(names(&agent.working_copies), ["shop-web", "shop-meta"]);
 }
 
+/// The lines of the log that leave the repository `id` out of a set for `class`; the log is
+/// kept from a test's first call of `logs()`.
+fn left_out_lines(id: impl ToString, class: &str) -> Vec<String> {
+    logs().lines_with(&[&id.to_string(), class, "left out"])
+}
+
+#[tokio::test]
+async fn a_session_leaves_out_a_repository_whose_default_branch_names_no_commit() {
+    let logs = logs();
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    // A repository with no commit yet, the runtime's META; and a default branch renamed
+    // after the repository was added.
+    let meta = fx.repo_with_no_commit("shop-meta").await;
+    fx.set_meta(&meta).await;
+    scratch_git(&api.path, &["branch", "-m", "main", "trunk"]);
+    for r in [&api, &meta] {
+        assert_eq!(git::rev_parse(&r.path, "main").await.unwrap(), None);
+    }
+
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    assert_eq!(names(&agent.working_copies), ["shop-web"]);
+    let rows = fx
+        .store
+        .live_copies(UnitKey::Session(agent.work_session_id.unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let append = fx
+        .store
+        .agent_system_prompt_append(agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    for left in ["shop-api", "shop-meta", "META"] {
+        assert!(!append.contains(left), "{append}");
+    }
+    for r in [&api, &meta] {
+        let lines = left_out_lines(r.id, "no_commit");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(!lines[0].contains(&*r.path.to_string_lossy()), "{lines:?}");
+        assert_eq!(scratch_git(&r.path, &["branch", "--list", "agent/*"]), "");
+    }
+    assert!(!logs.text().contains(&*fx.tmp.path().to_string_lossy()));
+}
+
+#[tokio::test]
+async fn a_repository_git_fails_in_stays_in_the_set_and_refuses_it_as_before() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    // shop-api's `.git` now names a git folder that is not there: git fails in it, which
+    // says neither that its default branch names a commit nor that it names none.
+    std::fs::rename(api.path.join(".git"), fx.tmp.path().join("shop-api.git")).unwrap();
+    let nowhere = fx.tmp.path().join("nowhere");
+    std::fs::write(
+        api.path.join(".git"),
+        format!("gitdir: {}\n", nowhere.display()),
+    )
+    .unwrap();
+    assert!(git::rev_parse(&api.path, "main").await.is_err());
+
+    let refused = fx.agents.create_agent(web.id).await.unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "shop-api cannot be set up: git could not make its working copy."
+    );
+    assert_eq!(refused.status_and_code().1, "git_error");
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+    assert_eq!(scratch_git(&web.path, &["branch", "--list", "agent/*"]), "");
+    assert_eq!(
+        std::fs::read_dir(fx.paths.worktrees_dir()).unwrap().count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_session_leaves_out_a_repository_a_sandboxed_folder_agent_holds_and_runs_no_git_in_it() {
+    let _logs = logs();
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    let docs = fx.repo("shop-docs").await;
+    // An open agent in a sandbox works in shop-api's own folder.
+    let _boxed = fx.sandboxed_folder_agent_in(&api.path).await;
+    let runs = GitRuns::new(fx.tmp.path());
+
+    let agent = git::with_git_program(runs.program.clone(), fx.agents.create_agent(web.id))
+        .await
+        .unwrap();
+
+    assert_eq!(names(&agent.working_copies), ["shop-web", "shop-docs"]);
+    // In shop-api git ran only for the sandboxed folder agents' test, which reads where its
+    // git folders are: it never read a commit there, nor made a copy.
+    let in_api = runs.in_folder(&api.path);
+    assert!(!in_api.is_empty(), "the recording git saw nothing");
+    assert!(
+        in_api.iter().all(|args| args.contains("rev-parse --git-")),
+        "{in_api:?}"
+    );
+    assert!(!runs.in_folder(&docs.path).is_empty());
+    let lines = left_out_lines(api.id, "folder_agent");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(scratch_git(&api.path, &["branch", "--list", "agent/*"]), "");
+}
+
+#[tokio::test]
+async fn a_chat_agent_s_own_repository_with_no_commit_still_refuses() {
+    let fx = SetFx::new().await;
+    let web = fx.repo_with_no_commit("shop-web").await;
+    let api = fx.repo("shop-api").await;
+
+    let refused = fx.agents.create_agent(web.id).await.unwrap_err();
+
+    assert_eq!(
+        refused.to_string(),
+        "shop-web cannot be set up: git could not make its working copy."
+    );
+    assert_eq!(refused.status_and_code().1, "git_error");
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+    assert_eq!(scratch_git(&api.path, &["branch", "--list", "agent/*"]), "");
+    assert_eq!(
+        std::fs::read_dir(fx.paths.worktrees_dir()).unwrap().count(),
+        0
+    );
+}
+
 #[tokio::test]
 async fn a_session_set_refused_part_way_takes_back_what_it_made() {
     let fx = SetFx::new().await;
     let web = fx.repo("shop-web").await;
     let api = fx.repo("shop-api").await;
-    // shop-api's default branch is renamed by the test, so its copy cannot be cut from `main`;
-    // shop-web is first in the set (the primary) and is made before.
-    scratch_git(&api.path, &["branch", "-m", "main", "trunk"]);
+    // git cannot register shop-api's copy: its `.git/worktrees` may not be written (`ReadOnly`
+    // puts its mode back when dropped). shop-web is first in the set (the primary) and is
+    // made before.
+    let registry = api.path.join(".git/worktrees");
+    std::fs::create_dir_all(&registry).unwrap();
+    let read_only = ReadOnly::new(registry);
 
     let refused = fx.agents.create_agent(web.id).await.unwrap_err();
 
@@ -112,18 +247,19 @@ async fn a_session_set_refused_part_way_takes_back_what_it_made() {
     // and the refused session's id is never known to the test.
     for r in [&web, &api] {
         assert!(fx.store.live_copy_branches(r.id).await.unwrap().is_empty());
+        assert_eq!(scratch_git(&r.path, &["branch", "--list", "agent/*"]), "");
+        assert_eq!(
+            scratch_git(&r.path, &["worktree", "list", "--porcelain"])
+                .matches("worktree ")
+                .count(),
+            1
+        );
     }
-    assert_eq!(scratch_git(&web.path, &["branch", "--list", "agent/*"]), "");
-    assert_eq!(
-        scratch_git(&web.path, &["worktree", "list", "--porcelain"])
-            .matches("worktree ")
-            .count(),
-        1
-    );
     assert_eq!(
         std::fs::read_dir(fx.paths.worktrees_dir()).unwrap().count(),
         0
     );
+    drop(read_only);
 }
 
 #[tokio::test]

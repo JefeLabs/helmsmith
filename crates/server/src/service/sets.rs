@@ -100,23 +100,27 @@ struct Made {
     place: PathBuf,
     /// Its entry in the repository's git folder, read once it was made.
     git_entry: Option<String>,
-    /// The commit its branch was made at; `None` when it could not be read.
+    /// The commit its branch pointed at once it was made; `None` when it
+    /// could not be read, and the branch is then kept by a take-back.
     made_at: Option<String>,
 }
 
 impl AgentService {
-    /// A chat agent of `repo` (with source control, no sandbox) in a set of every usable
-    /// repository of this runtime.
+    /// A chat agent of `repo` (with source control, no sandbox) in a set of every repository
+    /// of this runtime that can join it.
     ///
     /// The usable ones have source control and a folder at their path, in
-    /// the order they were added: `repo` first, then the others, at most
+    /// the order they were added: `repo` first, then the others that can
+    /// join ([`Self::joinable`]), at most
     /// [`MAX_SET_COPIES`](smithagents_core::agent::MAX_SET_COPIES) (the
-    /// runtime's META among them, which a row that cannot be read leaves
-    /// unnamed). A repository whose row cannot be read is left out, and
-    /// fails nothing. Each copy is cut from its repository's default branch,
-    /// but with `commit` the primary's, from that commit in a checkout that
-    /// runs nothing of the content ([`git::Checkout::Untrusted`]), whose git
-    /// errors pass through as a single worktree's did.
+    /// runtime's META among them, which a row that cannot be read, or a
+    /// META left out, leaves unnamed). A repository whose row cannot be read
+    /// is left out, and fails nothing. Each copy is cut from its
+    /// repository's default branch, but with `commit` the primary's, from
+    /// that commit in a checkout that runs nothing of the content
+    /// ([`git::Checkout::Untrusted`]), whose git errors pass through as a
+    /// single worktree's did. `repo` is never left out: its own trouble
+    /// refuses the agent.
     ///
     /// # Errors
     ///
@@ -139,6 +143,7 @@ impl AgentService {
                 usable.push(other);
             }
         }
+        let usable = self.joinable(repo.id, usable).await?;
         let (members, left_out) = session_members(repo, usable, meta);
         let names = copy_names(&members, &HashMap::new());
         let meta = members
@@ -160,6 +165,78 @@ impl AgentService {
             left_out,
         };
         self.make_set_agent(plan, opts).await
+    }
+
+    /// The repositories of `usable` that can join the set of a chat agent of
+    /// `primary`, in their order. Every one but `primary` is first put to the
+    /// sandboxed folder agents' test, under the creation lock and before any
+    /// other git touches it, and is left out when that test refuses it; then,
+    /// with the lock given back, it is left out when git says its default
+    /// branch names no commit (a repository with no commit yet, a default
+    /// renamed). Any other answer of git (a time-out, git missing, a name
+    /// git may not be given) keeps it: its copy is then made, or refused, as
+    /// any other. Each one left out is logged once, by its id and a fixed
+    /// class. The set's own checks still refuse a repository that a
+    /// sandboxed folder agent opened since holds.
+    ///
+    /// # Errors
+    ///
+    /// The store's.
+    async fn joinable(
+        &self,
+        primary: RepoId,
+        usable: Vec<Repo>,
+    ) -> Result<Vec<Repo>, ServiceError> {
+        let unheld = self.not_under_folder_agents(primary, usable).await?;
+        let mut joinable = Vec::with_capacity(unheld.len());
+        for repo in unheld {
+            if repo.id != primary && names_no_commit(&repo).await {
+                LeftOut::NoCommit.log(repo.id);
+                continue;
+            }
+            joinable.push(repo);
+        }
+        Ok(joinable)
+    }
+
+    /// `repos` but those, other than `primary`, the sandboxed folder agents'
+    /// test refuses (an open one holds one of their git folders, or they
+    /// could not be checked against it), under the creation lock as the
+    /// test asks, which is held for these tests alone.
+    async fn not_under_folder_agents(
+        &self,
+        primary: RepoId,
+        repos: Vec<Repo>,
+    ) -> Result<Vec<Repo>, ServiceError> {
+        let store = &self.inner.store;
+        self.inner
+            .repo_coord
+            .with_create_lock(|| async move {
+                let mut kept = Vec::with_capacity(repos.len());
+                for repo in repos {
+                    if repo.id != primary {
+                        let tested = crate::repo_coord::refuse_repo_under_folder_agents(
+                            store,
+                            Some(repo.id),
+                            &repo.path,
+                            crate::repo_coord::GIT_FOLDER_OPEN,
+                            crate::repo_coord::COULD_NOT_CHECK,
+                        )
+                        .await;
+                        match tested {
+                            Ok(()) => {}
+                            Err(ServiceError::Sandbox(_)) => {
+                                LeftOut::FolderAgent.log(repo.id);
+                                continue;
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    kept.push(repo);
+                }
+                Ok(kept)
+            })
+            .await
     }
 
     /// Reserves the agent's name and colour, makes the plan's new copies one repository at a
@@ -314,11 +391,12 @@ impl AgentService {
     ///
     /// git makes a `-b` add's branch before it registers the copy, and keeps
     /// it when the add then fails: that branch is deleted under the same
-    /// lock while it still points at the commit it was made at (read before
-    /// the add), after any failure but a time-out (which takes back what it
-    /// made) and a branch that was there before. A place whose folder is
-    /// gone while git still has it registered has that one registration
-    /// removed first.
+    /// lock while it still points at the commit `start` named just before
+    /// the add, after any failure but a time-out (which takes back what it
+    /// made) and a branch that was there before. A copy made keeps the
+    /// commit its branch points at, read just after the add, for the
+    /// take-back's compare. A place whose folder is gone while git still has
+    /// it registered has that one registration removed first.
     ///
     /// The repository's git lock is held for this copy alone and given back
     /// before the next copy's is taken: a set's making never holds two
@@ -333,19 +411,20 @@ impl AgentService {
         let place = held.worktree.join(&member.name);
         let repo = member.repo.path.as_path();
         let _git = self.inner.repo_coord.git_lock_of(&member.repo).await;
-        forget_stale_registration(repo, &place).await;
-        let made_at = git::rev_parse(repo, &member.start).await.ok().flatten();
+        forget_stale_registration(repo, &place, held.id).await;
+        let start_was = git::rev_parse(repo, &member.start).await.ok().flatten();
         let added =
             git::create_worktree_at(repo, &place, &held.branch, &member.start, member.checkout)
                 .await;
         if let Err(e) = added {
-            if let Some(commit) = made_at.as_deref() {
+            if let Some(commit) = start_was.as_deref() {
                 if !matches!(e, GitError::TimedOut | GitError::BranchExists(_)) {
                     delete_branch_still_at(repo, &held.branch, commit, held.id).await;
                 }
             }
             return Err(copy_refused(member, held, e));
         }
+        let made_at = tip_of_new_branch(repo, &held.branch, held.id).await;
         let entry = git::worktree_entry_of(repo, &place).await;
         let (git_entry, unread) = match entry {
             Ok(entry) => (entry, None),
@@ -478,6 +557,44 @@ fn session_copy(member: Member, name: String, commit: Option<&str>) -> Planned {
     }
 }
 
+/// Why a repository of the runtime is left out of a chat agent's set.
+#[derive(Clone, Copy)]
+enum LeftOut {
+    /// The sandboxed folder agents' test refused it.
+    FolderAgent,
+    /// git says its default branch names no commit.
+    NoCommit,
+}
+
+impl LeftOut {
+    fn class(self) -> &'static str {
+        match self {
+            Self::FolderAgent => "folder_agent",
+            Self::NoCommit => "no_commit",
+        }
+    }
+
+    /// Logs that the repository `id` is left out, by its id and this class:
+    /// never its folder or git's words.
+    fn log(self, id: RepoId) {
+        tracing::info!(
+            repo_id = %id,
+            class = self.class(),
+            "a repository is left out of a new chat agent's set"
+        );
+    }
+}
+
+/// Whether git says the default branch of `repo`, which has source
+/// control, names no commit (`Ok(None)` of [`git::rev_parse`]); any error
+/// is not that. The same read [`AgentService::make_copy`] makes of a
+/// member's start, through git's isolated settings: it takes no lock, runs
+/// no hook, filter or file-system monitor, and changes nothing.
+async fn names_no_commit(repo: &Repo) -> bool {
+    let start = crate::hosts::base_branch_of(None, repo);
+    matches!(git::rev_parse(&repo.path, &start).await, Ok(None))
+}
+
 /// Whether a folder is at `path` (a link to one counts).
 async fn is_folder(path: &Path) -> bool {
     tokio::fs::metadata(path)
@@ -557,27 +674,55 @@ pub(super) async fn delete_branch_still_at(
     }
 }
 
+/// The commit `branch` points at in `repo`, just made there by the creation
+/// of the agent `agent_id`: what a take-back compares before it deletes the
+/// branch. `None` when the branch is not there, and when git fails, which
+/// is logged by its code. The caller holds the repository's git lock.
+async fn tip_of_new_branch(repo: &Path, branch: &str, agent_id: AgentId) -> Option<String> {
+    match git::rev_parse(repo, &format!("refs/heads/{branch}")).await {
+        Ok(tip) => tip,
+        Err(e) => {
+            let logged = ServiceError::Git(e).logged().into_owned();
+            tracing::warn!(%agent_id, "the commit a working copy's branch was made at could not be read, so a take-back keeps the branch: {logged}");
+            None
+        }
+    }
+}
+
 /// Removes the one registration git keeps for `place` when nothing is on
 /// disk there (its folder was deleted, and git was not told): git would
 /// otherwise refuse to make a copy at a place that is free. Never `prune`,
-/// which would drop every worktree whose folder is missing. Best effort.
-/// The caller holds the repository's git lock.
-async fn forget_stale_registration(repo: &Path, place: &Path) {
+/// which would drop every worktree whose folder is missing. Best effort:
+/// a failure to list or remove is logged by its code, for the creation of
+/// the agent `agent_id`, and the add then refuses as git does. The caller
+/// holds the repository's git lock.
+async fn forget_stale_registration(repo: &Path, place: &Path, agent_id: AgentId) {
     if !matches!(tokio::fs::symlink_metadata(place).await, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     {
         return;
     }
-    let Ok(listed) = git::list_worktrees(repo).await else {
-        return;
+    let listed = match git::list_worktrees(repo).await {
+        Ok(listed) => listed,
+        Err(e) => return stale_registration_stays(agent_id, e),
     };
     let Some(here) = canonical_place(place).await else {
         return;
     };
     for entry in listed {
         if canonical_place(&entry.path).await.as_ref() == Some(&here) {
-            let _ = git::remove_worktree_at(repo, &entry.path).await;
+            if let Err(e) = git::remove_worktree_at(repo, &entry.path).await {
+                stale_registration_stays(agent_id, e);
+            }
         }
     }
+}
+
+/// Logs by its code `e`, git's failure to list a repository's worktrees or
+/// to remove the stale registration at a working copy's place, for the
+/// creation of the agent `agent_id`.
+fn stale_registration_stays(agent_id: AgentId, e: GitError) {
+    let logged = ServiceError::Git(e).logged().into_owned();
+    tracing::warn!(%agent_id, "a stale registration at a working copy's place could not be removed: {logged}");
 }
 
 /// `path` with its parent folder made canonical and its last name kept:
