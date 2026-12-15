@@ -248,7 +248,8 @@ pub fn held_text(
 /// Why a queued intent of `entry`'s program waits, while the program is held
 /// for its usage limit or for failing runs, or is being tried again after
 /// one of those; `None` for any other hold (a sign-in's reason has its own
-/// line), a hold without an end, or no hold.
+/// line), a hold without an end, or no hold. A held program this does not
+/// word reads in the intent as held, after it.
 pub fn waiting_text(
     entry: &ProgramStatus,
     limits: Option<&LimitsStatus>,

@@ -569,9 +569,9 @@ impl RowPrograms {
         self.warning(program).map(|(_, line)| line.as_str())
     }
 
-    /// Why `program` is in `warnings`, if it is.
+    /// Why `program` is in `warnings`, if it is ([`warning_kind_in`]).
     pub fn warning_kind_of(&self, program: AgentProgram) -> Option<ProgramWarning> {
-        self.warning(program).map(|(kind, _)| *kind)
+        warning_kind_in(&self.warnings, program)
     }
 
     /// `program`'s sentence in `notes`, if it has one.
@@ -589,6 +589,20 @@ impl RowPrograms {
             .find(|(listed, _, _)| *listed == program)
             .map(|(_, kind, line)| (kind, line))
     }
+}
+
+/// Why `program` is in `warnings` (each program held or not usable, as
+/// [`RowPrograms::warnings`] holds them), if it is: what makes an agent's or
+/// an intent's dot blocked, and what a queued intent's waiting sentence says
+/// of its program, so the two never disagree.
+pub fn warning_kind_in(
+    warnings: &[(AgentProgram, ProgramWarning, String)],
+    program: AgentProgram,
+) -> Option<ProgramWarning> {
+    warnings
+        .iter()
+        .find(|(listed, _, _)| *listed == program)
+        .map(|(_, kind, _)| *kind)
 }
 
 /// The token line 1 draws a warned program's name in.

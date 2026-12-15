@@ -45,6 +45,7 @@ use smithagents_app::views::intents::{
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::workspaces::RuntimeShape;
+use smithagents_core::agent::AgentProgram;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::IntentId;
 use smithagents_core::intent::{Intent, IntentState, Phase};
@@ -480,6 +481,62 @@ fn a_hold_after_the_first_frame_blocks_a_sent_card(cx: &mut TestAppContext) {
     assert!(
         card_dot_drawn(cx, window, sent.id, RuntimeShape::Circle, DotFill::Split),
         "done while its program is held: blocked, in the frame the app drew"
+    );
+}
+
+/// The meta line and the label of `intent`'s card, in the frame the app
+/// last drew by itself.
+fn card_words_drawn(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    intent: IntentId,
+) -> (Option<String>, Option<String>) {
+    as_drawn(cx, window, |window, _| {
+        let meta = window
+            .within(intent_card_id(intent))
+            .try_find(CARD_META_ID)
+            .as_ref()
+            .and_then(text);
+        let label = window
+            .try_find(intent_card_id(intent))
+            .and_then(|card| card.label().map(str::to_owned));
+        (meta, label)
+    })
+}
+
+#[gpui_kit::test]
+fn a_hold_after_the_first_frame_says_why_on_a_queued_card(cx: &mut TestAppContext) {
+    // No program of its own: the runtime's default, Claude Code.
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let mut model = model_with(vec![queued.clone()], vec![], vec![]);
+    let fine = || program_entry(AgentProgram::ClaudeCode, ProgramState::Ok);
+    model.apply(Action::ProgramsLoaded(status_of(vec![fine()])));
+    let opened = Setup::with_model(model).open(cx);
+    let window = opened.window;
+    let (meta, label) = card_words_drawn(cx, window, queued.id);
+    let meta = meta.unwrap_or_else(|| panic!("the card's meta is drawn"));
+    assert!(!meta.contains("Claude Code"), "the default unnamed: {meta}");
+    assert_eq!(label.as_deref(), Some("Fix the zoom, Queued"));
+
+    // The default program is held after the card's first frame.
+    let on_hold = held(fine(), HoldReason::Refused, None);
+    opened.state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(status_of(vec![on_hold])), cx)
+    });
+    let (meta, label) = card_words_drawn(cx, window, queued.id);
+    let meta = meta.unwrap_or_else(|| panic!("the card's meta is drawn"));
+    assert!(
+        meta.split(" | ").any(|part| part == "Claude Code (held)"),
+        "in the frame the app drew: {meta}"
+    );
+    assert_eq!(
+        label.as_deref(),
+        Some("Fix the zoom, Queued, Claude Code is held"),
+        "in the frame the app drew"
+    );
+    assert!(
+        card_dot_drawn(cx, window, queued.id, RuntimeShape::Circle, DotFill::Split),
+        "blocked, in the frame the app drew"
     );
 }
 

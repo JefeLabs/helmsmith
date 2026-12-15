@@ -19,12 +19,13 @@ use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studi
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
+use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::layout_store::{status_bar_height, title_bar_height};
+use smithagents_app::layout_store::{status_bar_height, title_bar_height, MIN_DOCK_SIZE};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
@@ -35,6 +36,8 @@ use smithagents_app::views::agents::{
     ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
+use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
+use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
     picture_half_id, picture_part_id, PicturePart, THEME_OPTIONS_ID,
 };
@@ -392,6 +395,83 @@ fn a_shape_lies_inside_its_row_at_the_smallest_text(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_shape_lies_inside_its_row_at_the_largest_text(cx: &mut TestAppContext) {
     assert_a_shape_lies_inside_its_row(cx, LARGEST);
+}
+
+/// At `scale`, with the Intents pane at its narrowest (the right dock at its
+/// least width) and Claude Code, the runtime's default, unable to run, the
+/// card of a Queued intent with no program of its own names "Claude Code
+/// (cannot run)" in its meta; the meta and each text painted in the card lie
+/// inside the card, and the card inside the list.
+fn assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppContext, scale: f64) {
+    let queued = intent("fix-the-zoom", IntentState::Queued, Phase::Review);
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: connected_with_tabs(&[]),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let dock = shell.read_with(cx, |shell, _| shell.dock().clone());
+    let cannot_run = program_entry(AgentProgram::ClaudeCode, ProgramState::Unsupported);
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::IntentsLoaded(vec![queued.clone()]), cx);
+        state.dispatch(Action::ProgramsLoaded(status_of(vec![cannot_run])), cx);
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(RailEntry::Intents.element_id(), cx);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        dock.update(cx, |dock, cx| {
+            dock.set_dock_size(DockPlacement::Right, MIN_DOCK_SIZE, window, cx)
+        });
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.rem_size(), px(16. * scale as f32), "the text scale");
+        let list = window.find(INTENT_LIST_ID).bounds();
+        assert!(
+            list.size.width <= MIN_DOCK_SIZE && list.size.width > px(80.),
+            "the pane is at its narrowest: {list:?}"
+        );
+        let id = intent_card_id(queued.id);
+        let card = window.find(id.clone()).bounds();
+        assert_inside(card, list, "the card");
+        let meta = window.within(id.clone()).find(CARD_META_ID);
+        assert!(
+            meta.value()
+                .is_some_and(|text| text.contains(" | Claude Code (cannot run) | ")),
+            "the meta names the default program and why: {:?}",
+            meta.value()
+        );
+        assert_inside(meta.bounds(), card, "the meta");
+        for (text, bounds) in texts_within(window, &id) {
+            assert_inside(bounds, card, &text);
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn an_intent_card_holds_its_meta_in_the_narrowest_pane(cx: &mut TestAppContext) {
+    assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx, 1.0);
+}
+
+#[gpui_kit::test]
+fn an_intent_card_holds_its_meta_in_the_narrowest_pane_at_the_largest_text(
+    cx: &mut TestAppContext,
+) {
+    assert_an_intent_card_holds_its_meta_in_the_narrowest_pane(cx, LARGEST);
 }
 
 /// At `scale`, the card of an agent on a branch of 200 characters, working

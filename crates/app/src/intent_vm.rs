@@ -18,13 +18,13 @@ use smithagents_core::text;
 use crate::limits_vm::{hold_for, hold_reason, LocalZone};
 use crate::link::LinkError;
 use crate::model::{Connection, ShellModel};
-use crate::programs_vm::{program_status, waiting_text};
-use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text};
+use crate::programs_vm::{program_status, program_warnings, waiting_text};
+use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text, where_of};
 use crate::tools_vm::MAX_SHOWN_MESSAGE_CHARS;
 use crate::view_models::{
-    agent_dot, capitalized, one_line, state_dot, state_kind, state_label, DotFill, DotStyle,
-    ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT,
-    FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
+    agent_dot, capitalized, one_line, program_text, state_dot, state_kind, state_label,
+    warning_kind_in, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind,
+    DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::workspaces::RuntimeShape;
 
@@ -406,13 +406,16 @@ impl std::fmt::Debug for IntentCardVm {
 }
 
 /// A card. Its meta names a program after the intent's state word: a Sent
-/// intent's agent's, before the agent's state, and a Queued intent's own
-/// when it is not the runtime's default (`programs.default`, else
-/// [`AgentProgram::default`] until the defaults are read). Its dot
+/// intent's agent's, before the agent's state; a Queued intent's own, else
+/// the runtime's default (`programs.default`, else [`AgentProgram::default`]
+/// until the defaults are read), while `programs` warns of it or it is not
+/// the default. A warned program reads as line 1 of an agent's row draws it
+/// ([`program_text`]: "agy (held)", "Codex (cannot run)"). Its dot
 /// ([`intent_dot`]) reads `programs`' warnings: a Sent intent's agent's, and
 /// a Queued intent's program's, its own or the default; it is drawn in
-/// `shape`. Its label is "<title>, <state>", then ", on <runtime>" when
-/// `runtime` is given.
+/// `shape`. Its label is "<title>, <state>", then the warned program's
+/// clause as an agent's row says it ("agy is held", "Codex cannot run"),
+/// then ", on <runtime>" when `runtime` is given.
 fn card(
     agents: &[&Agent],
     intent: &Intent,
@@ -426,19 +429,23 @@ fn card(
         .agent_id
         .filter(|_| intent.state == IntentState::Sent)
         .and_then(|id| agents.iter().copied().find(|a| a.id == id));
+    let queued_program =
+        (intent.state == IntentState::Queued).then(|| intent.program.unwrap_or(default_program));
+    // The program the card speaks of, and why it is warned of.
+    let program = agent.map(|agent| agent.program).or(queued_program);
+    let warning = program.and_then(|program| programs.warning_kind_of(program));
     let state = intent_state_label(intent);
     let mut meta = vec![
         created_text(intent.created_at, *now.offset()),
         state.to_owned(),
     ];
     if let Some(agent) = agent {
-        meta.push(agent.program.name().to_owned());
+        meta.push(program_text(agent.program.name(), warning));
         meta.push(state_label(state_kind(agent.state)).to_owned());
-    } else if let Some(program) = intent
-        .program
-        .filter(|program| intent.state == IntentState::Queued && *program != default_program)
+    } else if let Some(program) =
+        queued_program.filter(|program| warning.is_some() || *program != default_program)
     {
-        meta.push(program.name().to_owned());
+        meta.push(program_text(program.name(), warning));
     }
     let since = match intent.state {
         IntentState::Sent => intent.sent_at.unwrap_or(intent.updated_at),
@@ -446,6 +453,12 @@ fn card(
     };
     meta.push(age_text(since, now.with_timezone(&Utc)));
     let mut a11y_label = format!("{}, {state}", intent.content.title);
+    if let (Some(program), Some(warning)) = (program, warning) {
+        a11y_label.push_str(", ");
+        a11y_label.push_str(program.name());
+        a11y_label.push(' ');
+        a11y_label.push_str(warning.words());
+    }
     if let Some(runtime) = runtime {
         a11y_label.push_str(", on ");
         a11y_label.push_str(runtime);
@@ -498,7 +511,8 @@ pub fn intent_cards(
 /// The cards the list draws from pre-fetched `intents` and `agents`, against
 /// what `programs` knows of the runtime's programs: its default program, so
 /// a Queued intent's card names its own program when it is not the default,
-/// and their warnings, so a card's dot shows what they block. Each dot is
+/// and their warnings, so a card's dot shows what they block and its meta
+/// and label say why. Each dot is
 /// drawn in `shape`, and each label names `runtime`, when given, after the
 /// state.
 pub fn intent_cards_for(
@@ -760,12 +774,17 @@ pub fn dependency_vm_for(target: Option<&Intent>, item: &Item) -> DependencyVm {
 /// comes before a plan hold of the same program; else the first hold of the
 /// model's limits status that applies to it and its program ([`hold_for`]),
 /// as [`hold_reason`] reads it at `now` in `zone`; else that it waits for a
-/// free agent slot.
+/// free agent slot. Before the limits hold, a program still held (a hold
+/// none of the sentences above words, or one without an end) reads
+/// "Waiting: <program> is held.", and one that cannot run "Waiting:
+/// <program> cannot run.", by the warnings that make its card's dot blocked.
 ///
 /// The status is the last one the model has, also while the app is not
 /// connected, so the reason shown then is the last one known and can be out
 /// of date: a hold that has ended since, or a time that has passed (which
-/// reads with its date).
+/// reads with its date). The model knows no runtime, so the programs'
+/// warnings are read as at this computer: where a program is words a
+/// warning's line, never whether it is warned of.
 pub fn queued_reason(
     model: &ShellModel,
     intent: &Intent,
@@ -774,6 +793,7 @@ pub fn queued_reason(
 ) -> String {
     let intents = model.intents();
     let agents = model.agents();
+    let warnings = program_warnings(model.programs(), &where_of(None), model.limits(), now, zone);
     queued_reason_for(
         &intents,
         &agents,
@@ -783,6 +803,7 @@ pub fn queued_reason(
             sign_ins: model.sign_ins(),
             programs: model.programs(),
             default_program: model.default_program(),
+            warnings: &warnings,
         },
         intent,
         now,
@@ -791,15 +812,36 @@ pub fn queued_reason(
 }
 
 /// What may hold a queued intent besides its dependencies and its folder:
-/// the limits status, the sign-ins overview, the programs status and the
+/// the limits status, the sign-ins overview, the programs status, the
 /// program an intent with none of its own uses (the defaults', while unknown
-/// the default program's).
-#[derive(Debug, Clone, Copy, Default)]
+/// the default program's), and the programs' warnings as the cards' dots
+/// read them ([`RowPrograms::warnings`], from [`program_warnings`]).
+#[derive(Clone, Copy, Default)]
 pub struct Holds<'a> {
     pub limits: Option<&'a LimitsStatus>,
     pub sign_ins: Option<&'a SignInsOverview>,
     pub programs: Option<&'a ProgramsStatus>,
     pub default_program: AgentProgram,
+    pub warnings: &'a [(AgentProgram, ProgramWarning, String)],
+}
+
+/// A warning's line can be the daemon's sentence or name a machine: of the
+/// warnings, only the programs and why each is warned of are printed.
+impl std::fmt::Debug for Holds<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let warnings: Vec<(AgentProgram, ProgramWarning)> = self
+            .warnings
+            .iter()
+            .map(|(program, kind, _)| (*program, *kind))
+            .collect();
+        f.debug_struct("Holds")
+            .field("limits", &self.limits)
+            .field("sign_ins", &self.sign_ins)
+            .field("programs", &self.programs)
+            .field("default_program", &self.default_program)
+            .field("warnings", &warnings)
+            .finish()
+    }
 }
 
 /// [`queued_reason`] from the parts of the model.
@@ -859,6 +901,9 @@ pub fn queued_reason_for(
         .and_then(|entry| waiting_text(entry, holds.limits, now, zone))
     {
         return text;
+    }
+    if let Some(warning) = warning_kind_in(holds.warnings, program) {
+        return format!("Waiting: {} {}.", program.name(), warning.words());
     }
     if let Some(hold) = holds
         .limits
