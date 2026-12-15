@@ -686,7 +686,10 @@ async fn feedback_becomes_an_intent_whose_agent_has_the_files() {
         .into_iter()
         .find(|a| a.id == agent_id)
         .expect("the intent's agent is listed");
-    let in_checkout = agent.worktree_path.join(&outcome.folder).join("issue.md");
+    let in_checkout = agent
+        .primary_copy_folder()
+        .join(&outcome.folder)
+        .join("issue.md");
     assert!(
         in_checkout.is_file(),
         "the agent's checkout has {}",

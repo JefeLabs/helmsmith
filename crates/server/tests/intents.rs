@@ -10,10 +10,10 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::{json, Value};
 use smithagents_core::agent::{
-    AddSourceControl, Agent, AgentProgram, Effort, Isolation, Repo, Role,
+    AddSourceControl, Agent, AgentProgram, Effort, Isolation, Repo, Role, SourceControl,
 };
 use smithagents_core::event::EventKind;
-use smithagents_core::feedback::{FeedbackOrigin, IdeaPackage};
+use smithagents_core::feedback::{FeedbackOrigin, FeedbackSettings, IdeaPackage};
 use smithagents_core::ids::{AgentId, IntentId, ItemId, QuestionId, RepoId};
 use smithagents_core::intent::{
     AgentDefaults, Answer, AnswerInput, ContainerSettings, CreateIntentRequest, Intent,
@@ -22,7 +22,7 @@ use smithagents_core::intent::{
     SeedInput, SeedSource, VersionAuthor,
 };
 use smithagents_core::limits::{
-    Hold, Limits, MemoryReading, PlanStatus, RateLimitReading, TurnUsage, GIB,
+    DiskReading, Hold, Limits, MemoryReading, PlanStatus, RateLimitReading, TurnUsage, GIB,
 };
 use smithagents_core::plugin::RecordRef;
 use smithagents_server::brief::{compose, Place, PLAIN_SYSTEM_APPEND};
@@ -40,13 +40,14 @@ use smithagents_server::polish::MAX_SEED_BYTES;
 use smithagents_server::programs::ProgramServiceHandle;
 use smithagents_server::repo_coord::RepoCoordinator;
 use smithagents_server::service::{AgentService, AgentServiceConfig};
-use smithagents_server::store::{RunKind, Store};
+use smithagents_server::store::{RunKind, Store, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use common::logs::logs;
+use common::sets::ReadOnly;
 
 #[derive(Default)]
 struct Recorder(Mutex<Vec<(IntentId, u8)>>);
@@ -465,6 +466,7 @@ impl Fx {
                 kind: None,
                 repo_id: Some(repo.id),
                 seed: SeedInput::Text("make it faster".into()),
+                more_repo_ids: Vec::new(),
             })
             .await
             .unwrap()
@@ -511,6 +513,7 @@ async fn create_from_chat_tags_source_and_defaults_repo() {
                 from_seq: None,
                 to_seq: None,
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -560,6 +563,7 @@ async fn create_from_unknown_agent_is_agent_not_found() {
                 from_seq: None,
                 to_seq: None,
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -586,6 +590,7 @@ async fn tool_only_chat_is_invalid() {
                 from_seq: None,
                 to_seq: None,
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -612,6 +617,7 @@ async fn bad_range_is_invalid() {
                 from_seq: Some(5),
                 to_seq: Some(2),
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -627,6 +633,7 @@ async fn text_seed_requires_repository() {
             kind: None,
             repo_id: None,
             seed: SeedInput::Text("hello".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -644,6 +651,7 @@ async fn blank_text_seed_is_invalid_and_unknown_repo_not_found() {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("  \n ".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -654,6 +662,7 @@ async fn blank_text_seed_is_invalid_and_unknown_repo_not_found() {
             kind: None,
             repo_id: Some(RepoId::new()),
             seed: SeedInput::Text("hi".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -668,6 +677,7 @@ async fn text_seed_over_the_seed_limit_is_invalid() {
         kind: None,
         repo_id: Some(repo.id),
         seed: SeedInput::Text(text),
+        more_repo_ids: Vec::new(),
     };
     let err = f
         .svc
@@ -711,6 +721,7 @@ async fn explicit_repo_overrides_agent_repo() {
                 from_seq: Some(1),
                 to_seq: Some(1),
             },
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -768,6 +779,7 @@ async fn update_title_and_kind_publishes_event() {
                 kind: Some(IntentKind::Bug),
                 current_behavior: Some("slow".into()),
                 repo_id: None,
+                more_repo_ids: None,
             },
         )
         .await
@@ -991,6 +1003,370 @@ async fn reservations_serialize_per_intent() {
         .await
         .unwrap()
         .unwrap();
+}
+
+// ------------------------------------- the repositories an intent also works in
+
+const INVALID_REPOSITORIES: &str = "The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most 30.";
+
+/// A text intent's request on `primary` that also names `more_repo_ids`.
+fn request(primary: RepoId, more_repo_ids: Vec<RepoId>) -> CreateIntentRequest {
+    CreateIntentRequest {
+        kind: None,
+        repo_id: Some(primary),
+        seed: SeedInput::Text("make it faster".into()),
+        more_repo_ids,
+    }
+}
+
+impl Fx {
+    /// `n` repositories with source control on `main`, stored with no folder on disk: the
+    /// repositories an intent names beside its own are checked in the store alone.
+    async fn stored_repos(&self, n: usize) -> Vec<RepoId> {
+        let mut ids = Vec::with_capacity(n);
+        for k in 0..n {
+            let repo = Repo {
+                id: RepoId::new(),
+                path: self.tmp.path().join(format!("shop-{k}")),
+                source_control: Some(SourceControl::Git {
+                    default_branch: "main".into(),
+                }),
+                created_at: chrono::Utc::now(),
+            };
+            self.store
+                .insert_repo(&repo)
+                .await
+                .unwrap_or_else(|e| panic!("the repository was not stored: {e}"));
+            ids.push(repo.id);
+        }
+        ids
+    }
+
+    /// The repositories intent `id` names beside its own, as stored.
+    async fn stored_more_repos(&self, id: IntentId) -> Vec<RepoId> {
+        self.store
+            .get_intent(id)
+            .await
+            .unwrap_or_else(|e| panic!("the intent was not read: {e}"))
+            .unwrap_or_else(|| panic!("no intent {id}"))
+            .more_repo_ids
+    }
+}
+
+#[tokio::test]
+async fn an_intent_is_made_with_the_repositories_it_also_works_in() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let i = f
+        .svc
+        .create(request(web.id, vec![api.id, meta.id]))
+        .await
+        .unwrap();
+    assert_eq!(i.more_repo_ids, [api.id, meta.id]);
+    assert_eq!(f.stored_more_repos(i.id).await, [api.id, meta.id]);
+}
+
+#[tokio::test]
+async fn a_patch_replaces_the_list_whole_and_its_absence_keeps_it() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let id = f
+        .svc
+        .create(request(web.id, vec![api.id, meta.id]))
+        .await
+        .unwrap()
+        .id;
+    f.finish_polish(id, IntentState::Draft).await;
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![meta.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(i.more_repo_ids, [meta.id]);
+    assert_eq!(f.stored_more_repos(id).await, [meta.id]);
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                title: Some("Faster".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(i.more_repo_ids, [meta.id]);
+    // An empty list names none.
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(Vec::new()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(i.more_repo_ids, Vec::<RepoId>::new());
+}
+
+#[tokio::test]
+async fn repositories_that_cannot_be_named_are_invalid_repositories() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let plain = f.plain_repo("shop-notes").await;
+    let thirty_one = f.stored_repos(31).await;
+    // Each wrong for one reason only.
+    for (case, ids) in [
+        ("an id this runtime does not have", vec![RepoId::new()]),
+        ("a repository with no source control", vec![plain.id]),
+        ("its own repository", vec![web.id]),
+        ("one repository twice", vec![api.id, api.id]),
+        ("thirty-one repositories", thirty_one.clone()),
+    ] {
+        let Err(refused) = f.svc.create(request(web.id, ids)).await else {
+            panic!("an intent naming {case} was made");
+        };
+        assert_eq!(
+            refused.status_and_code(),
+            (axum::http::StatusCode::BAD_REQUEST, "invalid_repositories"),
+            "{case}"
+        );
+        assert_eq!(refused.to_string(), INVALID_REPOSITORIES, "{case}");
+    }
+    assert_eq!(f.svc.list(IntentFilter::default()).await.unwrap().len(), 0);
+    // Thirty are named.
+    let i = f
+        .svc
+        .create(request(web.id, thirty_one[..30].to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(i.more_repo_ids, thirty_one[..30]);
+    // A patch is checked the same way, and one refused changes nothing.
+    f.finish_polish(i.id, IntentState::Draft).await;
+    let refused = f
+        .svc
+        .update(
+            i.id,
+            Patch {
+                more_repo_ids: Some(vec![plain.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.status_and_code(),
+        (axum::http::StatusCode::BAD_REQUEST, "invalid_repositories")
+    );
+    assert_eq!(f.stored_more_repos(i.id).await, thirty_one[..30]);
+}
+
+#[tokio::test]
+async fn a_complete_intent_s_list_is_patched_too() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let id = f
+        .svc
+        .create(request(web.id, vec![api.id]))
+        .await
+        .unwrap()
+        .id;
+    f.finish_polish(id, IntentState::Complete).await;
+
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![api.id, meta.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(i.state, IntentState::Complete);
+    assert_eq!(i.more_repo_ids, [api.id, meta.id]);
+    assert_eq!(f.stored_more_repos(id).await, [api.id, meta.id]);
+}
+
+#[tokio::test]
+async fn a_feedback_intent_s_list_is_patched_as_any_other() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let id = f.svc.create(request(web.id, Vec::new())).await.unwrap().id;
+    f.finish_polish(id, IntentState::Draft).await;
+    // The intent was made of feedback, which it starts from.
+    let mut intent = f.store.get_intent(id).await.unwrap().unwrap();
+    intent.base_branch = Some("feedback/x".into());
+    intent.origin = Some(
+        FeedbackOrigin {
+            folder: "docs/issues/x".into(),
+            branch: "feedback/x".into(),
+            commit: "0".repeat(40),
+            idea: None,
+        }
+        .into(),
+    );
+    f.store.save_intent(&intent).await.unwrap();
+
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![api.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(i.origin.is_some());
+    assert_eq!(i.more_repo_ids, [api.id]);
+    assert_eq!(f.stored_more_repos(id).await, [api.id]);
+}
+
+/// The answer to naming a repository whose stored row cannot be read: as any row the store
+/// cannot read, a fixed sentence, never the parser's.
+const UNREADABLE_NAMED: &str =
+    "corrupt stored value: a repository this intent names cannot be read";
+
+#[tokio::test]
+async fn naming_a_repository_whose_row_cannot_be_read_answers_without_the_row_s_text() {
+    let _logs = logs();
+    let f = file_fx(false).await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let id = f
+        .svc
+        .create(request(web.id, vec![meta.id]))
+        .await
+        .unwrap()
+        .id;
+    f.finish_polish(id, IntentState::Draft).await;
+    write_unreadable(&f, &api).await;
+
+    let made = f.svc.create(request(web.id, vec![api.id])).await;
+    let patched = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![api.id]),
+                ..Default::default()
+            },
+        )
+        .await;
+    // As its own repository too.
+    let made_on_it = f.svc.create(request(api.id, Vec::new())).await;
+    let moved_to_it = f
+        .svc
+        .update(
+            id,
+            Patch {
+                repo_id: Some(api.id),
+                ..Default::default()
+            },
+        )
+        .await;
+
+    for refused in [
+        made.map(|_| ()),
+        patched.map(|_| ()),
+        made_on_it.map(|_| ()),
+        moved_to_it.map(|_| ()),
+    ] {
+        let refused = refused.expect_err("a row that cannot be read is not usable");
+        assert_eq!(
+            refused.status_and_code(),
+            (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+        );
+        assert_eq!(refused.to_string(), UNREADABLE_NAMED);
+    }
+    assert_eq!(f.stored_more_repos(id).await, [meta.id]);
+    let named = logs().lines_with(&[&api.id.to_string(), "cannot be read"]);
+    assert!(!named.is_empty(), "the row is logged by its id");
+    assert!(
+        named.iter().all(|line| !line.contains("unknown variant")),
+        "the parser's text is logged: {named:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_primary_leaves_the_list_and_the_rest_stay() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let id = f
+        .svc
+        .create(request(web.id, vec![api.id, meta.id]))
+        .await
+        .unwrap()
+        .id;
+    f.finish_polish(id, IntentState::Draft).await;
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                repo_id: Some(api.id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!((i.repo_id, i.more_repo_ids), (api.id, vec![meta.id]));
+    assert_eq!(f.stored_more_repos(id).await, [meta.id]);
+    // A list given with a move is checked against the primary the patch leaves: it may
+    // name the one it leaves, not the new one.
+    let refused = f
+        .svc
+        .update(
+            id,
+            Patch {
+                repo_id: Some(web.id),
+                more_repo_ids: Some(vec![web.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "invalid_repositories");
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                repo_id: Some(web.id),
+                more_repo_ids: Some(vec![api.id, meta.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (i.repo_id, i.more_repo_ids),
+        (web.id, vec![api.id, meta.id])
+    );
 }
 
 // ------------------------------------------------------------ polish (Task 6)
@@ -1288,6 +1664,7 @@ async fn polish_model_is_passed_to_the_harness() {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("x".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -1756,6 +2133,326 @@ async fn send_with_every_limit_off_reads_nothing_of_the_limits() {
     assert_eq!(f.svc.send(x.id).await.unwrap().state, IntentState::Sent);
 }
 
+#[tokio::test]
+async fn an_intent_waits_while_a_repository_of_its_set_is_under_the_disk_floor() {
+    let f = real_fx().await;
+    let (web, api) = (f.repo("shop-web").await, f.repo("shop-api").await);
+    f.probe.set_disks(Some(DiskReading {
+        available_bytes: 500 * GIB,
+        total_bytes: 1000 * GIB,
+    }));
+    f.probe.set_disk(
+        &api.path,
+        Some(DiskReading {
+            available_bytes: GIB,
+            total_bytes: 1000 * GIB,
+        }),
+    );
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap();
+    let mut both = f.complete_intent(&web, None, None).await;
+    both.more_repo_ids = vec![api.id];
+    f.store.save_intent(&both).await.unwrap();
+    assert_eq!(
+        f.svc.send(both.id).await.unwrap().state,
+        IntentState::Queued
+    );
+    // An intent of the same repository that does not name shop-api is not held by its disk.
+    let alone = f.complete_intent(&web, None, None).await;
+    assert_eq!(f.svc.send(alone.id).await.unwrap().state, IntentState::Sent);
+}
+
+#[tokio::test]
+async fn an_intent_waits_while_the_runtime_s_meta_is_under_the_disk_floor() {
+    let f = real_fx().await;
+    let (web, meta) = (f.repo("shop-web").await, f.repo("shop-meta").await);
+    f.probe.set_disks(Some(DiskReading {
+        available_bytes: 500 * GIB,
+        total_bytes: 1000 * GIB,
+    }));
+    f.probe.set_disk(
+        &meta.path,
+        Some(DiskReading {
+            available_bytes: GIB,
+            total_bytes: 1000 * GIB,
+        }),
+    );
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap();
+    // shop-meta chosen as META in Feedback's setting (of two repositories with source control,
+    // none is META by being the only one): every set has it, named or not.
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+
+    let x = f.complete_intent(&web, None, None).await;
+
+    assert_eq!(f.svc.send(x.id).await.unwrap().state, IntentState::Queued);
+}
+
+/// Writes the stored row of `repo` as a later build could, with a kind of source control this
+/// build does not read, through a connection of its own to the database file of `f` (a
+/// `file_fx`).
+async fn write_unreadable(f: &Fx, repo: &Repo) {
+    let raw = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(f.tmp.path().join("smithagents.db")),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("no connection: {e}"));
+    sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+        .bind(r#"{"jj":{"default_branch":"main"}}"#)
+        .bind(repo.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not written: {e}"));
+}
+
+/// Every disk of `f` with 500 GiB free of 1000 but `low`'s, with 1 GiB, read once the rows of
+/// `unreadable` cannot be read; then the disk floor at 10 GiB.
+async fn a_low_disk_past_unreadable_rows(f: &Fx, low: &Repo, unreadable: &[&Repo]) {
+    f.probe.set_disks(Some(DiskReading {
+        available_bytes: 500 * GIB,
+        total_bytes: 1000 * GIB,
+    }));
+    f.probe.set_disk(
+        &low.path,
+        Some(DiskReading {
+            available_bytes: GIB,
+            total_bytes: 1000 * GIB,
+        }),
+    );
+    for repo in unreadable {
+        write_unreadable(f, repo).await;
+    }
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the floor was not set: {e:?}"));
+}
+
+/// Whether `sent`, a Send's answer, is an intent that waits with no start error.
+fn waits(sent: &Result<Intent, IntentError>) -> bool {
+    matches!(sent, Ok(i) if i.state == IntentState::Queued && i.last_start_error.is_none())
+}
+
+#[tokio::test]
+async fn an_intent_with_a_repository_that_cannot_be_read_waits_while_a_disk_is_low() {
+    let f = file_fx(true).await;
+    let (web, api, docs) = (
+        f.repo("shop-web").await,
+        f.repo("shop-api").await,
+        f.repo("shop-docs").await,
+    );
+    let mut named = f.complete_intent(&web, None, None).await;
+    named.more_repo_ids = vec![api.id];
+    f.store.save_intent(&named).await.unwrap();
+    let own = f.complete_intent(&api, None, None).await;
+    // shop-api's row cannot be read; shop-docs's disk is under the floor.
+    a_low_disk_past_unreadable_rows(&f, &docs, &[&api]).await;
+
+    // Neither passes the floor by leaving shop-api out: one names it among its other
+    // repositories, the other is of it. Each waits, as an intent of a low disk does.
+    for x in [named, own] {
+        let sent = f.svc.send(x.id).await;
+        assert!(waits(&sent), "{sent:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_intent_that_would_make_a_set_waits_while_meta_cannot_be_read_and_a_disk_is_low() {
+    let f = file_fx(true).await;
+    let (web, meta, docs) = (
+        f.repo("shop-web").await,
+        f.repo("shop-meta").await,
+        f.repo("shop-docs").await,
+    );
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    // It names no other repository: its set would be shop-web and META.
+    let x = f.complete_intent(&web, None, None).await;
+    a_low_disk_past_unreadable_rows(&f, &docs, &[&meta]).await;
+
+    let sent = f.svc.send(x.id).await;
+
+    assert!(waits(&sent), "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_set_with_a_repository_whose_row_cannot_be_read_is_refused_by_its_code() {
+    let _logs = logs();
+    let f = file_fx(true).await;
+    let (web, api) = (f.repo("shop-web").await, f.repo("shop-api").await);
+    let mut x = f.complete_intent(&web, None, None).await;
+    x.more_repo_ids = vec![api.id];
+    f.store.save_intent(&x).await.unwrap();
+    write_unreadable(&f, &api).await;
+    // The disk floor is set, and no disk can be read: nothing holds the start.
+    f.probe.set_disks(None);
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap();
+
+    let refused = f.svc.send(x.id).await.unwrap_err();
+
+    assert_eq!(
+        refused.status_and_code(),
+        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+    );
+    assert_eq!(refused.to_string(), UNREADABLE_NAMED);
+    let now = f.svc.get(x.id).await.unwrap();
+    assert_eq!(
+        now.last_start_error.as_deref(),
+        Some(format!("could not start the agent: {UNREADABLE_NAMED}").as_str())
+    );
+    assert!(f.store.list_agents(true).await.unwrap().is_empty());
+    assert!(!f.paths.unit_dir(&UnitKey::Intent(x.id)).exists());
+    let lines = logs().lines_with(&[&api.id.to_string(), "cannot be read"]);
+    assert!(!lines.is_empty(), "the row is logged by its id");
+    assert!(
+        lines.iter().all(|line| !line.contains("unknown variant")),
+        "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_named_repository_that_cannot_be_read_is_warned_of_once_by_its_starts() {
+    let _logs = logs();
+    let f = file_fx(true).await;
+    let (web, api) = (f.repo("shop-web").await, f.repo("shop-api").await);
+    let mut x = f.complete_intent(&web, None, None).await;
+    x.more_repo_ids = vec![api.id];
+    f.store.save_intent(&x).await.unwrap();
+    write_unreadable(&f, &api).await;
+
+    for _ in 0..2 {
+        let refused = f.svc.start(x.id).await.unwrap_err();
+        assert_eq!(refused.to_string(), UNREADABLE_NAMED);
+    }
+
+    // The second start meets the start error the first recorded.
+    let lines = logs().lines_with(&[
+        &api.id.to_string(),
+        "a repository an intent names cannot be read",
+    ]);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("WARN"), "{lines:?}");
+    assert!(lines[1].contains("DEBUG"), "{lines:?}");
+}
+
+#[tokio::test]
+async fn meta_whose_row_cannot_be_read_is_left_out_of_the_set() {
+    let _logs = logs();
+    let f = file_fx(true).await;
+    let (web, meta) = (f.repo("shop-web").await, f.repo("shop-meta").await);
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    let x = f.complete_intent(&web, None, None).await;
+    write_unreadable(&f, &meta).await;
+
+    let sent = f.svc.send(x.id).await.unwrap();
+
+    assert_eq!(sent.state, IntentState::Sent);
+    let agent = f
+        .store
+        .get_agent(sent.agent_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let names: Vec<&str> = agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert!(agent.has_set, "the agent works in a set");
+    assert_eq!(names, ["shop-web"]);
+    let lines = logs().lines_with(&[&meta.id.to_string(), "cannot be read"]);
+    assert!(!lines.is_empty(), "the row is logged by its id");
+}
+
+#[tokio::test]
+async fn a_repository_that_cannot_be_read_holds_no_other_intent_at_the_disk_floor() {
+    let f = file_fx(true).await;
+    let (web, api, docs) = (
+        f.repo("shop-web").await,
+        f.repo("shop-api").await,
+        f.repo("shop-docs").await,
+    );
+    // No META is chosen, and two of the rows that can be read have source control: none is
+    // META, whatever shop-api's row holds.
+    let alone = f.complete_intent(&web, None, None).await;
+    let mut on_docs = f.complete_intent(&web, None, None).await;
+    on_docs.more_repo_ids = vec![docs.id];
+    f.store.save_intent(&on_docs).await.unwrap();
+    a_low_disk_past_unreadable_rows(&f, &docs, &[&api]).await;
+
+    // shop-docs's disk is read past shop-api's row, and holds the intent that names it.
+    let sent = f.svc.send(on_docs.id).await;
+    assert!(waits(&sent), "{sent:?}");
+    // An intent whose repositories can all be read is judged by them alone, and starts.
+    let sent = f.svc.send(alone.id).await;
+    assert!(
+        matches!(&sent, Ok(i) if i.state == IntentState::Sent),
+        "{sent:?}"
+    );
+}
+
 /// Pass 1 fails with whatever is scripted (or panics); retry then succeeds.
 async fn fail_pass_one_then_retry(f: &Fx, repo: &Repo) {
     let mut sub = f.bus.subscribe(None).unwrap();
@@ -1906,6 +2603,7 @@ async fn every_intents_polish_runs_in_its_repositorys_folder() {
             from_seq: None,
             to_seq: None,
         },
+        more_repo_ids: Vec::new(),
     };
     let feedback = FeedbackOrigin {
         folder: "docs/issues/x".into(),
@@ -2280,6 +2978,7 @@ async fn pass_two_sees_same_repo_candidates_and_skip_marker() {
                     kind: None,
                     repo_id: Some(repo),
                     seed: SeedInput::Text("other".into()),
+                    more_repo_ids: Vec::new(),
                 })
                 .await
                 .unwrap();
@@ -2524,6 +3223,7 @@ async fn dropped_answer_calls_never_strand_pass_two() {
                 kind: None,
                 repo_id: Some(repo.id),
                 seed: SeedInput::Text("x".into()),
+                more_repo_ids: Vec::new(),
             })
             .await
             .unwrap();
@@ -2599,6 +3299,7 @@ async fn dropped_create_and_retry_calls_never_strand_polishing() {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("x".into()),
+            more_repo_ids: Vec::new(),
         })
     };
     let starts = |id: IntentId, pass: u8| {
@@ -3112,6 +3813,7 @@ async fn create_with_a_kind_survives_pass_one() {
             kind: Some(IntentKind::Maintenance),
             repo_id: Some(repo.id),
             seed: SeedInput::Text("tidy the build".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -3129,6 +3831,7 @@ async fn create_with_a_kind_survives_pass_one() {
             kind: Some(IntentKind::Maintenance),
             repo_id: Some(repo.id),
             seed: SeedInput::Text("tidy more".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -3152,6 +3855,7 @@ async fn a_kind_patched_after_a_failed_pass_one_survives_the_retry() {
             kind: Some(IntentKind::Bug),
             repo_id: Some(repo.id),
             seed: SeedInput::Text("the build breaks".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap();
@@ -3286,6 +3990,7 @@ impl Fx {
                     kind: None,
                     repo_id: Some(repo.id),
                     seed: SeedInput::Text("make it faster".into()),
+                    more_repo_ids: Vec::new(),
                 },
                 extras,
             )
@@ -3364,7 +4069,10 @@ async fn send_starts_the_agent_from_the_base_branch() {
         .unwrap();
     assert_eq!(agent.branch, Some(format!("intent/{}", x.slug)));
     assert_eq!(agent.branch.as_deref(), Some("intent/fix-the-zoom"));
-    assert!(agent.worktree_path.join("docs/issues/x/issue.md").is_file());
+    assert!(agent
+        .primary_copy_folder()
+        .join("docs/issues/x/issue.md")
+        .is_file());
     let ancestor = [
         "merge-base",
         "--is-ancestor",
@@ -3381,7 +4089,9 @@ async fn send_starts_the_agent_from_the_base_branch() {
     // The brief tells the agent where the evidence is.
     let first = f.first_message(&agent).await;
     assert!(
-        first.contains("## Evidence\n\nThe feedback files are in `docs/issues/x/` on this branch."),
+        first.contains(
+            "## Evidence\n\nThe feedback files are in `r1/docs/issues/x/` on this branch."
+        ),
         "{first}"
     );
 }
@@ -3420,7 +4130,10 @@ async fn a_missing_base_branch_is_a_start_error() {
         .await
         .unwrap()
         .unwrap();
-    assert!(agent.worktree_path.join("docs/issues/x/issue.md").is_file());
+    assert!(agent
+        .primary_copy_folder()
+        .join("docs/issues/x/issue.md")
+        .is_file());
 }
 
 #[tokio::test]
@@ -3440,7 +4153,8 @@ async fn an_intent_without_a_base_branch_starts_from_the_default_branch() {
         .unwrap()
         .unwrap();
     assert_eq!(agent.branch.as_deref(), Some("intent/fix-the-zoom"));
-    assert!(!agent.worktree_path.join("docs").exists());
+    assert!(agent.primary_copy_folder().join(".git").exists());
+    assert!(!agent.primary_copy_folder().join("docs").exists());
     assert_eq!(
         git_out(&dir, &["rev-parse", agent.branch.as_deref().unwrap()]),
         git_out(&dir, &["rev-parse", "refs/heads/main"])
@@ -3567,6 +4281,7 @@ fn text_request(repo: &Repo) -> CreateIntentRequest {
         kind: None,
         repo_id: Some(repo.id),
         seed: SeedInput::Text("make it faster".into()),
+        more_repo_ids: Vec::new(),
     }
 }
 
@@ -3800,20 +4515,14 @@ async fn a_fixed_dependency_keeps_the_intent_in_its_repository() {
 
 #[tokio::test]
 async fn a_base_branch_that_cannot_be_checked_out_is_a_fixed_sentence() {
-    // A-M7: git's words (here a path) never reach the start error. Both
-    // worktree directories the start tries are in the way.
+    // git's words (here a path) never reach the start error. The primary copy cannot be
+    // made: the repository's `.git/worktrees` may not be written, so git cannot register it.
     let f = real_fx().await;
-    let (repo, _dir) = f.feedback_repo().await;
+    let (repo, dir) = f.feedback_repo().await;
     let x = f.complete_intent(&repo, Some("feedback/x"), None).await;
-    let hex = x.id.0.simple().to_string();
-    for name in [
-        "intent-fix-the-zoom".to_owned(),
-        format!("intent-fix-the-zoom-{}", &hex[..6]),
-    ] {
-        let taken = f.paths.repo_worktrees_dir(&repo).join(name);
-        std::fs::create_dir_all(&taken).unwrap();
-        std::fs::write(taken.join("LEAK.txt"), "in the way").unwrap();
-    }
+    let registry = dir.join(".git/worktrees");
+    std::fs::create_dir_all(&registry).unwrap();
+    let _read_only = ReadOnly::new(registry);
 
     let err = f.svc.send(x.id).await.unwrap_err();
 
@@ -3942,9 +4651,133 @@ async fn an_intent_on_a_plain_repository_starts_in_place() {
     );
     assert_eq!(
         f.first_message(&agent).await,
-        compose(&x, &[], Place::Folder).first_message
+        compose(&x, &[], Place::Folder, &[]).first_message
     );
     assert!(!repo.path.join(".git").exists());
+}
+
+#[tokio::test]
+async fn an_agent_with_no_set_is_told_of_the_other_repositories_its_intent_names() {
+    let f = real_fx().await;
+    let notes = f.plain_repo("shop-notes").await;
+    let api = f.repo("shop-api").await;
+    let docs = f.repo("shop-docs").await;
+    let mut x = f.complete_intent(&notes, None, None).await;
+    x.more_repo_ids = vec![api.id, docs.id];
+    f.store.save_intent(&x).await.unwrap();
+
+    let sent = f.svc.send(x.id).await.unwrap();
+
+    assert_eq!(sent.state, IntentState::Sent);
+    assert_eq!(
+        f.store
+            .agent_system_prompt_append(sent.agent_id.unwrap())
+            .await
+            .unwrap(),
+        Some(format!("{PLAIN_SYSTEM_APPEND} This intent also names other repositories (shop-api, shop-docs). They are not in this folder: work here only, and say what each of them would need."))
+    );
+}
+
+#[tokio::test]
+async fn a_start_names_the_other_repositories_it_can_read() {
+    let f = file_fx(true).await;
+    let notes = f.plain_repo("shop-notes").await;
+    let api = f.repo("shop-api").await;
+    let docs = f.repo("shop-docs").await;
+    let mut x = f.complete_intent(&notes, None, None).await;
+    x.more_repo_ids = vec![api.id, docs.id];
+    f.store.save_intent(&x).await.unwrap();
+    write_unreadable(&f, &docs).await;
+
+    let sent = f.svc.send(x.id).await.unwrap();
+
+    assert_eq!(sent.state, IntentState::Sent);
+    assert_eq!(
+        f.store
+            .agent_system_prompt_append(sent.agent_id.unwrap())
+            .await
+            .unwrap(),
+        Some(format!("{PLAIN_SYSTEM_APPEND} This intent also names other repositories (shop-api). They are not in this folder: work here only, and say what each of them would need."))
+    );
+}
+
+#[tokio::test]
+async fn polish_is_told_of_the_other_repositories_of_the_intent_s_set() {
+    let f = real_fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let notes = f.plain_repo("shop-notes").await;
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    // META is named once, also when the intent names it; never for an intent on META itself, nor
+    // for an intent on a folder with no source control, which gets no set.
+    let cases = [
+        (&web, vec![api.id, meta.id], Some("(shop-api, shop-meta)")),
+        (&web, vec![], Some("(shop-meta)")),
+        (&meta, vec![api.id], Some("(shop-api)")),
+        (&notes, vec![api.id], None),
+    ];
+    for (primary, more, names) in cases {
+        let before = f.h.calls().len();
+        f.h.script(vec![pass1("Fix the zoom", 0), pass2(&[])]);
+        let i = f.svc.create(request(primary.id, more)).await.unwrap();
+        f.wait_phase(i.id, Phase::Review).await;
+
+        let calls = f.h.calls();
+        assert_eq!(calls.len(), before + 2, "{names:?}");
+        for call in &calls[before..] {
+            match names {
+                Some(names) => assert!(
+                    call.prompt.contains(&format!("This intent also concerns other repositories {names}: they are not in this folder")),
+                    "{names}: {}",
+                    call.prompt
+                ),
+                None => assert!(!call.prompt.contains("also concerns"), "{}", call.prompt),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn polish_reads_past_a_repository_that_cannot_be_read() {
+    let f = file_fx(true).await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    write_unreadable(&f, &meta).await;
+    f.h.script(vec![pass1("Fix the zoom", 0), pass2(&[])]);
+
+    let i = f.svc.create(request(web.id, vec![api.id])).await.unwrap();
+
+    // Both passes run, and name what can be read: META's row cannot be, so it is left out.
+    assert_eq!(f.wait_phase(i.id, Phase::Review).await.phase, Phase::Review);
+    let calls = f.h.calls();
+    assert_eq!(calls.len(), 2);
+    for call in &calls {
+        assert!(
+            call.prompt
+                .contains("This intent also concerns other repositories (shop-api): they"),
+            "{}",
+            call.prompt
+        );
+    }
 }
 
 /// The origin of an intent made from a GitHub issue.
@@ -4074,7 +4907,7 @@ async fn an_intent_from_a_record_is_not_a_feedback_intent() {
     assert_eq!(agent.worktree_path, repo.path);
     assert_eq!(
         f.first_message(&agent).await,
-        compose(&x, &[], Place::Folder).first_message
+        compose(&x, &[], Place::Folder, &[]).first_message
     );
 }
 
@@ -4394,6 +5227,7 @@ mod agent_env {
             kind: None,
             repo_id: Some(repo.id),
             seed: SeedInput::Text("make it faster".into()),
+            more_repo_ids: Vec::new(),
         }
     }
 
@@ -4462,6 +5296,7 @@ mod agent_env {
             let intent = Intent {
                 id: IntentId::new(),
                 repo_id: repo.id,
+                more_repo_ids: Vec::new(),
                 slug: slug.into(),
                 state: IntentState::Complete,
                 phase: Phase::Review,
@@ -5086,12 +5921,19 @@ mod agent_env {
 
         assert_eq!(err.status_and_code().1, "branch_exists");
         let start_error = fx.get(x.id).await.last_start_error.unwrap();
-        assert!(start_error.contains(slug), "{start_error}");
+        assert_eq!(
+            start_error,
+            format!(
+                "r1 cannot be set up: its branch intent/{slug}-{} is already there for other \
+                 work. Make a new intent to work on another branch.",
+                &hex[..6]
+            )
+        );
         let id = format!("intent_id={}", x.id);
         assert_eq!(
             logs.lines_with(&[
                 &id,
-                "could not start the intent's agent: git failed: branch_exists"
+                "could not start the intent's agent: refused: branch_exists"
             ])
             .len(),
             1

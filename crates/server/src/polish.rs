@@ -14,6 +14,7 @@ use smithagents_core::intent::{
 };
 use smithagents_core::text::line;
 
+use crate::brief::name_text;
 use crate::harness::StructuredRequest;
 use crate::secrets::AgentEnv;
 
@@ -166,6 +167,20 @@ fn with_seed_note(prompt: String, intent: &Intent) -> String {
     }
 }
 
+/// `prompt` with the note of an intent whose set has other repositories
+/// (`others`, their folder names, each as [`name_text`] writes it) last:
+/// they are not in the folder the passes read. `prompt` as it is with none.
+fn with_others_note(prompt: String, others: &[String]) -> String {
+    if others.is_empty() {
+        return prompt;
+    }
+    let names: Vec<String> = others.iter().map(|name| name_text(name)).collect();
+    format!(
+        "{prompt}\n\nThis intent also concerns other repositories ({}): they are not in this folder, so do not judge a criterion about them impossible because their files are not here.",
+        names.join(", ")
+    )
+}
+
 /// Whether the intent prepares an idea package instead of implementing.
 fn is_idea(intent: &Intent) -> bool {
     intent.feedback_origin().is_some_and(|o| o.idea.is_some())
@@ -288,10 +303,12 @@ pub fn pass2_schema() -> Value {
 }
 
 /// Pass 1's request, given `env`, the agent's environment resolved for
-/// this pass.
+/// this pass, and `others`, the folder names of the other repositories of
+/// the intent's set ([`with_others_note`]).
 pub fn pass1_request(
     intent: &Intent,
     repo_root: &Path,
+    others: &[String],
     program: AgentProgram,
     model: Option<String>,
     effort: Option<Effort>,
@@ -321,6 +338,7 @@ the code; return an empty list when nothing is unclear.",
     } else {
         with_seed_note(prompt, intent)
     };
+    let prompt = with_others_note(prompt, others);
     request(
         prompt,
         repo_root,
@@ -345,10 +363,13 @@ fn answer_text(q: &Question) -> String {
 }
 
 /// Pass 2's request, given `env`, the agent's environment resolved for
-/// this pass.
+/// this pass, and `others`, the folder names of the other repositories of
+/// the intent's set ([`with_others_note`]).
+#[allow(clippy::too_many_arguments)]
 pub fn pass2_request(
     intent: &Intent,
     repo_root: &Path,
+    others: &[String],
     program: AgentProgram,
     model: Option<String>,
     effort: Option<Effort>,
@@ -424,6 +445,7 @@ list when there are none. Where a question has no answer, assume reasonable defa
     } else {
         with_seed_note(prompt, intent)
     };
+    let prompt = with_others_note(prompt, others);
     request(
         prompt,
         repo_root,

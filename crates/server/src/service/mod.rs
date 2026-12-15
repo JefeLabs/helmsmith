@@ -62,10 +62,22 @@ pub(super) const STREAM_ENDED: &str = "stream ended before the turn completed";
 pub(super) const EXIT_GRACE: Duration = Duration::from_secs(5);
 
 /// Optional settings for `create_agent_with`.
+///
+/// Which agents work in a set of working copies: an agent with no sandbox
+/// and not in a container, of a repository with source control, with no
+/// `intent_id`, no `branch`, and either no `base` or a commit given to
+/// `create_agent_at` (an agent made from a branch), is a chat agent and works
+/// in a working copy of every repository with source control of the runtime,
+/// in a session of its own. An agent whose caller fixed `branch`, or gave
+/// `base` with no commit, a plain repository's agent and an intent's agent
+/// get one folder or worktree.
 #[derive(Debug, Default, Clone)]
 pub struct CreateAgentOptions {
     pub branch: Option<String>,
     pub intent_id: Option<IntentId>,
+    /// Saved with the agent and passed with every turn. A chat agent in a
+    /// set ignores it: its append is its set's own text, naming its working
+    /// copies. An intent's agent keeps its own.
     pub system_prompt_append: Option<String>,
     /// The local branch to start from (read as `refs/heads/<base>`, never
     /// fetched); `None`: the repository's default branch. The caller checks
@@ -575,6 +587,7 @@ mod key_source;
 mod parts;
 mod repos;
 mod sandboxes;
+mod sets;
 mod turn;
 
 #[cfg(all(test, feature = "test-util"))]
@@ -596,3 +609,4 @@ pub use sandboxes::{
     program_unsupported as sandbox_program_unsupported, sign_in_not_carried,
     AFTER_TURN_WHEN_STOPPING, NOT_FOR_CONTAINER, SIGN_IN_NEEDS_VARIABLE,
 };
+pub(crate) use sets::SetPlan;

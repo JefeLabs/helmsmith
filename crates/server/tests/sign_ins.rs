@@ -434,6 +434,9 @@ impl Fx {
             sandbox: None,
             model: None,
             effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set: false,
         };
         store
             .insert_agent(&agent)

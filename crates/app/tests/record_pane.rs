@@ -20,7 +20,9 @@
 //! and a failed or slow one draws no button. It asks first, and "Start agent"
 //! sends one start, for the record, branch and repository the question
 //! named; the agent's chat opens while its record is still shown, and a
-//! refusal or no answer says what to do.
+//! refusal or no answer says what to do. A start that will make the agent's
+//! working copies of every repository of the runtime is waited for as long
+//! as New agent waits for one.
 //!
 //! Every shell here is offline, its tool commands a [`FakeTools`] and its
 //! clock fixed at noon UTC; the GitHub plugin's records changed at
@@ -59,7 +61,7 @@ use smithagents_app::record_actions_vm::{
 use smithagents_app::shell::{Shell, ShellOptions, RECORD_PANEL};
 use smithagents_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
 use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::NOT_CONNECTED_TEXT;
+use smithagents_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT};
 use smithagents_app::views::intents::DETAIL_TITLE_ID;
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::record_pane::{
@@ -75,7 +77,9 @@ use smithagents_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
 use smithagents_core::agent::{Agent, Repo, RepoMatch, SourceControl};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{Intent, IntentOrigin, IntentState, Phase, RecordIntentRequest};
+use smithagents_core::intent::{
+    AgentDefaults, Intent, IntentOrigin, IntentState, Phase, RecordIntentRequest,
+};
 use smithagents_core::plugin::{FieldInfo, PluginState, PluginStatus, RecordRef, ResourceItem};
 
 const NOW: &str = "2026-11-29T12:00:00Z";
@@ -2883,4 +2887,42 @@ fn a_start_that_fails_or_gets_no_answer_says_what_to_do(cx: &mut TestAppContext)
     );
     assert_eq!(notice(cx, window).as_deref(), Some(START_AGENT_SILENT_TEXT));
     assert_eq!(tools.agent_starts().len(), 5);
+}
+
+#[gpui_kit::test]
+fn a_start_that_makes_working_copies_waits_as_long_as_new_agent_does(cx: &mut TestAppContext) {
+    let (opened, _repo) = start_offered(
+        cx,
+        "fix-save",
+        ShellOptions {
+            command_timeout: Some(Duration::from_secs(5)),
+            ..Default::default()
+        },
+    );
+    let window = opened.window;
+    // By the runtime's defaults the agent works in a worktree with no sandbox: the daemon
+    // makes its working copies of every repository before it answers.
+    dispatch(
+        cx,
+        &opened,
+        Action::AgentDefaultsLoaded(AgentDefaults::default()),
+    );
+
+    start_agent(cx, window);
+    cx.executor().advance_clock(Duration::from_secs(6));
+    frame(cx, window);
+    assert_eq!(
+        disabled(cx, window, start_button()),
+        Some(true),
+        "still waiting past the command timeout"
+    );
+    assert_eq!(notice(cx, window), None);
+    cx.executor()
+        .advance_clock(CONTAINER_COMMAND_TIMEOUT - Duration::from_secs(7));
+    frame(cx, window);
+    assert_eq!(notice(cx, window), None);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    frame(cx, window);
+    assert_eq!(notice(cx, window).as_deref(), Some(START_AGENT_SILENT_TEXT));
+    assert_eq!(opened.tools.agent_starts().len(), 1);
 }

@@ -55,6 +55,9 @@ fn agent(name: &str) -> Agent {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     }
 }
 
@@ -2074,7 +2077,11 @@ mod settings_pane {
                 "folder_busy",
                 "Another agent is working in this folder.",
             ),
-            (409, "repo_in_use", "Close this repository's agents first."),
+            (
+                409,
+                "repo_in_use",
+                "Close the agents and resolve the intents that use this repository first.",
+            ),
             (
                 409,
                 "repo_overlaps",
@@ -2557,15 +2564,36 @@ fn a_create_of_a_container_agent_waits_the_container_timeout() {
         create_wait(None, true, Some(&container), short),
         CONTAINER_COMMAND_TIMEOUT
     );
-    assert_eq!(create_wait(None, true, Some(&worktree), short), short);
+    // A worktree agent of a repository with source control works in a set, made as long.
+    assert_eq!(
+        create_wait(None, true, Some(&worktree), short),
+        CONTAINER_COMMAND_TIMEOUT
+    );
     assert_eq!(
         create_wait(Some(Isolation::Worktree), true, Some(&container), short),
-        short
+        CONTAINER_COMMAND_TIMEOUT
     );
     assert_eq!(
         create_wait(None, false, Some(&container), short),
         short,
         "a repository without source control: its agent works in its folder under any default"
+    );
+}
+
+#[test]
+fn a_worktree_agent_waits_as_long_as_a_container() {
+    use std::time::Duration;
+    let worktree = defaults_with(Isolation::Worktree);
+    let t = Duration::from_secs(30);
+    assert_eq!(
+        create_wait_placed(None, None, true, Some(&worktree), t),
+        CONTAINER_COMMAND_TIMEOUT
+    );
+    assert_eq!(create_wait_placed(None, None, false, Some(&worktree), t), t);
+    assert_eq!(
+        create_wait_placed(None, None, true, None, t),
+        t,
+        "no defaults loaded: today's wait"
     );
 }
 
@@ -2710,15 +2738,17 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
         wait(None, Some(SandboxChoice::DockerSandboxes), false, &none),
         SANDBOX_CREATE_TIMEOUT
     );
+    // A sandboxed agent gets no set.
     assert_eq!(
         wait(None, Some(SandboxChoice::StrandsBox), true, &none),
         Duration::from_secs(60)
     );
     let docker = sandbox_default(Some(SandboxKind::DockerSandboxes));
     assert_eq!(wait(None, None, true, &docker), SANDBOX_CREATE_TIMEOUT);
+    // No sandbox chosen over the default: a worktree agent in a set.
     assert_eq!(
         wait(None, Some(SandboxChoice::None), true, &docker),
-        Duration::from_secs(60)
+        CONTAINER_COMMAND_TIMEOUT
     );
     assert_eq!(
         wait(Some(Isolation::Container), None, true, &docker),

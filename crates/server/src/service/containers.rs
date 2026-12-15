@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use smithagents_core::agent::{AgentProgram, DeliverAnswer, Delivery, CONTAINER_CLONE_TIMEOUT};
+use smithagents_core::ids::WorkSessionId;
 use smithagents_core::program::ImageState;
 use smithagents_plugin_protocol::is_host_name;
 
@@ -611,6 +612,10 @@ impl AgentService {
             sandbox: None,
             model: None,
             effort: None,
+            // An agent with no intent works in a session of its own.
+            work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
+            working_copies: Vec::new(),
+            has_set: false,
         };
         // Source control can be switched off while the clone ran (no row
         // held the repository then): read the repository again under the
@@ -637,10 +642,10 @@ impl AgentService {
             return Err(e);
         }
         drop(making);
-        self.inner
-            .bus
-            .publish(EventKind::AgentCreated(agent.clone()));
-        Ok(agent)
+        // The row is saved: a failed read-back takes nothing back.
+        let intent_base = opts.intent_id.and(opts.base.as_deref());
+        let copy = super::agents::copy_with_base(&checked.repo, &agent, intent_base);
+        Ok(self.publish_created(agent, vec![copy]).await)
     }
 
     /// Checks 1 to 8, in the design's order. With no program service

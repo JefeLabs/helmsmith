@@ -60,7 +60,10 @@ impl AgentService {
     /// returns the repository as it then is; asking for what it already has
     /// changes nothing.
     ///
-    /// Refused while an agent of the repository is not closed (`RepoInUse`).
+    /// Refused while the repository is in use (`RepoInUse`): an agent of it
+    /// is not closed, an agent that is not closed works in a copy of it, or
+    /// an intent that is not Resolved names it among its other repositories
+    /// ([`crate::store::Store::repo_in_use`]).
     /// Turning on needs the folder to be the root of a git repository
     /// (`NotRepoRoot` for one inside it). Turning off is refused when the
     /// folder would then overlap another repository or the daemon's home, as

@@ -293,7 +293,10 @@ async fn chat_flow_end_to_end() {
             agent.worktree_path.display()
         );
         assert_eq!(
-            git(&agent.worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            git(
+                &agent.primary_copy_folder(),
+                &["rev-parse", "--abbrev-ref", "HEAD"]
+            ),
             branch
         );
         // The user's checkout stays where it was.
@@ -1054,7 +1057,10 @@ async fn real_claude_smoke() {
         let branch = agent.branch.as_deref().unwrap();
         assert!(branch.starts_with("agent/mercury-"), "{branch}");
         assert_eq!(
-            git(&agent.worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            git(
+                &agent.primary_copy_folder(),
+                &["rev-parse", "--abbrev-ref", "HEAD"]
+            ),
             branch
         );
     })
@@ -1137,6 +1143,7 @@ async fn real_claude_polish_smoke() {
                     from_seq: None,
                     to_seq: None,
                 },
+                more_repo_ids: Vec::new(),
             })
             .await
             .unwrap();

@@ -221,6 +221,8 @@ A `bin.new` or a `bin.old` that another run left there, and that is not SmithAge
 
 The copy also holds the daemon's folder there to the rule the daemon keeps when it starts, before it unpacks anything: a folder that another account on that machine owns is refused, "Copying the daemon to build box failed: the folder belongs to another account there" (or "…: the owner of the folder cannot be told there" when that machine does not say who owns it), and one of yours is made readable by you alone. A folder made inside a folder that another account can write is not refused: choose a folder of your own with Edit….
 
+Beside `bin`, that machine's `worktrees/` holds a folder per intent and per chat agent, each with a working copy of every repository of its set on that machine ([isolation](isolation.md#working-copies-of-several-repositories)); nothing crosses machines.
+
 ## Install, upgrade, reinstall and restart
 
 **Where they are.** **Create Workspace**, with another machine chosen, saves the Workspace and opens it as always, then asks Install's question; **Cancel** leaves the Workspace saved and open, and installs nothing (a daemon put there by hand keeps working with no run). On a runtime's row, **Upgrade…**, **Restart daemon…** and **Reinstall daemon…** ask theirs. What each does:
@@ -393,7 +395,7 @@ This removes the whole Workspace; to take one runtime out of a Workspace, see [r
 { "id": "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11", "name": "Studio", "runtime": { "kind": "local" } }
 ```
 
-The id is the folder's name exactly, in lower case with its hyphens; the name is any name of 1 to 60 characters. The folder does not record the Workspace's name, but its `worktrees/` folder names the repositories it had. Check the file before you open the app: a file it cannot understand is set aside ([below](#when-the-list-cannot-be-read)). Without a list file at all, write a whole one:
+The id is the folder's name exactly, in lower case with its hyphens; the name is any name of 1 to 60 characters. The folder does not record the Workspace's name, but the folders in its `worktrees/` folder name the repositories it had: `<repository>-<8 hex>/` for agents with no set (those made before working copies among them), and `intent-<id>/worktree/<repository>/` or `session-<id>/worktree/<repository>/` for agents with one. Check the file before you open the app: a file it cannot understand is set aside ([below](#when-the-list-cannot-be-read)). Without a list file at all, write a whole one:
 
 ```json
 { "version": 1, "last_opened": null,

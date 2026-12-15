@@ -1,25 +1,28 @@
-//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what its
-//! branch changes, for `GET /v1/agents/{id}/changes`. A path is relative to the agent's
-//! folder and never leaves it; a link is listed and never followed. The agent's folder
-//! itself is found by its path, so a folder that is itself a link is followed to its
-//! target (git runs there too); below it, nothing is followed. It is opened once, and
+//! One folder of an agent's folder, read for `GET /v1/agents/{id}/files`, and what each of
+//! its working copies changes, for `GET /v1/agents/{id}/changes`. A path is relative to the
+//! agent's folder (or a copy's) and never leaves it; a link is listed and never followed.
+//! The folder itself is found by its path, so a folder that is itself a link is followed to
+//! its target (git runs there too); below it, nothing is followed. It is opened once, and
 //! everything in it is read through that handle, one folder at a time and never through a
 //! link, so a folder inside it that the agent swaps for a link meanwhile is never read.
-//! Nothing here logs: a path, a name, a branch and what a folder holds are the person's own.
+//! Nothing here logs a path, a name, a branch or what a folder holds: they are the person's
+//! own. A copy git could not read is logged by the error's kind and the agent's id alone.
 
 use std::fmt;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use smithagents_core::agent::{Agent, Repo};
 use smithagents_core::agent_files::{
-    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
-    MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
+    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
+    FolderEntry, FolderListing, MAX_CHANGED_FILES, MAX_FOLDER_ENTRIES,
 };
+use smithagents_core::ids::{AgentId, RepoId};
 use tokio::io::AsyncReadExt;
 
 use crate::git::{self, GitError};
@@ -71,7 +74,7 @@ const ANSWER_READ_MAX: u64 = 64 * 1024 * 1024;
 
 /// The folder `path` names in the agent's folder, its entries sorted and cut at
 /// [`MAX_FOLDER_ENTRIES`]. Git's own folder is left out at every level, and what git ignores
-/// there when the repository is under source control (a plain folder runs no git).
+/// there when [`reads_ignores`] says git is read (a plain folder runs no git).
 pub(crate) async fn list_folder_of(
     agent: &Agent,
     repo: &Repo,
@@ -83,9 +86,10 @@ pub(crate) async fn list_folder_of(
     let mut entries = blocking(move || read_entries(&handle))
         .await?
         .map_err(refused)?;
-    if !repo.is_plain() {
+    if reads_ignores(agent, repo, &segments) {
         let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
-        let ignored = git::ignored_names(&folder.path, &names)
+        let top = repository_top(agent, &folder.root, &segments);
+        let ignored = git::ignored_names(&folder.path, &top, &names)
             .await
             .map_err(git_refused)?;
         entries.retain(|entry| !ignored.contains(&entry.name));
@@ -99,26 +103,195 @@ pub(crate) async fn list_folder_of(
     Ok(listing)
 }
 
-/// What `agent`'s branch changes since it left `base`, against its folder as it is now: the
-/// committed, uncommitted and untracked files (not those git ignores), by path in byte
-/// order, cut at [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no
-/// commit with the folder's `HEAD`, they are counted from `HEAD`, and `base` is still named.
-/// Only the untracked files kept after the cut are read, to count their lines: at most
-/// [`FILE_READ_MAX`] bytes of one and [`ANSWER_READ_MAX`] of all. A repository added without
-/// source control runs no git.
-pub(crate) async fn list_changes_of(
-    agent: &Agent,
-    repo: &Repo,
-    base: &str,
-) -> Result<ChangesListing, ServiceError> {
-    // A stated defence: the route answers a plain repository before it reads the intent, and
-    // this keeps any other caller from running git in one.
-    if repo.is_plain() {
-        return Ok(ChangesListing::plain());
+/// Whether git's ignores are read in the folder `segments` names. For an agent with working
+/// copies, only in a copy's folder or below it (the path's first part is a copy's name): the
+/// folder that holds the copies, and anything the agent left beside them, runs no git. For
+/// any other agent, when its repository is under source control.
+fn reads_ignores(agent: &Agent, repo: &Repo, segments: &[&str]) -> bool {
+    if !agent.has_set {
+        return !repo.is_plain();
     }
-    // The agent's folder is opened before git runs there: one that is gone, or a file in its
-    // place, is refused first.
-    let folder = open_folder(&agent.worktree_path, &[]).await?;
+    segments
+        .first()
+        .is_some_and(|first| agent.working_copies.iter().any(|copy| copy.name == *first))
+}
+
+/// The folder whose repository git reads for the folder `segments` names, which git never
+/// looks above: for an agent with working copies, the copy the first segment names; for any
+/// other, the agent's folder. `root` is the agent's folder, canonical.
+fn repository_top(agent: &Agent, root: &Path, segments: &[&str]) -> PathBuf {
+    match segments.first() {
+        Some(copy) if agent.has_set => root.join(copy),
+        _ => root.to_path_buf(),
+    }
+}
+
+/// The most time one copy's changes may take: under the client's 30-second read, so the
+/// others are still answered.
+pub(crate) const COPY_READ_TIME: Duration = Duration::from_secs(20);
+
+/// One copy to read: its name, repository, folder, base, and whether it has source control.
+pub(crate) struct CopyToRead {
+    pub name: String,
+    pub repo_id: RepoId,
+    pub folder: PathBuf,
+    /// For a copy of a set, the agent's folder: the copy is opened from it by `name`, so a
+    /// link in the copy's place is never read through. `None` for an agent's own folder,
+    /// opened where it is found (a repository registered through a link included).
+    pub within: Option<PathBuf>,
+    pub base: Option<String>,
+    pub git: bool,
+}
+
+impl CopyToRead {
+    /// The folder the copy is opened from, and the names to walk from it to the copy.
+    fn opened_as(&self) -> (&Path, Vec<&str>) {
+        match &self.within {
+            Some(agent_folder) => (agent_folder, vec![self.name.as_str()]),
+            None => (&self.folder, Vec::new()),
+        }
+    }
+}
+
+/// Each copy's changes of `agent`, all read at once in this task, each within
+/// `min(local_timeout(), COPY_READ_TIME)`, in the given order. A copy without source control
+/// answers `git: false` and runs nothing; one whose folder is not a folder answers `gone` and
+/// runs no git; one whose read runs past its time answers `timed_out`, with no files; one
+/// whose read fails otherwise answers as [`state_after`] says. The untracked files of all the
+/// copies are read from [`ANSWER_READ_MAX`], shared evenly.
+pub(crate) async fn changes_of(
+    agent: AgentId,
+    copies: Vec<CopyToRead>,
+) -> Result<AgentChanges, ServiceError> {
+    let shares = u64::try_from(copies.len()).unwrap_or(u64::MAX).max(1);
+    let read_max = ANSWER_READ_MAX / shares;
+    let time = git::local_timeout().min(COPY_READ_TIME);
+    // In this task, not spawned: each read keeps the task's git and its time.
+    let reads = copies
+        .into_iter()
+        .map(|copy| copy_changes(agent, copy, read_max, time));
+    let copies = futures::future::join_all(reads)
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AgentChanges { copies })
+}
+
+/// One copy's changes, as [`changes_of`] reads it: its untracked files from at most
+/// `read_max` bytes, and within `time`.
+async fn copy_changes(
+    agent: AgentId,
+    copy: CopyToRead,
+    read_max: u64,
+    time: Duration,
+) -> Result<CopyChanges, ServiceError> {
+    let (listing, state) = if !copy.git {
+        (ChangesListing::plain(), CopyState::Read)
+    } else if !is_folder(&copy.folder).await {
+        (unread(&copy), CopyState::Gone)
+    } else {
+        let base = copy.base.as_deref().unwrap_or_default();
+        let (from, segments) = copy.opened_as();
+        match tokio::time::timeout(time, list_changes_in(from, &segments, base, read_max)).await {
+            Ok(Ok(listing)) => (listing, CopyState::Read),
+            Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
+                (unread(&copy), CopyState::TimedOut)
+            }
+            Ok(Err(e)) => (unread(&copy), state_after(agent, &copy.folder, e).await?),
+        }
+    };
+    Ok(CopyChanges {
+        name: copy.name,
+        repo_id: copy.repo_id,
+        git: listing.git,
+        base: listing.base,
+        files: listing.files,
+        truncated: listing.truncated,
+        state,
+    })
+}
+
+/// The state of a copy of `agent` in `folder` whose read failed with `e` (not its time): one
+/// copy's trouble is its own, and the others are still answered. In this order: `gone` when
+/// its place is no longer a folder; `unreadable` when it is there but git could not read it
+/// as a working copy, logged by the error's kind and the agent's id alone; and any other
+/// error (git not installed, or a fault of the daemon or the machine) fails the whole answer.
+/// Of what [`list_changes_in`] answers with the folder still there, `Git(Failed)` and
+/// `invalid_path` (git that could not start there, or a folder that cannot be listed) are
+/// `unreadable`, and `Git(NotInstalled)`, `Git(UnsafeArgument)` and any other `Git(Io)` fail
+/// the answer.
+async fn state_after(
+    agent: AgentId,
+    folder: &Path,
+    e: ServiceError,
+) -> Result<CopyState, ServiceError> {
+    if !is_folder(folder).await {
+        return Ok(CopyState::Gone);
+    }
+    let Some(kind) = unreadable_kind(&e) else {
+        return Err(e);
+    };
+    tracing::warn!(agent_id = %agent, "copy unreadable: {kind}");
+    Ok(CopyState::Unreadable)
+}
+
+/// The kind of `e` when it says that git could not read a copy that is there as a working
+/// copy; `None` for any other error. Named here, never formatted from `e`: a path and git's
+/// words are the person's own.
+fn unreadable_kind(e: &ServiceError) -> Option<&'static str> {
+    let ServiceError::Git(e) = e else {
+        return match e {
+            // git could not start in the copy's folder, as if it were gone, or the folder
+            // cannot be listed; and it is there.
+            ServiceError::AgentFiles(FilesRefusal::InvalidPath) => Some("InvalidPath"),
+            _ => None,
+        };
+    };
+    Some(match e {
+        GitError::NotAGitRepo => "NotAGitRepo",
+        GitError::NotRepoRoot => "NotRepoRoot",
+        GitError::BareRepo => "BareRepo",
+        GitError::PathNotFound(_) => "PathNotFound",
+        GitError::NoDefaultBranch => "NoDefaultBranch",
+        GitError::Command { .. } => "Command",
+        GitError::Failed { .. } => "Failed",
+        _ => return None,
+    })
+}
+
+/// Whether `folder` is a folder now, a link to one included, as [`open_folder`] follows it.
+async fn is_folder(folder: &Path) -> bool {
+    tokio::fs::metadata(folder)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+}
+
+/// The answer of a copy under source control that was not read: no files.
+fn unread(copy: &CopyToRead) -> ChangesListing {
+    ChangesListing {
+        git: true,
+        base: copy.base.clone(),
+        files: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// What the copy in the folder `segments` names in `root` (`root` itself with none) changes
+/// since its branch left `base`, against the folder as it is now: the committed, uncommitted
+/// and untracked files (not those git ignores), by path in byte order, cut at
+/// [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no commit with the
+/// folder's `HEAD`, they are counted from `HEAD`, and `base` is still named. Only the
+/// untracked files kept after the cut are read, to count their lines: at most
+/// [`FILE_READ_MAX`] bytes of one and `read_max` of all. Only for a copy under source control.
+pub(crate) async fn list_changes_in(
+    root: &Path,
+    segments: &[&str],
+    base: &str,
+    read_max: u64,
+) -> Result<ChangesListing, ServiceError> {
+    // The folder is opened before git runs there: one that is gone, a file in its place, or
+    // a link where a segment names it, is refused first.
+    let folder = open_folder(root, segments).await?;
     let start = git::start_of(&folder.path, base)
         .await
         .map_err(git_refused)?;
@@ -138,7 +311,7 @@ pub(crate) async fn list_changes_of(
     changes.sort_by(|a, b| a.path().cmp(b.path()));
     let truncated = changes.len() > MAX_CHANGED_FILES;
     changes.truncate(MAX_CHANGED_FILES);
-    let mut left = ANSWER_READ_MAX;
+    let mut left = read_max;
     let mut files = Vec::with_capacity(changes.len());
     for change in changes {
         files.push(match change {
@@ -366,9 +539,11 @@ fn segments(path: &str) -> Result<Vec<&str>, ServiceError> {
 }
 
 /// A folder of the agent's folder, opened. What it holds is read through `handle` alone;
-/// `path` is where it was found, for git's working folder.
+/// `path` is where it was found, for git's working folder, and `root` the agent's folder it
+/// was opened from, both canonical.
 struct Opened {
     path: PathBuf,
+    root: PathBuf,
     handle: Arc<OwnedFd>,
 }
 
@@ -399,6 +574,7 @@ async fn open_folder(agent_folder: &Path, segments: &[&str]) -> Result<Opened, S
     }
     Ok(Opened {
         path: target,
+        root,
         handle: Arc::new(handle),
     })
 }
@@ -573,5 +749,144 @@ mod tests {
             not_a_folder(io::Error::from(Errno::INVAL)),
             ServiceError::AgentFiles(FilesRefusal::InvalidPath)
         ));
+    }
+
+    /// A made-up mark, in git's words and a path: never in the log.
+    const MARK: &str = "zq7-marked-copy";
+
+    fn scratch() -> tempfile::TempDir {
+        tempfile::TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"))
+    }
+
+    /// The errors of a copy that is there but that git could not read as a working copy.
+    fn copy_s_own(place: &Path) -> Vec<ServiceError> {
+        [
+            GitError::NotAGitRepo,
+            GitError::NotRepoRoot,
+            GitError::BareRepo,
+            GitError::PathNotFound(place.join(MARK)),
+            GitError::NoDefaultBranch,
+            GitError::Command {
+                stderr: format!("fatal: {MARK}"),
+            },
+            GitError::Failed { status: Some(128) },
+        ]
+        .into_iter()
+        .map(ServiceError::Git)
+        .chain([invalid_path()])
+        .collect()
+    }
+
+    /// The daemon's or the machine's faults: never one copy's.
+    fn not_the_copy_s() -> Vec<ServiceError> {
+        vec![
+            ServiceError::Git(GitError::NotInstalled),
+            ServiceError::Git(GitError::UnsafeArgument),
+            ServiceError::Git(GitError::Io(io::Error::other(MARK))),
+            ServiceError::Git(GitError::BranchMissing),
+            ServiceError::AgentFiles(FilesRefusal::Unavailable),
+            ServiceError::AgentNotFound,
+        ]
+    }
+
+    #[tokio::test]
+    async fn one_copy_s_trouble_is_its_state_and_the_daemon_s_refuses_the_answer() {
+        let place = scratch();
+        let (there, gone) = (place.path(), place.path().join("gone"));
+        let agent = AgentId::new();
+        for e in copy_s_own(there) {
+            let code = e.status_and_code().1;
+            let state = state_after(agent, there, e).await;
+            assert!(
+                matches!(state, Ok(CopyState::Unreadable)),
+                "{code}: {:?}",
+                state.map_err(|e| e.status_and_code())
+            );
+        }
+        for e in not_the_copy_s() {
+            let code = e.status_and_code();
+            let state = state_after(agent, there, e).await;
+            assert!(
+                matches!(&state, Err(e) if e.status_and_code() == code),
+                "{code:?}: {:?}",
+                state.map_err(|e| e.status_and_code())
+            );
+        }
+        // A place that is no longer a folder is gone, whatever the error.
+        for e in copy_s_own(there).into_iter().chain(not_the_copy_s()) {
+            let code = e.status_and_code();
+            let state = state_after(agent, &gone, e).await;
+            assert!(
+                matches!(state, Ok(CopyState::Gone)),
+                "{code:?}: {:?}",
+                state.map_err(|e| e.status_and_code())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_git_cannot_read_is_logged_by_the_error_s_kind_alone() {
+        let (log, _capturing) = crate::test_log::Log::capture();
+        let place = scratch();
+        let agent = AgentId::new();
+        for e in copy_s_own(place.path()) {
+            let _ = state_after(agent, place.path(), e).await;
+        }
+        for kind in [
+            "NotAGitRepo",
+            "NotRepoRoot",
+            "BareRepo",
+            "PathNotFound",
+            "NoDefaultBranch",
+            "Command",
+            "Failed",
+            "InvalidPath",
+        ] {
+            let lines = log.lines(&format!("copy unreadable: {kind}"));
+            assert_eq!(lines.len(), 1, "{kind}: {lines:?}");
+            assert!(lines[0].contains(&agent.to_string()), "{lines:?}");
+        }
+        assert!(
+            log.lines(MARK).is_empty(),
+            "the log holds a path or git's words"
+        );
+        assert!(
+            log.lines(&place.path().to_string_lossy()).is_empty(),
+            "the log holds the copy's folder"
+        );
+        assert!(
+            log.lines("exit status").is_empty(),
+            "the log holds an error's text"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_copy_whose_git_runs_past_git_s_own_time_is_timed_out_not_the_whole_answer() {
+        let place = scratch();
+        let folder = place.path().join("shop-web");
+        std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
+        // A git that answers nothing for 5 s: past git's own time below, within the copy's.
+        let slow = smithagents_test_support::shell_script(&place.path().join("git"), "sleep 5");
+        let copy = CopyToRead {
+            name: "shop-web".into(),
+            repo_id: RepoId::new(),
+            folder,
+            within: None,
+            base: Some("main".into()),
+            git: true,
+        };
+
+        let read = git::with_git_program(
+            slow,
+            git::with_git_timeout(
+                Duration::from_millis(300),
+                copy_changes(AgentId::new(), copy, 1024, Duration::from_secs(30)),
+            ),
+        )
+        .await;
+
+        let read = read.unwrap_or_else(|e| panic!("the whole answer failed: {e:?}"));
+        assert_eq!(read.state, CopyState::TimedOut);
+        assert!(read.files.is_empty());
     }
 }

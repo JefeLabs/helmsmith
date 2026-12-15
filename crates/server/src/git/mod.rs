@@ -36,6 +36,10 @@ pub enum GitError {
     NoDefaultBranch,
     #[error("branch already exists: {0}")]
     BranchExists(String),
+    /// The branch a new worktree was to check out is not a local branch. A
+    /// remote's branch or a tag of that name is never used in its place.
+    #[error("no local branch of that name")]
+    BranchMissing,
     /// Something is already in the folder a new worktree would be made in.
     #[error("the worktree folder {} is already in use", .0.display())]
     WorktreeExists(PathBuf),

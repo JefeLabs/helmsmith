@@ -79,6 +79,9 @@ fn make_agent(repo_id: RepoId, name: &str, created_at: DateTime<Utc>) -> Agent {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     }
 }
 
@@ -86,6 +89,7 @@ fn make_intent(repo_id: RepoId, slug: &str, updated_at: DateTime<Utc>) -> Intent
     Intent {
         id: IntentId::new(),
         repo_id,
+        more_repo_ids: Vec::new(),
         slug: slug.into(),
         state: IntentState::Draft,
         phase: Phase::Polishing { pass: 1 },
@@ -234,7 +238,7 @@ async fn query_plans_use_scaling_indexes() {
         "list_agents_page(true, Some)",
     );
 
-    // has_open_agent_in_repo
+    // repo_in_use, its open agents
     assert_uses_index(
         &explain(
             &mut conn,
@@ -243,7 +247,7 @@ async fn query_plans_use_scaling_indexes() {
         .await,
         "agents",
         "agents_repo_open",
-        "has_open_agent_in_repo",
+        "repo_in_use",
     );
 
     // mark_stale_running_agents_dead

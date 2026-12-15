@@ -21,6 +21,7 @@ fn intent() -> Intent {
     Intent {
         id: IntentId::new(),
         repo_id: RepoId::new(),
+        more_repo_ids: Vec::new(),
         slug: "t".into(),
         state: IntentState::Draft,
         phase: Phase::Questions,

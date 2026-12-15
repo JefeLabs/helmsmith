@@ -14,6 +14,7 @@ mod program_holds;
 mod repos;
 mod sandbox_records;
 mod settings;
+mod working_copies;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -37,8 +38,11 @@ pub use monitors::{AlertsQuery, MonitorRow, Phase, Purged, StoredAlert, StoredMo
 pub use operations::{AutomaticInFlight, SettledCalls, StoredOperation};
 pub(crate) use operations::{UNREADABLE_CALL, UNREADABLE_OPERATION};
 pub use plugins::{Applied, ItemsQuery, PluginConfig, SyncState};
+pub use repos::ReadableRepos;
 pub use sandbox_records::NewSandboxRecord;
 pub(crate) use settings::AGENT_DEFAULTS_KEY;
+pub(crate) use working_copies::unit_of;
+pub use working_copies::{CopyRow, NewCopy, UnitKey};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -280,11 +284,15 @@ pub struct Store {
     unreadable_runs: action_runs::UnreadableRuns,
     unreadable_monitors: monitors::UnreadableRows,
     unreadable_operations: monitors::UnreadableRows,
+    unreadable_repos: monitors::UnreadableRows,
     usage_generation: Arc<AtomicU64>,
     /// The lock every change of the prompt-based operations runs under,
     /// shared by a store's clones, so two services over one store never
     /// interleave their reads and writes.
     operation_writes: Arc<tokio::sync::Mutex<()>>,
+    /// Whether a new agent's read-back fails, for the creators' tests.
+    #[cfg(test)]
+    read_backs_fail: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
@@ -336,8 +344,11 @@ impl Store {
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
             unreadable_operations: monitors::UnreadableRows::default(),
+            unreadable_repos: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            #[cfg(test)]
+            read_backs_fail: Arc::default(),
         })
     }
 
@@ -366,8 +377,11 @@ impl Store {
             unreadable_runs: action_runs::UnreadableRuns::default(),
             unreadable_monitors: monitors::UnreadableRows::default(),
             unreadable_operations: monitors::UnreadableRows::default(),
+            unreadable_repos: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            #[cfg(test)]
+            read_backs_fail: Arc::default(),
         })
     }
 
@@ -390,7 +404,7 @@ pub(super) mod tests {
     use super::repos::source_control_json;
     use super::*;
     use smithagents_core::agent::{
-        Agent, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
+        Agent, AgentCopy, AgentProgram, AgentState, ChatMessage, Delivery, Isolation, Repo, Role,
         SourceControl,
     };
     use smithagents_core::ids::{AgentId, IntentId, ItemId, MessageId, QuestionId, RepoId};
@@ -437,6 +451,27 @@ pub(super) mod tests {
             sandbox: None,
             model: None,
             effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set: false,
+        }
+    }
+
+    /// `agent` as the store reads it back: with the one working copy the store fills for an
+    /// agent with no set, of `repo`, counted against `intent_base` (its intent's base branch),
+    /// else the repository's default branch; no base for a plain repository.
+    pub(crate) fn expected_copies(agent: &Agent, repo: &Repo, intent_base: Option<&str>) -> Agent {
+        let base = repo
+            .default_branch()
+            .map(|default| intent_base.unwrap_or(default).to_owned());
+        Agent {
+            working_copies: vec![AgentCopy {
+                repo_id: repo.id,
+                name: crate::paths::repo_folder_name(&repo.path),
+                branch: agent.branch.clone(),
+                base,
+            }],
+            ..agent.clone()
         }
     }
 
@@ -487,6 +522,7 @@ pub(super) mod tests {
         Intent {
             id: IntentId::new(),
             repo_id,
+            more_repo_ids: Vec::new(),
             slug: slug.into(),
             state: IntentState::Draft,
             phase: Phase::Polishing { pass: 1 },
@@ -552,7 +588,10 @@ pub(super) mod tests {
             store.insert_agent(&a).await.unwrap();
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r.clone()));
         assert_eq!(store.repo_by_path(&r.path).await.unwrap(), Some(r.clone()));
         assert_eq!(store.list_repos().await.unwrap(), vec![r]);
@@ -685,7 +724,7 @@ pub(super) mod tests {
         }
         let store = Store::open(&db).await.unwrap();
         let got = store.get_agent(a.id).await.unwrap().unwrap();
-        assert_eq!(got, a);
+        assert_eq!(got, expected_copies(&a, &r, None));
         assert_eq!(got.intent_id, None);
         assert_eq!(store.agent_system_prompt_append(a.id).await.unwrap(), None);
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
@@ -804,7 +843,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap().unwrap(),
+            expected_copies(&a, &r, None)
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         for (table, count) in [
             ("monitors", "SELECT COUNT(*) FROM monitors"),
@@ -851,7 +893,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap().unwrap(),
+            expected_copies(&a, &r, None)
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM plugin_vocabulary")
             .fetch_one(store.state.reader())
@@ -924,8 +969,14 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(worktree.id).await.unwrap(), Some(worktree));
-        assert_eq!(store.get_agent(folder.id).await.unwrap(), Some(folder));
+        assert_eq!(
+            store.get_agent(worktree.id).await.unwrap(),
+            Some(expected_copies(&worktree, &r, None))
+        );
+        assert_eq!(
+            store.get_agent(folder.id).await.unwrap(),
+            Some(expected_copies(&folder, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         let defaults = store.agent_defaults().await.unwrap();
         assert_eq!(defaults.queue_limit, Some(3));
@@ -1084,7 +1135,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap().unwrap(), a);
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap().unwrap(),
+            expected_copies(&a, &r, None)
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         assert_eq!(
             store.list_messages(a.id, 0, 10).await.unwrap(),
@@ -1143,7 +1197,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         assert_eq!(
             store.agent_turn_settings(a.id).await.unwrap(),
@@ -1192,7 +1249,10 @@ pub(super) mod tests {
             pool.close().await;
         }
         let store = Store::open(&db).await.unwrap();
-        assert_eq!(store.get_agent(a.id).await.unwrap(), Some(a.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
         assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
         for (table, count_sql) in [
             (
@@ -1226,6 +1286,176 @@ pub(super) mod tests {
             .unwrap();
             assert_eq!(found, 1, "{index} exists");
         }
+    }
+
+    #[tokio::test]
+    async fn a_database_from_before_0024_gains_the_tables_and_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0024.db");
+        let r = repo("/repos/before-working-copies");
+        let a = agent(r.id, "Before working copies");
+        let i = intent(r.id, "before-working-copies");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below this one (the literal is this file's number).
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 24)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            insert_intent_as_before(&pool, &i).await;
+            // The filter held: this migration's columns are not there yet.
+            let missing = sqlx::query("SELECT has_set FROM agents")
+                .fetch_all(&pool)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                missing.contains("no such column: has_set"),
+                "the has_set column is not there yet: {missing}"
+            );
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &r, None))
+        );
+        assert_eq!(store.get_intent(i.id).await.unwrap(), Some(i.clone()));
+        assert_eq!(store.get_repo(r.id).await.unwrap(), Some(r));
+        let agent_columns: Result<(Option<String>, i64), _> =
+            sqlx::query_as("SELECT work_session_id, has_set FROM agents WHERE id = ?")
+                .bind(a.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(agent_columns, Ok((None, 0))),
+            "the agent's columns are there, with no session and no set: {agent_columns:?}"
+        );
+        let intent_columns: Result<(String, Option<String>), _> =
+            sqlx::query_as("SELECT more_repo_ids_json, work_branch FROM intents WHERE id = ?")
+                .bind(i.id.to_string())
+                .fetch_one(store.state.reader())
+                .await;
+        assert!(
+            matches!(&intent_columns, Ok((more, None)) if more == "[]"),
+            "the intent's columns are there, with no other repository and no branch: \
+             {intent_columns:?}"
+        );
+        for (table, count_sql) in [
+            ("work_sessions", "SELECT COUNT(*) FROM work_sessions"),
+            ("working_copies", "SELECT COUNT(*) FROM working_copies"),
+        ] {
+            let count: Result<i64, _> = sqlx::query_scalar(count_sql)
+                .fetch_one(store.state.reader())
+                .await;
+            assert!(
+                matches!(count, Ok(0)),
+                "{table} is there and empty: {count:?}"
+            );
+        }
+        assert_eq!(
+            store.live_copies(UnitKey::Intent(i.id)).await.unwrap(),
+            Vec::new()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_made_before_answers_one_copy_from_its_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("before-0024.db");
+        let r = repo("/repos/before-working-copies");
+        let a = agent(r.id, "Before working copies");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&db)
+                .create_if_missing(true)
+                .foreign_keys(true);
+            let pool = SqlitePool::connect_with(opts).await.unwrap();
+            // Every migration below 0024, which kept the first sessions and sets.
+            let mut m = sqlx::migrate!("./migrations");
+            m.migrations = m
+                .migrations
+                .iter()
+                .filter(|x| x.version < 24)
+                .cloned()
+                .collect::<Vec<_>>()
+                .into();
+            m.run(&pool).await.unwrap();
+            insert_repo_as_before(&pool, &r).await;
+            insert_agent_as_before(&pool, &a).await;
+            pool.close().await;
+        }
+        let store = Store::open(&db).await.unwrap();
+
+        let read = store.get_agent(a.id).await.unwrap().unwrap();
+        assert_eq!(
+            read.working_copies,
+            [AgentCopy {
+                repo_id: r.id,
+                name: "before-working-copies".into(),
+                branch: a.branch.clone(),
+                base: Some("main".into()),
+            }]
+        );
+        assert_eq!(read.work_session_id, None);
+        assert!(!read.has_set);
+        assert_eq!(read, expected_copies(&a, &r, None));
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_repository_leaves_its_agents_with_no_copy_and_fails_no_read() {
+        let (log, _capturing) = crate::test_log::Log::capture();
+        let store = Store::open_in_memory().await.unwrap();
+        let fine = repo("/repos/shop-web");
+        let unreadable = repo("/repos/shop-private");
+        store.insert_repo(&fine).await.unwrap();
+        store.insert_repo(&unreadable).await.unwrap();
+        let a = agent(fine.id, "Fine");
+        let b = agent(unreadable.id, "Unreadable");
+        store.insert_agent(&a).await.unwrap();
+        store.insert_agent(&b).await.unwrap();
+        // Written as a later build could: a kind of source control this build does not read.
+        sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+            .bind(r#"{"jj":{"default_branch":"main"}}"#)
+            .bind(unreadable.id.to_string())
+            .execute(store.state.writer())
+            .await
+            .unwrap();
+
+        // Both are read, the agent whose repository cannot be read with no copy: its one
+        // copy needs that row's folder and source control.
+        let listed = store.list_agents(false).await.unwrap();
+        let listed_as = |id: AgentId| listed.iter().find(|x| x.id == id).cloned();
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert_eq!(listed_as(a.id), Some(expected_copies(&a, &fine, None)));
+        assert_eq!(listed_as(b.id), Some(b.clone()));
+        assert_eq!(
+            store.get_agent(a.id).await.unwrap(),
+            Some(expected_copies(&a, &fine, None))
+        );
+        assert_eq!(store.get_agent(b.id).await.unwrap(), Some(b.clone()));
+        // The log names the repository by its id and the failure by its class, once while
+        // the store is open: never its folder, nor what the row holds.
+        let lines = log.lines("a stored repository cannot be read");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains(&unreadable.id.to_string()) && lines[0].contains("unreadable"),
+            "{}",
+            lines[0]
+        );
+        assert!(log.lines("shop-private").is_empty());
+        assert!(log.lines("jj").is_empty());
     }
 
     #[tokio::test]
@@ -1521,7 +1751,7 @@ pub(super) mod tests {
         store.insert_agent(&container).await.unwrap();
         assert_eq!(
             store.get_agent(container.id).await.unwrap(),
-            Some(container.clone())
+            Some(expected_copies(&container, &r, None))
         );
         assert!(store.has_open_container_agent().await.unwrap());
         store

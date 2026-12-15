@@ -46,6 +46,7 @@ fn intent_from_row(r: &SqliteRow, warned: &UnreadableOrigins) -> Result<Intent, 
     Ok(Intent {
         id,
         repo_id: parse_id(r.try_get("repo_id")?)?,
+        more_repo_ids: serde_json::from_str(r.try_get("more_repo_ids_json")?).map_err(corrupt)?,
         slug: r.try_get("slug")?,
         state: enum_from_str(r.try_get("state")?)?,
         phase: serde_json::from_str(r.try_get("phase_json")?).map_err(corrupt)?,
@@ -70,6 +71,12 @@ fn intent_from_row(r: &SqliteRow, warned: &UnreadableOrigins) -> Result<Intent, 
             .map(enum_from_str)
             .transpose()?,
     })
+}
+
+/// `intents.more_repo_ids_json`: the JSON array of the ids of the
+/// repositories the intent works in beside its own, in their order.
+fn more_repo_ids_json(intent: &Intent) -> Result<String, StoreError> {
+    serde_json::to_string(&intent.more_repo_ids).map_err(corrupt)
 }
 
 /// `intents.program`: the program's wire word, `NULL` for the default program.
@@ -167,7 +174,8 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
         "UPDATE intents SET repo_id = ?, slug = ?, state = ?, phase_json = ?, \
          seed_json = ?, content_json = ?, agent_id = ?, created_at = ?, updated_at = ?, \
          queued_at = ?, sent_at = ?, resolved_at = ?, last_start_error = ?, \
-         base_branch = ?, origin_json = COALESCE(?, origin_json), program = ? WHERE id = ?",
+         base_branch = ?, origin_json = COALESCE(?, origin_json), program = ?, \
+         more_repo_ids_json = ? WHERE id = ?",
     )
     .bind(intent.repo_id.to_string())
     .bind(&intent.slug)
@@ -185,6 +193,7 @@ async fn update_intent(conn: &mut SqliteConnection, intent: &Intent) -> Result<(
     .bind(intent.base_branch.as_deref())
     .bind(origin_json(intent)?)
     .bind(program_column(intent)?)
+    .bind(more_repo_ids_json(intent)?)
     .bind(intent.id.to_string())
     .execute(conn)
     .await
@@ -209,8 +218,9 @@ impl Store {
         sqlx::query(
             "INSERT INTO intents (id, repo_id, slug, state, phase_json, seed_json, \
              content_json, agent_id, created_at, updated_at, queued_at, sent_at, \
-             resolved_at, last_start_error, base_branch, origin_json, program) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             resolved_at, last_start_error, base_branch, origin_json, program, \
+             more_repo_ids_json) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(intent.id.to_string())
         .bind(intent.repo_id.to_string())
@@ -229,6 +239,7 @@ impl Store {
         .bind(intent.base_branch.as_deref())
         .bind(origin_json(intent)?)
         .bind(program_column(intent)?)
+        .bind(more_repo_ids_json(intent)?)
         .execute(&mut *tx)
         .await
         .map_err(map_intent_conflict)?;
@@ -658,6 +669,31 @@ mod tests {
         j.sent_at = Some(Utc::now());
         store.save_intent(&j).await.unwrap();
         assert_eq!(store.get_intent(i.id).await.unwrap(), Some(j));
+    }
+
+    #[tokio::test]
+    async fn the_other_repositories_round_trip_and_a_column_not_of_ids_is_unreadable() {
+        let (store, r) = store_with_repo().await;
+        let mut i = intent(r.id, "one");
+        i.more_repo_ids = vec![RepoId::new(), RepoId::new()];
+        store.insert_intent(&i, &version(&i, 1)).await.unwrap();
+        assert_eq!(store.get_intent(i.id).await.unwrap(), Some(i.clone()));
+        i.more_repo_ids.reverse();
+        store.save_intent(&i).await.unwrap();
+        assert_eq!(store.get_intent(i.id).await.unwrap(), Some(i.clone()));
+        for stored in ["{not json", r#"["not an id"]"#, r#"{"ids":[]}"#] {
+            sqlx::query("UPDATE intents SET more_repo_ids_json = ? WHERE id = ?")
+                .bind(stored)
+                .bind(i.id.to_string())
+                .execute(store.state.writer())
+                .await
+                .unwrap();
+            let read = store.get_intent(i.id).await;
+            assert!(
+                matches!(read, Err(StoreError::Corrupt(_))),
+                "{stored}: {read:?}"
+            );
+        }
     }
 
     #[tokio::test]

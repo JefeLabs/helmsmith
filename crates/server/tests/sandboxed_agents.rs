@@ -593,6 +593,7 @@ impl Sx {
         let intent = Intent {
             id: IntentId::new(),
             repo_id: self.git.id,
+            more_repo_ids: Vec::new(),
             slug: "faster".into(),
             state,
             phase: Phase::Review,
@@ -698,6 +699,11 @@ async fn a_strands_box_agent_is_checked_prepared_and_kept_with_its_sandbox() {
         provider: SandboxKind::StrandsBox,
         policy: Some(BoxPolicy::Locked),
     };
+    let mut events = sx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("no subscription: {e:?}"))
+        .live;
 
     let agent = sx
         .make(None)
@@ -705,6 +711,31 @@ async fn a_strands_box_agent_is_checked_prepared_and_kept_with_its_sandbox() {
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
     assert_eq!(agent.sandbox, Some(want));
     assert_eq!(agent.isolation, Isolation::Worktree);
+    // A sandboxed agent gets no set: one worktree of its own repository, a
+    // session of its own, and the one copy its row gives; the event says so.
+    assert!(!agent.has_set);
+    assert!(agent
+        .worktree_path
+        .starts_with(sx.paths.repo_worktrees_dir(&sx.git)));
+    assert!(agent.work_session_id.is_some());
+    assert_eq!(agent.working_copies.len(), 1, "{:?}", agent.working_copies);
+    assert_eq!(agent.working_copies[0].repo_id, sx.git.id);
+    assert_eq!(agent.working_copies[0].branch, agent.branch);
+    let created = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(Event {
+                    kind: EventKind::AgentCreated(made),
+                    ..
+                }) => return made,
+                Ok(_) => {}
+                Err(e) => panic!("no agent_created: {e}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no agent_created within 5 s"));
+    assert_eq!(created, agent);
     assert_eq!(
         sx.fake.calls(),
         [FakeCall::Check, FakeCall::Prepare(agent.id)]
@@ -1236,6 +1267,24 @@ async fn an_intent_s_agent_takes_the_default_sandbox() {
             policy: Some(BoxPolicy::Open)
         })
     );
+    // A sandboxed agent of an intent gets no set: one worktree of its own repository, where
+    // it was before (the repository's worktrees folder, named after its branch), and no unit
+    // folder.
+    assert!(!agent.has_set);
+    let branch = agent
+        .branch
+        .as_deref()
+        .unwrap_or_else(|| panic!("the agent has no branch"));
+    assert_eq!(
+        agent.worktree_path,
+        sx.paths
+            .repo_worktrees_dir(&sx.git)
+            .join(branch.replace('/', "-"))
+    );
+    assert!(!sx
+        .paths
+        .unit_dir(&smithagents_server::store::UnitKey::Intent(queued.id))
+        .exists());
     let calls = sx.fake.calls();
     assert_eq!(
         calls.get(..2),
@@ -1379,6 +1428,7 @@ async fn the_polish_pass_is_never_sandboxed() {
             kind: None,
             repo_id: Some(sx.git.id),
             seed: SeedInput::Text("make it faster".into()),
+            more_repo_ids: Vec::new(),
         })
         .await
         .unwrap_or_else(|e| panic!("the intent was not made: {e}"));

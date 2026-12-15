@@ -219,6 +219,12 @@ impl Content {
 pub struct Intent {
     pub id: IntentId,
     pub repo_id: RepoId,
+    /// The repositories this intent works in beside its own, in the order
+    /// chosen, at most [`MAX_MORE_REPOS`]: when named, each was another
+    /// repository of this runtime with source control, named once. Absent:
+    /// none.
+    #[serde(default)]
+    pub more_repo_ids: Vec<RepoId>,
     pub slug: String,
     pub state: IntentState,
     pub phase: Phase,
@@ -377,6 +383,9 @@ pub struct IntentVersion {
     pub at: DateTime<Utc>,
 }
 
+/// The most repositories an intent names beside its own.
+pub const MAX_MORE_REPOS: usize = 30;
+
 /// Maximum slug length.
 const SLUG_MAX: usize = 48;
 
@@ -478,6 +487,9 @@ pub struct CreateIntentRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<IntentKind>,
     pub seed: SeedInput,
+    /// The repositories the intent works in beside its own; absent: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_repo_ids: Vec<RepoId>,
 }
 
 /// The body of `POST /v1/intents/from-record`: an intent made from a
@@ -504,6 +516,9 @@ pub struct Patch {
     pub current_behavior: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_id: Option<RepoId>,
+    /// The repositories the intent works in beside its own, replaced whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_repo_ids: Option<Vec<RepoId>>,
 }
 
 /// Answer to a question. Wire: `{"option_id":".."}` or `{"skip":true}`.
@@ -746,6 +761,7 @@ mod tests {
         Intent {
             id: IntentId::new(),
             repo_id: RepoId::new(),
+            more_repo_ids: Vec::new(),
             slug: "t".into(),
             state: IntentState::Draft,
             phase,
@@ -977,11 +993,18 @@ mod tests {
         let req: CreateIntentRequest =
             serde_json::from_str(r#"{"repo_id":null,"seed":{"text":"hi"}}"#).unwrap();
         assert_eq!(req.kind, None);
+        // A request with no other repositories names none, and is sent without the member.
+        assert_eq!(req.more_repo_ids, Vec::<RepoId>::new());
+        assert!(serde_json::to_value(&req)
+            .unwrap()
+            .get("more_repo_ids")
+            .is_none());
 
         let req = CreateIntentRequest {
             repo_id: None,
             kind: Some(IntentKind::Refactor),
             seed: SeedInput::Text("hi".into()),
+            more_repo_ids: Vec::new(),
         };
         let json = serde_json::to_value(&req).unwrap();
         assert_eq!(json["kind"], "refactor");
@@ -1054,11 +1077,21 @@ mod tests {
         };
         assert_eq!(serde_json::to_string(&patch).unwrap(), r#"{"title":"n"}"#);
         assert_eq!(serde_json::to_string(&Patch::default()).unwrap(), "{}");
+        // An empty list is sent: it names none, where an absent one keeps the list.
+        let clear = Patch {
+            more_repo_ids: Some(Vec::new()),
+            ..Patch::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&clear).unwrap(),
+            r#"{"more_repo_ids":[]}"#
+        );
 
         let req = CreateIntentRequest {
             repo_id: None,
             kind: None,
             seed: SeedInput::Text("hi".into()),
+            more_repo_ids: Vec::new(),
         };
         let json = serde_json::to_string(&req).unwrap();
         assert_eq!(
@@ -1254,6 +1287,7 @@ mod wire_compat_tests {
         let got: Intent = serde_json::from_value(old).unwrap();
         assert_eq!(got.base_branch, None);
         assert_eq!(got.origin, None);
+        assert_eq!(got.more_repo_ids, Vec::<RepoId>::new());
         assert!(!got.content.criteria[0].fixed);
         let back = serde_json::to_value(&got).unwrap();
         assert!(back.get("base_branch").is_none());

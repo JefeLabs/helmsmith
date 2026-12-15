@@ -982,6 +982,7 @@ mod tests {
             repo_id: Some(repo.id),
             kind: None,
             seed: SeedInput::Text("Sort the tickets.".to_owned()),
+            more_repo_ids: Vec::new(),
         };
         let extras = CreateExtras {
             origin: Some(IntentOrigin::Operation(OperationCallOrigin {

@@ -68,6 +68,9 @@ pub fn agent(name: &str) -> Agent {
         sandbox: None,
         model: None,
         effort: None,
+        work_session_id: None,
+        working_copies: Vec::new(),
+        has_set: false,
     }
 }
 

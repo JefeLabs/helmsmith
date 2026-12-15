@@ -11,13 +11,14 @@ use smithagents_core::action::{
     ActionBatch, ActionRun, ApproveBatch, ApproveRun, RunFilter, StartRunsRequest,
 };
 use smithagents_core::agent::{
-    AddRepoRequest, Agent, AgentPatch, AgentProgram, AgentState, ChatMessage, CloseAgentRequest,
-    CreateAgentRequest, DeliverAnswer, Delivery, Effort, Isolation, ListAgentsQuery,
-    ListMessagesQuery, Repo, RepoMatch, RepoMatchQuery, Role, SendMessageRequest,
+    AddRepoRequest, Agent, AgentCopy, AgentPatch, AgentProgram, AgentState, ChatMessage,
+    CloseAgentRequest, CreateAgentRequest, DeliverAnswer, Delivery, Effort, Isolation,
+    ListAgentsQuery, ListMessagesQuery, Repo, RepoMatch, RepoMatchQuery, Role, SendMessageRequest,
     SetSourceControlRequest, TurnMode,
 };
 use smithagents_core::agent_files::{
-    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
+    FolderEntry, FolderListing,
 };
 use smithagents_core::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
@@ -29,7 +30,7 @@ use smithagents_core::feedback::{
 use smithagents_core::hosts::{
     ClosesIssue, OpenPullRequest, PullRequestDraft, RepoHost, RepoHostState,
 };
-use smithagents_core::ids::{AgentId, MessageId, RepoId};
+use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
 use smithagents_core::intent::{
     AgentDefaults, AnswerInput, ContainerSettings, CreateIntentRequest, EditItemRequest,
     IdeaActionRequest, Intent, IntentKind, IntentState, IntentVersion, IsolationSettings,
@@ -245,7 +246,9 @@ macro_rules! wire_types {
             ActionRun,
             AddRepoRequest,
             Agent,
+            AgentChanges,
             AgentColor,
+            AgentCopy,
             AgentDefaults,
             AgentPatch,
             AgentProgram,
@@ -273,6 +276,8 @@ macro_rules! wire_types {
             ClosesIssue,
             ContainerEngineStatus,
             ContainerSettings,
+            CopyChanges,
+            CopyState,
             CreateAgentRequest,
             CreateIntentRequest,
             DaemonInfo,
@@ -558,6 +563,13 @@ export interface Delivery {
   at: string;
 }
 
+export interface AgentCopy {
+  repo_id: string;
+  name: string;
+  branch: string | null;
+  base: string | null;
+}
+
 export interface AgentSandbox {
   provider: "strands_box" | "docker_sandboxes";
   policy?: "open" | "scoped" | "locked" | null;
@@ -581,6 +593,9 @@ export interface Agent {
   sandbox?: AgentSandbox | null;
   model?: string | null;
   effort?: __EFFORTS__ | null;
+  work_session_id?: string | null;
+  working_copies?: AgentCopy[];
+  has_set?: boolean;
 }
 
 export type TurnMode = __TURN_MODES__;
@@ -647,6 +662,8 @@ fn fixed_time(offset_secs: i64) -> Result<DateTime<Utc>, String> {
 
 fn build_golden_agents() -> Result<Vec<Agent>, String> {
     let repo_id = RepoId(Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111));
+    let other_repo_id = RepoId(Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1112));
+    let session_id = WorkSessionId(Uuid::from_u128(0x4444_4444_4444_4444_8444_4444_4444_0001));
     let agent_base = Uuid::from_u128(0x2222_2222_2222_4222_8222_2222_2222_0000).as_u128();
     let palette = smithagents_core::palette::palette();
     let color = *palette
@@ -701,9 +718,29 @@ fn build_golden_agents() -> Result<Vec<Agent>, String> {
                 },
                 model: (*state == AgentState::Working).then(|| "sonnet".to_owned()),
                 effort: (*state == AgentState::Working).then_some(Effort::High),
+                work_session_id: (*state == AgentState::Working).then_some(session_id),
+                working_copies: if *state == AgentState::Working {
+                    vec![
+                        golden_copy(repo_id, "alpha"),
+                        golden_copy(other_repo_id, "beta"),
+                    ]
+                } else {
+                    vec![golden_copy(repo_id, "repo")]
+                },
+                has_set: *state == AgentState::Working,
             })
         })
         .collect()
+}
+
+/// A golden agent's working copy of `repo_id`, on the golden branch from `main`.
+fn golden_copy(repo_id: RepoId, name: &str) -> AgentCopy {
+    AgentCopy {
+        repo_id,
+        name: name.to_owned(),
+        branch: Some("feature/wire-contract".to_owned()),
+        base: Some("main".to_owned()),
+    }
 }
 
 fn build_golden_messages(agent_id: AgentId) -> Result<Vec<ChatMessage>, String> {
@@ -1034,7 +1071,7 @@ mod tests {
         );
         assert!(
             ts.contains(
-                "  isolation?: Isolation;\n  delivery?: Delivery | null;\n  sandbox?: AgentSandbox | null;\n  model?: string | null;\n  effort?: \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | null;\n}"
+                "  isolation?: Isolation;\n  delivery?: Delivery | null;\n  sandbox?: AgentSandbox | null;\n  model?: string | null;\n  effort?: \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | null;\n  work_session_id?: string | null;\n  working_copies?: AgentCopy[];\n  has_set?: boolean;\n}"
             ),
             "{ts}"
         );

@@ -5,6 +5,16 @@ use std::path::{Path, PathBuf};
 
 use smithagents_core::agent::Repo;
 
+use crate::store::UnitKey;
+
+/// A repository folder's last name, "repo" when its path has none.
+pub fn repo_folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || "repo".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
 /// The state root (`~/.smithagents` unless `SMITHAGENTS_HOME` is set) and
 /// everything placed under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,12 +67,21 @@ impl Paths {
     /// `<repository folder name>/` and stay where they are: an agent's row
     /// holds its own path.
     pub fn repo_worktrees_dir(&self, repo: &Repo) -> PathBuf {
-        let name = repo
-            .path
-            .file_name()
-            .map_or_else(|| "repo".into(), |name| name.to_string_lossy());
+        let name = repo_folder_name(&repo.path);
         let id = repo.id.0.simple().to_string();
         self.worktrees_dir().join(format!("{name}-{}", &id[..8]))
+    }
+
+    /// The folder of a unit of work, an intent or a session:
+    /// `worktrees_dir()/intent-<id>` or `worktrees_dir()/session-<id>`.
+    pub fn unit_dir(&self, unit: &UnitKey) -> PathBuf {
+        self.worktrees_dir().join(unit.folder_name())
+    }
+
+    /// Where a unit's working copies are, one folder each:
+    /// `unit_dir/worktree`.
+    pub fn unit_worktree_dir(&self, unit: &UnitKey) -> PathBuf {
+        self.unit_dir(unit).join("worktree")
     }
 
     /// A container agent's folders live under here, one folder per agent

@@ -8,7 +8,7 @@ use crate::events::DeltaItem;
 use crate::harness::TurnPlace;
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
 use crate::sandbox::SandboxTurnEnd;
-use crate::store::NewMessage;
+use crate::store::{unit_of, NewMessage};
 
 impl AgentService {
     /// Records the user's message and starts a turn, returning the message.
@@ -449,6 +449,7 @@ impl AgentService {
         if let Some(signal) = signal.filter(|_| !signs_in_inside) {
             self.note_turn(program, signal).await;
         }
+        self.touch_unit_copies(id).await;
         match self.persist_state(id, end.state()).await {
             Ok(agent) => reservation.release_with(EventKind::AgentUpdated(agent)),
             Err(e) => {
@@ -463,6 +464,29 @@ impl AgentService {
         self.inner.deltas.prune(id);
         if let Some(again) = again {
             self.clean_again_later(again);
+        }
+    }
+
+    /// At a turn's end, however it ended: for an agent that works in its
+    /// unit's working copies, every live copy of the unit is marked used now.
+    /// A failure is logged by the agent's id and the store error's kind, and
+    /// changes nothing else.
+    async fn touch_unit_copies(&self, id: AgentId) {
+        let store = &self.inner.store;
+        let touched = match store.get_agent(id).await {
+            Ok(Some(agent)) if agent.has_set => match unit_of(&agent) {
+                Some(unit) => store.touch_copies(unit, Utc::now()).await.map(drop),
+                None => Ok(()),
+            },
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = touched {
+            tracing::warn!(
+                agent_id = %id,
+                class = e.class(),
+                "could not mark the working copies used at a turn's end"
+            );
         }
     }
 

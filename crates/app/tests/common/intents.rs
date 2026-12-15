@@ -155,6 +155,7 @@ pub fn intent(slug: &str, state: IntentState, phase: Phase) -> Intent {
     Intent {
         id: IntentId::new(),
         repo_id: INTENT_REPO.parse::<RepoId>().unwrap(),
+        more_repo_ids: Vec::new(),
         slug: slug.to_owned(),
         state,
         phase,

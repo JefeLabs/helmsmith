@@ -443,9 +443,19 @@ fn refused(code: HostCode, sentence: impl Into<String>) -> ServiceError {
 /// base branch, else the repository's default branch (empty for a repository added without
 /// source control).
 pub(crate) fn base_branch(intent: Option<&Intent>, repo: &Repo) -> String {
-    intent
-        .and_then(|intent| intent.base_branch.clone())
-        .unwrap_or_else(|| repo.default_branch().unwrap_or_default().to_owned())
+    base_branch_of(
+        intent.and_then(|intent| intent.base_branch.as_deref()),
+        repo,
+    )
+}
+
+/// [`base_branch`] from the intent's base branch alone: `None` for an agent with no intent,
+/// or whose intent has none.
+pub(crate) fn base_branch_of(intent_base: Option<&str>, repo: &Repo) -> String {
+    intent_base.map_or_else(
+        || repo.default_branch().unwrap_or_default().to_owned(),
+        str::to_owned,
+    )
 }
 
 /// Agent `agent`'s pull request drafted, after the checks in this order: `agent_not_found`,

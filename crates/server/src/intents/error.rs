@@ -1,4 +1,5 @@
 use super::*;
+use smithagents_core::intent::MAX_MORE_REPOS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum IntentError {
@@ -36,6 +37,14 @@ pub enum IntentError {
     /// that sentence: the rule is a constant that holds nothing typed.
     #[error("{INVALID_SANDBOX_SETTINGS}: {0}.")]
     InvalidSandboxSettings(&'static str),
+    /// The repositories an intent names beside its own are not all
+    /// repositories of this runtime with source control other than its own,
+    /// each named once, at most [`MAX_MORE_REPOS`] (HTTP 400). The sentence
+    /// names none of them.
+    #[error(
+        "The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most {MAX_MORE_REPOS}."
+    )]
+    InvalidRepositories,
     #[error("dependency would create a cycle")]
     DependencyCycle,
     #[error("dependency is in a different repository")]
@@ -102,6 +111,7 @@ impl IntentError {
             IntentError::InvalidIsolation => "invalid_isolation",
             IntentError::InvalidIsolationSettings => "invalid_isolation_settings",
             IntentError::InvalidSandboxSettings(_) => "invalid_sandbox_settings",
+            IntentError::InvalidRepositories => "invalid_repositories",
             IntentError::DependencyCycle => "dependency_cycle",
             IntentError::DependencyCrossRepo => "dependency_cross_repo",
             IntentError::EvidenceInRepo => "evidence_in_repo",
@@ -129,6 +139,8 @@ impl IntentError {
             // only; the log says the class, as for every refusal.
             IntentError::ProgramHeld(_) => Cow::Borrowed(PROGRAM_HELD_CLASS),
             IntentError::Panicked => Cow::Borrowed("service task failed"),
+            // Its code: nothing the request named.
+            IntentError::InvalidRepositories => Cow::Borrowed(self.code()),
             // Every other variant by name, so that a new one is logged only
             // once someone decides how.
             IntentError::NotFound
@@ -176,9 +188,92 @@ impl IntentError {
             | IntentError::InvalidModel
             | IntentError::InvalidIsolation
             | IntentError::InvalidIsolationSettings
-            | IntentError::InvalidSandboxSettings(_) => S::BAD_REQUEST,
+            | IntentError::InvalidSandboxSettings(_)
+            | IntentError::InvalidRepositories => S::BAD_REQUEST,
             IntentError::Store(_) | IntentError::Panicked => S::INTERNAL_SERVER_ERROR,
         };
         (status, self.code())
+    }
+}
+
+/// `ids`, the repositories an intent works in beside `primary`, when each is
+/// a repository of this runtime with source control other than `primary`,
+/// each is named once and there are at most [`MAX_MORE_REPOS`]; else
+/// [`IntentError::InvalidRepositories`].
+pub(super) async fn checked_more_repos(
+    store: &Store,
+    primary: RepoId,
+    ids: &[RepoId],
+) -> Result<Vec<RepoId>, IntentError> {
+    let mut named = HashSet::with_capacity(ids.len());
+    if ids.len() > MAX_MORE_REPOS || ids.iter().any(|id| *id == primary || !named.insert(*id)) {
+        return Err(IntentError::InvalidRepositories);
+    }
+    for id in ids {
+        let usable = named_repo(store, *id)
+            .await?
+            .is_some_and(|repo| !repo.is_plain());
+        if !usable {
+            return Err(IntentError::InvalidRepositories);
+        }
+    }
+    Ok(ids.to_vec())
+}
+
+/// What a repository an intent names whose stored row cannot be read is answered with: as any
+/// row the store cannot read, a fixed sentence, never the row's text or the parser's.
+pub(crate) const UNREADABLE_NAMED_REPOSITORY: &str =
+    "a repository this intent names cannot be read";
+
+/// The repository `id` an intent names, or `None` when this runtime has none. A row that
+/// cannot be read is logged by its id and class and answered with
+/// [`UNREADABLE_NAMED_REPOSITORY`].
+///
+/// # Errors
+///
+/// [`StoreError::Corrupt`] with that sentence, or the store's own error.
+pub(crate) async fn named_repo(store: &Store, id: RepoId) -> Result<Option<Repo>, StoreError> {
+    read_named_repo(store, id, false).await
+}
+
+/// [`named_repo`] for a start of `intent`: a row that cannot be read is
+/// logged at debug when the intent has recorded that start error already (a
+/// queued intent is tried again on each of the scheduler's passes), else
+/// warned of, as the start's own line is.
+///
+/// # Errors
+///
+/// As [`named_repo`].
+pub(crate) async fn named_repo_of_start(
+    store: &Store,
+    id: RepoId,
+    intent: &Intent,
+) -> Result<Option<Repo>, StoreError> {
+    let unreadable =
+        IntentError::Store(StoreError::Corrupt(UNREADABLE_NAMED_REPOSITORY.to_owned()));
+    let repeated = super::execution::repeats_start_error(
+        intent,
+        &super::execution::agent_start_error(&unreadable),
+    );
+    read_named_repo(store, id, repeated).await
+}
+
+/// The repository `id`, a row that cannot be read logged by its id and class
+/// (at debug when `repeated`) and answered with [`UNREADABLE_NAMED_REPOSITORY`].
+async fn read_named_repo(
+    store: &Store,
+    id: RepoId,
+    repeated: bool,
+) -> Result<Option<Repo>, StoreError> {
+    match store.get_repo(id).await {
+        Err(e @ StoreError::Corrupt(_)) => {
+            if repeated {
+                tracing::debug!(repo_id = %id, class = e.class(), "a repository an intent names cannot be read");
+            } else {
+                tracing::warn!(repo_id = %id, class = e.class(), "a repository an intent names cannot be read");
+            }
+            Err(StoreError::Corrupt(UNREADABLE_NAMED_REPOSITORY.to_owned()))
+        }
+        read => read,
     }
 }

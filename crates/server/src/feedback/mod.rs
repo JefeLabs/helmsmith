@@ -41,11 +41,68 @@ use crate::plugins::{clean_message, PluginManager};
 use crate::polish::MAX_SEED_BYTES;
 use crate::repo_coord::RepoCoordinator;
 use crate::service::AgentService;
-use crate::store::{Store, StoreError, Submission};
+use crate::store::{ReadableRepos, Store, StoreError, Submission};
 use crate::tasks::{DetachedError, TaskScope};
 
 /// Settings key of [`FeedbackSettings`].
-const FEEDBACK_KEY: &str = "feedback";
+pub(crate) const FEEDBACK_KEY: &str = "feedback";
+
+/// The runtime's META repository as Feedback reads it: the stored setting
+/// through [`effective_meta_repo`] over `repos`, the runtime's repositories.
+///
+/// # Errors
+///
+/// [`StoreError`] when the stored setting cannot be read.
+pub(crate) async fn meta_repo(store: &Store, repos: &[Repo]) -> Result<Option<RepoId>, StoreError> {
+    let stored: Option<FeedbackSettings> = store.get_setting(FEEDBACK_KEY).await?;
+    Ok(effective_meta_repo(
+        stored.and_then(|s| s.meta_repo_id),
+        repos,
+    ))
+}
+
+/// The runtime's META repository as [`readable_meta_repo`] reads it, while
+/// some repository rows may not be readable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReadMeta {
+    /// META, or none, whatever the rows that cannot be read hold.
+    Known(Option<RepoId>),
+    /// A row that cannot be read could be META.
+    Unreadable,
+}
+
+/// [`meta_repo`] over `read`'s repositories, past those whose rows cannot be
+/// read ([`meta_past_unreadable`]).
+///
+/// # Errors
+///
+/// [`StoreError`] when the stored setting cannot be read.
+pub(crate) async fn readable_meta_repo(
+    store: &Store,
+    read: &ReadableRepos,
+) -> Result<ReadMeta, StoreError> {
+    let stored: Option<FeedbackSettings> = store.get_setting(FEEDBACK_KEY).await?;
+    Ok(meta_past_unreadable(
+        stored.and_then(|s| s.meta_repo_id),
+        read,
+    ))
+}
+
+/// [`effective_meta_repo`] of `stored` over `read`'s repositories, unless a
+/// row that cannot be read could change it: `stored` names that row, or no
+/// stored choice holds and fewer than two of the repositories read have
+/// source control, so that row could be the only one with it.
+fn meta_past_unreadable(stored: Option<RepoId>, read: &ReadableRepos) -> ReadMeta {
+    let mut eligible = read.repos.iter().filter(|r| !r.is_plain());
+    let holds = stored.is_some_and(|id| eligible.clone().any(|r| r.id == id));
+    let could_be_the_only_one = !holds && !read.unreadable.is_empty() && eligible.nth(1).is_none();
+    if stored.is_some_and(|id| read.cannot_read(id)) || could_be_the_only_one {
+        ReadMeta::Unreadable
+    } else {
+        ReadMeta::Known(effective_meta_repo(stored, &read.repos))
+    }
+}
+
 const ISSUE_MD: &str = "issue.md";
 /// The most of `issue.md` read back for the issue's body (far more than a
 /// maximal one; the body is cut to 60,000 characters anyway).
@@ -732,10 +789,9 @@ impl FeedbackService {
         let targets =
             futures::future::join_all(repos.iter().map(|repo| self.target(repo, &gh, ready.ready)))
                 .await;
-        let stored: Option<FeedbackSettings> = self.store.get_setting(FEEDBACK_KEY).await?;
         Ok(FeedbackTargets {
             repos: targets,
-            meta_repo_id: effective_meta_repo(stored.and_then(|s| s.meta_repo_id), &repos),
+            meta_repo_id: meta_repo(&self.store, &repos).await?,
             gh: ready,
             agent_browser: command_readiness(&self.parts.plugins, AGENT_BROWSER).await,
         })
@@ -1285,6 +1341,7 @@ impl FeedbackService {
             repo_id: Some(s.repo_id),
             kind: Some(request.kind.intent_kind()),
             seed: SeedInput::Text(seed),
+            more_repo_ids: Vec::new(),
         };
         let extras = CreateExtras {
             base_branch: Some(s.branch.clone()),
@@ -1622,5 +1679,171 @@ async fn remove_entry(path: &Path) -> io::Result<()> {
         tokio::fs::remove_dir_all(path).await
     } else {
         tokio::fs::remove_file(path).await
+    }
+}
+
+#[cfg(test)]
+mod meta_tests {
+    use smithagents_core::agent::SourceControl;
+    use smithagents_core::intent::{
+        Content, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
+    };
+
+    use super::*;
+    use crate::working_copies::intent_members;
+
+    fn repo(name: &str) -> Repo {
+        Repo {
+            id: RepoId::new(),
+            path: PathBuf::from(format!("/path/to/{name}")),
+            source_control: Some(SourceControl::Git {
+                default_branch: "main".into(),
+            }),
+            created_at: Utc::now(),
+        }
+    }
+
+    /// An intent of `primary` that also works in `more`, and its first version.
+    fn intent_naming(primary: RepoId, more: Vec<RepoId>) -> (Intent, IntentVersion) {
+        let now = Utc::now();
+        let content = Content {
+            title: "Fix login".into(),
+            kind: IntentKind::Bug,
+            current_behavior: String::new(),
+            questions: vec![],
+            preconditions: vec![],
+            criteria: vec![],
+            stories: vec![],
+            depends_on: vec![],
+        };
+        let intent = Intent {
+            id: IntentId::new(),
+            repo_id: primary,
+            more_repo_ids: more,
+            slug: "fix-login".into(),
+            state: IntentState::Draft,
+            phase: Phase::Review,
+            seed: Seed {
+                source: SeedSource::Text,
+                text: "seed".into(),
+                kind: None,
+            },
+            content: content.clone(),
+            agent_id: None,
+            created_at: now,
+            updated_at: now,
+            queued_at: None,
+            sent_at: None,
+            resolved_at: None,
+            last_start_error: None,
+            base_branch: None,
+            origin: None,
+            program: None,
+        };
+        let first = IntentVersion {
+            intent_id: intent.id,
+            version: 1,
+            author: VersionAuthor::Seed,
+            content,
+            at: now,
+        };
+        (intent, first)
+    }
+
+    #[tokio::test]
+    async fn the_runtime_s_meta_named_among_an_intent_s_repositories_is_kept_and_in_its_set_once() {
+        let store = Store::open_in_memory()
+            .await
+            .unwrap_or_else(|e| panic!("store: {e}"));
+        let (web, api, meta) = (repo("shop-web"), repo("shop-api"), repo("shop-meta"));
+        for r in [&web, &api, &meta] {
+            store
+                .insert_repo(r)
+                .await
+                .unwrap_or_else(|e| panic!("insert repo: {e}"));
+        }
+        // Three repositories with source control: META is the one Feedback's setting chose.
+        store
+            .set_setting(
+                FEEDBACK_KEY,
+                &FeedbackSettings {
+                    meta_repo_id: Some(meta.id),
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("setting: {e}"));
+        let (intent, first) = intent_naming(web.id, vec![meta.id, api.id]);
+        store
+            .insert_intent(&intent, &first)
+            .await
+            .unwrap_or_else(|e| panic!("insert intent: {e}"));
+
+        let stored = store
+            .get_intent(intent.id)
+            .await
+            .unwrap_or_else(|e| panic!("read intent: {e}"))
+            .unwrap_or_else(|| panic!("the intent was not stored"));
+        let repos = store
+            .list_repos()
+            .await
+            .unwrap_or_else(|e| panic!("list repos: {e}"));
+        let meta_id = meta_repo(&store, &repos)
+            .await
+            .unwrap_or_else(|e| panic!("meta: {e}"));
+
+        assert_eq!(stored.more_repo_ids, [meta.id, api.id], "META is kept");
+        assert_eq!(meta_id, Some(meta.id));
+        let of = |id: RepoId| repos.iter().find(|r| r.id == id).cloned();
+        let more = stored
+            .more_repo_ids
+            .iter()
+            .filter_map(|id| of(*id))
+            .collect();
+        let primary = of(stored.repo_id).unwrap_or_else(|| panic!("no primary"));
+        let set = intent_members(primary, more, meta_id.and_then(of));
+        let ids: Vec<RepoId> = set.iter().map(|m| m.repo.id).collect();
+        assert_eq!(
+            ids,
+            [web.id, meta.id, api.id],
+            "META once, where it was named"
+        );
+        assert_eq!(set.iter().filter(|m| m.meta).count(), 1);
+    }
+
+    #[test]
+    fn meta_is_unknown_only_when_a_row_that_cannot_be_read_could_be_it() {
+        let (web, docs) = (repo("shop-web"), repo("shop-docs"));
+        let lost = RepoId::new();
+        let read = |repos: &[&Repo], unreadable: Vec<Option<RepoId>>| ReadableRepos {
+            repos: repos.iter().map(|r| (*r).clone()).collect(),
+            unreadable,
+        };
+        let two = read(&[&web, &docs], vec![Some(lost)]);
+        let one = read(&[&web], vec![Some(lost)]);
+
+        // The stored choice is the row that cannot be read.
+        assert_eq!(meta_past_unreadable(Some(lost), &two), ReadMeta::Unreadable);
+        // A stored choice that is read holds, whatever the other rows hold.
+        assert_eq!(
+            meta_past_unreadable(Some(docs.id), &two),
+            ReadMeta::Known(Some(docs.id))
+        );
+        assert_eq!(
+            meta_past_unreadable(Some(web.id), &one),
+            ReadMeta::Known(Some(web.id))
+        );
+        // With no choice, two read with source control: none is META, whatever that row holds.
+        assert_eq!(meta_past_unreadable(None, &two), ReadMeta::Known(None));
+        // One read with source control: that row could be another, or the only one.
+        assert_eq!(meta_past_unreadable(None, &one), ReadMeta::Unreadable);
+        assert_eq!(
+            meta_past_unreadable(None, &read(&[&web], vec![None])),
+            ReadMeta::Unreadable
+        );
+        // Every row read: as `meta_repo` reads it.
+        assert_eq!(
+            meta_past_unreadable(None, &read(&[&web], vec![])),
+            ReadMeta::Known(Some(web.id))
+        );
     }
 }

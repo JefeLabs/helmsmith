@@ -478,7 +478,7 @@ impl Fx {
         let agent = self.send_intent(idea.id).await;
         self.wait_idle(&agent).await;
         let head = commit_in(
-            &agent.worktree_path,
+            &agent.primary_copy_folder(),
             &[
                 ("explainer.md", EXPLAINER),
                 ("diagram-1.png", "not really a png"),
@@ -1671,7 +1671,7 @@ async fn a_retry_pushes_the_recorded_commit() {
 
     // The agent's branch moves on before the retry: the commit chosen for
     // the first press is the one pushed.
-    let later = commit_in(&agent.worktree_path, &[("later.md", "x")], "later");
+    let later = commit_in(&agent.primary_copy_folder(), &[("later.md", "x")], "later");
     std::fs::remove_file(&hook).unwrap();
     let (status, body) = fx.open_pr(idea.id).await;
 
@@ -1724,7 +1724,7 @@ async fn a_change_outside_the_issue_folder_is_never_pushed() {
 
     // A file outside the folder.
     commit_file(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         "src/main.rs",
         "fn main() {}\n",
         "code",
@@ -1736,8 +1736,11 @@ async fn a_change_outside_the_issue_folder_is_never_pushed() {
         "{body}"
     );
     // Taken back in a later commit: the history still holds it.
-    common::git(&agent.worktree_path, &["rm", "-q", "src/main.rs"]);
-    common::git(&agent.worktree_path, &["commit", "-q", "-m", "undo"]);
+    common::git(&agent.primary_copy_folder(), &["rm", "-q", "src/main.rs"]);
+    common::git(
+        &agent.primary_copy_folder(),
+        &["commit", "-q", "-m", "undo"],
+    );
     let (status, body) = fx.open_pr(idea.id).await;
     assert_eq!(
         (status, body["error"].as_str(), body["message"].as_str()),
@@ -1752,9 +1755,12 @@ async fn a_change_outside_the_issue_folder_is_never_pushed() {
     // A branch that starts over without the idea's commit.
     let (repo, bare) = fx.github_repo("r2").await;
     let (idea, agent, _) = fx.sent_idea(&repo).await;
-    common::git(&agent.worktree_path, &["reset", "-q", "--hard", "main"]);
+    common::git(
+        &agent.primary_copy_folder(),
+        &["reset", "-q", "--hard", "main"],
+    );
     commit_in(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &[("explainer.md", EXPLAINER)],
         "again",
     );
@@ -1967,7 +1973,7 @@ async fn an_implementation_intent_depends_on_the_idea_and_starts_from_its_branch
     let agent = fx.send_intent(idea_id).await;
     fx.wait_idle(&agent).await;
     let head = commit_in(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &[("explainer.md", EXPLAINER)],
         "docs: the idea package",
     );
@@ -2057,7 +2063,7 @@ async fn an_implementation_intent_depends_on_the_idea_and_starts_from_its_branch
     assert_eq!(ready.state, IntentState::Complete, "{ready:?}");
     let implementer = fx.send_intent(created.id).await;
     assert!(implementer
-        .worktree_path
+        .primary_copy_folder()
         .join(FOLDER)
         .join("explainer.md")
         .is_file());
@@ -2300,14 +2306,14 @@ async fn a_commit_taken_off_the_agents_branch_is_never_pushed() {
         "chosen before the push"
     );
     common::git(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &["rm", "-q", &format!("{FOLDER}/diagram-1.png")],
     );
     common::git(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &["commit", "-q", "--amend", "--no-edit"],
     );
-    let amended = git_out(&agent.worktree_path, &["rev-parse", "HEAD"]);
+    let amended = git_out(&agent.primary_copy_folder(), &["rev-parse", "HEAD"]);
     assert_ne!(amended, head);
     // The amended-away commit still resolves here.
     assert_eq!(git_out(&repo.path, &["rev-parse", &head]), head);
@@ -2355,7 +2361,7 @@ async fn an_idea_branch_origin_already_has_says_how_to_get_out() {
     );
     fx.clear("fail");
     common::git(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &[
             "commit",
             "-q",
@@ -2364,7 +2370,7 @@ async fn an_idea_branch_origin_already_has_says_how_to_get_out() {
             "docs: the idea package, again",
         ],
     );
-    let amended = git_out(&agent.worktree_path, &["rev-parse", "HEAD"]);
+    let amended = git_out(&agent.primary_copy_folder(), &["rev-parse", "HEAD"]);
     assert_ne!(amended, head);
     let creates = fx.calls_starting("pr create").len();
 
@@ -2427,13 +2433,13 @@ async fn an_idea_committed_through_git_lfs_is_refused() {
         let (repo, bare) = fx.github_repo(name).await;
         let (idea, agent, _) = fx.sent_idea(&repo).await;
         commit_in(
-            &agent.worktree_path,
+            &agent.primary_copy_folder(),
             &[("demo.mp4", pointer)],
             "the demo video",
         );
         if replaced {
             commit_in(
-                &agent.worktree_path,
+                &agent.primary_copy_folder(),
                 &[("demo.mp4", "not a pointer any more")],
                 "the demo video, without LFS",
             );
@@ -2473,12 +2479,12 @@ async fn a_commit_chosen_earlier_is_checked_for_git_lfs_again() {
     let (idea, agent, _) = fx.sent_idea(&repo).await;
     let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";
     commit_in(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &[("demo.mp4", pointer)],
         "through LFS",
     );
     let head = commit_in(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &[("demo.mp4", "not a pointer any more")],
         "without LFS",
     );
@@ -2559,10 +2565,13 @@ async fn an_idea_without_its_issue_md_opens_nothing() {
     let (repo, bare) = fx.github_repo("r1").await;
     let (idea, agent, _) = fx.sent_idea(&repo).await;
     common::git(
-        &agent.worktree_path,
+        &agent.primary_copy_folder(),
         &["rm", "-q", &format!("{FOLDER}/issue.md")],
     );
-    common::git(&agent.worktree_path, &["commit", "-q", "-m", "tidy"]);
+    common::git(
+        &agent.primary_copy_folder(),
+        &["commit", "-q", "-m", "tidy"],
+    );
 
     let (status, body) = fx.open_pr(idea.id).await;
 

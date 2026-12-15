@@ -12,8 +12,7 @@ use smithagents_core::agent::{
     next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
     MAX_BRANCH_BYTES, PLANETS,
 };
-use smithagents_core::event::EventKind;
-use smithagents_core::ids::{AgentId, MessageId, RepoId};
+use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
 use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
@@ -366,7 +365,7 @@ impl AgentService {
         // the repository was read again under the lock.
         if !new.ready.provider.guards.contains(&agent.isolation) {
             let sentence = does_not_guard(new.sandbox.provider, agent.isolation);
-            self.take_back_unsaved(&repository, &agent, base, own_copy)
+            self.take_back_unsaved(&repository.path, &agent, base, own_copy)
                 .await;
             return Err(refused(SandboxCode::Unavailable, sentence));
         }
@@ -376,17 +375,17 @@ impl AgentService {
         // sweep's, the creation lock's): the tool's own making can take
         // minutes, so it is not begun now.
         if self.inner.tasks.token().is_cancelled() {
-            self.take_back_unsaved(&repository, &agent, base, own_copy)
+            self.take_back_unsaved(&repository.path, &agent, base, own_copy)
                 .await;
             return Err(refused(
                 SandboxCode::Unavailable,
                 DAEMON_STOPPING.to_owned(),
             ));
         }
-        let prepared = match prepare_sandbox(&new, &agent, &repository).await {
+        let prepared = match prepare_sandbox(&new, &agent, &repository.path).await {
             Ok(prepared) => prepared,
             Err(e) => {
-                self.take_back_unsaved(&repository, &agent, base, own_copy)
+                self.take_back_unsaved(&repository.path, &agent, base, own_copy)
                     .await;
                 return Err(e);
             }
@@ -396,13 +395,14 @@ impl AgentService {
             if new.ready.adapter.remove(&prepared, true).await.is_err() {
                 left_to_the_sweep(agent.id, new.sandbox.provider);
             }
-            self.take_back_unsaved(&repository, &agent, base, own_copy)
+            self.take_back_unsaved(&repository.path, &agent, base, own_copy)
                 .await;
             return Err(e);
         }
-        self.inner
-            .bus
-            .publish(EventKind::AgentCreated(agent.clone()));
+        // The row is saved: a failed read-back takes nothing back, and
+        // answers the copy of the repository the agent was made from.
+        let copy = super::agents::own_copy(&repository, &agent, &opts);
+        let agent = self.publish_created(agent, vec![copy]).await;
         drop(making);
         Ok(agent)
     }
@@ -470,10 +470,14 @@ impl AgentService {
                     sandbox: Some(new.sandbox),
                     model: None,
                     effort: None,
+                    // An agent with no intent works in a session of its own.
+                    work_session_id: opts.intent_id.is_none().then(WorkSessionId::new),
+                    working_copies: Vec::new(),
+                    has_set: false,
                 };
                 Ok(Made {
                     agent,
-                    repository: repo.path,
+                    repository: repo,
                     base: placed.base,
                     own_copy: placed.own_copy,
                     making,
@@ -1041,8 +1045,10 @@ async fn take_back_own_branch(repository: &Path, agent: &Agent, base: &str) {
 /// until its row is saved.
 struct Made {
     agent: Agent,
-    /// The repository's path, kept for taking the worktree back.
-    repository: PathBuf,
+    /// The repository as it was read under the creation lock: its folder,
+    /// for taking the worktree back, and the agent's working copy when its
+    /// read-back fails.
+    repository: Repo,
     /// The branch or commit the worktree was cut from.
     base: Option<String>,
     /// Whether the working copy is the tool's own ([`Placed::own_copy`]).

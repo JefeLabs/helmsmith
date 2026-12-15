@@ -126,11 +126,13 @@ impl AgentsPane {
     }
 
     /// Sends the create, under `program` (`None`: the runtime's default), and
-    /// waits for it: as long as a container's clone may take when the agent
-    /// will be in a container, as long as Docker Sandboxes' create may take
-    /// when it will be in Docker Sandboxes, else at most the shell's command
-    /// timeout ([`create_wait_placed`]). Cancelling or giving up drops the
-    /// wait.
+    /// waits for it as [`create_wait_placed`] says: as long as a container's
+    /// clone may take when the agent will be in a container, and when, with
+    /// the defaults loaded, it will be a worktree agent of a repository with
+    /// source control in no sandbox, whose working copies of every
+    /// repository are made before the answer; as long as Docker Sandboxes'
+    /// create may take when it will be in Docker Sandboxes; else the shell's
+    /// command timeout. Cancelling or giving up drops the wait.
     fn start_create(
         &mut self,
         repo: RepoId,

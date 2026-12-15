@@ -1,4 +1,18 @@
 use super::*;
+use crate::feedback::ReadMeta;
+use crate::paths::repo_folder_name;
+
+/// The folder names of the repositories `ids` among `repos`, in `ids`'
+/// order, each once; an id not among them (not stored, or its row cannot be
+/// read) is left out.
+pub(super) fn folder_names(ids: &[RepoId], repos: &[Repo]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    ids.iter()
+        .filter(|&&id| seen.insert(id))
+        .filter_map(|&id| repos.iter().find(|repo| repo.id == id))
+        .map(|repo| repo_folder_name(&repo.path))
+        .collect()
+}
 
 impl IntentService {
     /// Runs one pass to its end: its result, or `Failed` on an error or a
@@ -153,11 +167,20 @@ impl IntentService {
             return Ok(());
         };
         let root = self.repo_root(&intent).await?;
+        let others = self.polish_others(&intent).await;
         let (pass_program, model, effort) = self.pass_program().await?;
-        let (intent_ref, root_ref) = (&intent, &root);
+        let (intent_ref, root_ref, others_ref) = (&intent, &root, &others);
         let (result, masker) = self
             .gated_run(pass_program, masker, program, move |env| {
-                pass1_request(intent_ref, root_ref, pass_program, model, effort, env)
+                pass1_request(
+                    intent_ref,
+                    root_ref,
+                    others_ref,
+                    pass_program,
+                    model,
+                    effort,
+                    env,
+                )
             })
             .await?;
         self.record_polish(id, pass_program, result.usage.as_ref())
@@ -212,14 +235,17 @@ impl IntentService {
             return Ok(());
         };
         let root = self.repo_root(&intent).await?;
+        let others = self.polish_others(&intent).await;
         let ctx = self.dep_context(&intent).await?;
         let (pass_program, model, effort) = self.pass_program().await?;
-        let (intent_ref, root_ref, candidates) = (&intent, &root, &ctx.candidates);
+        let (intent_ref, root_ref, others_ref) = (&intent, &root, &others);
+        let candidates = &ctx.candidates;
         let (result, masker) = self
             .gated_run(pass_program, masker, program, move |env| {
                 pass2_request(
                     intent_ref,
                     root_ref,
+                    others_ref,
                     pass_program,
                     model,
                     effort,
@@ -338,6 +364,43 @@ impl IntentService {
     pub(super) async fn repo_root(&self, intent: &Intent) -> Result<PathBuf, PassFailure> {
         let repo = self.inner.store.get_repo(intent.repo_id).await?;
         Ok(repo.ok_or(PassFailure::RepoMissing)?.path)
+    }
+
+    /// The folder names of the other repositories of `intent`'s set, which
+    /// both passes are told of: its other repositories, then META when it is
+    /// not the primary, each once ([`folder_names`]). None when its primary
+    /// has no source control, since its agent makes no set; META is left out
+    /// when a repository row that cannot be read could be it.
+    async fn set_others(&self, intent: &Intent) -> Result<Vec<String>, StoreError> {
+        let store = &self.inner.store;
+        let read = store.readable_repos().await?;
+        let primary_has_source_control = read
+            .repos
+            .iter()
+            .any(|repo| repo.id == intent.repo_id && !repo.is_plain());
+        if !primary_has_source_control {
+            return Ok(Vec::new());
+        }
+        let meta = match crate::feedback::readable_meta_repo(store, &read).await? {
+            ReadMeta::Known(meta) => meta.filter(|&meta| meta != intent.repo_id),
+            ReadMeta::Unreadable => None,
+        };
+        let ids: Vec<RepoId> = intent.more_repo_ids.iter().copied().chain(meta).collect();
+        Ok(folder_names(&ids, &read.repos))
+    }
+
+    /// [`Self::set_others`], or none when they cannot be read: a pass is never
+    /// failed for a sentence of its prompt. That is logged by the store
+    /// error's class.
+    async fn polish_others(&self, intent: &Intent) -> Vec<String> {
+        self.set_others(intent).await.unwrap_or_else(|e| {
+            tracing::warn!(
+                intent_id = %intent.id,
+                class = e.class(),
+                "the other repositories of an intent could not be read, so its polish names none"
+            );
+            Vec::new()
+        })
     }
 
     /// Candidates are the other intents of the same repository, in any state;

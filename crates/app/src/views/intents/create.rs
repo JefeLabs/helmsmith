@@ -193,6 +193,7 @@ impl IntentsPane {
             repo_id: Some(repo),
             kind: Some(kind),
             seed: SeedInput::Text(text.clone()),
+            more_repo_ids: Vec::new(),
         };
         let Some(command) = self
             .services
