@@ -187,15 +187,8 @@ pub fn quad_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Quad {
     window
         .painted_quads()
         .into_iter()
-        .filter(|quad| {
-            // Borders are painted as full-size quads masked to their edge.
-            [quad.bounds, quad.content_mask.bounds].iter().all(|b| {
-                x >= b.origin.x.0
-                    && x < b.origin.x.0 + b.size.width.0
-                    && y >= b.origin.y.0
-                    && y < b.origin.y.0 + b.size.height.0
-            })
-        })
+        // Borders are painted as full-size quads masked to their edge.
+        .filter(|quad| holds(quad.bounds, x, y) && holds(quad.content_mask.bounds, x, y))
         .max_by_key(|quad| quad.order)
         .expect("a quad is painted there")
 }
@@ -212,6 +205,11 @@ pub fn painted_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Background {
 /// where its border is; a quad that paints nothing at `at` (the inside of a
 /// transparent outline, such as a ring's hole or a marker's border over its
 /// status dot) is looked through.
+///
+/// It has two limits. A border is read as a straight band of its width, so
+/// corner radii are ignored: read a rounded quad only on its axes or inside
+/// its interior. And it reads quads only: a path, such as a status dot drawn
+/// in a shape other than the circle, is not seen and is looked through.
 pub fn paint_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Background {
     let scale = window.scale_factor();
     let (x, y) = (f32::from(at.x) * scale, f32::from(at.y) * scale);

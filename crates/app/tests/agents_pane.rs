@@ -42,7 +42,7 @@ use smithagents_app::operations::OperationsRead;
 use smithagents_app::programs_vm::new_agent_item_text;
 use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
 use smithagents_app::shell_state::ShellState;
-use smithagents_app::theme_adapter::{agent_accent, srgb_to_hsla, Region};
+use smithagents_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
     AgentMark, DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
@@ -763,7 +763,7 @@ fn the_compact_strip_shows_a_marker_per_agent_and_nothing_overflows_it(cx: &mut 
             .find(STATUS_DOT_ID)
             .bounds();
         assert_eq!(
-            painted_at(window, below_centre(dot)),
+            paint_at(window, below_centre(dot)),
             token_background(&native, "status-error")
         );
         assert_eq!(window.find(agent_marker_id(mars.id)).selected(), Some(true));
@@ -1873,17 +1873,26 @@ const STATE_FILLS: [(AgentState, DotFill, &str); 5] = [
 ];
 
 /// Where a dot is read, in px from its 8 px box's top-left: top, upper,
-/// lower, bottom and side.
-const DOT_POINTS: [(f32, f32); 5] = [(4., 1.), (4., 3.5), (4., 4.5), (4., 7.), (1., 3.5)];
+/// lower, bottom and side, then above and below the middle by 1.5 px, which
+/// bound Split's band to between 1 and 3 px.
+const DOT_POINTS: [(f32, f32); 7] = [
+    (4., 1.),
+    (4., 3.5),
+    (4., 4.5),
+    (4., 7.),
+    (1., 3.5),
+    (4., 2.5),
+    (4., 5.5),
+];
 
 /// Which of [`DOT_POINTS`] `fill` paints in its token; the others show the
 /// surface under the dot.
-fn painted_points(fill: DotFill) -> [bool; 5] {
+fn painted_points(fill: DotFill) -> [bool; 7] {
     match fill {
-        DotFill::Solid => [true; 5],
-        DotFill::Ring => [true, false, false, true, true],
-        DotFill::Half => [true, false, true, true, true],
-        DotFill::Split => [true, false, false, true, false],
+        DotFill::Solid => [true; 7],
+        DotFill::Ring => [true, false, false, true, true, false, false],
+        DotFill::Half => [true, false, true, true, true, false, true],
+        DotFill::Split => [true, false, false, true, false, true, true],
     }
 }
 
@@ -2002,6 +2011,24 @@ fn each_state_draws_its_own_fill_on_a_circle(cx: &mut TestAppContext) {
         state.set_left_pane_mode(LeftPaneMode::Expanded, cx)
     });
     assert_fills(cx, window, done_and_stopped, &light, surface, agent_row_id);
+
+    // On a selected row the band shows the row's own colour: it is left
+    // unpainted, not painted in the pane's surface.
+    let stopped = &agents[4];
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::SelectAgent(stopped.id), cx)
+    });
+    let Some(selected_row) = part_color(&light, Part::SidebarSelectedRow) else {
+        panic!("the light theme's selected row");
+    };
+    assert_fills(
+        cx,
+        window,
+        std::slice::from_ref(stopped),
+        &light,
+        Background::from(selected_row),
+        agent_row_id,
+    );
 }
 
 #[gpui_kit::test]

@@ -116,7 +116,7 @@ Each says what is built and what it costs if wrong.
    - Task 5's test pins the outcome only: the tests force each frame with `render_frame`.
    - Task 3's `a_held_programs_name_sits_after_the_agents_and_a_done_agent_is_blocked` draws the pane first and delivers the hold after, so the row's dot following a hold through the shell's redraw is pinned.
    - If wrong: three lines that cost one notify each.
-3. **How the tests read a fill.** gpui's `Window::insert_quad` splits a rounded quad into its largest interior rectangle and four strips around it, each strip the whole quad masked to the strip. So a ring's band is read by its border colour and its hole reads the surface, as `agents_pane.rs`'s `dot_quads` does. Task 2 adds `paint_at` (a quad's border colour where it has a border, else its background) and reads five points of each 8 px dot. Each point lies clearly inside a strip or inside the interior.
+3. **How the tests read a fill.** gpui's `Window::insert_quad` splits a rounded quad into its largest interior rectangle and four strips around it, each strip the whole quad masked to the strip. So a ring's band is read by its border colour and its hole reads the surface, as `agents_pane.rs`'s `dot_quads` does. Task 2 adds `paint_at`, which reads points on each 8 px dot's axes: of the quads that hold a point, the topmost that paints there, its border colour within its border's width of an edge, else its background when not transparent, else the quad below, because a strip can be taller than its border (the compact marker's outline has a strip over the dot's bottom 1.43 px that its 2 px border never reaches), so a quad's border colour read anywhere in a strip would be wrong.
    - A path's colour is not readable headlessly. The four other shapes are tested by their hook id (`dot_look_id`) and by no quad being painted where the circle's would be.
    - If wrong: a painted-path reader in the Kit's test support, not available in 0.11.0.
 4. **`outline(Circle, _)` is empty**: the circle is quads. If wrong: none.
@@ -386,7 +386,7 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
     - **Split:** the same with the disc in both boxes. Let `band = SPLIT_BAND * size`.
       - The top box is `size / 2 − band / 2` tall, with the disc at top 0.
       - The bottom box starts at `size / 2 + band / 2`, with the disc at top `−(size / 2 + band / 2)`.
-  - **`paint_at`:** `quad_at`, then `Background::from(quad.border_color)` when any of `quad.border_widths` is over 0, else `quad.background`.
+  - **`paint_at`:** of the quads whose bounds and mask hold the point, the topmost that paints there (its `border_color` where the point lies within `border_widths` of an edge, else its `background` when not transparent, else the next quad down), not `quad_at`'s quad read whole, because gpui paints a rounded, bordered quad as strips that can be taller than its border, and a strip's border colour would then be read over what its hole shows.
 - [ ] **Step 4: Run** the binaries of Step 2, then `nice -n 10 cargo test -p smithagents-app` (`idle_is_a_hollow_ring_and_working_a_filled_dot` passes with only its working token changed: the ring and the disc are today's quads).
 - [ ] **Step 5: Check and commit.** Run the check. Commit: `feat(app): the status dot's colour says the state, and done and stopped get fills of their own`.
 
