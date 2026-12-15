@@ -24,6 +24,25 @@ pub(super) fn repo_from_row(r: &SqliteRow) -> Result<Repo, StoreError> {
     })
 }
 
+/// The repositories [`Store::readable_repos`] reads.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReadableRepos {
+    /// Each repository whose row can be read, in the order they were added.
+    pub repos: Vec<Repo>,
+    /// The ids of those whose row cannot be read (written by a later build,
+    /// say), in the same order; `None` for a row whose id cannot be read
+    /// either.
+    pub unreadable: Vec<Option<RepoId>>,
+}
+
+impl ReadableRepos {
+    /// Whether the row of repository `id` is there and cannot be read.
+    #[must_use]
+    pub fn cannot_read(&self, id: RepoId) -> bool {
+        self.unreadable.contains(&Some(id))
+    }
+}
+
 /// `repos.source_control`: the JSON of `SourceControl`, `NULL` for a plain folder.
 pub(super) fn source_control_json(
     to: Option<&SourceControl>,
@@ -99,6 +118,48 @@ impl Store {
         rows.iter().map(repo_from_row).collect()
     }
 
+    /// Every repository, as [`Self::list_repos`] reads them, except that a
+    /// row that cannot be read fails nothing: it is named in `unreadable`
+    /// and warned about ([`Self::warn_unreadable_repo`]), and the others are
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on read failure.
+    pub async fn readable_repos(&self) -> Result<ReadableRepos, StoreError> {
+        let rows = sqlx::query("SELECT * FROM repos ORDER BY created_at, id")
+            .fetch_all(self.state.reader())
+            .await?;
+        let mut read = ReadableRepos::default();
+        for row in &rows {
+            match repo_from_row(row) {
+                Ok(repo) => read.repos.push(repo),
+                Err(e) => read.unreadable.push(self.warn_unreadable_repo(row, &e)),
+            }
+        }
+        Ok(read)
+    }
+
+    /// Warns that the repository of `row` cannot be read, by its id when
+    /// that reads as one and by `e`'s class, never its folder or what the row
+    /// holds, once while the store is open; answers that id.
+    pub(super) fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) -> Option<RepoId> {
+        let id: Option<RepoId> = row
+            .try_get::<&str, _>("id")
+            .ok()
+            .and_then(|id| id.parse().ok());
+        let key = id.map(|id| id.to_string()).unwrap_or_default();
+        if self.unreadable_repos.first_sight(&key) {
+            tracing::warn!(
+                repo_id = id.map(tracing::field::display),
+                class = e.class(),
+                "a stored repository cannot be read: it is left out where the repositories \
+                 are read, and its agents answer no working copy"
+            );
+        }
+        id
+    }
+
     /// # Errors
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on read failure.
@@ -147,15 +208,15 @@ impl Store {
 
 #[cfg(test)]
 impl Store {
-    /// For a test of what a failed listing does: while `spoiled`, a
-    /// repository row that cannot be read is in the table, so listing the
-    /// repositories fails, as with a damaged database.
+    /// For a test of what a failed listing does: while `spoiled`, the
+    /// repositories' table is not there under its name, so listing the
+    /// repositories fails, as with a damaged database. (A row that cannot be
+    /// read fails no listing: [`Self::readable_repos`] reads past it.)
     pub(crate) async fn spoil_repos(&self, spoiled: bool) {
         let sql = if spoiled {
-            "INSERT INTO repos (id, path, created_at) \
-             VALUES ('not an id', '/spoiled', 'not a time')"
+            "ALTER TABLE repos RENAME TO repos_spoiled"
         } else {
-            "DELETE FROM repos WHERE id = 'not an id'"
+            "ALTER TABLE repos_spoiled RENAME TO repos"
         };
         sqlx::query(sql).execute(self.state.writer()).await.unwrap();
     }
@@ -239,5 +300,41 @@ mod tests {
             HashSet::from([plain2.id])
         );
         assert!(store.held_plain_repo_ids().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_repositories_are_read_past_a_row_that_cannot_be_read() {
+        let (log, _capturing) = crate::test_log::Log::capture();
+        let store = Store::open_in_memory().await.unwrap();
+        let fine = repo("/repos/shop-web");
+        let unreadable = repo("/repos/shop-private");
+        store.insert_repo(&fine).await.unwrap();
+        store.insert_repo(&unreadable).await.unwrap();
+        // Written as a later build could: a kind of source control this build does not read.
+        sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+            .bind(r#"{"jj":{"default_branch":"main"}}"#)
+            .bind(unreadable.id.to_string())
+            .execute(store.state.writer())
+            .await
+            .unwrap();
+        assert!(store.list_repos().await.is_err());
+
+        for _ in 0..2 {
+            let read = store.readable_repos().await.unwrap();
+            assert_eq!(read.repos, std::slice::from_ref(&fine));
+            assert_eq!(read.unreadable, [Some(unreadable.id)]);
+            assert!(read.cannot_read(unreadable.id) && !read.cannot_read(fine.id));
+        }
+        // By its id and the failure's class, once while the store is open: never its folder,
+        // nor what the row holds.
+        let lines = log.lines("a stored repository cannot be read");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains(&unreadable.id.to_string()) && lines[0].contains("unreadable"),
+            "{}",
+            lines[0]
+        );
+        assert!(log.lines("shop-private").is_empty());
+        assert!(log.lines("jj").is_empty());
     }
 }

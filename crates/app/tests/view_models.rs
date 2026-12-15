@@ -1857,7 +1857,11 @@ mod settings_pane {
                 "folder_busy",
                 "Another agent is working in this folder.",
             ),
-            (409, "repo_in_use", "Close this repository's agents first."),
+            (
+                409,
+                "repo_in_use",
+                "Close the agents and resolve the intents that use this repository first.",
+            ),
             (
                 409,
                 "repo_overlaps",

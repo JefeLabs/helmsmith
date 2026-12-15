@@ -144,10 +144,13 @@ const LIVE_ROWS_OF_UNITS: &str = concat!(
 );
 
 /// Whether the repository `?1` is in use ([`Store::repo_in_use`]): its open
-/// agents (their index of open agents by repository); its live copies (the
-/// copies' index by repository) joined to an open agent with a set of their
-/// unit, each kind of unit compared with `=` (a session's agent has no
-/// intent); and the intents not resolved that name it.
+/// agents (their index of open agents by repository, `agents_repo_open`);
+/// its live copies in the unit of an open agent with a set, read by walking
+/// the open agents through that same index and looking up each one's unit
+/// and the repository in that kind of unit's own index of copies
+/// (`working_copies_intent`, `working_copies_session`), each kind compared
+/// with `=` (a session's agent has no intent); and the intents not resolved
+/// that name it (every intent read).
 const REPO_IN_USE: &str = "SELECT \
      EXISTS (SELECT 1 FROM agents WHERE repo_id = ?1 AND closed_at IS NULL) \
      OR EXISTS (SELECT 1 FROM working_copies c JOIN agents a ON a.intent_id = c.intent_id \
@@ -633,7 +636,9 @@ impl Store {
                     Ok(repo) => {
                         sources.repos.insert(repo.id, repo);
                     }
-                    Err(e) => self.warn_unreadable_repo(row, &e),
+                    Err(e) => {
+                        self.warn_unreadable_repo(row, &e);
+                    }
                 }
             }
         }
@@ -649,25 +654,6 @@ impl Store {
             }
         }
         Ok(sources)
-    }
-
-    /// Warns that the repository of `row` cannot be read, so its agents with
-    /// no set answer no working copy: by its id when that reads as one and by
-    /// `e`'s class, never its folder or what the row holds, once while the
-    /// store is open.
-    fn warn_unreadable_repo(&self, row: &SqliteRow, e: &StoreError) {
-        let id: Option<RepoId> = row
-            .try_get::<&str, _>("id")
-            .ok()
-            .and_then(|id| id.parse().ok());
-        let key = id.map(|id| id.to_string()).unwrap_or_default();
-        if self.unreadable_repos.first_sight(&key) {
-            tracing::warn!(
-                repo_id = id.map(tracing::field::display),
-                class = e.class(),
-                "a stored repository cannot be read, so its agents answer no working copy"
-            );
-        }
     }
 
     /// The session's `created_at`; `None` when there is no such session.

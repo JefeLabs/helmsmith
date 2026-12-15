@@ -1642,7 +1642,7 @@ pub fn repo_error_text(error: &LinkError) -> String {
 /// | `no_default_branch` | `git: could not determine the default branch` |
 /// | `repo_exists` | `store: a repo with this path already exists` |
 /// | `folder_busy` | another agent of the plain folder is in a turn |
-/// | `repo_in_use` | the repository has an agent that is not closed |
+/// | `repo_in_use` | the repository is in use by an agent that is not closed or an intent that is not resolved |
 /// | `repo_overlaps` | a plain folder would contain or lie in another repository's, or the daemon's home |
 /// | `repo_has_feedback_intents` | a Feedback intent of it is not Resolved |
 /// | `needs_source_control` | the repository is a plain folder |
@@ -1659,7 +1659,7 @@ fn repo_code_text(code: &str) -> Option<&'static str> {
         "no_default_branch" => "Could not determine the repository's default branch.",
         "repo_exists" => "That repository is already added.",
         "folder_busy" => FOLDER_BUSY_TEXT,
-        "repo_in_use" => "Close this repository's agents first.",
+        "repo_in_use" => "Close the agents and resolve the intents that use this repository first.",
         "repo_overlaps" => {
             "That folder overlaps another repository of this runtime, or SmithAgents' own folder."
         }

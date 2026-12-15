@@ -1,5 +1,7 @@
 use super::*;
+use crate::feedback::ReadMeta;
 use crate::service::StartGate;
+use crate::store::ReadableRepos;
 use crate::working_copies::{gets_set, unit_branch};
 
 impl IntentService {
@@ -161,8 +163,10 @@ impl IntentService {
     /// ([`would_get_set`], by the runtime's isolation defaults) while one of
     /// its other repositories, or META, is among `low`, the repositories
     /// whose disk is under the floor: it waits, and takes no slot, as an
-    /// intent of such a repository does. The repositories and META are read
-    /// once, and not at all with no such repository.
+    /// intent of such a repository does. A repository row that cannot be
+    /// read stops no other intent: it is read past, and an intent it could
+    /// concern waits ([`waits_for_a_low_disk`]). The repositories and META
+    /// are read once, and not at all with no such repository.
     async fn hold_sets_on_low_disks(
         &self,
         open: &mut Vec<Intent>,
@@ -173,17 +177,10 @@ impl IntentService {
             return Ok(());
         }
         let store = &self.inner.store;
-        let repos = store.list_repos().await?;
-        let meta = crate::feedback::meta_repo(store, &repos).await?;
-        let with_source_control: HashSet<RepoId> = repos
-            .iter()
-            .filter(|repo| !repo.is_plain())
-            .map(|repo| repo.id)
-            .collect();
-        open.retain(|intent| {
-            let primary = with_source_control.contains(&intent.repo_id);
-            !waits_for_a_low_disk(intent, primary, meta, low, isolation)
-        });
+        let read = store.readable_repos().await?;
+        let meta = crate::feedback::readable_meta_repo(store, &read).await?;
+        let repos = FloorRepos::of(&read, meta);
+        open.retain(|intent| !waits_for_a_low_disk(intent, &repos, low, isolation));
         Ok(())
     }
 
@@ -401,9 +398,7 @@ impl IntentService {
         // made. With no program status connected nothing is refused.
         let defaults = self.inner.store.agent_defaults().await?;
         let program = intent.program.unwrap_or(defaults.program);
-        let from_local_branch = intent.base_branch.is_some() || intent.feedback_origin().is_some();
-        let isolation = intent_isolation(in_place, from_local_branch, defaults.isolation.default);
-        let sandbox = intent_sandbox(isolation, defaults.isolation.sandbox.default);
+        let (isolation, sandbox) = start_isolation(intent, in_place, &defaults.isolation);
         let gate = self.inner.agents.start_gate(program).await;
         let host_program = isolation != Isolation::Container
             && !sandbox.is_some_and(SandboxKind::runs_its_own_program);
@@ -759,42 +754,89 @@ pub(super) fn intent_sandbox(
     }
 }
 
-/// Whether `intent` waits for the disk of one of its working copies: its
-/// start would make them ([`would_get_set`]) and one of its other
-/// repositories, or `meta`, is among `low`, the repositories whose disk is
-/// under the floor. Its own repository's disk is the held folders' part.
+/// What the disk floor reads of the runtime's repositories.
+struct FloorRepos {
+    /// The repositories with source control whose rows can be read.
+    with_source_control: HashSet<RepoId>,
+    /// The repositories whose rows cannot be read.
+    unreadable: HashSet<RepoId>,
+    /// META, unless a row that cannot be read could be it.
+    meta: ReadMeta,
+}
+
+impl FloorRepos {
+    fn of(read: &ReadableRepos, meta: ReadMeta) -> FloorRepos {
+        FloorRepos {
+            with_source_control: read
+                .repos
+                .iter()
+                .filter(|repo| !repo.is_plain())
+                .map(|repo| repo.id)
+                .collect(),
+            unreadable: read.unreadable.iter().flatten().copied().collect(),
+            meta,
+        }
+    }
+}
+
+/// Whether `intent` waits while `low`, the repositories whose disk is under
+/// the floor, is not empty: its start would make working copies
+/// ([`would_get_set`]) and one of its other repositories, or META, is among
+/// `low`. Its own repository's disk is the held folders' part. A repository
+/// whose row cannot be read never lets an intent pass by being left out: an
+/// intent of one waits, and so does one whose start would make a set with
+/// one, or whose META could be one.
 fn waits_for_a_low_disk(
     intent: &Intent,
-    primary_has_source_control: bool,
-    meta: Option<RepoId>,
+    repos: &FloorRepos,
     low: &HashSet<RepoId>,
     defaults: &IsolationSettings,
 ) -> bool {
-    would_get_set(intent, primary_has_source_control, defaults)
-        && intent
-            .more_repo_ids
-            .iter()
-            .chain(meta.iter())
-            .any(|id| low.contains(id))
+    if low.is_empty() {
+        return false;
+    }
+    if repos.unreadable.contains(&intent.repo_id) {
+        return true;
+    }
+    let primary_has_source_control = repos.with_source_control.contains(&intent.repo_id);
+    if !would_get_set(intent, primary_has_source_control, defaults) {
+        return false;
+    }
+    let ReadMeta::Known(meta) = repos.meta else {
+        return true;
+    };
+    intent
+        .more_repo_ids
+        .iter()
+        .chain(meta.iter())
+        .any(|id| low.contains(id) || repos.unreadable.contains(id))
 }
 
 /// Whether `intent`'s start would make working copies ([`gets_set`]), its
 /// primary having source control or not, by the isolation and the sandbox
-/// its start chooses from `defaults` ([`intent_isolation`],
-/// [`intent_sandbox`]).
+/// its start chooses from `defaults` ([`start_isolation`]).
 fn would_get_set(
     intent: &Intent,
     primary_has_source_control: bool,
     defaults: &IsolationSettings,
 ) -> bool {
-    let from_local_branch = intent.base_branch.is_some() || intent.feedback_origin().is_some();
-    let isolation = intent_isolation(
-        !primary_has_source_control,
-        from_local_branch,
-        defaults.default,
-    );
-    let sandbox = intent_sandbox(isolation, defaults.sandbox.default);
+    let (isolation, sandbox) = start_isolation(intent, !primary_has_source_control, defaults);
     gets_set(primary_has_source_control, isolation, sandbox)
+}
+
+/// The isolation and the sandbox of `intent`'s agent, its repository plain
+/// or not, from the runtime's isolation defaults: [`intent_isolation`] (one
+/// from a branch of this computer, a base branch or a feedback intent, is
+/// always a worktree agent), then [`intent_sandbox`].
+fn start_isolation(
+    intent: &Intent,
+    plain: bool,
+    defaults: &IsolationSettings,
+) -> (Isolation, Option<SandboxKind>) {
+    let from_local_branch = intent.base_branch.is_some() || intent.feedback_origin().is_some();
+    let isolation = intent_isolation(plain, from_local_branch, defaults.default);
+    let sandbox = intent_sandbox(isolation, defaults.sandbox.default);
+    (isolation, sandbox)
 }
 
 /// The isolation of an intent's agent: a plain repository's works in its
@@ -1109,9 +1151,14 @@ mod tests {
         let low_meta = HashSet::from([meta]);
         let alone = intent_naming(web, vec![]);
         let both = intent_naming(web, vec![api]);
+        let read = |meta: Option<RepoId>| FloorRepos {
+            with_source_control: HashSet::from([web, api]),
+            unreadable: HashSet::new(),
+            meta: ReadMeta::Known(meta),
+        };
         // Its primary with source control, under the worktree default.
         let waits = |intent: &Intent, meta: Option<RepoId>, low: &HashSet<RepoId>| {
-            waits_for_a_low_disk(intent, true, meta, low, &worktree)
+            waits_for_a_low_disk(intent, &read(meta), low, &worktree)
         };
 
         assert!(waits(&both, None, &low_api));
@@ -1121,19 +1168,79 @@ mod tests {
         // Its own repository's disk holds it as a held folder does, not here.
         assert!(!waits(&both, Some(meta), &HashSet::from([web])));
         // A start that makes no set: a plain primary, a container, a sandbox.
-        let plain = waits_for_a_low_disk(&both, false, Some(meta), &low_api, &worktree);
-        assert!(!plain);
+        let plain = FloorRepos {
+            with_source_control: HashSet::from([api]),
+            ..read(Some(meta))
+        };
+        assert!(!waits_for_a_low_disk(&both, &plain, &low_api, &worktree));
         let container = IsolationSettings {
             default: Isolation::Container,
             ..worktree.clone()
         };
         assert!(!waits_for_a_low_disk(
-            &both, true, None, &low_api, &container
+            &both,
+            &read(None),
+            &low_api,
+            &container
         ));
         let mut sandboxed = worktree.clone();
         sandboxed.sandbox.default = Some(SandboxKind::StrandsBox);
         assert!(!waits_for_a_low_disk(
-            &both, true, None, &low_api, &sandboxed
+            &both,
+            &read(None),
+            &low_api,
+            &sandboxed
+        ));
+    }
+
+    #[test]
+    fn a_repository_that_cannot_be_read_holds_only_the_intents_it_could_concern() {
+        let (web, api, docs, lost) = (RepoId::new(), RepoId::new(), RepoId::new(), RepoId::new());
+        let worktree = IsolationSettings {
+            default: Isolation::Worktree,
+            ..IsolationSettings::default()
+        };
+        let container = IsolationSettings {
+            default: Isolation::Container,
+            ..worktree.clone()
+        };
+        let repos = |meta: ReadMeta| FloorRepos {
+            with_source_control: HashSet::from([web, api, docs]),
+            unreadable: HashSet::from([lost]),
+            meta,
+        };
+        let known = repos(ReadMeta::Known(None));
+        let unknown_meta = repos(ReadMeta::Unreadable);
+        // While shop-docs's disk is low.
+        let low = HashSet::from([docs]);
+        let waits = |intent: &Intent, repos: &FloorRepos, defaults: &IsolationSettings| {
+            waits_for_a_low_disk(intent, repos, &low, defaults)
+        };
+        let of_lost = intent_naming(lost, vec![]);
+        let naming_lost = intent_naming(web, vec![lost]);
+        let alone = intent_naming(web, vec![]);
+
+        // (a) Never passed by leaving it out: an intent of it, whatever its start would make,
+        // and one whose set would hold it, or a META that could be it.
+        assert!(waits(&of_lost, &known, &worktree));
+        assert!(waits(&of_lost, &known, &container));
+        assert!(waits(&naming_lost, &known, &worktree));
+        assert!(waits(&alone, &unknown_meta, &worktree));
+        let meta_lost = repos(ReadMeta::Known(Some(lost)));
+        assert!(waits(&alone, &meta_lost, &worktree));
+        // (b) Every other intent is judged by its own repositories.
+        assert!(!waits(&alone, &known, &worktree));
+        assert!(waits(&intent_naming(web, vec![docs]), &known, &worktree));
+        // A start that makes no set is not held by the repositories it would not have.
+        assert!(!waits(&naming_lost, &known, &container));
+        assert!(!waits(&alone, &unknown_meta, &container));
+        // With no disk low, nothing waits here.
+        let none_low = HashSet::new();
+        assert!(!waits_for_a_low_disk(
+            &of_lost,
+            &unknown_meta,
+            &none_low,
+            &worktree
         ));
     }
 }

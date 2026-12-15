@@ -2079,6 +2079,135 @@ async fn an_intent_waits_while_the_runtime_s_meta_is_under_the_disk_floor() {
     assert_eq!(f.svc.send(x.id).await.unwrap().state, IntentState::Queued);
 }
 
+/// Writes the stored row of `repo` as a later build could, with a kind of source control this
+/// build does not read, through a connection of its own to the database file of `f` (a
+/// `file_fx`).
+async fn write_unreadable(f: &Fx, repo: &Repo) {
+    let raw = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(f.tmp.path().join("smithagents.db")),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("no connection: {e}"));
+    sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+        .bind(r#"{"jj":{"default_branch":"main"}}"#)
+        .bind(repo.id.to_string())
+        .execute(&raw)
+        .await
+        .unwrap_or_else(|e| panic!("the row was not written: {e}"));
+}
+
+/// Every disk of `f` with 500 GiB free of 1000 but `low`'s, with 1 GiB, read once the rows of
+/// `unreadable` cannot be read; then the disk floor at 10 GiB.
+async fn a_low_disk_past_unreadable_rows(f: &Fx, low: &Repo, unreadable: &[&Repo]) {
+    f.probe.set_disks(Some(DiskReading {
+        available_bytes: 500 * GIB,
+        total_bytes: 1000 * GIB,
+    }));
+    f.probe.set_disk(
+        &low.path,
+        Some(DiskReading {
+            available_bytes: GIB,
+            total_bytes: 1000 * GIB,
+        }),
+    );
+    for repo in unreadable {
+        write_unreadable(f, repo).await;
+    }
+    f.limits.sample_now().await;
+    f.svc
+        .set_agent_defaults(AgentDefaults {
+            queue_limit: None,
+            limits: Limits {
+                disk_min_free_gb: Some(10),
+                ..Limits::default()
+            },
+            ..AgentDefaults::default()
+        })
+        .await
+        .unwrap_or_else(|e| panic!("the floor was not set: {e:?}"));
+}
+
+/// Whether `sent`, a Send's answer, is an intent that waits with no start error.
+fn waits(sent: &Result<Intent, IntentError>) -> bool {
+    matches!(sent, Ok(i) if i.state == IntentState::Queued && i.last_start_error.is_none())
+}
+
+#[tokio::test]
+async fn an_intent_with_a_repository_that_cannot_be_read_waits_while_a_disk_is_low() {
+    let f = file_fx(true).await;
+    let (web, api, docs) = (
+        f.repo("shop-web").await,
+        f.repo("shop-api").await,
+        f.repo("shop-docs").await,
+    );
+    let mut named = f.complete_intent(&web, None, None).await;
+    named.more_repo_ids = vec![api.id];
+    f.store.save_intent(&named).await.unwrap();
+    let own = f.complete_intent(&api, None, None).await;
+    // shop-api's row cannot be read; shop-docs's disk is under the floor.
+    a_low_disk_past_unreadable_rows(&f, &docs, &[&api]).await;
+
+    // Neither passes the floor by leaving shop-api out: one names it among its other
+    // repositories, the other is of it. Each waits, as an intent of a low disk does.
+    for x in [named, own] {
+        let sent = f.svc.send(x.id).await;
+        assert!(waits(&sent), "{sent:?}");
+    }
+}
+
+#[tokio::test]
+async fn every_intent_that_would_make_a_set_waits_while_meta_cannot_be_read_and_a_disk_is_low() {
+    let f = file_fx(true).await;
+    let (web, meta, docs) = (
+        f.repo("shop-web").await,
+        f.repo("shop-meta").await,
+        f.repo("shop-docs").await,
+    );
+    f.store
+        .set_setting(
+            "feedback",
+            &FeedbackSettings {
+                meta_repo_id: Some(meta.id),
+            },
+        )
+        .await
+        .unwrap();
+    // It names no other repository: its set would be shop-web and META.
+    let x = f.complete_intent(&web, None, None).await;
+    a_low_disk_past_unreadable_rows(&f, &docs, &[&meta]).await;
+
+    let sent = f.svc.send(x.id).await;
+
+    assert!(waits(&sent), "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_repository_that_cannot_be_read_holds_no_other_intent_at_the_disk_floor() {
+    let f = file_fx(true).await;
+    let (web, api, docs) = (
+        f.repo("shop-web").await,
+        f.repo("shop-api").await,
+        f.repo("shop-docs").await,
+    );
+    // No META is chosen, and two of the rows that can be read have source control: none is
+    // META, whatever shop-api's row holds.
+    let alone = f.complete_intent(&web, None, None).await;
+    let mut on_docs = f.complete_intent(&web, None, None).await;
+    on_docs.more_repo_ids = vec![docs.id];
+    f.store.save_intent(&on_docs).await.unwrap();
+    a_low_disk_past_unreadable_rows(&f, &docs, &[&api]).await;
+
+    // shop-docs's disk is read past shop-api's row, and holds the intent that names it.
+    let sent = f.svc.send(on_docs.id).await;
+    assert!(waits(&sent), "{sent:?}");
+    // An intent whose repositories can all be read is judged by them alone, and starts.
+    let sent = f.svc.send(alone.id).await;
+    assert!(
+        matches!(&sent, Ok(i) if i.state == IntentState::Sent),
+        "{sent:?}"
+    );
+}
+
 /// Pass 1 fails with whatever is scripted (or panics); retry then succeeds.
 async fn fail_pass_one_then_retry(f: &Fx, repo: &Repo) {
     let mut sub = f.bus.subscribe(None).unwrap();

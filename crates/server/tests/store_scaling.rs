@@ -238,7 +238,7 @@ async fn query_plans_use_scaling_indexes() {
         "list_agents_page(true, Some)",
     );
 
-    // has_open_agent_in_repo
+    // repo_in_use, its open agents
     assert_uses_index(
         &explain(
             &mut conn,
@@ -247,7 +247,7 @@ async fn query_plans_use_scaling_indexes() {
         .await,
         "agents",
         "agents_repo_open",
-        "has_open_agent_in_repo",
+        "repo_in_use",
     );
 
     // mark_stale_running_agents_dead

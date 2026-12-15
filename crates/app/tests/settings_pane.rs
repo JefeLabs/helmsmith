@@ -1944,7 +1944,7 @@ fn a_row_turns_source_control_on_and_off(cx: &mut TestAppContext) {
     setup.commands.answer_switch(Err(api(
         409,
         "repo_in_use",
-        "this repository has an agent that is not closed",
+        "this repository is in use by an agent that is not closed or an intent that is not resolved",
     )));
     frame(cx, window);
     with_window(cx, window, |window, _| {
@@ -1955,7 +1955,7 @@ fn a_row_turns_source_control_on_and_off(cx: &mut TestAppContext) {
     });
     assert_eq!(
         text_of(cx, window, repo_switch_error_id(app.id)).as_deref(),
-        Some("Close this repository's agents first.")
+        Some("Close the agents and resolve the intents that use this repository first.")
     );
     assert_eq!(
         source_control_line(cx, window, app.id),

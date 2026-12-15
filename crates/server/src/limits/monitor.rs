@@ -480,7 +480,10 @@ impl LimitsMonitor {
             }
         };
         let plan = inner.store.plan_windows().await?;
-        let repos = inner.store.list_repos().await?;
+        // A repository row that cannot be read is left out: it stops no
+        // other repository's disk (the disk floor holds the intents it could
+        // concern).
+        let repos = inner.store.readable_repos().await?.repos;
 
         let (cpu_mean, memory, home_disk, repo_disks) = {
             let machine = lock(&inner.machine);
@@ -698,19 +701,20 @@ impl LimitsMonitor {
             })
     }
 
-    /// The home's disk and every repository's, read at once. When the
-    /// repositories cannot be listed only the home is read, and theirs keep
-    /// their last readings; a run of such failures is logged once, and once
-    /// when they can be listed again.
+    /// The home's disk and every repository's, read at once; a repository
+    /// whose row cannot be read is left out, and the others are read. When
+    /// the repositories cannot be listed only the home is read, and theirs
+    /// keep their last readings; a run of such failures is logged once, and
+    /// once when they can be listed again.
     async fn read_disks(&self) -> Vec<(Option<RepoId>, Option<DiskReading>)> {
         let mut folders = vec![(None, self.inner.home.clone())];
         let unlisted = &self.inner.unlisted;
-        match self.inner.store.list_repos().await {
-            Ok(repos) => {
+        match self.inner.store.readable_repos().await {
+            Ok(read) => {
                 if unlisted.swap(false, Ordering::SeqCst) {
                     info!("the repositories' disks are read again");
                 }
-                folders.extend(repos.into_iter().map(|r| (Some(r.id), r.path)));
+                folders.extend(read.repos.into_iter().map(|r| (Some(r.id), r.path)));
             }
             Err(e) => {
                 if unlisted.swap(true, Ordering::SeqCst) {

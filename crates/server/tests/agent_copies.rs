@@ -9,12 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use smithagents_core::agent::{AddSourceControl, Agent, AgentCopy, Repo, SourceControl};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentCopy, AgentState, Repo, SourceControl,
+};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{CreateIntentRequest, Intent, SeedInput};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::harness::fake::FakeHarness;
+use smithagents_server::harness::HarnessEvent;
 use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use smithagents_server::paths::Paths;
 use smithagents_server::repo_coord::RepoCoordinator;
@@ -44,6 +47,11 @@ struct Fx {
 }
 
 async fn fx() -> Fx {
+    fx_with(vec![]).await
+}
+
+/// [`fx`] whose harness plays `turns`, one for each turn in order; a turn past them fails.
+async fn fx_with(turns: Vec<Vec<HarnessEvent>>) -> Fx {
     common::sets::daemon_git();
     let tmp = TempDir::new().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
     let store = Store::open_in_memory()
@@ -58,7 +66,7 @@ async fn fx() -> Fx {
         .ensure_dirs()
         .unwrap_or_else(|e| panic!("no home folders: {e:?}"));
     let repo_coord = RepoCoordinator::new(store.clone(), paths.clone());
-    let harness = Arc::new(FakeHarness::scripted(vec![]));
+    let harness = Arc::new(FakeHarness::scripted(turns));
     let agents = AgentService::new(AgentServiceConfig {
         store: store.clone(),
         bus: bus.clone(),
@@ -488,6 +496,13 @@ async fn turning_source_control_off_waits_for_a_set_s_copy() {
         matches!(refused, Err(ServiceError::RepoInUse)),
         "{refused:?}"
     );
+    // The sentence names what holds it here: no agent of shop-api's own.
+    assert_eq!(
+        refused.err().map(|e| e.to_string()).as_deref(),
+        Some(
+            "this repository is in use by an agent that is not closed or an intent that is not resolved"
+        )
+    );
     fx.store.close_agent(agent.id, Utc::now()).await.unwrap();
     let off = fx.agents.set_source_control(api.id, false).await.unwrap();
     assert!(off.is_plain());
@@ -495,36 +510,49 @@ async fn turning_source_control_off_waits_for_a_set_s_copy() {
 
 #[tokio::test]
 async fn a_turn_s_end_touches_every_live_copy_of_the_unit() {
-    let fx = fx().await;
+    // One turn succeeds; none is scripted after it, so the next fails, and still ends.
+    let fx = fx_with(vec![vec![HarnessEvent::TurnCompleted {
+        session_id: "s".into(),
+        is_error: false,
+        result_text: None,
+    }]])
+    .await;
     let web = fx.stored_repo("shop-web").await;
     let api = fx.stored_repo("shop-api").await;
     let meta = fx.stored_repo("shop-meta").await;
     // Made an hour ago: its copies were last used then.
     let made_at = Utc::now() - chrono::Duration::hours(1);
-    let (agent, ws) = agent_with_a_set(&fx, [&web, &api, &meta], made_at).await;
-    for name in SET_NAMES {
-        std::fs::create_dir_all(agent.worktree_path.join(name))
-            .unwrap_or_else(|e| panic!("no copy: {e}"));
+    // Each turn on an agent of its own, so each end is seen apart from the other's.
+    for (turn, ended) in [
+        ("a turn that succeeds", AgentState::Done),
+        ("a turn that fails", AgentState::Dead),
+    ] {
+        let (agent, ws) = agent_with_a_set(&fx, [&web, &api, &meta], made_at).await;
+        for name in SET_NAMES {
+            std::fs::create_dir_all(agent.worktree_path.join(name))
+                .unwrap_or_else(|e| panic!("no copy: {e}"));
+        }
+        let unit = UnitKey::Session(ws);
+        let before = fx.store.live_copies(unit).await.unwrap();
+        assert!(before.iter().all(|copy| copy.last_used_at == made_at));
+
+        fx.agents
+            .send_message(agent.id, "hello".into())
+            .await
+            .unwrap();
+        fx.wait_turn_over(agent.id).await;
+        let state = fx.store.get_agent(agent.id).await.unwrap().map(|a| a.state);
+        assert_eq!(state, Some(ended), "{turn}");
+
+        let after = fx.store.live_copies(unit).await.unwrap();
+        assert_eq!(after.len(), 3);
+        assert!(
+            after.iter().all(|copy| copy.last_used_at > made_at),
+            "{turn}: {:?}",
+            after
+                .iter()
+                .map(|copy| (&copy.name, copy.last_used_at))
+                .collect::<Vec<_>>()
+        );
     }
-    let unit = UnitKey::Session(ws);
-    let before = fx.store.live_copies(unit).await.unwrap();
-    assert!(before.iter().all(|copy| copy.last_used_at == made_at));
-
-    // The harness has no turn scripted: the turn fails, and still ends.
-    fx.agents
-        .send_message(agent.id, "hello".into())
-        .await
-        .unwrap();
-    fx.wait_turn_over(agent.id).await;
-
-    let after = fx.store.live_copies(unit).await.unwrap();
-    assert_eq!(after.len(), 3);
-    assert!(
-        after.iter().all(|copy| copy.last_used_at > made_at),
-        "{:?}",
-        after
-            .iter()
-            .map(|copy| (&copy.name, copy.last_used_at))
-            .collect::<Vec<_>>()
-    );
 }

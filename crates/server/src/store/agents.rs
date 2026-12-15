@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use smithagents_core::agent::{Agent, AgentPatch, AgentProgram, AgentState, Delivery, Effort};
-use smithagents_core::ids::{AgentId, RepoId};
+use smithagents_core::ids::AgentId;
 use smithagents_core::intent::IntentState;
 use smithagents_core::sandbox::SandboxKind;
 use sqlx::sqlite::SqliteRow;
@@ -454,21 +454,6 @@ impl Store {
         Ok(())
     }
 
-    /// Returns whether any open (`closed_at IS NULL`) agent exists in `repo_id`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Sqlx`] on read failure.
-    pub async fn has_open_agent_in_repo(&self, repo_id: RepoId) -> Result<bool, StoreError> {
-        let exists: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM agents WHERE repo_id = ? AND closed_at IS NULL)",
-        )
-        .bind(repo_id.to_string())
-        .fetch_one(self.state.reader())
-        .await?;
-        Ok(exists != 0)
-    }
-
     /// Whether an open agent (`closed_at IS NULL`) is a container agent.
     ///
     /// # Errors
@@ -683,7 +668,7 @@ impl Store {
 mod tests {
     use chrono::Utc;
     use smithagents_core::agent::{Agent, AgentState, Delivery, Effort, Isolation, Repo};
-    use smithagents_core::ids::AgentId;
+    use smithagents_core::ids::{AgentId, RepoId};
     use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 
     use super::super::tests::{
@@ -884,25 +869,6 @@ mod tests {
         );
         store.set_repo_source_control(id, None).await.unwrap();
         assert!(store.get_repo(id).await.unwrap().unwrap().is_plain());
-    }
-
-    #[tokio::test]
-    async fn has_open_agent_in_repo_tracks_open_and_closed_agents() {
-        let store = Store::open_in_memory().await.unwrap();
-        let r1 = repo("/repos/r1");
-        let r2 = repo("/repos/r2");
-        store.insert_repo(&r1).await.unwrap();
-        store.insert_repo(&r2).await.unwrap();
-        assert!(!store.has_open_agent_in_repo(r1.id).await.unwrap());
-        assert!(!store.has_open_agent_in_repo(r2.id).await.unwrap());
-
-        let a1 = agent(r1.id, "Mercury");
-        store.insert_agent(&a1).await.unwrap();
-        assert!(store.has_open_agent_in_repo(r1.id).await.unwrap());
-        assert!(!store.has_open_agent_in_repo(r2.id).await.unwrap());
-
-        store.close_agent(a1.id, Utc::now()).await.unwrap();
-        assert!(!store.has_open_agent_in_repo(r1.id).await.unwrap());
     }
 
     #[tokio::test]

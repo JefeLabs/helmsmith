@@ -41,9 +41,13 @@ pub enum ServiceError {
     /// flight: one agent works in a folder at a time.
     #[error("Another agent is working in this folder.")]
     FolderBusy,
-    /// Source control cannot be switched while an agent of the repository
-    /// is open.
-    #[error("this repository has an agent that is not closed")]
+    /// Source control cannot be switched while the repository is in use: an
+    /// agent of it is not closed, an agent that is not closed works in a
+    /// copy of it, or an intent that is not resolved names it among its
+    /// other repositories.
+    #[error(
+        "this repository is in use by an agent that is not closed or an intent that is not resolved"
+    )]
     RepoInUse,
     /// A plain folder would contain, or lie inside, another repository's
     /// folder or the daemon's home.
