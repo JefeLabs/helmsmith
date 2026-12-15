@@ -567,8 +567,9 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 - **`GET /v1/agents/{id}/changes`** answers `{ "copies": [ { "name", "repo_id", "git", "base", "files",
   "truncated", "state" } ] }`:
   - each copy's `files` is bounded at 1,000, with paths relative to that copy;
-  - `state` is `read`, `timed_out` (its git ran past its time; the others are still answered) or `gone` (its folder
-    is not there) (coordinator's call).
+  - `state` is `read`, `timed_out` (its git ran past its time; the others are still answered), `gone` (its folder
+    is not there) (coordinator's call) or `unreadable` (its place is there but git could not read it) (coordinator's
+    call).
 - **`GET /v1/agents/{id}/files`** keeps its shape. Only what the root holds changes (section 8.8).
   - The later `file` and `diff` routes take paths relative to the agent's folder, so `shop-web/src/login.rs` names a
     file of the `shop-web` copy.

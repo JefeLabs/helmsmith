@@ -1895,11 +1895,12 @@
           "type": "object"
         },
         "CopyState": {
-          "description": "Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its\nfolder is not there, and no git ran.",
+          "description": "Whether one working copy was read: `read`; `timed_out`, its git ran past its time; `gone`,\nits folder is not there; `unreadable`, its place is there but git could not read it as a\nworking copy.",
           "enum": [
             "read",
             "timed_out",
-            "gone"
+            "gone",
+            "unreadable"
           ],
           "type": "string"
         },
@@ -5097,11 +5098,12 @@
           "type": "object"
         },
         "CopyState": {
-          "description": "Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its\nfolder is not there, and no git ran.",
+          "description": "Whether one working copy was read: `read`; `timed_out`, its git ran past its time; `gone`,\nits folder is not there; `unreadable`, its place is there but git could not read it as a\nworking copy.",
           "enum": [
             "read",
             "timed_out",
-            "gone"
+            "gone",
+            "unreadable"
           ],
           "type": "string"
         },
@@ -5155,11 +5157,12 @@
     },
     "CopyState": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its\nfolder is not there, and no git ran.",
+      "description": "Whether one working copy was read: `read`; `timed_out`, its git ran past its time; `gone`,\nits folder is not there; `unreadable`, its place is there but git could not read it as a\nworking copy.",
       "enum": [
         "read",
         "timed_out",
-        "gone"
+        "gone",
+        "unreadable"
       ],
       "title": "CopyState",
       "type": "string"

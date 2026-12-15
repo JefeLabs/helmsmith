@@ -36,8 +36,9 @@ pub trait AgentToolCommands {
 /// # Errors
 ///
 /// The refusal the daemon answered for a folder read past its time (504
-/// `agent_files_timeout`) when a copy's read timed out, and for a folder that is gone (400
-/// `invalid_path`) when a copy's folder is gone: the first such copy's.
+/// `agent_files_timeout`) when a copy's read timed out, for a folder that is gone (400
+/// `invalid_path`) when a copy's folder is gone, and for a folder git could not read (500
+/// `git_error`) when a copy is unreadable: the first such copy's.
 pub fn fold_changes(answer: AgentChanges) -> Result<ChangesListing, LinkError> {
     if let Some(refusal) = answer.copies.iter().find_map(|copy| not_read(copy.state)) {
         return Err(refusal);
@@ -70,7 +71,8 @@ pub fn fold_changes(answer: AgentChanges) -> Result<ChangesListing, LinkError> {
 }
 
 /// The refusal the daemon answered for its one folder in `state`, before it read each working
-/// copy; `None` for a copy that was read.
+/// copy (for a copy git could not read, its 500 `git_error` with a fixed sentence); `None` for
+/// a copy that was read.
 fn not_read(state: CopyState) -> Option<LinkError> {
     let (status, code, message) = match state {
         CopyState::Read => return None,
@@ -84,6 +86,7 @@ fn not_read(state: CopyState) -> Option<LinkError> {
             "invalid_path",
             "a path is relative to the agent's folder, separated by /, and stays inside it",
         ),
+        CopyState::Unreadable => (500, "git_error", "This working copy could not be read."),
     };
     Some(LinkError::Client(ClientError::Api {
         status,
@@ -199,6 +202,15 @@ mod tests {
         assert!(
             matches!(&gone, Err(LinkError::Client(ClientError::Api { status: 400, code, .. })) if code == "invalid_path"),
             "{gone:?}"
+        );
+        let unreadable = fold_changes(answer(vec![
+            copy("shop-web", Read, &["a.txt"]),
+            copy("shop-api", CopyState::Unreadable, &[]),
+        ]));
+        assert!(
+            matches!(&unreadable, Err(LinkError::Client(ClientError::Api { status: 500, code, message }))
+                if code == "git_error" && message == "This working copy could not be read."),
+            "{unreadable:?}"
         );
     }
 }

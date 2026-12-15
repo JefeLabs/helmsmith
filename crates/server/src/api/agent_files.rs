@@ -9,9 +9,10 @@ use crate::store::unit_of;
 // ------------------------------------------------------- the agent's folder
 //
 // One folder of an agent's folder, and what each of its working copies changes, read by the
-// daemon the agent runs on. These handlers log nothing: a path, a name, a branch and what a
-// folder holds are the person's own. A refusal answered with a 5xx is logged by its code
-// alone, as every one is.
+// daemon the agent runs on. Nothing here logs a path, a name, a branch or what a folder
+// holds: they are the person's own. A refusal answered with a 5xx is logged by its code
+// alone, as every one is, and a copy git could not read by the error's kind alone
+// (`changes_of`).
 
 /// `GET /v1/agents/{id}/files?path=<rel>`: one folder of the agent's folder; `path` empty or
 /// absent is the agent's folder itself. The whole read, git included, answers within the time
@@ -35,8 +36,10 @@ pub(super) async fn agent_files(
 /// its folder, counted against its intent's base branch, else the repository's default
 /// branch. A repository added without source control answers `git: false` and runs no git.
 /// The copies are read at once, each within its own time ([`changes_of`]): one past it
-/// answers `timed_out`, one whose folder is gone answers `gone`, and the others are still
-/// answered.
+/// answers `timed_out`, one whose folder is gone answers `gone`, one that is there but that
+/// git cannot read as a working copy answers `unreadable`, and the others are still answered.
+/// Only git that is not installed, or a fault of the daemon or the machine, refuses the whole
+/// answer.
 pub(super) async fn agent_changes(
     State(s): State<AppState>,
     ApiPath(id): ApiPath<String>,
@@ -47,7 +50,7 @@ pub(super) async fn agent_changes(
     } else {
         vec![own_copy(&s, &agent, &repo).await?]
     };
-    Ok(Json(changes_of(copies).await?))
+    Ok(Json(changes_of(agent.id, copies).await?))
 }
 
 /// The live copies of the unit of `agent`, which has working copies, in the set's order, each

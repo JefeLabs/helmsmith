@@ -101,8 +101,9 @@ impl ChangesListing {
     }
 }
 
-/// Whether one working copy was read: `timed_out`, its git ran past its time; `gone`, its
-/// folder is not there, and no git ran.
+/// Whether one working copy was read: `read`; `timed_out`, its git ran past its time; `gone`,
+/// its folder is not there; `unreadable`, its place is there but git could not read it as a
+/// working copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -110,6 +111,7 @@ pub enum CopyState {
     Read,
     TimedOut,
     Gone,
+    Unreadable,
 }
 
 /// What one working copy's branch changes since it left its base, as [`ChangesListing`]

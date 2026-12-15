@@ -257,12 +257,14 @@ impl Client {
     /// What each of the agent's working copies changes since it left its base: committed,
     /// uncommitted and untracked files, a copy in the order of the agent's `working_copies`.
     /// For a repository added without source control, `git` is false and nothing is listed.
+    /// One copy's trouble is that copy's `state` alone (`timed_out`, `gone` or `unreadable`,
+    /// with no files), and the others are still answered.
     ///
     /// # Errors
     ///
     /// The daemon's refusal (`agent_not_found`, `agent_closed`, `agent_files_unavailable`,
-    /// `invalid_path` when the agent's folder is gone or a file stands in its place,
-    /// `agent_files_timeout`), or the transport's.
+    /// `git_not_installed`, and `git_error` for a fault of the daemon or the machine), or the
+    /// transport's.
     pub async fn agent_changes(&self, id: AgentId) -> Result<AgentChanges, ClientError> {
         let url = self.url(&format!("/v1/agents/{id}/changes"));
         self.fetch_read(self.http.get(url)).await

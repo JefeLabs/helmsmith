@@ -5693,8 +5693,9 @@ counted from `HEAD` and `base` is still named. `status` is `added`,
 `modified`, `deleted` or `renamed`, and `from` is a renamed file's path
 before. `added` and `removed` count lines, and are left out for a binary file
 and a nested repository. `state` is `read`, `timed_out` (its git ran past its
-20 seconds; the others are still answered) or `gone` (its folder is not
-there, and no git ran); a copy not read has no files. A repository added
+20 seconds; the others are still answered), `gone` (its folder is not there)
+or `unreadable` (its place is there but git could not read it); a copy not
+read has no files, and the others are still answered. A repository added
 without source control answers its one copy with `"git": false`, `"base":
 null` and no files, and runs no git.
 
@@ -5724,18 +5725,19 @@ null` and no files, and runs no git.
   `agent_files_timeout`, and a git still running is stopped with the read.
 - **Refusals:** 404 `agent_not_found`; 409 `agent_closed`; 409
   `agent_files_unavailable` (`the daemon does not read the folder of an agent
-  in a container or a sandbox`); 400 `invalid_path` (`a path is relative to
-  the agent's folder, separated by /, and stays inside it`) for a `path`
-  holding a NUL, a backslash, an empty segment (an absolute path, `a//b`, a
-  trailing `/`), `.`, `..` or `.git`, and for one that is not there, is not a
-  folder, passes through a link or cannot be listed, the agent's folder
-  included; also when the agent removes the folder read (for `changes`, a
-  copy's) after it was found and before one of the read's git commands
-  starts; 504 `agent_files_timeout` (`reading the agent's folder took too
-  long`) for `files` alone; 400 `git_not_installed` when git cannot be
-  started; 500 `git_error` when it fails otherwise (a folder removed while a
-  git command runs in it, too); and 400 `bad_request` (`a key of the query is
-  given twice`) for `path` given twice.
+  in a container or a sandbox`); 400 `git_not_installed` when git cannot be
+  started; and 500 `git_error` when it fails otherwise. For `files`, also 400
+  `invalid_path` (`a path is relative to the agent's folder, separated by /,
+  and stays inside it`) for a `path` holding a NUL, a backslash, an empty
+  segment (an absolute path, `a//b`, a trailing `/`), `.`, `..` or `.git`, and
+  for one that is not there, is not a folder, passes through a link or cannot
+  be listed, the agent's folder included, and when the agent removes the
+  folder read after it was found and before one of the read's git commands
+  starts (500 `git_error` while one runs in it); 504 `agent_files_timeout`
+  (`reading the agent's folder took too long`); and 400 `bad_request` (`a key
+  of the query is given twice`) for `path` given twice. For `changes`, a copy
+  removed during the read is `gone` and one git cannot read is `unreadable`,
+  so its `git_error` is only a fault of the daemon or the machine.
 - **When the app reads:** only while a panel is shown, and for the active
   agent alone: when the panel is shown, when another agent becomes active, at
   the end of the agent's turn, when `↻` is pressed, and each time the app

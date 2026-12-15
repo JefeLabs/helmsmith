@@ -950,7 +950,7 @@ async fn the_changes_of_an_agent_s_folder_that_is_gone_say_gone_before_git_start
 }
 
 #[tokio::test]
-async fn a_folder_gone_between_two_of_git_s_calls_is_refused_and_git_is_not_missing() {
+async fn a_folder_gone_between_two_of_git_s_calls_is_a_gone_copy_and_git_is_not_missing() {
     let w = World::new().await;
     let dir = w.folder("work");
     write(&dir, "keep.rs", "");
@@ -966,7 +966,12 @@ async fn a_folder_gone_between_two_of_git_s_calls_is_refused_and_git_is_not_miss
         !body.to_string().contains(&*w.root.to_string_lossy()),
         "the answer names a folder"
     );
-    assert_eq!(refusal((status, body)), (400, "invalid_path".to_owned()));
+    let (status, copy) = first_copy((status, body));
+    assert_eq!(status, 200, "{copy}");
+    assert_eq!(
+        (&copy["state"], &copy["files"]),
+        (&json!("gone"), &json!([]))
+    );
     assert_ne!(
         installed_as_last_found(),
         Some(false),
@@ -1087,7 +1092,7 @@ async fn a_branch_with_no_commit_counts_every_file_as_added() {
 }
 
 #[tokio::test]
-async fn a_head_naming_a_missing_commit_is_an_error_not_every_file_added() {
+async fn a_head_naming_a_missing_commit_is_unreadable_not_every_file_added() {
     // A made-up id: no object of the repository has it.
     const MISSING: &str = "1111111111111111111111111111111111111111\n";
     let w = World::new().await;
@@ -1103,9 +1108,11 @@ async fn a_head_naming_a_missing_commit_is_an_error_not_every_file_added() {
         }
         let agent = w.agent(&dir, true).await;
 
+        let (status, copy) = first_copy(w.get(&changes(agent.id)).await);
+        assert_eq!(status, 200, "detached: {detached}: {copy}");
         assert_eq!(
-            refusal(w.get(&changes(agent.id)).await),
-            (500, "git_error".to_owned()),
+            (&copy["state"], &copy["files"]),
+            (&json!("unreadable"), &json!([])),
             "detached: {detached}"
         );
     }
