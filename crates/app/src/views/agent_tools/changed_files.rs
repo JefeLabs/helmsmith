@@ -1,5 +1,8 @@
-//! The Changed files panel: what the active agent's branch changes since it left its base,
-//! read from the agent's daemon while the panel is shown.
+//! The Changed files panel: what the active agent's working copies change since they left
+//! their base, read from the agent's daemon while the panel is shown. Each working copy of an
+//! agent with a set has its own section, in the set's order: a heading that names the copy
+//! and its base, then its rows or the one line that says why it has none. An agent with no
+//! set draws its one copy's list with no heading.
 //!
 //! The panel reads the list when [`ReadWatch`] says so (shown on an agent, on another agent,
 //! at the end of the agent's turn, or each time the app connects to the daemon again) and
@@ -8,7 +11,7 @@
 //! answer of another agent or an earlier round is dropped, so a late answer (one that fails
 //! after the connection came back, say) never replaces what is drawn. A click on a file
 //! selects it and reads nothing. The log holds counts and codes only: never a path, a
-//! branch or an id.
+//! working copy's name, a branch or an id.
 
 use std::collections::HashMap;
 
@@ -17,21 +20,24 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    div, px, AnyElement, App, Context, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TestSupportExt as _, Window,
+    div, px, AnyElement, App, Context, Div, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
 };
-use smithagents_core::agent_files::{ChangeStatus, ChangedFile, ChangesListing};
+use smithagents_core::agent_files::{
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState,
+};
 use smithagents_core::ids::AgentId;
 
 use super::{drawn_agent, follow_on, panel, refresh_button, seen, Follows, FrameIds, RowPaint};
 use super::{
-    CHANGED_FILES_BAR_ID, CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID,
-    CHANGED_FILES_TITLE_ID,
+    CHANGED_FILES_BAR_ID, CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID,
+    CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID,
 };
 use crate::agent_tools_vm::{
-    against_line, change_counts, change_mark, changed_files_title, AgentTool, ReadCue, ReadWatch,
-    CHANGES_CUT, NO_CHANGES, NO_SOURCE_CONTROL, READ_FAILED,
+    against_line, change_counts, change_mark, changed_files_title, changes_count, changes_view,
+    copy_heading, copy_note, AgentTool, ChangesView, ReadCue, ReadWatch, CHANGES_CUT, NO_CHANGES,
+    READ_FAILED,
 };
 use crate::link::LinkError;
 use crate::shell::CHANGED_FILES_PANEL;
@@ -45,7 +51,8 @@ const IDS: FrameIds = FrameIds {
 
 /// Element id of the list of changed files, which scrolls.
 const LIST_ID: &str = "changed-files-list";
-/// Element id prefix of the list's rows, each `(CHANGED_FILES_ROW, its index)`.
+/// Element id prefix of the list's rows, each `(CHANGED_FILES_ROW, its index)`, numbered
+/// across the whole panel.
 const CHANGED_FILES_ROW: &str = "changed-files-row";
 /// The width of a row's mark, so the paths line up.
 const MARK_WIDTH: f32 = 12.;
@@ -61,7 +68,7 @@ struct Read {
 
 /// What the panel holds of the agent's changes.
 enum Held {
-    Read(ChangesListing),
+    Read(AgentChanges),
     Failed,
 }
 
@@ -76,9 +83,9 @@ pub struct ChangedFilesPanel {
     generation: u64,
     /// The last answer taken; nothing before the first.
     held: Option<Held>,
-    /// The file last clicked, by its path and how it changed: a path can be deleted and
-    /// added at once.
-    selected: Option<(String, ChangeStatus)>,
+    /// The file last clicked, by its working copy's name, its path and how it changed: a
+    /// path can be changed in two copies, or deleted and added at once in one.
+    selected: Option<(String, String, ChangeStatus)>,
     /// The reads in flight, by their own numbers.
     reads: HashMap<u64, Task<()>>,
     next_read: u64,
@@ -139,7 +146,7 @@ impl ChangedFilesPanel {
     fn finish(
         &mut self,
         read: Read,
-        answer: Result<ChangesListing, LinkError>,
+        answer: Result<AgentChanges, LinkError>,
         cx: &mut Context<Self>,
     ) {
         self.reads.remove(&read.id);
@@ -148,17 +155,33 @@ impl ChangedFilesPanel {
             return;
         }
         match answer {
-            Ok(listing) => self.keep(listing),
+            Ok(answer) => self.keep(answer),
             Err(e) => self.fail(&e),
         }
         cx.notify();
     }
 
-    /// Holds `listing` as the agent's changes.
-    fn keep(&mut self, listing: ChangesListing) {
-        let (files, truncated) = (listing.files.len(), listing.truncated);
-        tracing::debug!(files, truncated, "agent changes read");
-        self.held = Some(Held::Read(listing));
+    /// Holds `answer` as the agent's changes. The log has its counts alone: the copies, the
+    /// files drawn, and the copies cut, read past their time, gone or unreadable.
+    fn keep(&mut self, answer: AgentChanges) {
+        let copies = answer.copies.len();
+        let files = changes_count(&answer);
+        let count =
+            |which: fn(&CopyChanges) -> bool| answer.copies.iter().filter(|c| which(c)).count();
+        let truncated = count(|copy| copy.truncated);
+        let timed_out = count(|copy| copy.state == CopyState::TimedOut);
+        let gone = count(|copy| copy.state == CopyState::Gone);
+        let unreadable = count(|copy| copy.state == CopyState::Unreadable);
+        tracing::debug!(
+            copies,
+            files,
+            truncated,
+            timed_out,
+            gone,
+            unreadable,
+            "agent changes read"
+        );
+        self.held = Some(Held::Read(answer));
     }
 
     /// The read failed with `error`: the panel says so, whatever the reason.
@@ -167,9 +190,10 @@ impl ChangedFilesPanel {
         self.held = Some(Held::Failed);
     }
 
-    /// A click on the row of `path`, changed as `status`: it is selected.
-    fn click(&mut self, path: String, status: ChangeStatus, cx: &mut Context<Self>) {
-        self.selected = Some((path, status));
+    /// A click on the row of `path` in the working copy `copy`, changed as `status`: it is
+    /// selected.
+    fn click(&mut self, copy: String, path: String, status: ChangeStatus, cx: &mut Context<Self>) {
+        self.selected = Some((copy, path, status));
         cx.notify();
     }
 
@@ -183,65 +207,136 @@ impl ChangedFilesPanel {
         self.held.as_ref()
     }
 
-    /// Below the header: the base the changes are counted against, then the rows and the
-    /// line that says the list was cut; or the one line that says there is no list.
+    /// Whether the agent the list is of has a set; `false` once the app no longer holds it.
+    fn has_set(&self, cx: &App) -> bool {
+        let agents = self.services.agents.read(cx);
+        self.agent
+            .and_then(|agent| agents.agent(agent))
+            .is_some_and(|agent| agent.has_set)
+    }
+
+    /// Below the header: what [`changes_view`] makes of the answer held, or the one line
+    /// that says the read failed.
     fn body(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let paint = RowPaint::new(&self.services, cx);
-        let listing = match self.shown(cx) {
+        let answer = match self.shown(cx) {
             None => return Vec::new(),
             Some(Held::Failed) => return vec![note(READ_FAILED, paint.muted)],
-            Some(Held::Read(listing)) if !listing.git => {
-                return vec![note(NO_SOURCE_CONTROL, paint.muted)]
-            }
-            Some(Held::Read(listing)) => listing,
+            Some(Held::Read(answer)) => answer,
         };
-        let mut parts: Vec<AnyElement> = listing
+        match changes_view(answer, self.has_set(cx)) {
+            ChangesView::Line(text) => vec![note(text, paint.muted)],
+            ChangesView::One(copy) => self.one(copy, &paint, cx),
+            ChangesView::Sections(copies) => vec![self.sections(copies, &paint, cx)],
+        }
+    }
+
+    /// An agent with no set: the base its one copy's changes are counted against, then its
+    /// rows and the line that says the list was cut, or [`NO_CHANGES`].
+    fn one(&self, copy: &CopyChanges, paint: &RowPaint, cx: &Context<Self>) -> Vec<AnyElement> {
+        let mut parts: Vec<AnyElement> = copy
             .base
             .as_deref()
             .map(|base| note(against_line(base), paint.muted))
             .into_iter()
             .collect();
-        if listing.files.is_empty() {
+        if copy.files.is_empty() {
             parts.push(note(NO_CHANGES, paint.muted));
             return parts;
         }
-        let rows = listing
-            .files
-            .iter()
-            .enumerate()
-            .map(|(ix, file)| self.row(ix, file, &paint, cx));
-        parts.push(
-            v_flex()
-                .id(LIST_ID)
-                .role(Role::List)
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .pb_2()
-                .overflow_y_scroll()
-                .children(rows)
-                .when(listing.truncated, |list| {
-                    list.child(note(CHANGES_CUT, paint.muted))
-                })
-                .into_any_element(),
-        );
+        let rows = self.rows(copy, 0, paint, cx);
+        parts.push(list().children(rows).into_any_element());
         parts
     }
 
+    /// An agent with a set: a section per copy, in the answer's order, in one list that
+    /// scrolls. The rows are numbered across the sections.
+    fn sections(&self, copies: &[CopyChanges], paint: &RowPaint, cx: &Context<Self>) -> AnyElement {
+        let mut sections = Vec::with_capacity(copies.len());
+        let mut first_row = 0;
+        for (i, copy) in copies.iter().enumerate() {
+            sections.push(self.section(i, copy, first_row, paint, cx));
+            if copy_note(copy).is_none() {
+                first_row += copy.files.len();
+            }
+        }
+        list().children(sections).into_any_element()
+    }
+
+    /// Copy `i`'s section: its heading, then the one line that says why it has no rows, or
+    /// its rows numbered from `first_row`.
+    fn section(
+        &self,
+        i: usize,
+        copy: &CopyChanges,
+        first_row: usize,
+        paint: &RowPaint,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let heading = SharedString::from(copy_heading(&copy.name, copy.base.as_deref()));
+        let body = match copy_note(copy) {
+            Some(text) => vec![copy_line(i, text, paint.muted)],
+            None => self.rows(copy, first_row, paint, cx),
+        };
+        v_flex()
+            .flex_none()
+            .w_full()
+            .when(i > 0, |section| section.mt_2())
+            .child(
+                div()
+                    .id((CHANGED_FILES_COPY_ID, i))
+                    // A node needs an id and a role to reach assistive technology.
+                    .role(Role::Heading)
+                    .test_support()
+                    .aria_label(heading.clone())
+                    .flex_none()
+                    .w_full()
+                    .min_w_0()
+                    .px_3()
+                    .py_0p5()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Label::new(heading)),
+            )
+            .children(body)
+            .into_any_element()
+    }
+
+    /// `copy`'s rows, numbered from `first_row`, then the line that says its list was cut.
+    fn rows(
+        &self,
+        copy: &CopyChanges,
+        first_row: usize,
+        paint: &RowPaint,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows: Vec<AnyElement> = copy
+            .files
+            .iter()
+            .enumerate()
+            .map(|(ix, file)| self.row(first_row + ix, &copy.name, file, paint, cx))
+            .collect();
+        if copy.truncated {
+            rows.push(note(CHANGES_CUT, paint.muted));
+        }
+        rows
+    }
+
     /// Row `ix`: `file`'s mark, its path and its counts; a renamed file's old path is its
-    /// hover text.
+    /// hover text. `file` is of the working copy named `copy`.
     fn row(
         &self,
         ix: usize,
+        copy: &str,
         file: &ChangedFile,
         paint: &RowPaint,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let selected = self
-            .selected
-            .as_ref()
-            .is_some_and(|(path, status)| *path == file.path && *status == file.status);
-        let (path, status) = (file.path.clone(), file.status);
+        let selected = self.selected.as_ref().is_some_and(|(name, path, status)| {
+            name == copy && *path == file.path && *status == file.status
+        });
+        let (copy, path, status) = (copy.to_owned(), file.path.clone(), file.status);
         let row = h_flex()
             .id((CHANGED_FILES_ROW, ix))
             .role(Role::ListItem)
@@ -264,7 +359,11 @@ impl ChangedFilesPanel {
                         Tooltip::element(move |_, _| Label::new(from.clone())).build(window, cx)
                     })
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.click(path.clone(), status, cx)))
+            .on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.click(copy.clone(), path.clone(), status, cx)
+                }),
+            )
             .child(
                 div()
                     .flex_none()
@@ -314,6 +413,18 @@ impl Follows for ChangedFilesPanel {
     }
 }
 
+/// The list of changed files, which scrolls.
+fn list() -> Stateful<Div> {
+    v_flex()
+        .id(LIST_ID)
+        .role(Role::List)
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .pb_2()
+        .overflow_y_scroll()
+}
+
 /// A line of the panel's own: `text`, in `colour`.
 fn note(text: impl Into<SharedString>, colour: Hsla) -> AnyElement {
     div()
@@ -324,6 +435,22 @@ fn note(text: impl Into<SharedString>, colour: Hsla) -> AnyElement {
         .text_sm()
         .text_color(colour)
         .child(Label::new(text.into()))
+        .into_any_element()
+}
+
+/// The one line under copy `i`'s heading: `text`, in `colour`, named by it.
+fn copy_line(i: usize, text: &'static str, colour: Hsla) -> AnyElement {
+    div()
+        .id((CHANGED_FILES_COPY_NOTE_ID, i))
+        .test_support()
+        .aria_label(text)
+        .flex_none()
+        .w_full()
+        .px_3()
+        .pb_2()
+        .text_sm()
+        .text_color(colour)
+        .child(Label::new(text))
         .into_any_element()
 }
 
@@ -338,7 +465,7 @@ impl Render for ChangedFilesPanel {
         let refresh = refresh_button(CHANGED_FILES_REFRESH_ID)
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
         let count = match self.shown(cx) {
-            Some(Held::Read(listing)) => Some(listing.files.len()),
+            Some(Held::Read(answer)) => Some(changes_count(answer)),
             _ => None,
         };
         let body = self.body(cx);

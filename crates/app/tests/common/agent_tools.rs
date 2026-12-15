@@ -8,8 +8,8 @@ use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use smithagents_app::link::{AgentToolCommands, LinkError};
 use smithagents_client::ClientError;
-use smithagents_core::agent_files::{ChangesListing, FolderListing};
-use smithagents_core::ids::AgentId;
+use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState, FolderListing};
+use smithagents_core::ids::{AgentId, RepoId};
 
 use super::hosts::Replies;
 
@@ -23,13 +23,13 @@ pub enum ToolCall {
 
 /// Reads of an agent's folder for tests: each call recorded, and answered with the next
 /// answer queued for it (its agent, and for a folder its path). With none queued, a call is
-/// answered at once with an empty folder or an empty list of changes, unless the fake holds
-/// that kind of call: then it waits until the test releases it (or for ever).
+/// answered at once with an empty folder or one working copy read with no changes, unless the
+/// fake holds that kind of call: then it waits until the test releases it (or for ever).
 #[derive(Default)]
 pub struct FakeAgentTools {
     calls: RefCell<Vec<ToolCall>>,
     files: RefCell<HashMap<(AgentId, String), Replies<FolderListing>>>,
-    changes: RefCell<HashMap<AgentId, Replies<ChangesListing>>>,
+    changes: RefCell<HashMap<AgentId, Replies<AgentChanges>>>,
     holding_files: Cell<bool>,
     holding_changes: Cell<bool>,
 }
@@ -83,7 +83,7 @@ impl FakeAgentTools {
     }
 
     /// The answer of the next changes read of `agent`.
-    pub fn answer_changes(&self, agent: AgentId, answer: Result<ChangesListing, LinkError>) {
+    pub fn answer_changes(&self, agent: AgentId, answer: Result<AgentChanges, LinkError>) {
         let mut changes = self.changes.borrow_mut();
         changes
             .entry(agent)
@@ -100,7 +100,7 @@ impl FakeAgentTools {
     }
 
     /// Answers the oldest held changes read of `agent`; one given up meanwhile takes nothing.
-    pub fn release_changes(&self, agent: AgentId, answer: Result<ChangesListing, LinkError>) {
+    pub fn release_changes(&self, agent: AgentId, answer: Result<AgentChanges, LinkError>) {
         let changes = self.changes.borrow();
         let replies = changes
             .get(&agent)
@@ -130,21 +130,23 @@ impl AgentToolCommands for FakeAgentTools {
         async move { Ok(empty) }.boxed_local()
     }
 
-    fn changes(
-        &self,
-        agent: AgentId,
-    ) -> LocalBoxFuture<'static, Result<ChangesListing, LinkError>> {
+    fn changes(&self, agent: AgentId) -> LocalBoxFuture<'static, Result<AgentChanges, LinkError>> {
         self.calls.borrow_mut().push(ToolCall::Changes(agent));
         let mut changes = self.changes.borrow_mut();
         let replies = changes.entry(agent).or_default();
         if self.holding_changes.get() || !replies.queued.borrow().is_empty() {
             return replies.reply();
         }
-        let empty = ChangesListing {
-            git: true,
-            base: None,
-            files: Vec::new(),
-            truncated: false,
+        let empty = AgentChanges {
+            copies: vec![CopyChanges {
+                name: "repo".into(),
+                repo_id: RepoId::new(),
+                git: true,
+                base: None,
+                files: Vec::new(),
+                truncated: false,
+                state: CopyState::Read,
+            }],
         };
         async move { Ok(empty) }.boxed_local()
     }

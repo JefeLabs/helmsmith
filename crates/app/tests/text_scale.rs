@@ -13,7 +13,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::intents::intent;
+use common::agent_tools::FakeAgentTools;
+use common::hosts::git_repo;
+use common::intents::{intent, model_with};
 use common::programs::{held, program_entry, status_of};
 use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
 use futures::future::LocalBoxFuture;
@@ -26,14 +28,16 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
+use smithagents_app::agent_tools_vm::AgentTool;
 use smithagents_app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
 };
 use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
+use smithagents_app::shell::{ShellOptions, CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::update::{UpdateState, Updater};
 use smithagents_app::view_models::{center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage};
+use smithagents_app::views::agent_tools::CHANGED_FILES_COPY_ID;
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
     ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
@@ -50,7 +54,9 @@ use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
-use smithagents_core::agent::{Agent, AgentProgram, Isolation};
+use smithagents_core::agent::{Agent, AgentCopy, AgentProgram, Isolation, Repo};
+use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState};
+use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
 use smithagents_core::program::{HoldReason, ProgramState};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
@@ -865,4 +871,97 @@ fn the_center_rect_is_the_content_area_at_the_largest_text(cx: &mut TestAppConte
     .unwrap();
     cx.run_until_parked();
     assert_eq!(seen.borrow().last().copied(), expected);
+}
+
+/// Opens the shell on `agent`, working in `repo`, whose changes are answered with `answer`,
+/// with its tab open and the text scale set to `scale` as [`open_at`] sets it, then shows
+/// Changed files.
+fn open_changes_at(
+    cx: &mut TestAppContext,
+    scale: f64,
+    agent: &Agent,
+    repo: Repo,
+    answer: AgentChanges,
+) -> WindowHandle<Root> {
+    let tools = Rc::new(FakeAgentTools::default());
+    tools.answer_changes(agent.id, Ok(answer));
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: model_with(vec![], vec![agent.clone()], vec![repo]),
+            connection_info: Some(fake_connection()),
+            agent_tool_commands: Some(tools),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::OpenTab(agent.id), cx);
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.rem_size(),
+            px(16. * scale as f32),
+            "the text scale reached the window"
+        );
+        window.click(RailEntry::Agent(AgentTool::ChangedFiles).element_id(), cx);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    window
+}
+
+/// At the largest text, the heading of a working copy with a long name stays on one line
+/// inside the Changed files panel.
+#[gpui_kit::test]
+fn a_long_copy_heading_stays_in_its_panel_at_the_largest_text(cx: &mut TestAppContext) {
+    let repo = git_repo(RepoId::new(), "/path/to/alpha");
+    let name = "shop-web-".repeat(12);
+    let earth = Agent {
+        repo_id: repo.id,
+        has_set: true,
+        working_copies: vec![AgentCopy {
+            repo_id: repo.id,
+            name: name.clone(),
+            branch: Some("agent/earth-0a1b2c3d".into()),
+            base: Some("main".into()),
+        }],
+        ..agent("Earth")
+    };
+    let answer = AgentChanges {
+        copies: vec![CopyChanges {
+            name,
+            repo_id: repo.id,
+            git: true,
+            base: Some("main".into()),
+            files: vec![],
+            truncated: false,
+            state: CopyState::Read,
+        }],
+    };
+    let window = open_changes_at(cx, LARGEST, &earth, repo, answer);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let heading_id = ElementId::from((CHANGED_FILES_COPY_ID, 0_usize));
+        let Some(heading) = window.try_find(heading_id.clone()).map(|h| h.bounds()) else {
+            panic!("the copy's heading is not drawn");
+        };
+        let panel = window.find(CHANGED_FILES_PANEL).bounds();
+        let texts = texts_within(window, &heading_id);
+        assert!(!texts.is_empty(), "the heading paints no text");
+        for (text, bounds) in texts {
+            assert_inside(bounds, panel, &format!("the heading's text {text:?}"));
+        }
+        assert!(
+            heading.size.height < window.rem_size() * 2.,
+            "the heading is one line: {heading:?}"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
 }

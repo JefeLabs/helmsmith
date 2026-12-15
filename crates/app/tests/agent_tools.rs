@@ -30,8 +30,9 @@ use gpui_kit::{
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use smithagents_app::agent_tools_vm::{
-    AgentTool, ToolLight, CHANGES_CUT, FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT,
-    NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH, UNAVAILABLE,
+    AgentTool, ToolLight, CHANGES_CUT, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, FOLDER_CUT,
+    NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH,
+    UNAVAILABLE,
 };
 use smithagents_app::app_state::{AppState, AppStateStore};
 use smithagents_app::intent_vm::{intent_state_label, kind_label};
@@ -47,8 +48,9 @@ use smithagents_app::tools_vm::tool_button_id;
 use smithagents_app::views::agent_tools::{
     tool_shown, ChangedFilesPanel, FilesPanel, IntentToolPanel, AGENT_INTENT_BAR_ID,
     AGENT_INTENT_BODY_ID, AGENT_INTENT_OPEN_ID, AGENT_INTENT_SENTENCE_ID, CHANGED_FILES_BAR_ID,
-    CHANGED_FILES_REFRESH_ID, CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID,
-    FILES_REFRESH_ID, FILES_SENTENCE_ID, FILES_TITLE_ID,
+    CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID, CHANGED_FILES_REFRESH_ID,
+    CHANGED_FILES_SENTENCE_ID, CHANGED_FILES_TITLE_ID, FILES_BAR_ID, FILES_REFRESH_ID,
+    FILES_SENTENCE_ID, FILES_TITLE_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{
@@ -57,9 +59,10 @@ use smithagents_app::views::intents::{
 use smithagents_app::views::rail::{
     rail, AgentToolButton, AlertsButton, ChangesButton, RailEntry, RAIL_TOOLS_ID,
 };
-use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{
-    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
+    FolderListing,
 };
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::{AgentId, RepoId};
@@ -122,19 +125,39 @@ impl World {
 
     /// The world in a window of `size`.
     fn open_in(cx: &mut TestAppContext, size: (f32, f32)) -> World {
-        World::open_with(cx, size, None)
+        World::open_with(cx, size, None, |_| vec![])
     }
 
     /// The world started with what `app_state` remembers, as at the app's next start.
     fn open_remembering(cx: &mut TestAppContext, app_state: AppStateStore) -> World {
-        World::open_with(cx, (1200., 800.), Some(app_state))
+        World::open_with(cx, (1200., 800.), Some(app_state), |_| vec![])
     }
 
-    /// The world in a window of `size`, remembering in `app_state` when it is given.
+    /// The world with Earth too, whose set is four working copies, all of the Git
+    /// repository's agent branch against `main`; and Earth.
+    fn open_with_set(cx: &mut TestAppContext) -> (World, Agent) {
+        let mut built = None;
+        let w = World::open_with(cx, (1200., 800.), None, |git| {
+            let earth = Agent {
+                has_set: true,
+                working_copies: ["shop-web", "shop-api", "shop-meta", "shop-docs"]
+                    .map(set_copy)
+                    .into(),
+                ..agent_in("Earth", 120., git)
+            };
+            built = Some(earth.clone());
+            vec![earth]
+        });
+        (w, built.unwrap_or_else(|| panic!("Earth is built")))
+    }
+
+    /// The world in a window of `size`, remembering in `app_state` when it is given, with the
+    /// agents `more` makes of the Git repository after Venus.
     fn open_with(
         cx: &mut TestAppContext,
         size: (f32, f32),
         app_state: Option<AppStateStore>,
+        more: impl FnOnce(&Repo) -> Vec<Agent>,
     ) -> World {
         let login = intent("fix-login", IntentState::Sent, Phase::Review);
         let (git, plain) = (repo(true), repo(false));
@@ -148,11 +171,9 @@ impl World {
             ..agent_in("Mars", 20., &plain)
         };
         let venus = agent_in("Venus", 300., &git);
-        let model = model_with(
-            vec![login.clone()],
-            vec![mercury.clone(), mars.clone(), venus.clone()],
-            vec![git, plain],
-        );
+        let mut agents = vec![mercury.clone(), mars.clone(), venus.clone()];
+        agents.extend(more(&git));
+        let model = model_with(vec![login.clone()], agents, vec![git, plain]);
         let tools = Rc::new(FakeAgentTools::default());
         let options = ShellOptions {
             model,
@@ -603,10 +624,30 @@ impl World {
     }
 
     /// `agent`'s tab shown, its changes answered with `answer`, then Changed files shown.
-    fn show_changed(&self, cx: &mut TestAppContext, agent: &Agent, answer: ChangesListing) {
+    fn show_changed(&self, cx: &mut TestAppContext, agent: &Agent, answer: AgentChanges) {
         self.tools.answer_changes(agent.id, Ok(answer));
         self.open_tab(cx, agent.id);
         self.click(cx, RailEntry::Agent(AgentTool::ChangedFiles).element_id());
+    }
+
+    /// The accessible name of Changed files' heading of copy `ix`; `None` when it is not drawn.
+    fn copy_heading_of(&self, cx: &mut TestAppContext, ix: usize) -> Option<String> {
+        self.label_of(cx, ElementId::from((CHANGED_FILES_COPY_ID, ix)))
+    }
+
+    /// The accessible name of the one line under copy `ix`'s heading; `None` when it is not
+    /// drawn.
+    fn copy_note_of(&self, cx: &mut TestAppContext, ix: usize) -> Option<String> {
+        self.label_of(cx, ElementId::from((CHANGED_FILES_COPY_NOTE_ID, ix)))
+    }
+
+    /// The accessible name of `id`; `None` when it is not drawn.
+    fn label_of(&self, cx: &mut TestAppContext, id: ElementId) -> Option<String> {
+        self.with_window(cx, |window, _| {
+            window
+                .try_find(id)
+                .and_then(|element| element.label().map(str::to_owned))
+        })
     }
 
     /// The Changed files panel's rows, top to bottom: the texts each draws.
@@ -717,18 +758,43 @@ fn changed(
     }
 }
 
-/// The changes against `main`: `files`, not cut.
-fn changes(files: Vec<ChangedFile>) -> ChangesListing {
-    ChangesListing {
+/// The changes of an agent with no set: its one working copy, `repo`, read against `main`
+/// with `files`, not cut.
+fn changes(files: Vec<ChangedFile>) -> AgentChanges {
+    one_copy(set_changes("repo", CopyState::Read, files))
+}
+
+/// The answer of an agent's changes with `copy` alone.
+fn one_copy(copy: CopyChanges) -> AgentChanges {
+    AgentChanges { copies: vec![copy] }
+}
+
+/// The working copy `name`, of a repository under Git, against `main`, in `state`, with
+/// `files`, not cut.
+fn set_changes(name: &str, state: CopyState, files: Vec<ChangedFile>) -> CopyChanges {
+    CopyChanges {
+        name: name.into(),
+        repo_id: RepoId::new(),
         git: true,
         base: Some("main".into()),
         files,
         truncated: false,
+        state,
+    }
+}
+
+/// Earth's working copy `name`, on its agent branch against `main`.
+fn set_copy(name: &str) -> AgentCopy {
+    AgentCopy {
+        repo_id: RepoId::new(),
+        name: name.into(),
+        branch: Some("agent/earth-0a1b2c3d".into()),
+        base: Some("main".into()),
     }
 }
 
 /// A file added, one changed and a binary one changed, against `main`.
-fn three_changes() -> ChangesListing {
+fn three_changes() -> AgentChanges {
     changes(vec![
         changed("src/new.rs", ChangeStatus::Added, Some((12, 0)), false),
         changed("src/lib.rs", ChangeStatus::Modified, Some((12, 3)), false),
@@ -1451,10 +1517,8 @@ fn no_changes_says_so(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_cut_list_says_so(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    let cut = ChangesListing {
-        truncated: true,
-        ..three_changes()
-    };
+    let mut cut = three_changes();
+    cut.copies[0].truncated = true;
     w.show_changed(cx, &w.mercury, cut);
 
     let (last, line) = (
@@ -1568,13 +1632,194 @@ fn a_click_selects_a_changed_file_and_reads_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_answer_without_source_control_says_so(cx: &mut TestAppContext) {
     let w = World::open(cx);
-    w.show_changed(cx, &w.mercury, ChangesListing::plain());
+    let plain = CopyChanges {
+        git: false,
+        base: None,
+        ..set_changes("repo", CopyState::Read, vec![])
+    };
+    w.show_changed(cx, &w.mercury, one_copy(plain));
     assert!(
         !w.is_drawn(cx, CHANGED_FILES_SENTENCE_ID),
         "the tool applies, as the app knows the repository"
     );
     assert!(w.changed_draws(cx, NO_SOURCE_CONTROL));
     assert!(!w.changed_draws(cx, NO_CHANGES));
+}
+
+#[gpui_kit::test]
+fn an_agent_with_a_set_has_a_section_per_copy_in_the_set_s_order(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    let answer = AgentChanges {
+        copies: vec![
+            set_changes(
+                "shop-web",
+                CopyState::Read,
+                vec![changed(
+                    "src/app.ts",
+                    ChangeStatus::Modified,
+                    Some((3, 1)),
+                    false,
+                )],
+            ),
+            set_changes("shop-api", CopyState::Read, vec![]),
+            set_changes("shop-meta", CopyState::TimedOut, vec![]),
+            CopyChanges {
+                base: None,
+                ..set_changes("shop-docs", CopyState::Gone, vec![])
+            },
+        ],
+    };
+    w.show_changed(cx, &earth, answer);
+    let headings: Vec<_> = (0..4).map(|i| w.copy_heading_of(cx, i)).collect();
+    assert_eq!(
+        headings,
+        [
+            Some("shop-web \u{b7} Against main".into()),
+            Some("shop-api \u{b7} Against main".into()),
+            Some("shop-meta \u{b7} Against main".into()),
+            Some("shop-docs".into())
+        ]
+    );
+    assert_eq!(w.changed_rows(cx), [["M", "src/app.ts", "+3 \u{2212}1"]]);
+    assert_eq!(w.copy_note_of(cx, 0), None);
+    assert_eq!(w.copy_note_of(cx, 1).as_deref(), Some(NO_CHANGES));
+    assert_eq!(w.copy_note_of(cx, 2).as_deref(), Some(COPY_TIMED_OUT));
+    assert_eq!(w.copy_note_of(cx, 3).as_deref(), Some(COPY_GONE));
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files 1")
+    );
+    assert!(
+        !w.changed_draws(cx, "Against main"),
+        "no line of its own: the headings name the base"
+    );
+}
+
+#[gpui_kit::test]
+fn an_unreadable_copy_says_so_beside_a_read_one(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    w.show_changed(
+        cx,
+        &earth,
+        AgentChanges {
+            copies: vec![
+                set_changes(
+                    "shop-web",
+                    CopyState::Read,
+                    vec![changed(
+                        "src/app.ts",
+                        ChangeStatus::Modified,
+                        Some((3, 1)),
+                        false,
+                    )],
+                ),
+                set_changes("shop-api", CopyState::Unreadable, vec![]),
+            ],
+        },
+    );
+    assert_eq!(
+        w.copy_heading_of(cx, 1).as_deref(),
+        Some("shop-api \u{b7} Against main")
+    );
+    assert_eq!(w.copy_note_of(cx, 1).as_deref(), Some(COPY_UNREADABLE));
+    assert_eq!(w.copy_note_of(cx, 0), None);
+    assert_eq!(
+        w.changed_rows(cx),
+        [["M", "src/app.ts", "+3 \u{2212}1"]],
+        "the read copy draws its files"
+    );
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files 1")
+    );
+}
+
+#[gpui_kit::test]
+fn each_copy_has_its_own_cut_line_and_the_title_sums_the_copies(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    let file = |path: &str| changed(path, ChangeStatus::Modified, Some((1, 0)), false);
+    let web = CopyChanges {
+        truncated: true,
+        ..set_changes(
+            "shop-web",
+            CopyState::Read,
+            vec![file("a.ts"), file("b.ts")],
+        )
+    };
+    let api = set_changes("shop-api", CopyState::Read, vec![file("c.rs")]);
+    w.show_changed(
+        cx,
+        &earth,
+        AgentChanges {
+            copies: vec![web, api],
+        },
+    );
+    let panel = ElementId::from(CHANGED_FILES_PANEL);
+    let (cuts, api_heading) = w.with_window(cx, |window, _| {
+        let cuts: Vec<Bounds<Pixels>> = test_support::texts(window)
+            .into_iter()
+            .filter(|text| text.text() == CHANGES_CUT && text.path().contains(&panel))
+            .map(|text| text.bounds())
+            .collect();
+        let heading = window
+            .try_find(ElementId::from((CHANGED_FILES_COPY_ID, 1_usize)))
+            .map(|element| element.bounds());
+        (cuts, heading)
+    });
+    let Some(api_heading) = api_heading else {
+        panic!("shop-api's heading is not drawn");
+    };
+    assert_eq!(cuts.len(), 1, "shop-web's cut line alone");
+    assert!(
+        cuts[0].bottom() <= api_heading.top(),
+        "shop-web's cut line is drawn above shop-api's heading"
+    );
+    assert_eq!(w.changed_rows(cx).len(), 3);
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files 3")
+    );
+}
+
+#[gpui_kit::test]
+fn a_path_changed_in_two_copies_is_selected_in_one(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    let lib = || changed("src/lib.rs", ChangeStatus::Modified, Some((1, 0)), false);
+    w.show_changed(
+        cx,
+        &earth,
+        AgentChanges {
+            copies: vec![
+                set_changes("shop-web", CopyState::Read, vec![lib()]),
+                set_changes("shop-api", CopyState::Read, vec![lib()]),
+            ],
+        },
+    );
+    w.click(cx, changed_row(1));
+    let selected = |cx: &mut TestAppContext, ix| {
+        w.with_window(cx, |window, _| window.find(changed_row(ix)).selected())
+    };
+    assert_eq!(selected(cx, 1), Some(true), "shop-api's src/lib.rs");
+    assert_eq!(
+        selected(cx, 0),
+        Some(false),
+        "shop-web's src/lib.rs is another file"
+    );
+}
+
+#[gpui_kit::test]
+fn an_agent_without_a_set_whose_copy_was_not_read_says_so_as_before(cx: &mut TestAppContext) {
+    for state in [CopyState::TimedOut, CopyState::Gone, CopyState::Unreadable] {
+        let w = World::open(cx);
+        w.show_changed(cx, &w.venus, one_copy(set_changes("repo", state, vec![])));
+        assert!(w.changed_draws(cx, READ_FAILED), "{state:?}");
+        assert_eq!(w.copy_heading_of(cx, 0), None, "no heading: {state:?}");
+        assert_eq!(
+            w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+            Some("Changed files"),
+            "{state:?}"
+        );
+    }
 }
 
 #[gpui_kit::test]

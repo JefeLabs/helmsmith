@@ -24,9 +24,10 @@ use smithagents_app::model::Action;
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::views::agent_tools::CHANGED_FILES_REFRESH_ID;
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentCopy, Repo, SourceControl};
 use smithagents_core::agent_files::{
-    ChangeStatus, ChangedFile, ChangesListing, EntryKind, FolderEntry, FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
+    FolderListing,
 };
 use smithagents_core::ids::RepoId;
 
@@ -74,9 +75,18 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         }),
         created_at: Utc::now(),
     };
+    let (web, api) = (format!("shop-web-{MARK}"), "shop-api".to_owned());
+    let copy_of = |name: &String| AgentCopy {
+        repo_id: RepoId::new(),
+        name: name.clone(),
+        branch: Some(format!("agent/{MARK}")),
+        base: Some(format!("{MARK}-base")),
+    };
     let mercury = Agent {
         name: format!("Mercury {MARK}"),
         repo_id: repo.id,
+        has_set: true,
+        working_copies: vec![copy_of(&web), copy_of(&api)],
         ..agent("Mercury")
     };
     let tools = Rc::new(FakeAgentTools::default());
@@ -98,13 +108,22 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         removed: Some(3),
         binary: false,
     };
-    let listing = ChangesListing {
+    let copy = |name: String, files, state| CopyChanges {
+        name,
+        repo_id: RepoId::new(),
         git: true,
         base: Some(format!("{MARK}-base")),
-        files: vec![change],
+        files,
         truncated: false,
+        state,
     };
-    tools.answer_changes(mercury.id, Ok(listing));
+    let answer = AgentChanges {
+        copies: vec![
+            copy(web, vec![change], CopyState::Read),
+            copy(api, vec![], CopyState::Gone),
+        ],
+    };
+    tools.answer_changes(mercury.id, Ok(answer));
     let refused = FakeAgentTools::api_error(400, "invalid_path", MARK);
     tools.answer_changes(mercury.id, Err(refused));
 
@@ -128,7 +147,7 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
     assert_eq!(calls, 3, "a folder read and two changes reads");
 
     let text = captured.text();
-    for said in ["entries=1", "files=1", "invalid_path"] {
+    for said in ["entries=1", "copies=2", "files=1", "gone=1", "invalid_path"] {
         assert!(text.contains(said), "the log holds no {said}");
     }
     assert!(
