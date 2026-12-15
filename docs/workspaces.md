@@ -37,13 +37,13 @@ Each line is said to assistive technology as it is drawn, ended with a full stop
 
 <a id="the-runtime-selector"></a>**The Runtime selector.** While the Workspace has two or more runtimes this version can use, the runtime's line is a menu button, in the line's place under the Workspace's button: the shown runtime's dot, its line ("Runtime: \<shown name\>"), a caret and, while its queue or a program is held, the mark. It is the same keyboard stop as the line, named and described as the line is ("Runtime: \<shown name\>, \<state\>", and ", queue held" or ", a program held"), and it shows the same popover when the pointer rests on it and while it has the focus. A click, Enter or Space on it opens its menu. With one runtime this version can use, the line is a line, as above. The menu lists, top to bottom:
 
-- The Workspace's runtimes this version can use, each by its shown name, in the order of the list, the one shown checked. Each row starts with the runtime's shape, then its name, and has nothing more: no count or word, since only the runtime shown has a connection.
+- The Workspace's runtimes this version can use, each by its shown name, in the order of the list, the one shown checked. Each row starts with the runtime's shape, plain, then its name, and has nothing more: no count or word, since only the runtime shown has a connection.
 - Then the runtimes this version cannot use, dimmed and not choosable, each "\<shown name\> · Needs a newer SmithAgents" or "\<shown name\> · This version of SmithAgents cannot read this runtime." ([the page's rows](#the-card-and-the-start-page) say the same).
 - After a separator, **Add runtime…**, which shows the start page with the Add form of the open Workspace ([adding a runtime](#adding-a-runtime)); with 16 runtimes it is disabled, under "A Workspace has at most 16 runtimes.". Then **Runtimes…**, which shows the start page; it does not scroll to the Workspace's card.
 
 The menu is made as it opens, from the list as it is then. In the compact pane the card has a second marker under the Workspace's: the shown runtime's initial, its dot and the mark, which opens this menu and carries the popover. The Workspace's marker is then named "Workspace \<name\>, \<state\>" and opens the card's menu, without the popover or the mark; the runtime's marker is named "Runtime: \<shown name\>, \<state\>", with ", queue held" while the queue is held. Tab reaches the Workspace's marker, then the runtime's; Enter and Space open the menu of the one that has the focus.
 
-<a id="a-runtimes-shape"></a>**A runtime's shape.** While the Workspace has two or more runtimes this version can use, each runtime has a shape, and its status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot in a chat's header, the intents' dots, and the Runtime selector's dot (in the compact pane, the runtime's marker). The shapes are a circle, a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no other runtime of its Workspace has, and after five the one fewest have; it keeps it when others are removed while two or more are left; the one left alone is a circle again. With one runtime every dot is a circle. Whatever its shape, the dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and half filled while it waits for your next message, red and cut across the middle when it stopped unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays green while its program is held or cannot run. An intent's dot means the same: green while it is polished, yellow while it waits for your answers, your review or your Send, red when its polish failed or, queued, its program is held or cannot run, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is its agent's. The Runtime selector's menu, the runtime's popover and the runtime's row on the start page show each runtime's shape before its name, and a screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on build box".
+<a id="a-runtimes-shape"></a>**A runtime's shape.** While the Workspace has two or more runtimes this version can use, each runtime has a shape, and its status dots are drawn in it: the agents' dots in the agents list and the compact pane, the dot in a chat's header, the intents' dots, and the Runtime selector's dot (in the compact pane, the runtime's marker). The shapes are a circle, a triangle, a square, a pentagon and a six-point star. A runtime added takes the first that no other runtime of its Workspace has, and after five the one fewest have; it keeps it when others are removed while two or more are left; the one left alone is a circle again. With one runtime this version can use, every dot is a circle. Whatever its shape, an agent's dot says its state by its colour and fill: green while it works, faded while its turn is quiet, yellow and half filled while it waits for your next message, red and cut across the middle when it stopped unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays green while its program is held or cannot run. An intent's dot means the same: green while a polish pass runs, yellow while it waits for your answers, your review or your Send, red when its polish failed or, queued, its program is held or cannot run, hollow while it waits its turn, and hollow and faded once resolved; a sent intent's dot is its agent's, or hollow while the app does not have its agent. The Runtime selector's menu, the runtime's popover and the runtime's row on the start page show each runtime's shape before its name, plain: it says which runtime it is, not a state. A screen reader hears the runtime with each agent and intent: "Mercury, Claude Code, working, on build box".
 
 <a id="switching-the-runtime-shown"></a>**Switching the runtime shown.** A runtime chosen in the menu is shown at once, and the window's panes are built again for it, as opening another Workspace does ([switching and quitting](#switching-and-quitting)): the layout is saved, the chat tabs close and open again from the agents list of the runtime now shown, the link to the daemon on the runtime you leave stops, and the app connects to the daemon on the runtime chosen, starting it when none runs. No daemon is stopped. Text you typed and did not send is not kept, as for a switch of Workspaces. The Workspace remembers the runtime it showed ([where the files are](#where-the-files-are)) and opens at it the next time, or at its first runtime this version can use when that one is gone or cannot be used. Choosing the runtime already shown does nothing. While steps hold the machine and folder of the runtime chosen ([while a run works](#install-upgrade-reinstall-and-restart)), it is not shown: the status bar says "Wait for the steps under way to end." and nothing changes. A switch ends a steps panel's "Connect" row that followed the shell, which then reads "Not followed: another runtime of this Workspace was shown."
 
@@ -445,7 +445,7 @@ A daemon's folder holds its database (`smithagents.db`), its agents' worktrees (
     {
       "id": "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11",
       "name": "Studio",
-      "runtime": { "kind": "local", "name": "Laptop" },
+      "runtime": { "kind": "local", "name": "Laptop", "shape": "circle" },
       "more_runtimes": [
         {
           "id": "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0d",
@@ -457,7 +457,8 @@ A daemon's folder holds its database (`smithagents.db`), its agents' worktrees (
           "data_path": "auto",
           "https_port": 7443,
           "https_listen": "0.0.0.0",
-          "https_address": null
+          "https_address": null,
+          "shape": "triangle"
         },
         {
           "id": "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
@@ -469,7 +470,8 @@ A daemon's folder holds its database (`smithagents.db`), its agents' worktrees (
           "https_port": 7443,
           "https_listen": "0.0.0.0",
           "https_address": null,
-          "connect": false
+          "connect": false,
+          "shape": "square"
         }
       ]
     }
