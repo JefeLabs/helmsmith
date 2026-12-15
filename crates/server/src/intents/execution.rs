@@ -1244,7 +1244,7 @@ mod tests {
         let naming_lost = intent_naming(web, vec![lost]);
         let alone = intent_naming(web, vec![]);
 
-        // (a) Never passed by leaving it out: an intent of it, whatever its start would make,
+        // Never passed by leaving it out: an intent of it, whatever its start would make,
         // and one whose set would hold it, or a META that could be it.
         assert!(waits(&of_lost, &known, &worktree));
         assert!(waits(&of_lost, &known, &container));
@@ -1252,7 +1252,7 @@ mod tests {
         assert!(waits(&alone, &unknown_meta, &worktree));
         let meta_lost = repos(ReadMeta::Known(Some(lost)));
         assert!(waits(&alone, &meta_lost, &worktree));
-        // (b) Every other intent is judged by its own repositories.
+        // Every other intent is judged by its own repositories.
         assert!(!waits(&alone, &known, &worktree));
         assert!(waits(&intent_naming(web, vec![docs]), &known, &worktree));
         // A start that makes no set is not held by the repositories it would not have.

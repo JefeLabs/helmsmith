@@ -14,6 +14,7 @@ use smithagents_core::intent::{
 };
 use smithagents_core::text::line;
 
+use crate::brief::name_text;
 use crate::harness::StructuredRequest;
 use crate::secrets::AgentEnv;
 
@@ -167,15 +168,16 @@ fn with_seed_note(prompt: String, intent: &Intent) -> String {
 }
 
 /// `prompt` with the note of an intent whose set has other repositories
-/// (`others`, their folder names) last: they are not in the folder the
-/// passes read. `prompt` as it is with none.
+/// (`others`, their folder names, each as [`name_text`] writes it) last:
+/// they are not in the folder the passes read. `prompt` as it is with none.
 fn with_others_note(prompt: String, others: &[String]) -> String {
     if others.is_empty() {
         return prompt;
     }
+    let names: Vec<String> = others.iter().map(|name| name_text(name)).collect();
     format!(
         "{prompt}\n\nThis intent also concerns other repositories ({}): they are not in this folder, so do not judge a criterion about them impossible because their files are not here.",
-        others.join(", ")
+        names.join(", ")
     )
 }
 

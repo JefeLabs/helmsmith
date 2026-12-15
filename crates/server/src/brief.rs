@@ -72,6 +72,16 @@ const DEP_BEHAVIOR_CHARS: usize = 300;
 /// The most characters of a title the brief writes: an intent's bound.
 const TITLE_CHARS: usize = 120;
 
+/// The most characters of a repository's folder name a prompt writes.
+const NAME_CHARS: usize = 120;
+
+/// `name` as a prompt writes it: one line with no hidden character
+/// ([`line`]) and no backtick, so it can neither start a line of its own
+/// nor end a code span. Every ordinary name is written as it is.
+pub(crate) fn name_text(name: &str) -> String {
+    line(name, NAME_CHARS).replace('`', "'")
+}
+
 pub const SYSTEM_APPEND: &str =
     "Work only in this worktree. Satisfy every acceptance criterion in \
 the intent you are given. Commit your work, and open the pull request when you are done. \
@@ -135,7 +145,8 @@ pub struct CopyLine {
 /// The working copies of an agent's folder, as its brief names them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetBrief {
-    /// The copies in the set's order, the primary first.
+    /// The copies in the set's order, the primary first: never empty, since
+    /// a set always holds its primary.
     pub copies: Vec<CopyLine>,
     /// META's copy name when it is in the set and is not the primary.
     pub meta: Option<String>,
@@ -146,12 +157,19 @@ pub struct SetBrief {
 
 impl SetBrief {
     /// `{list}`: each copy as `{name} (branch {branch}, from {base})`,
-    /// joined by `, `.
+    /// joined by `, `, its name as [`name_text`] writes it.
     fn list(&self) -> String {
         let copies: Vec<String> = self
             .copies
             .iter()
-            .map(|c| format!("{} (branch {}, from {})", c.name, c.branch, c.base))
+            .map(|c| {
+                format!(
+                    "{} (branch {}, from {})",
+                    name_text(&c.name),
+                    c.branch,
+                    c.base
+                )
+            })
             .collect();
         copies.join(", ")
     }
@@ -170,6 +188,7 @@ pub const REBASE_IN_EACH: &str = "Before you start: in each repository that has 
 #[must_use]
 pub fn set_append(set: &SetBrief) -> String {
     let meta = set.meta.as_ref().map_or_else(String::new, |meta| {
+        let meta = name_text(meta);
         format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to.")
     });
     format!(
@@ -183,6 +202,7 @@ pub fn set_append(set: &SetBrief) -> String {
 #[must_use]
 pub fn session_append(set: &SetBrief) -> String {
     let meta = set.meta.as_ref().map_or_else(String::new, |meta| {
+        let meta = name_text(meta);
         format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the person asks you to.")
     });
     let left_out = match set.left_out {
@@ -206,20 +226,22 @@ fn set_brief_append(intent: &Intent, set: &SetBrief) -> String {
     format!(
         "{IDEA_SYSTEM_APPEND} This folder holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}. The issue folder is in {primary}: run git inside that repository's folder.",
         list = set.list(),
-        primary = set.primary().unwrap_or_default()
+        primary = name_text(set.primary().unwrap_or_default())
     )
 }
 
 /// What the system append of an intent's agent that gets no set adds when
-/// the intent names other repositories (`left_out`, their folder names):
-/// nothing for an agent with a set, or when it names none.
+/// the intent names other repositories (`left_out`, their folder names,
+/// each as [`name_text`] writes it): nothing for an agent with a set, or
+/// when it names none.
 fn left_out_sentence(place: &Place, left_out: &[String]) -> String {
     if left_out.is_empty() || matches!(place, Place::Set(_)) {
         return String::new();
     }
+    let names: Vec<String> = left_out.iter().map(|name| name_text(name)).collect();
     format!(
         " This intent also names other repositories ({}). They are not in this folder: work here only, and say what each of them would need.",
-        left_out.join(", ")
+        names.join(", ")
     )
 }
 
@@ -271,20 +293,24 @@ fn relative_folder(folder: &str) -> Option<&str> {
 }
 
 /// `folder`, a repository-relative path, written under `primary`, the
-/// primary copy's name, for an agent that works in a set.
-fn in_primary(primary: Option<&str>, folder: &str) -> String {
+/// primary copy's name, for an agent that works in a set; none when
+/// [`name_text`] would change that name, since a path the agent must follow
+/// is never changed.
+fn in_primary(primary: Option<&str>, folder: &str) -> Option<String> {
     match primary {
-        Some(primary) => format!("{primary}/{folder}"),
-        None => folder.to_owned(),
+        Some(primary) if name_text(primary) != primary => None,
+        Some(primary) => Some(format!("{primary}/{folder}")),
+        None => Some(folder.to_owned()),
     }
 }
 
 /// The Evidence section of an intent made by Submit (an idea intent has its
 /// own brief), naming the folder from the origin the daemon stored, in the
-/// primary copy (`primary`) for an agent that works in a set.
+/// primary copy (`primary`) for an agent that works in a set; none when that
+/// folder is not a plain path or [`in_primary`] cannot name it.
 fn evidence(intent: &Intent, primary: Option<&str>) -> Option<String> {
     let origin = intent.feedback_origin().filter(|o| o.idea.is_none())?;
-    let folder = in_primary(primary, relative_folder(&origin.folder)?);
+    let folder = in_primary(primary, relative_folder(&origin.folder)?)?;
     Some(format!(
         "## {EVIDENCE_TITLE}\n\nThe feedback files are in `{folder}/` on this branch. Read \
          `issue.md` and look at its images before you start. {USER_REPORT_NOTE} Leave the \
@@ -364,11 +390,12 @@ fn idea_of(intent: &Intent) -> Option<&IdeaPackage> {
 
 /// An idea intent's "Idea package" section, naming the folder from the
 /// origin the daemon stored, in the primary copy (`primary`) for an agent
-/// that works in a set; none when that folder is not a plain path.
+/// that works in a set; none when that folder is not a plain path or
+/// [`in_primary`] cannot name it.
 fn idea_section(intent: &Intent, primary: Option<&str>) -> Option<String> {
     let idea = idea_of(intent)?;
     let folder = relative_folder(&intent.feedback_origin()?.folder)?;
-    Some(idea_instructions(&in_primary(primary, folder), idea))
+    Some(idea_instructions(&in_primary(primary, folder)?, idea))
 }
 
 /// The brief for the intent's agent; `place` is where that agent works: the
