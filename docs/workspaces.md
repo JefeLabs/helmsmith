@@ -219,6 +219,8 @@ A `bin.new` or a `bin.old` that another run left there, and that is not SmithAge
 
 The copy also holds the daemon's folder there to the rule the daemon keeps when it starts, before it unpacks anything: a folder that another account on that machine owns is refused, "Copying the daemon to build box failed: the folder belongs to another account there" (or "…: the owner of the folder cannot be told there" when that machine does not say who owns it), and one of yours is made readable by you alone. A folder made inside a folder that another account can write is not refused: choose a folder of your own with Edit….
 
+Beside `bin`, that machine's `worktrees/` holds a folder per intent and per chat agent, each with a working copy of every repository of its set on that machine ([isolation](isolation.md#working-copies-of-several-repositories)); nothing crosses machines.
+
 ## Install, upgrade, reinstall and restart
 
 **Where they are.** **Create Workspace**, with another machine chosen, saves the Workspace and opens it as always, then asks Install's question; **Cancel** leaves the Workspace saved and open, and installs nothing (a daemon put there by hand keeps working with no run). On a runtime's row, **Upgrade…**, **Restart daemon…** and **Reinstall daemon…** ask theirs. What each does:

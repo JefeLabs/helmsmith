@@ -723,8 +723,11 @@ And in `crates/server/src/service/tests.rs`, beside `a_mode_s_refusal_is_logged_
 ```rust
 // crates/server/src/git/worktree.rs
 /// Creates `branch` from `base` in a new worktree at exactly `dir`, tracking nothing; the
-/// checkout runs as `checkout` says. A taken `dir` is WorktreeExists and an existing
-/// branch BranchExists, both before git makes anything.
+/// checkout runs as `checkout` says. An existing branch is BranchExists before git makes
+/// anything; so is a taken `dir` (a file, a link, or a folder that cannot be read or holds
+/// anything), as WorktreeExists. git's own refusal of `dir` (a worktree still registered
+/// there whose folder is gone, or a folder filled since) is WorktreeExists too, but comes
+/// after git made `branch`, which it keeps.
 pub async fn create_worktree_at(repo_root: &Path, dir: &Path, branch: &str, base: &str, checkout: Checkout) -> Result<(), GitError>;
 /// Checks out the existing local `branch` in a new worktree at exactly `dir`, as the
 /// repository's configuration says. A taken `dir` is WorktreeExists; a branch checked out
