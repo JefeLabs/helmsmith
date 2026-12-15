@@ -965,7 +965,7 @@ fn the_where_line_says_where_to_run_it() {
 
 #[test]
 fn the_runtimes_place_gives_the_where() {
-    use smithagents_app::workspaces::{Place, Runtime, RuntimeId, SshRuntime};
+    use smithagents_app::workspaces::{Place, Runtime, RuntimeId, RuntimeShape, SshRuntime};
     use smithagents_client::remote::Destination;
 
     assert_eq!(where_of(None), Where::ThisComputer);
@@ -975,6 +975,7 @@ fn the_runtimes_place_gives_the_where() {
         connect: true,
         place,
         isolation: None,
+        shape: RuntimeShape::Circle,
     };
     assert_eq!(
         where_of(Some(&runtime(Place::ThisComputer))),

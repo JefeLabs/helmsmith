@@ -27,6 +27,7 @@ pub mod chat_vm;
 pub mod check_vm;
 pub mod deliver_vm;
 pub mod detail_vm;
+pub mod dot_shapes;
 pub mod engine;
 pub mod feedback;
 pub mod fields_vm;

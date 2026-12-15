@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use smithagents_app::link::{LinkErrorKind, LinkFailure};
 use smithagents_app::model::Connection;
 use smithagents_app::view_models::{
-    connection_banner, BannerSeverity, BannerVm, NOT_CONNECTED_TEXT,
+    connection_banner, BannerSeverity, BannerVm, DotFill, NOT_CONNECTED_TEXT,
 };
 use smithagents_app::views::settings::REPO_PATH_LABEL;
 use smithagents_app::workspace_vm::{
@@ -45,7 +45,9 @@ use smithagents_app::workspace_vm::{
     RUNTIMES_ITEM, RUNTIME_LABEL, RUNTIME_NAME_LABEL, SAVE_LABEL, SHOW_ANOTHER_FIRST,
     SSH_PORT_LABEL, THIS_COMPUTER, THIS_COMPUTER_IN_SENTENCE, UNREADABLE_TEXT, WORKSPACES_ITEM,
 };
-use smithagents_app::workspace_vm::{card_with_sign_ins, with_held_program};
+use smithagents_app::workspace_vm::{
+    card_with_sign_ins, runtime_shape, runtime_spoken, with_held_program,
+};
 use smithagents_app::workspace_vm::{
     connected_text, daemon_version_text, CardVm, CARD_NOT_CONNECTED_TEXT, CONNECTED_TEXT,
     CONNECTING_TEXT, FORWARD_CONNECTED_TEXT, RECONNECTING_TEXT,
@@ -55,8 +57,8 @@ use smithagents_app::workspace_vm::{
 };
 use smithagents_app::workspaces::{
     workspace_folder, Place, PlaceRefused, Runtime, RuntimeEntry, RuntimeId, RuntimeRef,
-    SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList, WorkspacesStore,
-    MAX_RUNTIMES, WORKSPACES_FILE,
+    RuntimeShape, SignInFolders, SshRuntime, Workspace, WorkspaceId, WorkspaceList,
+    WorkspacesStore, MAX_RUNTIMES, WORKSPACES_FILE,
 };
 use smithagents_client::remote::{Destination, ForwardReason, PathInUse, RemoteError, RemoteHome};
 use smithagents_core::agent::Isolation;
@@ -204,6 +206,8 @@ fn in_use(
             daemon,
         },
         others: Vec::new(),
+        // The Workspace's one runtime: no shape.
+        shape: None,
         remove_title: String::new(),
         remove_text: String::new(),
         local_folder: None,
@@ -224,6 +228,7 @@ fn kept(workspace: &WorkspaceId, line: &str) -> RuntimeRowVm {
         is_shown: false,
         menu: runtime_menu(false, None, false),
         others: Vec::new(),
+        shape: None,
         remove_title: String::new(),
         remove_text: String::new(),
         local_folder: None,
@@ -1318,7 +1323,10 @@ fn the_card_says_each_state_of_the_connection() {
         CardStatus::Failed,
     ] {
         let dot = card_dot(status);
-        assert!(dot.filled && !dot.dimmed, "{status:?}: {dot:?}");
+        assert!(
+            dot.fill == DotFill::Solid && !dot.dimmed,
+            "{status:?}: {dot:?}"
+        );
     }
 }
 
@@ -3442,6 +3450,203 @@ fn the_selector_is_a_line_for_one_usable_runtime_and_a_menu_for_several() {
         false,
     );
     assert_eq!(one.selector, None);
+}
+
+/// Main, then Studio: "Laptop" on this computer, build box, then a runtime of
+/// a kind this version does not know. Laptop is the circle and build box the
+/// triangle.
+fn studio_of_three() -> WorkspaceList {
+    list_of(json!([
+        {"id": "local", "name": "Main", "runtime": {"kind": "local"}},
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
+            "more_runtimes": [build_box_runtime(), {"id": ORBITAL_RUNTIME, "kind": "orbital"}]},
+    ]))
+}
+
+#[test]
+fn a_runtime_s_shape_shows_only_with_two_usable_runtimes() {
+    use RuntimeShape::{Circle, Triangle};
+    let runtime =
+        |text: &str| RuntimeId::parse(text).unwrap_or_else(|| panic!("{text} is a runtime id"));
+    let list = studio_of_three();
+    let workspace = |id: &WorkspaceId| {
+        list.get(id)
+            .unwrap_or_else(|| panic!("the list holds {}", id.as_str()))
+    };
+    let main = workspace(&WorkspaceId::local());
+    assert_eq!(
+        runtime_shape(main, &first_shown(main)),
+        Circle,
+        "one runtime"
+    );
+    let studio = workspace(&id(STUDIO));
+    let laptop = RuntimeId::of_workspace(&id(STUDIO));
+    assert_eq!(
+        [
+            runtime_shape(studio, &laptop),
+            runtime_shape(studio, &runtime(BUILD_BOX_RUNTIME))
+        ],
+        [Circle, Triangle]
+    );
+
+    // One usable runtime stored as the square, beside a kept one: a kept
+    // runtime does not count toward the two.
+    let lone = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "shape": "square"},
+            "more_runtimes": [{"id": ORBITAL_RUNTIME, "kind": "orbital", "shape": "triangle"}]},
+    ]));
+    let lone = lone
+        .get(&id(STUDIO))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    let first = lone
+        .first_usable()
+        .unwrap_or_else(|| panic!("Studio's first runtime is usable"));
+    assert_eq!(first.shape, RuntimeShape::Square, "kept as read");
+    assert_eq!(runtime_shape(lone, &first.id), Circle);
+}
+
+#[test]
+fn a_runtime_is_spoken_only_with_two_usable_runtimes() {
+    let runtime =
+        |text: &str| RuntimeId::parse(text).unwrap_or_else(|| panic!("{text} is a runtime id"));
+    let list = studio_of_three();
+    let workspace = |id: &WorkspaceId| {
+        list.get(id)
+            .unwrap_or_else(|| panic!("the list holds {}", id.as_str()))
+    };
+    let main = workspace(&WorkspaceId::local());
+    assert_eq!(
+        runtime_spoken(main, &first_shown(main)),
+        None,
+        "one runtime"
+    );
+    let studio = workspace(&id(STUDIO));
+    // Studio's first runtime, in each list below.
+    let first = RuntimeId::of_workspace(&id(STUDIO));
+    assert_eq!(runtime_spoken(studio, &first).as_deref(), Some("Laptop"));
+    assert_eq!(
+        runtime_spoken(studio, &runtime(BUILD_BOX_RUNTIME)).as_deref(),
+        Some("build box")
+    );
+    assert_eq!(
+        runtime_spoken(studio, &runtime(ORBITAL_RUNTIME)),
+        None,
+        "the kept runtime is none of the usable ones"
+    );
+
+    // An unnamed this computer beside build box reads as a sentence says it.
+    let here = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local"},
+            "more_runtimes": [build_box_runtime()]},
+    ]));
+    let here = here
+        .get(&id(STUDIO))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(
+        runtime_spoken(here, &first).as_deref(),
+        Some("this computer")
+    );
+
+    // One usable runtime beside a kept one: a kept runtime does not count
+    // toward the two.
+    let lone = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "name": "Laptop"},
+            "more_runtimes": [{"id": ORBITAL_RUNTIME, "kind": "orbital"}]},
+    ]));
+    let lone = lone
+        .get(&id(STUDIO))
+        .unwrap_or_else(|| panic!("the list holds Studio"));
+    assert_eq!(runtime_spoken(lone, &first), None);
+}
+
+#[test]
+fn the_legend_carries_shapes_only_with_two_usable_runtimes() {
+    use RuntimeShape::{Circle, Triangle};
+    let home = Path::new(HOME);
+    let list = studio_of_three();
+    let workspace = |list: &WorkspaceList, id: &WorkspaceId| -> Workspace {
+        list.get(id)
+            .cloned()
+            .unwrap_or_else(|| panic!("the list holds {}", id.as_str()))
+    };
+    let shapes_of = |rows: &[WorkspaceRowVm], id: &WorkspaceId| -> Vec<Option<RuntimeShape>> {
+        rows.iter()
+            .find(|row| &row.id == id)
+            .unwrap_or_else(|| panic!("a card for {}", id.as_str()))
+            .runtimes
+            .iter()
+            .map(|runtime| runtime.shape)
+            .collect()
+    };
+
+    // One runtime: no shape anywhere.
+    let main = workspace(&list, &WorkspaceId::local());
+    let card = card_vm(
+        &main,
+        "This computer",
+        &Connection::Connected,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(card.shape, None, "the card of one runtime");
+    assert_eq!(selector_vm(&main, &first_shown(&main)), None);
+    let rows = workspace_rows(&list, &WorkspaceId::local(), home);
+    assert_eq!(shapes_of(&rows, &WorkspaceId::local()), [None]);
+
+    // Studio, build box shown: Laptop is the circle, build box the triangle,
+    // and the kept runtime has none.
+    let studio = workspace(&list, &id(STUDIO));
+    let build_box = RuntimeId::parse(BUILD_BOX_RUNTIME)
+        .unwrap_or_else(|| panic!("BUILD_BOX_RUNTIME is a runtime id"));
+    let card = card_vm_at(
+        &studio,
+        &build_box,
+        "build box",
+        &Connection::Connected,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(card.shape, Some(Triangle), "the card shows build box's");
+    let selector =
+        selector_vm(&studio, &build_box).unwrap_or_else(|| panic!("Studio has a selector"));
+    assert_eq!(
+        selector
+            .rows
+            .iter()
+            .map(|row| row.shape)
+            .collect::<Vec<_>>(),
+        [Some(Circle), Some(Triangle), None],
+        "the selector's rows"
+    );
+    let rows = workspace_rows_at(&list, &id(STUDIO), &build_box, home);
+    assert_eq!(
+        shapes_of(&rows, &id(STUDIO)),
+        [Some(Circle), Some(Triangle), None],
+        "Studio's rows on the page"
+    );
+    assert_eq!(shapes_of(&rows, &WorkspaceId::local()), [None], "Main's");
+
+    // One usable runtime beside a kept one: none anywhere, though each
+    // holds a shape in the file.
+    let lone_list = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "shape": "square"},
+            "more_runtimes": [{"id": ORBITAL_RUNTIME, "kind": "orbital", "shape": "triangle"}]},
+    ]));
+    let lone = workspace(&lone_list, &id(STUDIO));
+    let card = card_vm(
+        &lone,
+        "This computer",
+        &Connection::Connected,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(card.shape, None, "one usable runtime");
+    assert_eq!(selector_vm(&lone, &first_shown(&lone)), None);
+    let rows = workspace_rows(&lone_list, &id(STUDIO), home);
+    assert_eq!(shapes_of(&rows, &id(STUDIO)), [None, None]);
 }
 
 #[test]

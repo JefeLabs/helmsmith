@@ -12,6 +12,7 @@ use common::programs::{
 use common::sign_ins::agy_row;
 use smithagents_app::programs_vm::*;
 use smithagents_app::sign_ins_vm::{Where, AGY_FAQ_TEXT};
+use smithagents_app::view_models::ProgramWarning;
 use smithagents_core::agent::{AgentProgram, Effort};
 use smithagents_core::intent::AgentDefaults;
 use smithagents_core::plugin::{InstallItem, InstallPlan};
@@ -390,14 +391,17 @@ fn the_menus_offer_usable_programs_and_show_the_rest_disabled() {
         [
             (
                 AgentProgram::ClaudeCode,
+                ProgramWarning::Held,
                 "Claude Code is held: it refused its sign-in.".to_owned()
             ),
             (
                 AgentProgram::Agy,
+                ProgramWarning::CannotRun,
                 "Not installed on this computer.".to_owned()
             ),
             (
                 AgentProgram::Codex,
+                ProgramWarning::CannotRun,
                 "This daemon cannot run Codex yet.".to_owned()
             ),
         ]

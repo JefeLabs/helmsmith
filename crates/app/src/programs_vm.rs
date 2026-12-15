@@ -23,6 +23,7 @@ use smithagents_core::sign_ins::{SignInKind, SignInsOverview};
 use crate::chat_vm::{program_effort_menu, program_model_menu, Menu};
 use crate::limits_vm::{at_text, moment_text, LocalZone};
 use crate::sign_ins_vm::{held_line, probing_text, Where, AGY_FAQ_TEXT};
+use crate::view_models::ProgramWarning;
 
 /// The caption of the default program's menu.
 pub const PROGRAM_CAPTION: &str = "Program";
@@ -247,7 +248,8 @@ pub fn held_text(
 /// Why a queued intent of `entry`'s program waits, while the program is held
 /// for its usage limit or for failing runs, or is being tried again after
 /// one of those; `None` for any other hold (a sign-in's reason has its own
-/// line), a hold without an end, or no hold.
+/// line), a hold without an end, or no hold. A held program this does not
+/// word reads in the intent as held, after it.
 pub fn waiting_text(
     entry: &ProgramStatus,
     limits: Option<&LimitsStatus>,
@@ -332,24 +334,26 @@ pub fn try_again_where_text(status: Option<&ProgramsStatus>) -> Option<&'static 
         .then_some(TRY_AGAIN_IN_SETTINGS_TEXT)
 }
 
-/// Each listed program that is held (its [`held_text`]) or not usable (its
-/// status line), in [`AgentProgram::ALL`]'s order.
+/// Each listed program that is held ([`ProgramWarning::Held`], its
+/// [`held_text`]) or not usable ([`ProgramWarning::CannotRun`], its status
+/// line), in [`AgentProgram::ALL`]'s order.
 pub fn program_warnings(
     status: Option<&ProgramsStatus>,
     place: &Where,
     limits: Option<&LimitsStatus>,
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
-) -> Vec<(AgentProgram, String)> {
+) -> Vec<(AgentProgram, ProgramWarning, String)> {
     listed(status)
         .filter_map(|entry| {
-            let warning = held_text(entry, limits, now, zone).or_else(|| {
-                if usable(entry.state) {
-                    return None;
-                }
-                status_line(entry, place).map(|line| line.text)
-            })?;
-            Some((entry.program, warning))
+            if let Some(line) = held_text(entry, limits, now, zone) {
+                return Some((entry.program, ProgramWarning::Held, line));
+            }
+            if usable(entry.state) {
+                return None;
+            }
+            let line = status_line(entry, place)?.text;
+            Some((entry.program, ProgramWarning::CannotRun, line))
         })
         .collect()
 }

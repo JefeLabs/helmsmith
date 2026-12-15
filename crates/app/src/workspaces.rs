@@ -7,16 +7,17 @@
 //!   "workspaces": [
 //!     { "id": "local", "name": "Main", "runtime": { "kind": "local" } },
 //!     { "id": "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11", "name": "Studio",
-//!       "runtime": { "kind": "local", "name": "Laptop" },
+//!       "runtime": { "kind": "local", "name": "Laptop", "shape": "circle" },
 //!       "more_runtimes": [
 //!         { "id": "0d3f8a52-9a4e-4f1b-8c2d-5e6f7a8b9c0d", "name": "build box",
 //!           "kind": "ssh", "destination": "dev@build.example", "port": null,
 //!           "home": "~/.smithagents", "data_path": "auto", "https_port": 7443,
-//!           "https_listen": "0.0.0.0", "https_address": null },
+//!           "https_listen": "0.0.0.0", "https_address": null, "shape": "triangle" },
 //!         { "id": "5b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
 //!           "kind": "ssh", "destination": "dev@gpu.example", "port": null,
 //!           "home": "~/.smithagents", "data_path": "port_forward", "https_port": 7443,
-//!           "https_listen": "0.0.0.0", "https_address": null, "connect": false } ] } ] }
+//!           "https_listen": "0.0.0.0", "https_address": null, "connect": false,
+//!           "shape": "square" } ] } ] }
 //! ```
 //!
 //! - The entry `local` always exists and cannot be removed. It is the
@@ -37,13 +38,27 @@
 //!   first in `runtime`, the others in `more_runtimes`, which is left out
 //!   when there is one. A runtime object
 //!   is a `kind` with that kind's keys, `local` (this computer) or `ssh`
-//!   (another machine, [`SshRuntime`]), and four keys of every kind: `id`
+//!   (another machine, [`SshRuntime`]), and five keys of every kind: `id`
 //!   ([`RuntimeId`]; in `runtime` only when it is not the Workspace's id),
-//!   `name` (left out when it has none), `connect` (left out when true) and
+//!   `name` (left out when it has none), `connect` (left out when true),
 //!   `isolation` ([`Runtime::isolation`]: left out when nothing is kept; read
-//!   only as `"container"`, any other value is kept as it came). So a list in
-//!   which no runtime was added, named or removed is written as an app that
-//!   knows one runtime per Workspace writes it.
+//!   only as `"container"`, any other value is kept as it came) and `shape`
+//!   ([`Runtime::shape`]: written only while its Workspace has two or more
+//!   runtimes; read only as one of the five texts of [`RuntimeShape`], any
+//!   other value is kept as it came). So a list in which no runtime was
+//!   added, named or removed is written as an app that knows one runtime per
+//!   Workspace writes it.
+//! - A runtime's shape is given when it is added ([`next_shape`] of the
+//!   shapes its Workspace's runtimes hold, a kept one's readable `shape`
+//!   included), and when it is read without a readable `shape`: in the
+//!   Workspace's order, the next of those held so far, every readable one
+//!   counted first, so that the same file always reads the same shapes. A
+//!   usable runtime alone in its Workspace is the circle, whatever its
+//!   object says, also when a removal leaves it alone. Otherwise a removal
+//!   changes no other runtime's shape: the key goes with its object. But a
+//!   runtime whose `shape` is not one of the five texts is given one again
+//!   at each read, from the shapes held then, so after a removal it may read
+//!   another shape at the next launch (its value is still kept as it came).
 //! - A runtime that is added ([`WorkspaceList::add_runtime`]) is appended to
 //!   `more_runtimes` with an id of its own, a UUID that no Workspace and no
 //!   runtime of the list has; a `more_runtimes` that was not a list of
@@ -160,8 +175,8 @@ const LOCAL_KIND: &str = "local";
 const SSH_KIND: &str = "ssh";
 /// The keys this version reads and writes: of the file, of an entry and of
 /// a runtime object (those of its kind, and [`RUNTIME_ID`], [`RUNTIME_NAME`],
-/// [`RUNTIME_CONNECT`] and [`RUNTIME_ISOLATION`] of every kind). Any other is
-/// kept ([`Unknown`]).
+/// [`RUNTIME_CONNECT`], [`RUNTIME_ISOLATION`] and [`RUNTIME_SHAPE`] of every
+/// kind). Any other is kept ([`Unknown`]).
 const FILE_KEYS: [&str; 3] = ["version", "last_opened", "workspaces"];
 const ENTRY_KEYS: [&str; 3] = ["id", "name", "runtime"];
 /// An entry's runtimes after the first: this version's key when it is a
@@ -182,6 +197,8 @@ const RUNTIME_ID: &str = "id";
 const RUNTIME_NAME: &str = "name";
 const RUNTIME_CONNECT: &str = "connect";
 const RUNTIME_ISOLATION: &str = "isolation";
+/// Read only as one of the texts of [`RuntimeShape::as_str`].
+const RUNTIME_SHAPE: &str = "shape";
 /// The only value of [`RUNTIME_ISOLATION`] this version reads and writes.
 const ISOLATION_CONTAINER: &str = "container";
 /// Why a runtime is kept, as the log says it: never a value of the file.
@@ -481,6 +498,62 @@ pub struct Runtime {
     /// Settings on it; only `Container` is ever written by the form, and
     /// only `"container"` is read.
     pub isolation: Option<Isolation>,
+    /// The shape its status dots are drawn in while its Workspace has two or
+    /// more usable runtimes, else the circle
+    /// ([`runtime_shape`](crate::workspace_vm::runtime_shape)): given when it
+    /// is added or read, and kept through the other runtimes' adds and
+    /// removals (see the module's doc).
+    pub shape: RuntimeShape,
+}
+
+/// The shape a runtime's status dots are drawn in, which tells it apart
+/// from the other runtimes of its Workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RuntimeShape {
+    Circle,
+    Triangle,
+    Square,
+    Pentagon,
+    /// A six-point star.
+    Star,
+}
+
+impl RuntimeShape {
+    /// Every shape, in the order runtimes are given them ([`next_shape`]).
+    pub const ORDER: [RuntimeShape; 5] = [
+        RuntimeShape::Circle,
+        RuntimeShape::Triangle,
+        RuntimeShape::Square,
+        RuntimeShape::Pentagon,
+        RuntimeShape::Star,
+    ];
+
+    /// Its text in a runtime object's `shape`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RuntimeShape::Circle => "circle",
+            RuntimeShape::Triangle => "triangle",
+            RuntimeShape::Square => "square",
+            RuntimeShape::Pentagon => "pentagon",
+            RuntimeShape::Star => "star",
+        }
+    }
+
+    /// The shape whose text ([`RuntimeShape::as_str`]) is exactly `text`.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ORDER.into_iter().find(|shape| shape.as_str() == text)
+    }
+}
+
+/// The shape of [`RuntimeShape::ORDER`] held fewest times in `held`, the
+/// first in that order among ties (so the first not held while one is
+/// free).
+pub fn next_shape(held: impl IntoIterator<Item = RuntimeShape>) -> RuntimeShape {
+    let held: Vec<RuntimeShape> = held.into_iter().collect();
+    RuntimeShape::ORDER
+        .into_iter()
+        .min_by_key(|shape| held.iter().filter(|other| *other == shape).count())
+        .unwrap_or(RuntimeShape::Circle)
 }
 
 /// Its id and its kind, never its name or a value of its place: a `Debug`
@@ -500,7 +573,7 @@ impl fmt::Debug for Runtime {
 
 impl Runtime {
     /// The first runtime of Workspace `workspace`: its id, no name,
-    /// connected.
+    /// connected, the circle.
     pub fn first_of(workspace: &WorkspaceId, place: Place) -> Self {
         Self {
             id: RuntimeId::of_workspace(workspace),
@@ -508,6 +581,7 @@ impl Runtime {
             connect: true,
             place,
             isolation: None,
+            shape: RuntimeShape::Circle,
         }
     }
 }
@@ -567,6 +641,15 @@ impl RuntimeEntry {
         match self {
             RuntimeEntry::Known(runtime) => Some(runtime),
             RuntimeEntry::Kept { .. } => None,
+        }
+    }
+
+    /// A usable runtime's shape; a kept one's `shape` when it is one of the
+    /// five texts.
+    pub fn shape(&self) -> Option<RuntimeShape> {
+        match self {
+            RuntimeEntry::Known(runtime) => Some(runtime.shape),
+            RuntimeEntry::Kept { raw, .. } => stored_shape(raw),
         }
     }
 
@@ -999,7 +1082,8 @@ impl WorkspaceList {
 
     /// Appends to Workspace `workspace` a runtime at `place` named `name`,
     /// connected, with a new id (a UUID that is no Workspace's id and no
-    /// runtime's of the list), and answers that id. Refused, nothing
+    /// runtime's of the list) and the next shape ([`next_shape`] of those its
+    /// runtimes hold), and answers that id. Refused, nothing
     /// changed: `place_refused(Some(workspace), None, &place)`.
     ///
     /// # Errors
@@ -1062,12 +1146,14 @@ impl WorkspaceList {
                 layout.object.insert(MORE_RUNTIMES.to_owned(), Value::Null);
             }
         }
+        let shape = next_shape(listed.runtimes.iter().filter_map(RuntimeEntry::shape));
         listed.runtimes.push(RuntimeEntry::Known(Runtime {
             id: id.clone(),
             name,
             connect: true,
             place,
             isolation,
+            shape,
         }));
         Ok(id)
     }
@@ -1101,7 +1187,8 @@ impl WorkspaceList {
 
     /// Takes `runtime` out of Workspace `workspace`, from the list only.
     /// When it was the first, the next takes the first place. What the file
-    /// held of it that this version does not know goes with it.
+    /// held of it that this version does not know goes with it. A usable
+    /// runtime left alone is the circle.
     ///
     /// # Errors
     ///
@@ -1129,6 +1216,7 @@ impl WorkspaceList {
         if let Some(id) = removed.id() {
             self.unknown.runtimes.remove(id);
         }
+        lone_runtime_is_the_circle(&mut listed.runtimes);
         Ok(())
     }
 
@@ -1780,7 +1868,8 @@ struct RuntimeReader<'a> {
 impl RuntimeReader<'_> {
     /// The Workspace of `entry`, with its runtimes: its `runtime`, and the
     /// items of its `more_runtimes` when that is a list of at least one item
-    /// (anything else there is a key this version does not know). Its layout
+    /// (anything else there is a key this version does not know), each
+    /// usable one with its shape ([`give_shapes`]). Its layout
     /// when the entry holds a key this version does not know, and, so that
     /// the entry keeps its keys' order as it was read, when its `runtime`
     /// holds one or is kept.
@@ -1790,19 +1879,28 @@ impl RuntimeReader<'_> {
         } else {
             Slot::First
         };
-        // The file's rules found a `kind` in it, so it is there.
-        let first = self.read(entry, slot, &entry.fields["runtime"]);
-        let first_holds_unknown = first.id().is_some_and(|id| self.layouts.contains_key(id));
-        let first_kept = first.known().is_none();
         let more = match entry.fields.get(MORE_RUNTIMES) {
             Some(Value::Array(items)) if !items.is_empty() => items.as_slice(),
             _ => &[],
         };
-        let mut runtimes = Vec::with_capacity(1 + more.len());
-        runtimes.push(first);
-        for (n, item) in more.iter().enumerate() {
-            runtimes.push(self.read(entry, Slot::Item(n), item));
-        }
+        // Its runtime objects in its order, taken once: each is read, then
+        // given its shape, from this list. The file's rules found a `kind`
+        // in `runtime`, so it is there.
+        let objects: Vec<&Value> = std::iter::once(&entry.fields["runtime"])
+            .chain(more)
+            .collect();
+        let slots = std::iter::once(slot).chain((0..more.len()).map(Slot::Item));
+        let mut runtimes: Vec<RuntimeEntry> = objects
+            .iter()
+            .zip(slots)
+            .map(|(object, slot)| self.read(entry, slot, object))
+            .collect();
+        give_shapes(&mut runtimes, &objects);
+        let first = runtimes.first();
+        let first_holds_unknown = first
+            .and_then(RuntimeEntry::id)
+            .is_some_and(|id| self.layouts.contains_key(id));
+        let first_kept = first.is_some_and(|first| first.known().is_none());
         let mut own = ENTRY_KEYS.to_vec();
         if !more.is_empty() {
             own.push(MORE_RUNTIMES);
@@ -1904,6 +2002,13 @@ impl RuntimeReader<'_> {
         if isolation.is_some() {
             own.push(RUNTIME_ISOLATION);
         }
+        // One of the five texts is this version's: any other value is a key
+        // it does not know, kept as it came. Without one, the runtime is
+        // given a shape with its Workspace's others ([`give_shapes`]).
+        let shape = stored_shape(value);
+        if shape.is_some() {
+            own.push(RUNTIME_SHAPE);
+        }
         if let Some(layout) = kept_layout(object, own) {
             self.layouts.insert(id.clone(), layout);
         }
@@ -1913,6 +2018,7 @@ impl RuntimeReader<'_> {
             connect,
             place,
             isolation,
+            shape: shape.unwrap_or(RuntimeShape::Circle),
         })
     }
 
@@ -1961,6 +2067,47 @@ impl RuntimeReader<'_> {
                 .map(str::to_owned),
             raw: raw.clone(),
         }
+    }
+}
+
+/// The shape a runtime object's `shape` names, when it is one of the five
+/// texts.
+fn stored_shape(object: &Value) -> Option<RuntimeShape> {
+    object
+        .get(RUNTIME_SHAPE)
+        .and_then(Value::as_str)
+        .and_then(RuntimeShape::parse)
+}
+
+/// Gives a shape to each usable runtime of one Workspace, `runtimes`, read
+/// from `objects` (its runtime objects, in the same order), whose object
+/// holds none of the five texts: in order, the next of those held so far,
+/// every readable one, kept runtimes' included, held first. A usable runtime
+/// alone is the circle instead, whatever its object says.
+fn give_shapes(runtimes: &mut [RuntimeEntry], objects: &[&Value]) {
+    if lone_runtime_is_the_circle(runtimes) {
+        return;
+    }
+    let stored: Vec<Option<RuntimeShape>> = objects.iter().copied().map(stored_shape).collect();
+    let mut held: Vec<RuntimeShape> = stored.iter().flatten().copied().collect();
+    for (entry, stored) in runtimes.iter_mut().zip(stored) {
+        if let (RuntimeEntry::Known(runtime), None) = (entry, stored) {
+            runtime.shape = next_shape(held.iter().copied());
+            held.push(runtime.shape);
+        }
+    }
+}
+
+/// Makes the one runtime of `runtimes` the circle when it is the only one
+/// and usable, so that a runtime added later never changes its look; and
+/// answers whether it was.
+fn lone_runtime_is_the_circle(runtimes: &mut [RuntimeEntry]) -> bool {
+    match runtimes {
+        [RuntimeEntry::Known(only)] => {
+            only.shape = RuntimeShape::Circle;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -2104,10 +2251,11 @@ fn list_file(list: &WorkspaceList) -> Value {
         .map(|workspace| {
             let first = workspace.first();
             let more = &workspace.runtimes()[1..];
-            let runtime = runtime_value(&list.unknown, &workspace.id, first, true);
+            let several = workspace.runtimes().len() >= 2;
+            let runtime = runtime_value(&list.unknown, &workspace.id, first, true, several);
             let more = (!more.is_empty()).then(|| {
                 more.iter()
-                    .map(|entry| runtime_value(&list.unknown, &workspace.id, entry, false))
+                    .map(|entry| runtime_value(&list.unknown, &workspace.id, entry, false, several))
                     .collect::<Vec<_>>()
                     .into()
             });
@@ -2139,26 +2287,34 @@ fn list_file(list: &WorkspaceList) -> Value {
 /// A runtime of Workspace `workspace` as the file has it: one this version
 /// cannot use exactly as read; a usable one in its layout, when one was
 /// kept, with its kind's keys, then `id`, `name` when it has one,
-/// `connect` when it is false and `isolation` when one is kept. As
-/// `runtime` (`first`) its `id` is written only when it is not the
-/// Workspace's, so never for `local`'s; an item of `more_runtimes` always
-/// has one and begins with `id` and `name`, as the module's example does.
+/// `connect` when it is false, `isolation` when one is kept and `shape`
+/// while the Workspace has two or more runtimes (`several`), never over a
+/// `shape` this version could not read. As `runtime` (`first`) its `id` is
+/// written only when it is not the Workspace's, so never for `local`'s; an
+/// item of `more_runtimes` always has one and begins with `id` and `name`,
+/// as the module's example does.
 fn runtime_value(
     unknown: &Unknown,
     workspace: &WorkspaceId,
     entry: &RuntimeEntry,
     first: bool,
+    several: bool,
 ) -> Value {
     let runtime = match entry {
         RuntimeEntry::Known(runtime) => runtime,
         RuntimeEntry::Kept { raw, .. } => return raw.clone(),
     };
+    let layout = unknown.runtimes.get(&runtime.id);
     let id = (!first || runtime.id.as_str() != workspace.as_str())
         .then(|| Value::from(runtime.id.as_str()));
     let name = runtime.name.as_deref().map(Value::from);
     let connect = (!runtime.connect).then_some(Value::Bool(false));
     let isolation =
         (runtime.isolation == Some(Isolation::Container)).then(|| Value::from(ISOLATION_CONTAINER));
+    let unreadable_shape = layout.is_some_and(|layout| {
+        layout.object.contains_key(RUNTIME_SHAPE) && !is_own(&layout.own, RUNTIME_SHAPE)
+    });
+    let shape = (several && !unreadable_shape).then(|| Value::from(runtime.shape.as_str()));
     let place = place_values(&runtime.place)
         .into_iter()
         .map(|(key, value)| (key, Some(value)));
@@ -2169,16 +2325,21 @@ fn runtime_value(
                 (RUNTIME_NAME, name),
                 (RUNTIME_CONNECT, connect),
                 (RUNTIME_ISOLATION, isolation),
+                (RUNTIME_SHAPE, shape),
             ])
             .collect()
     } else {
         [(RUNTIME_ID, id), (RUNTIME_NAME, name)]
             .into_iter()
             .chain(place)
-            .chain([(RUNTIME_CONNECT, connect), (RUNTIME_ISOLATION, isolation)])
+            .chain([
+                (RUNTIME_CONNECT, connect),
+                (RUNTIME_ISOLATION, isolation),
+                (RUNTIME_SHAPE, shape),
+            ])
             .collect()
     };
-    filled(unknown.runtimes.get(&runtime.id), values)
+    filled(layout, values)
 }
 
 #[cfg(test)]
