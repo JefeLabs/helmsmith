@@ -693,9 +693,9 @@ async fn tip_of_new_branch(repo: &Path, branch: &str, agent_id: AgentId) -> Opti
 /// disk there (its folder was deleted, and git was not told): git would
 /// otherwise refuse to make a copy at a place that is free. Never `prune`,
 /// which would drop every worktree whose folder is missing. Best effort:
-/// a failure to list or remove is logged by its code, for the creation of
-/// the agent `agent_id`, and the add then refuses as git does. The caller
-/// holds the repository's git lock.
+/// a failure to list or remove is logged by its code, each in its own
+/// sentence, for the creation of the agent `agent_id`, and the add then
+/// refuses as git does. The caller holds the repository's git lock.
 async fn forget_stale_registration(repo: &Path, place: &Path, agent_id: AgentId) {
     if !matches!(tokio::fs::symlink_metadata(place).await, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
     {
@@ -703,7 +703,11 @@ async fn forget_stale_registration(repo: &Path, place: &Path, agent_id: AgentId)
     }
     let listed = match git::list_worktrees(repo).await {
         Ok(listed) => listed,
-        Err(e) => return stale_registration_stays(agent_id, e),
+        Err(e) => {
+            let logged = ServiceError::Git(e).logged().into_owned();
+            tracing::warn!(%agent_id, "the worktrees of a repository could not be listed to free a working copy's place: {logged}");
+            return;
+        }
     };
     let Some(here) = canonical_place(place).await else {
         return;
@@ -717,9 +721,8 @@ async fn forget_stale_registration(repo: &Path, place: &Path, agent_id: AgentId)
     }
 }
 
-/// Logs by its code `e`, git's failure to list a repository's worktrees or
-/// to remove the stale registration at a working copy's place, for the
-/// creation of the agent `agent_id`.
+/// Logs by its code `e`, git's failure to remove the stale registration at
+/// a working copy's place, for the creation of the agent `agent_id`.
 fn stale_registration_stays(agent_id: AgentId, e: GitError) {
     let logged = ServiceError::Git(e).logged().into_owned();
     tracing::warn!(%agent_id, "a stale registration at a working copy's place could not be removed: {logged}");

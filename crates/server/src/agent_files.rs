@@ -135,8 +135,22 @@ pub(crate) struct CopyToRead {
     pub name: String,
     pub repo_id: RepoId,
     pub folder: PathBuf,
+    /// For a copy of a set, the agent's folder: the copy is opened from it by `name`, so a
+    /// link in the copy's place is never read through. `None` for an agent's own folder,
+    /// opened where it is found (a repository registered through a link included).
+    pub within: Option<PathBuf>,
     pub base: Option<String>,
     pub git: bool,
+}
+
+impl CopyToRead {
+    /// The folder the copy is opened from, and the names to walk from it to the copy.
+    fn opened_as(&self) -> (&Path, Vec<&str>) {
+        match &self.within {
+            Some(agent_folder) => (agent_folder, vec![self.name.as_str()]),
+            None => (&self.folder, Vec::new()),
+        }
+    }
 }
 
 /// Each copy's changes of `agent`, all read at once in this task, each within
@@ -177,7 +191,8 @@ async fn copy_changes(
         (unread(&copy), CopyState::Gone)
     } else {
         let base = copy.base.as_deref().unwrap_or_default();
-        match tokio::time::timeout(time, list_changes_in(&copy.folder, base, read_max)).await {
+        let (from, segments) = copy.opened_as();
+        match tokio::time::timeout(time, list_changes_in(from, &segments, base, read_max)).await {
             Ok(Ok(listing)) => (listing, CopyState::Read),
             Ok(Err(ServiceError::Git(GitError::TimedOut))) | Err(_) => {
                 (unread(&copy), CopyState::TimedOut)
@@ -261,20 +276,22 @@ fn unread(copy: &CopyToRead) -> ChangesListing {
     }
 }
 
-/// What the copy in `folder` changes since its branch left `base`, against the folder as it
-/// is now: the committed, uncommitted and untracked files (not those git ignores), by path in
-/// byte order, cut at [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no
-/// commit with the folder's `HEAD`, they are counted from `HEAD`, and `base` is still named.
-/// Only the untracked files kept after the cut are read, to count their lines: at most
+/// What the copy in the folder `segments` names in `root` (`root` itself with none) changes
+/// since its branch left `base`, against the folder as it is now: the committed, uncommitted
+/// and untracked files (not those git ignores), by path in byte order, cut at
+/// [`MAX_CHANGED_FILES`]. When `base` does not resolve there, or shares no commit with the
+/// folder's `HEAD`, they are counted from `HEAD`, and `base` is still named. Only the
+/// untracked files kept after the cut are read, to count their lines: at most
 /// [`FILE_READ_MAX`] bytes of one and `read_max` of all. Only for a copy under source control.
 pub(crate) async fn list_changes_in(
-    folder: &Path,
+    root: &Path,
+    segments: &[&str],
     base: &str,
     read_max: u64,
 ) -> Result<ChangesListing, ServiceError> {
-    // The folder is opened before git runs there: one that is gone, or a file in its place,
-    // is refused first.
-    let folder = open_folder(folder, &[]).await?;
+    // The folder is opened before git runs there: one that is gone, a file in its place, or
+    // a link where a segment names it, is refused first.
+    let folder = open_folder(root, segments).await?;
     let start = git::start_of(&folder.path, base)
         .await
         .map_err(git_refused)?;
@@ -841,5 +858,35 @@ mod tests {
             log.lines("exit status").is_empty(),
             "the log holds an error's text"
         );
+    }
+
+    #[tokio::test]
+    async fn a_copy_whose_git_runs_past_git_s_own_time_is_timed_out_not_the_whole_answer() {
+        let place = scratch();
+        let folder = place.path().join("shop-web");
+        std::fs::create_dir(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
+        // A git that answers nothing for 5 s: past git's own time below, within the copy's.
+        let slow = smithagents_test_support::shell_script(&place.path().join("git"), "sleep 5");
+        let copy = CopyToRead {
+            name: "shop-web".into(),
+            repo_id: RepoId::new(),
+            folder,
+            within: None,
+            base: Some("main".into()),
+            git: true,
+        };
+
+        let read = git::with_git_program(
+            slow,
+            git::with_git_timeout(
+                Duration::from_millis(300),
+                copy_changes(AgentId::new(), copy, 1024, Duration::from_secs(30)),
+            ),
+        )
+        .await;
+
+        let read = read.unwrap_or_else(|e| panic!("the whole answer failed: {e:?}"));
+        assert_eq!(read.state, CopyState::TimedOut);
+        assert!(read.files.is_empty());
     }
 }

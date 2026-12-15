@@ -1822,6 +1822,61 @@ async fn a_stale_registration_that_cannot_be_removed_is_logged_by_its_code() {
 }
 
 #[tokio::test]
+async fn a_repository_whose_worktrees_cannot_be_listed_says_so_and_not_that_a_registration_stays() {
+    let fx = fixture(vec![]).await;
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    // The repository's `.git` now names a git folder that is not there: git cannot list its
+    // worktrees before the copy is made.
+    std::fs::rename(fx.repo_dir.join(".git"), fx.tmp.path().join("moved.git")).unwrap();
+    let nowhere = fx.tmp.path().join("nowhere");
+    std::fs::write(
+        fx.repo_dir.join(".git"),
+        format!("gitdir: {}\n", nowhere.display()),
+    )
+    .unwrap();
+    let (log, _capturing) = Log::capture();
+
+    let made = fx
+        .svc
+        .make_set_agent(one_copy_plan(&fx, unit), CreateAgentOptions::default())
+        .await;
+
+    assert!(made.is_err());
+    let lines = log.lines("could not be listed");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("git failed: "), "{lines:?}");
+    assert!(log.lines("stale registration").is_empty());
+    assert!(log.lines(&fx.tmp.path().to_string_lossy()).is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_cut_from_a_tag_is_taken_back_with_the_branch_it_made() {
+    // The commit the copy's new branch was made at is read from that branch once the add is
+    // done: the start, a tag here, names no local branch.
+    let fx = fixture(vec![]).await;
+    git(&fx.repo_dir, &["tag", "v1"]);
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    let mut plan = one_copy_plan(&fx, unit);
+    for member in &mut plan.members {
+        member.start = "v1".into();
+    }
+    fx.store.refuse_new_agents(true).await;
+
+    let made = fx
+        .svc
+        .make_set_agent(plan, CreateAgentOptions::default())
+        .await;
+    fx.store.refuse_new_agents(false).await;
+
+    assert!(matches!(made, Err(ServiceError::Store(_))), "{made:?}");
+    assert_eq!(branches(&fx), ["main"], "the copy's branch is deleted");
+    assert!(!place.exists());
+    let worktrees = git(&fx.repo_dir, &["worktree", "list", "--porcelain"]);
+    assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
+}
+
+#[tokio::test]
 async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
     let fx = fixture(vec![]).await;
     let opts = || CreateAgentOptions {

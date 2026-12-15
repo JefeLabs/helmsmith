@@ -1893,6 +1893,78 @@ async fn create_errors() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// The sentence an intent's list of other repositories is refused with.
+const INVALID_REPOSITORIES: &str = "The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most 30.";
+
+#[tokio::test]
+async fn an_intent_s_other_repositories_are_checked_and_kept_through_the_routes() {
+    let fx = default_fx().await;
+    let web = fx.add_repo().await;
+    let api_dir = fx.tmp.path().join("shop-api");
+    common::init_repo(&api_dir);
+    let (status, api) = fx
+        .call(
+            Method::POST,
+            "/v1/repos",
+            Some(json!({ "path": api_dir, "source_control": "git" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{api}");
+    let unknown = smithagents_core::ids::RepoId::new();
+
+    // A list that names a repository this runtime does not have.
+    let (status, body) = fx
+        .call(
+            Method::POST,
+            "/v1/intents",
+            Some(json!({
+                "repo_id": web.id, "seed": { "text": "x" }, "more_repo_ids": [unknown]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({ "error": "invalid_repositories", "message": INVALID_REPOSITORIES })
+    );
+
+    let complete = fx.complete_intent(&web, "Faster", &[]).await;
+    let route = format!("/v1/intents/{}", complete["id"].as_str().unwrap());
+    let (status, body) = fx
+        .call(
+            Method::PATCH,
+            &route,
+            Some(json!({ "more_repo_ids": [api["id"]] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["more_repo_ids"], json!([api["id"]]));
+    // `null` and no key alike keep the list.
+    for patch in [
+        json!({ "title": "Faster still", "more_repo_ids": null }),
+        json!({ "title": "Faster again" }),
+    ] {
+        let (status, body) = fx.call(Method::PATCH, &route, Some(patch)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["more_repo_ids"], json!([api["id"]]), "{body}");
+    }
+    // A refused list is the same body and changes nothing.
+    let (status, body) = fx
+        .call(
+            Method::PATCH,
+            &route,
+            Some(json!({ "more_repo_ids": [unknown] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({ "error": "invalid_repositories", "message": INVALID_REPOSITORIES })
+    );
+    let (_, kept) = fx.call(Method::GET, &route, None).await;
+    assert_eq!(kept["more_repo_ids"], json!([api["id"]]), "{kept}");
+}
+
 #[tokio::test]
 async fn bad_state_filter_is_invalid() {
     let fx = default_fx().await;

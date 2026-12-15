@@ -98,6 +98,90 @@ fn calls(world: &World) -> usize {
 }
 
 #[tokio::test]
+async fn a_link_in_a_copy_s_place_is_unreadable_and_never_read_through() {
+    let Fx {
+        world,
+        agent,
+        web_copy,
+        api_copy,
+        ..
+    } = fx().await;
+    write(&web_copy, "a.txt", "changed");
+    // shop-api's copy, with a change, moved out of the agent's folder, and a link to it in its
+    // place (the test's own scratch copy).
+    let elsewhere = world.root.join("shop-api-elsewhere");
+    std::fs::rename(&api_copy, &elsewhere).unwrap();
+    write(&elsewhere, "b.rs", "new");
+    std::os::unix::fs::symlink(&elsewhere, &api_copy).unwrap();
+
+    let (status, body) = world.get(&changes(agent.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    let (web, api) = (&body["copies"][0], &body["copies"][1]);
+    assert_eq!(
+        (web["state"].as_str(), paths_of(web)),
+        (Some("read"), vec!["a.txt".to_owned()])
+    );
+    assert_eq!(
+        (api["name"].as_str(), api["state"].as_str()),
+        (Some("shop-api"), Some("unreadable")),
+        "{body}"
+    );
+    assert_eq!(api["files"], json!([]), "{body}");
+    // With shop-web gone as well, a read runs no git at all: none ran through the link.
+    std::fs::remove_dir_all(&web_copy).unwrap(); // the test's own scratch copy
+    let before = calls(&world);
+    let (status, body) = world.get(&changes(agent.id)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][1]["state"], "unreadable", "{body}");
+    assert_eq!(calls(&world), before, "git ran through the link");
+}
+
+#[tokio::test]
+async fn an_agent_without_a_set_in_a_folder_registered_through_a_link_is_still_read() {
+    let Fx { world, .. } = fx().await;
+    let docs = world.folder("shop-docs");
+    world.commit_all(&docs);
+    let link = world.root.join("shop-docs-link");
+    std::os::unix::fs::symlink(&docs, &link).unwrap();
+    let lone = world.agent(&link, true).await; // World's own row: no set
+    write(&docs, "c.txt", "changed");
+
+    let (status, body) = world.get(&changes(lone.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][0]["state"], "read", "{body}");
+    assert_eq!(paths_of(&body["copies"][0]), ["c.txt"]);
+}
+
+#[tokio::test]
+async fn the_untracked_files_of_two_copies_are_read_from_half_the_answer_s_bytes_each() {
+    let Fx {
+        world,
+        agent,
+        web_copy,
+        ..
+    } = fx().await;
+    // Two files of shop-web as large as one file may be read, 16 MiB each: together half of
+    // the answer's 64 MiB, all of shop-web's share. A third, small, is past it.
+    let line = "an untracked line of the test's own\n";
+    let full = line.repeat(16 * 1024 * 1024 / line.len());
+    let sixteen_mib = format!("{full}{}", "x".repeat(16 * 1024 * 1024 - full.len()));
+    write(&web_copy, "a1.txt", &sixteen_mib);
+    write(&web_copy, "a2.txt", &sixteen_mib);
+    write(&web_copy, "a3.txt", "one line\n");
+
+    let (status, body) = world.get(&changes(agent.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    let web = &body["copies"][0];
+    assert_eq!(paths_of(web), ["a1.txt", "a2.txt", "a3.txt"]);
+    let added: Vec<&serde_json::Value> = (0..3).map(|i| &web["files"][i]["added"]).collect();
+    assert!(added[0].is_u64() && added[1].is_u64(), "{added:?}");
+    assert_eq!(*added[2], serde_json::Value::Null, "past the copy's share");
+}
+
+#[tokio::test]
 async fn files_lists_the_root_without_git() {
     let Fx {
         world,

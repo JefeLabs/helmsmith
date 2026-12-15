@@ -304,8 +304,8 @@ is refused (coordinator's call).
 - **META is missing** (its folder is gone): the start goes on without it, and the brief does not name it
   (coordinator's call). META is the runtime's, not the intent's choice.
 - **A session's other repository** that cannot join the set is left out, and the brief does not name it: its folder
-  is gone, an open sandboxed folder agent holds its git folders, or its default branch names no commit (coordinator's
-  call). The session's own repository is never left out: its trouble refuses the agent.
+  is gone, an open sandboxed folder agent holds its git folders or it cannot be checked against one, or its default
+  branch names no commit (coordinator's call). The session's own repository is never left out: its trouble refuses the agent.
 - **Turning source control off** is refused with `repo_in_use` while an open agent has a live copy of the
   repository, or an intent that is not resolved names it in `more_repo_ids` (coordinator's call).
 

@@ -1174,6 +1174,142 @@ async fn repositories_that_cannot_be_named_are_invalid_repositories() {
 }
 
 #[tokio::test]
+async fn a_complete_intent_s_list_is_patched_too() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let id = f
+        .svc
+        .create(request(web.id, vec![api.id]))
+        .await
+        .unwrap()
+        .id;
+    f.finish_polish(id, IntentState::Complete).await;
+
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![api.id, meta.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(i.state, IntentState::Complete);
+    assert_eq!(i.more_repo_ids, [api.id, meta.id]);
+    assert_eq!(f.stored_more_repos(id).await, [api.id, meta.id]);
+}
+
+#[tokio::test]
+async fn a_feedback_intent_s_list_is_patched_as_any_other() {
+    let f = fx().await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let id = f.svc.create(request(web.id, Vec::new())).await.unwrap().id;
+    f.finish_polish(id, IntentState::Draft).await;
+    // The intent was made of feedback, which it starts from.
+    let mut intent = f.store.get_intent(id).await.unwrap().unwrap();
+    intent.base_branch = Some("feedback/x".into());
+    intent.origin = Some(
+        FeedbackOrigin {
+            folder: "docs/issues/x".into(),
+            branch: "feedback/x".into(),
+            commit: "0".repeat(40),
+            idea: None,
+        }
+        .into(),
+    );
+    f.store.save_intent(&intent).await.unwrap();
+
+    let i = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![api.id]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    assert!(i.origin.is_some());
+    assert_eq!(i.more_repo_ids, [api.id]);
+    assert_eq!(f.stored_more_repos(id).await, [api.id]);
+}
+
+/// The answer to naming a repository whose stored row cannot be read: as any row the store
+/// cannot read, a fixed sentence, never the parser's.
+const UNREADABLE_NAMED: &str =
+    "corrupt stored value: a repository this intent names cannot be read";
+
+#[tokio::test]
+async fn naming_a_repository_whose_row_cannot_be_read_answers_without_the_row_s_text() {
+    let _logs = logs();
+    let f = file_fx(false).await;
+    let web = f.repo("shop-web").await;
+    let api = f.repo("shop-api").await;
+    let meta = f.repo("shop-meta").await;
+    let id = f
+        .svc
+        .create(request(web.id, vec![meta.id]))
+        .await
+        .unwrap()
+        .id;
+    f.finish_polish(id, IntentState::Draft).await;
+    write_unreadable(&f, &api).await;
+
+    let made = f.svc.create(request(web.id, vec![api.id])).await;
+    let patched = f
+        .svc
+        .update(
+            id,
+            Patch {
+                more_repo_ids: Some(vec![api.id]),
+                ..Default::default()
+            },
+        )
+        .await;
+    // As its own repository too.
+    let made_on_it = f.svc.create(request(api.id, Vec::new())).await;
+    let moved_to_it = f
+        .svc
+        .update(
+            id,
+            Patch {
+                repo_id: Some(api.id),
+                ..Default::default()
+            },
+        )
+        .await;
+
+    for refused in [
+        made.map(|_| ()),
+        patched.map(|_| ()),
+        made_on_it.map(|_| ()),
+        moved_to_it.map(|_| ()),
+    ] {
+        let refused = refused.expect_err("a row that cannot be read is not usable");
+        assert_eq!(
+            refused.status_and_code(),
+            (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+        );
+        assert_eq!(refused.to_string(), UNREADABLE_NAMED);
+    }
+    assert_eq!(f.stored_more_repos(id).await, [meta.id]);
+    let named = logs().lines_with(&[&api.id.to_string(), "cannot be read"]);
+    assert!(!named.is_empty(), "the row is logged by its id");
+    assert!(
+        named.iter().all(|line| !line.contains("unknown variant")),
+        "the parser's text is logged: {named:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_new_primary_leaves_the_list_and_the_rest_stay() {
     let f = fx().await;
     let web = f.repo("shop-web").await;

@@ -127,8 +127,7 @@ impl IntentService {
                 )
             }
         };
-        store
-            .get_repo(repo_id)
+        error::named_repo(store, repo_id)
             .await?
             .ok_or(IntentError::RepoNotFound)?;
         let more_repo_ids = error::checked_more_repos(store, repo_id, &req.more_repo_ids).await?;
@@ -279,8 +278,7 @@ impl IntentService {
             intent.more_repo_ids = ids;
         }
         if let Some(repo_id) = new_repo {
-            store
-                .get_repo(repo_id)
+            error::named_repo(store, repo_id)
                 .await?
                 .ok_or(IntentError::RepoNotFound)?;
             // Keep the slug unless the new repository already uses it.

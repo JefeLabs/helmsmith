@@ -203,6 +203,34 @@ async fn a_session_leaves_out_a_repository_a_sandboxed_folder_agent_holds_and_ru
 }
 
 #[tokio::test]
+async fn a_session_leaves_out_a_repository_that_cannot_be_checked_against_a_sandboxed_folder_agent()
+{
+    let _logs = logs();
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    // An open agent in a sandbox works in a folder of its own, away from every repository.
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let _boxed = fx.sandboxed_folder_agent_in(&elsewhere).await;
+    // shop-api's `.git` now names a git folder that is not there: its git folders cannot be
+    // read, so it cannot be checked against that agent.
+    std::fs::rename(api.path.join(".git"), fx.tmp.path().join("shop-api.git")).unwrap();
+    let nowhere = fx.tmp.path().join("nowhere");
+    std::fs::write(
+        api.path.join(".git"),
+        format!("gitdir: {}\n", nowhere.display()),
+    )
+    .unwrap();
+
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    assert_eq!(names(&agent.working_copies), ["shop-web"]);
+    let lines = left_out_lines(api.id, "folder_agent");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+}
+
+#[tokio::test]
 async fn a_chat_agent_s_own_repository_with_no_commit_still_refuses() {
     let fx = SetFx::new().await;
     let web = fx.repo_with_no_commit("shop-web").await;

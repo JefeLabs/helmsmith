@@ -4,7 +4,7 @@ use super::*;
 use crate::agent_files::{changes_of, list_folder_of, CopyToRead, FilesRefusal};
 use crate::git::GitError;
 use crate::paths::repo_folder_name;
-use crate::store::unit_of;
+use crate::store::{unit_of, CopyRow};
 
 // ------------------------------------------------------- the agent's folder
 //
@@ -61,18 +61,25 @@ async fn set_copies(s: &AppState, agent: &Agent) -> Result<Vec<CopyToRead>, ApiE
         return Ok(Vec::new());
     };
     let rows = s.store.live_copies(unit).await?;
-    Ok(rows
-        .into_iter()
+    Ok(copies_to_read(&agent.worktree_path, rows))
+}
+
+/// The copies of `rows`, the live copies of a unit whose agent's folder is `agent_folder`, to
+/// read: in their order, each opened from that folder by its name, against its own base, and
+/// with no row that has no folder of its own here.
+fn copies_to_read(agent_folder: &std::path::Path, rows: Vec<CopyRow>) -> Vec<CopyToRead> {
+    rows.into_iter()
         .filter_map(|row| {
             Some(CopyToRead {
                 folder: row.path?,
+                within: Some(agent_folder.to_path_buf()),
                 name: row.name,
                 repo_id: row.repo_id,
                 base: Some(row.base),
                 git: true,
             })
         })
-        .collect())
+        .collect()
 }
 
 /// The one copy of `agent`, which has no working copies: its folder, named as its
@@ -98,6 +105,7 @@ async fn own_copy(s: &AppState, agent: &Agent, repo: &Repo) -> Result<CopyToRead
         name,
         repo_id: agent.repo_id,
         folder: agent.worktree_path.clone(),
+        within: None,
         base,
         git: !repo.is_plain(),
     })
@@ -143,4 +151,57 @@ fn folder_path(uri: &Uri) -> Result<String, ApiError> {
         }
     }
     Ok(path.unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use chrono::Utc;
+    use smithagents_core::ids::{RepoId, WorkSessionId, WorkingCopyId};
+
+    use super::*;
+    use crate::store::UnitKey;
+
+    /// A live copy of a session named `name`, at `path`.
+    fn row(name: &str, path: Option<PathBuf>, ord: i64) -> CopyRow {
+        CopyRow {
+            id: WorkingCopyId::new(),
+            unit: UnitKey::Session(WorkSessionId::new()),
+            repo_id: RepoId::new(),
+            name: name.into(),
+            path,
+            branch: "agent/mercury-1a2b3c4d".into(),
+            base: "main".into(),
+            created_at: Utc::now(),
+            last_used_at: Utc::now(),
+            git_entry: None,
+            ord,
+            removed_at: None,
+        }
+    }
+
+    #[test]
+    fn a_copy_with_no_folder_here_is_left_out_and_the_others_are_read_from_the_agent_s_folder() {
+        let folder = Path::new("/path/to/worktree");
+        let rows = vec![
+            row("shop-web", Some(folder.join("shop-web")), 0),
+            row("shop-api", None, 1),
+            row("shop-meta", Some(folder.join("shop-meta")), 2),
+        ];
+
+        let copies = copies_to_read(folder, rows);
+
+        let names: Vec<&str> = copies.iter().map(|copy| copy.name.as_str()).collect();
+        assert_eq!(names, ["shop-web", "shop-meta"]);
+        assert!(copies
+            .iter()
+            .all(|copy| copy.git && copy.base.as_deref() == Some("main")));
+        assert!(
+            copies
+                .iter()
+                .all(|copy| copy.within.as_deref() == Some(folder)),
+            "a copy of a set is opened from the agent's folder"
+        );
+    }
 }
