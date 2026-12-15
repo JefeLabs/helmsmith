@@ -142,7 +142,8 @@ pub struct Agent {
     #[serde(default)]
     pub work_session_id: Option<WorkSessionId>,
     /// Its working copies: for an agent with a set, the live copies of its
-    /// unit in the set's order; for any other, one entry built from its row.
+    /// unit in the set's order; for any other, one entry built from its row
+    /// (none when its repository's row is missing or cannot be read).
     #[serde(default)]
     pub working_copies: Vec<AgentCopy>,
     /// Whether the agent works in its unit's working copies, in the folders

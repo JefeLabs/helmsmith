@@ -299,6 +299,95 @@ async fn a_copy_whose_repository_moved_away_is_unreadable_and_the_other_is_read(
 }
 
 #[tokio::test]
+async fn a_copy_without_its_git_file_never_reads_a_repository_above_it() {
+    unreadable_beside_a_read_copy(fx().await, |fx| {
+        // A repository right above the copies (as a home folder kept in git would be): git,
+        // looking upward from a copy with no `.git` of its own, would read its changes as the
+        // copy's.
+        fx.world.git_in(&fx.worktree, &["init", "-q", "-b", "main"]);
+        fx.world.git_in(
+            &fx.worktree,
+            &["commit", "-q", "--allow-empty", "-m", "above"],
+        );
+        write(&fx.api_copy, "b.rs", "new");
+        // The test's own scratch copy.
+        std::fs::remove_file(fx.api_copy.join(".git")).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn files_of_a_copy_without_its_git_file_never_take_the_ignores_above_it() {
+    let Fx {
+        world,
+        agent,
+        worktree,
+        web_copy,
+        api_copy,
+    } = fx().await;
+    // Below a copy's folder, git still finds that copy's repository, and its ignores.
+    write(&web_copy, ".gitignore", "*.log\n");
+    let src = mkdir(&web_copy, "src");
+    write(&src, "main.rs", "");
+    write(&src, "debug.log", "");
+    let (status, listing) = world.get(&files(agent.id, "shop-web/src")).await;
+    assert_eq!(status, 200, "{listing}");
+    assert_eq!(names(&listing), ["main.rs"]);
+    // shop-api without its `.git` file (the test's own scratch copy): git cannot read it.
+    mkdir(&api_copy, "src");
+    mkdir(&api_copy, "target");
+    std::fs::remove_file(api_copy.join(".git")).unwrap();
+    let alone = refusal(world.get(&files(agent.id, "shop-api")).await);
+    assert_eq!(alone, (500, "git_error".to_owned()));
+
+    // A repository right above it, whose rules would leave `target` out, changes nothing.
+    write(&worktree, ".gitignore", "target/\n");
+    world.git_in(&worktree, &["init", "-q", "-b", "main"]);
+    let (status, listing) = world.get(&files(agent.id, "shop-api")).await;
+
+    assert_eq!(refusal((status, listing.clone())), alone, "{listing}");
+}
+
+#[tokio::test]
+async fn an_agent_s_own_folder_without_its_git_never_reads_a_repository_above_it() {
+    let Fx { world, .. } = fx().await;
+    let docs = world.folder("shop-docs");
+    world.commit_all(&docs);
+    let lone = world.agent(&docs, true).await; // World's own row: no set
+    mkdir(&docs, "target");
+    write(&docs, "c.txt", "new");
+    // The test's own scratch repository loses its git folder.
+    std::fs::remove_dir_all(docs.join(".git")).unwrap();
+    // A repository right above the agent's folder, whose rules would leave `target` out.
+    write(&world.root, ".gitignore", "target/\n");
+    world.git_in(&world.root, &["init", "-q", "-b", "main"]);
+    world.git_in(
+        &world.root,
+        &["commit", "-q", "--allow-empty", "-m", "above"],
+    );
+
+    let (status, body) = world.get(&changes(lone.id)).await;
+    let (files_status, listing) = world.get(&files(lone.id, "")).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        (
+            body["copies"][0]["state"].as_str(),
+            &body["copies"][0]["files"]
+        ),
+        (Some("unreadable"), &json!([])),
+        "{body}"
+    );
+    assert_eq!(
+        refusal((files_status, listing.clone())),
+        (500, "git_error".to_owned()),
+        "{listing}"
+    );
+}
+
+// It records git as missing for the whole process, which only `GET /v1/health` reads: keep it
+// out of a test binary that asserts `installed_as_last_found`.
+#[tokio::test]
 async fn git_not_installed_still_refuses_the_whole_answer() {
     let Fx { world, agent, .. } = fx().await;
     let missing = world.git_dir.join("no-git"); // nothing is there

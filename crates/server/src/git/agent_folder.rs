@@ -6,17 +6,23 @@ use super::*;
 
 /// The names among `names`, entries of `folder`, that git ignores there: `git check-ignore -z
 /// --stdin`, run in `folder` with the names NUL-separated on its input, so the rules of the
-/// repository `folder` is in apply (a nested repository's own inside it). A tracked entry is
-/// never ignored. It takes no lock and writes no index (`GIT_OPTIONAL_LOCKS=0`), so the
-/// agent's own git can run in the same folder meanwhile. No git runs for no names.
+/// repository `folder` is in apply (a nested repository's own inside it). `top` is the folder
+/// of the agent, or of the working copy, that `folder` is (or is in), canonical: git never
+/// looks for a repository above it ([`stop_above`]). A tracked entry is never ignored. It
+/// takes no lock and writes no index (`GIT_OPTIONAL_LOCKS=0`), so the agent's own git can run
+/// in the same folder meanwhile. No git runs for no names.
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
-/// as missing then); `Failed` when git fails (what it printed is not kept); `Io` when it
-/// cannot be run.
-pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<String>, GitError> {
+/// as missing then); `Failed` when git fails (what it printed is not kept), and when `top`
+/// has no repository of its own; `Io` when it cannot be run.
+pub async fn ignored_names(
+    folder: &Path,
+    top: &Path,
+    names: &[String],
+) -> Result<HashSet<String>, GitError> {
     if names.is_empty() {
         return Ok(HashSet::new());
     }
@@ -33,6 +39,7 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
         input.push(0);
     }
     let mut cmd = isolated_command(folder, &["check-ignore", "-z", "--stdin"]);
+    stop_above(&mut cmd, top);
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_LITERAL_PATHSPECS")
         .env_remove("GIT_GLOB_PATHSPECS")
@@ -56,10 +63,35 @@ pub async fn ignored_names(folder: &Path, names: &[String]) -> Result<HashSet<St
     }
 }
 
-/// `git <args>` run in `folder` while the agent's own git may run there: isolated, and
+/// Stops `cmd`'s search for a repository above `top`, an agent's or a working copy's folder,
+/// canonical: `GIT_CEILING_DIRECTORIES`, set after [`isolated_command`] took out the one the
+/// daemon inherits, names the folder [`ceiling_of`] gives. So a folder that has lost its own
+/// `.git` reads as no repository, never as the repository of a folder above it that is kept
+/// in git (a home folder, say). A registered repository's folder, and a copy's, is its
+/// repository's root, so git finds every repository it found before.
+fn stop_above(cmd: &mut Command, top: &Path) {
+    if let Some(ceiling) = ceiling_of(top) {
+        cmd.env("GIT_CEILING_DIRECTORIES", ceiling);
+    }
+}
+
+/// The folder git must not look into for `top`'s repository: the one above it. git reads
+/// `GIT_CEILING_DIRECTORIES` as a list split at `:`, so when that folder's path holds a `:`,
+/// the nearest folder above it whose path holds none; `None` for a `top` with no folder
+/// above it. git compares the ceiling with its working folder after resolving links in both,
+/// and `top` is canonical already.
+fn ceiling_of(top: &Path) -> Option<&Path> {
+    top.ancestors().skip(1).find(|folder| {
+        folder.is_absolute() && !folder.as_os_str().as_encoded_bytes().contains(&b':')
+    })
+}
+
+/// `git <args>` run in `folder`, a working copy's own folder, while the agent's own git may
+/// run there: isolated, never looking for a repository above `folder` ([`stop_above`]), and
 /// taking no lock (`GIT_OPTIONAL_LOCKS=0`), for at most [`local_timeout`].
 async fn read_only(folder: &Path, args: &[&str]) -> Result<Ran, GitError> {
     let mut cmd = isolated_command(folder, args);
+    stop_above(&mut cmd, folder);
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
     match run(cmd, local_timeout(), None, OUTPUT_MAX).await {
         Ok(ran) => Ok(ran),
@@ -87,17 +119,19 @@ async fn not_started_in(folder: &Path, e: GitError) -> GitError {
     }
 }
 
-/// The commit (or tree) the changes of `folder` are counted from: where its `HEAD` left
-/// `base` (`git merge-base`); when `base` names no branch or commit there, or shares no
-/// commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` names a branch with no commit
-/// yet (one begun with `--orphan`), the empty tree, so every file is added.
+/// The commit (or tree) the changes of `folder`, a working copy's own folder, are counted
+/// from: where its `HEAD` left `base` (`git merge-base`); when `base` names no branch or
+/// commit there, or shares no commit with `HEAD`, `HEAD`'s own commit; and when `HEAD` names
+/// a branch with no commit yet (one begun with `--orphan`), the empty tree, so every file is
+/// added. git never looks for a repository above `folder` ([`read_only`]).
 ///
 /// # Errors
 ///
 /// `TimedOut` past [`local_timeout`]; `NotInstalled` when git cannot be started; `Io` of
 /// kind `NotFound` when it cannot be started because `folder` is gone (git is not recorded
-/// as missing then); `Failed` when git fails (what it printed is not kept), and when `HEAD`
-/// names a commit that is not there; `Io` when it cannot be run.
+/// as missing then); `Failed` when git fails (what it printed is not kept), when `folder`
+/// has no repository of its own, and when `HEAD` names a commit that is not there; `Io` when
+/// it cannot be run.
 pub async fn start_of(folder: &Path, base: &str) -> Result<String, GitError> {
     // A name that starts with `-` names no branch, and is counted from `HEAD` as one.
     if let Ok(base) = branch_or_commit(base) {
@@ -382,7 +416,7 @@ mod tests {
         let (tmp, program) = scratch();
         let gone = tmp.path().join("gone");
         let names = vec!["a.rs".to_owned()];
-        let ignored = with_git_program(program.clone(), ignored_names(&gone, &names)).await;
+        let ignored = with_git_program(program.clone(), ignored_names(&gone, &gone, &names)).await;
         assert!(not_found(&ignored), "check-ignore: {:?}", ignored.err());
         let start = with_git_program(program, start_of(&gone, "main")).await;
         assert!(not_found(&start), "merge-base: {:?}", start.err());
@@ -392,11 +426,28 @@ mod tests {
     async fn git_that_cannot_start_in_a_folder_that_is_there_is_not_installed() {
         let (tmp, program) = scratch();
         let names = vec!["a.rs".to_owned()];
-        let ignored = with_git_program(program, ignored_names(tmp.path(), &names)).await;
+        let ignored =
+            with_git_program(program, ignored_names(tmp.path(), tmp.path(), &names)).await;
         assert!(
             matches!(ignored, Err(GitError::NotInstalled)),
             "{:?}",
             ignored.err()
         );
+    }
+
+    #[test]
+    fn git_s_ceiling_is_the_folder_above_one_whose_path_it_can_hold() {
+        let ceiling = |top: &str| ceiling_of(Path::new(top)).map(Path::to_path_buf);
+        assert_eq!(
+            ceiling("/path/to/worktree/shop-web"),
+            Some(PathBuf::from("/path/to/worktree"))
+        );
+        // git splits its list at `:`: the nearest folder above whose path holds none.
+        assert_eq!(
+            ceiling("/path/to/my:work/shop-web"),
+            Some(PathBuf::from("/path/to"))
+        );
+        assert_eq!(ceiling("/shop-web"), Some(PathBuf::from("/")));
+        assert_eq!(ceiling("/"), None);
     }
 }

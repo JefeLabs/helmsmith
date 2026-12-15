@@ -1771,7 +1771,7 @@
         },
         "working_copies": {
           "default": [],
-          "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+          "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row\n(none when its repository's row is missing or cannot be read).",
           "items": {
             "$ref": "#/$defs/AgentCopy"
           },
@@ -5589,7 +5589,7 @@
             },
             "working_copies": {
               "default": [],
-              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row\n(none when its repository's row is missing or cannot be read).",
               "items": {
                 "$ref": "#/$defs/AgentCopy"
               },
@@ -6303,7 +6303,7 @@
             },
             "working_copies": {
               "default": [],
-              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row\n(none when its repository's row is missing or cannot be read).",
               "items": {
                 "$ref": "#/$defs/AgentCopy"
               },
@@ -10077,7 +10077,7 @@
             },
             "working_copies": {
               "default": [],
-              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row.",
+              "description": "Its working copies: for an agent with a set, the live copies of its\nunit in the set's order; for any other, one entry built from its row\n(none when its repository's row is missing or cannot be read).",
               "items": {
                 "$ref": "#/$defs/AgentCopy"
               },

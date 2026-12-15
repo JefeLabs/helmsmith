@@ -88,7 +88,8 @@ pub(crate) async fn list_folder_of(
         .map_err(refused)?;
     if reads_ignores(agent, repo, &segments) {
         let names: Vec<String> = entries.iter().map(|entry| entry.name.clone()).collect();
-        let ignored = git::ignored_names(&folder.path, &names)
+        let top = repository_top(agent, &folder.root, &segments);
+        let ignored = git::ignored_names(&folder.path, &top, &names)
             .await
             .map_err(git_refused)?;
         entries.retain(|entry| !ignored.contains(&entry.name));
@@ -113,6 +114,16 @@ fn reads_ignores(agent: &Agent, repo: &Repo, segments: &[&str]) -> bool {
     segments
         .first()
         .is_some_and(|first| agent.working_copies.iter().any(|copy| copy.name == *first))
+}
+
+/// The folder whose repository git reads for the folder `segments` names, which git never
+/// looks above: for an agent with working copies, the copy the first segment names; for any
+/// other, the agent's folder. `root` is the agent's folder, canonical.
+fn repository_top(agent: &Agent, root: &Path, segments: &[&str]) -> PathBuf {
+    match segments.first() {
+        Some(copy) if agent.has_set => root.join(copy),
+        _ => root.to_path_buf(),
+    }
 }
 
 /// The most time one copy's changes may take: under the client's 30-second read, so the
@@ -215,7 +226,8 @@ async fn state_after(
 fn unreadable_kind(e: &ServiceError) -> Option<&'static str> {
     let ServiceError::Git(e) = e else {
         return match e {
-            // git could not start in the copy's folder, as if it were gone, and it is there.
+            // git could not start in the copy's folder, as if it were gone, or the folder
+            // cannot be listed; and it is there.
             ServiceError::AgentFiles(FilesRefusal::InvalidPath) => Some("InvalidPath"),
             _ => None,
         };
@@ -510,9 +522,11 @@ fn segments(path: &str) -> Result<Vec<&str>, ServiceError> {
 }
 
 /// A folder of the agent's folder, opened. What it holds is read through `handle` alone;
-/// `path` is where it was found, for git's working folder.
+/// `path` is where it was found, for git's working folder, and `root` the agent's folder it
+/// was opened from, both canonical.
 struct Opened {
     path: PathBuf,
+    root: PathBuf,
     handle: Arc<OwnedFd>,
 }
 
@@ -543,6 +557,7 @@ async fn open_folder(agent_folder: &Path, segments: &[&str]) -> Result<Opened, S
     }
     Ok(Opened {
         path: target,
+        root,
         handle: Arc::new(handle),
     })
 }
@@ -817,6 +832,10 @@ mod tests {
         assert!(
             log.lines(MARK).is_empty(),
             "the log holds a path or git's words"
+        );
+        assert!(
+            log.lines(&place.path().to_string_lossy()).is_empty(),
+            "the log holds the copy's folder"
         );
         assert!(
             log.lines("exit status").is_empty(),
