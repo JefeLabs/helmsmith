@@ -30,6 +30,30 @@ pub fn with_window<R>(
     out.unwrap_or_else(|| panic!("the window drew no frame"))
 }
 
+/// Runs `f` on the frame the app last drew by itself, forcing none. GPUI's
+/// test app draws a window again, with no refresh, once an entity its last
+/// frame read has notified, and a dock's panel is then drawn from its cache
+/// unless it, or a view inside it, notified. So this sees what the app would
+/// show, where [`with_window`]'s fresh frame redraws every view.
+///
+/// Read through it when a test checks that a view drawn from a cache (a
+/// dock's panel, the center panel's chats) is told to redraw after a change:
+/// [`with_window`] and [`frame`] refresh the window, and a refresh draws
+/// every view afresh whether or not it was told, so a missing observe or
+/// notify passes there. Draw at least one frame before the change, so the
+/// cache holds the old look.
+pub fn as_drawn<R>(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.run_until_parked();
+    let mut out = None;
+    cx.update_window(window.into(), |_, window, cx| out = Some(f(window, cx)))
+        .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    out.unwrap_or_else(|| panic!("the window is gone"))
+}
+
 /// Clicks `id` after a fresh frame, then lets what it started run.
 pub fn click(cx: &mut TestAppContext, window: WindowHandle<Root>, id: impl Into<ElementId>) {
     let id = id.into();

@@ -173,7 +173,7 @@ impl IntentsPane {
             .accent_hue
             .and_then(|hue| paint.accent(hue))
             .unwrap_or(paint.border);
-        let dot = card_dot(&card, paint, cx);
+        let dot = intent_card_dot(&card, paint, cx);
         h_flex()
             .id(intent_card_id(id))
             .role(Role::Button)
@@ -269,7 +269,7 @@ impl IntentsPane {
 }
 
 /// `card`'s status dot, in its shape and its dot's colour.
-fn card_dot(card: &IntentCardVm, paint: &Paint, cx: &App) -> impl IntoElement {
+fn intent_card_dot(card: &IntentCardVm, paint: &Paint, cx: &App) -> impl IntoElement {
     status_dot(
         card.dot,
         card.shape,

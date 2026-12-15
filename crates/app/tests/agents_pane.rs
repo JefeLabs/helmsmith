@@ -2293,6 +2293,30 @@ fn the_open_shell_s_dots_follow_the_workspace_s_runtimes(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn the_agents_pane_is_told_when_the_workspace_s_runtimes_change(cx: &mut TestAppContext) {
+    let working = agent_with("Mercury", 0, 200.0, AgentState::Working);
+    let (_window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: connected(vec![working], vec![]),
+            connection_info: Some(fake_connection()),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let pane = shell.read_with(cx, |shell, _| shell.agents_pane().clone());
+    let told = Rc::new(Cell::new(0_u32));
+    let _watch = cx.update(|cx| {
+        let told = told.clone();
+        cx.observe(&pane, move |_, _| told.set(told.get() + 1))
+    });
+    let (list, studio, _, build_box) = studio_of_two();
+    show_runtime(cx, &state, &list, &studio, &build_box);
+    assert!(told.get() > 0, "the agents pane is told to redraw");
+}
+
+#[gpui_kit::test]
 fn the_selected_row_paints_the_selected_row_part(cx: &mut TestAppContext) {
     let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
     let venus = agent_with("Venus", 1, 260.0, AgentState::Idle);

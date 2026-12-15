@@ -16,6 +16,7 @@ use std::time::Duration;
 use chrono::{DateTime, FixedOffset, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::programs::{held, program_entry, status_of};
+use common::steps::as_drawn;
 use common::ui::{
     agent, below_centre, dark_native, open_shell_options, quad_at, show_runtime, studio_of_two,
     token_background,
@@ -437,6 +438,24 @@ fn card_dot_holds(
     })
 }
 
+/// Whether the dot of `intent`'s card, in the frame the app last drew by
+/// itself, holds the look of `fill` on `shape`.
+fn card_dot_drawn(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    intent: IntentId,
+    shape: RuntimeShape,
+    fill: DotFill,
+) -> bool {
+    as_drawn(cx, window, |window, _| {
+        window
+            .within(intent_card_id(intent))
+            .within(CARD_DOT_ID)
+            .try_find(dot_look_id(shape, fill))
+            .is_some()
+    })
+}
+
 #[gpui_kit::test]
 fn a_hold_after_the_first_frame_blocks_a_sent_card(cx: &mut TestAppContext) {
     let mut mercury = agent("Mercury");
@@ -459,8 +478,8 @@ fn a_hold_after_the_first_frame_blocks_a_sent_card(cx: &mut TestAppContext) {
         state.dispatch(Action::ProgramsLoaded(status_of(vec![on_hold])), cx)
     });
     assert!(
-        card_dot_holds(cx, window, sent.id, RuntimeShape::Circle, DotFill::Split),
-        "done while its program is held: blocked"
+        card_dot_drawn(cx, window, sent.id, RuntimeShape::Circle, DotFill::Split),
+        "done while its program is held: blocked, in the frame the app drew"
     );
 }
 
@@ -473,12 +492,16 @@ fn a_card_s_dot_is_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
     let queued = intent("fix-the-pan", IntentState::Queued, Phase::Review);
     let opened = Setup::new(vec![sent.clone(), queued.clone()], vec![mercury]).open(cx);
     let window = opened.window;
+    assert!(
+        card_dot_holds(cx, window, sent.id, RuntimeShape::Circle, DotFill::Solid),
+        "one runtime: the circle"
+    );
     let (list, studio, _, build_box) = studio_of_two();
     show_runtime(cx, &opened.state, &list, &studio, &build_box);
     for (intent, fill) in [(&sent, DotFill::Solid), (&queued, DotFill::Ring)] {
         assert!(
-            card_dot_holds(cx, window, intent.id, RuntimeShape::Triangle, fill),
-            "{}: build box's triangle, {fill:?}",
+            card_dot_drawn(cx, window, intent.id, RuntimeShape::Triangle, fill),
+            "{}: build box's triangle, {fill:?}, in the frame the app drew",
             intent.slug
         );
     }

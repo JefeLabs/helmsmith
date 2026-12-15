@@ -23,7 +23,7 @@ use std::time::Duration;
 use chrono::Utc;
 use common::chat::{message, message_as, notice, FakeChat};
 use common::programs::{held, program_entry, programs_with_models, status_of};
-use common::steps::{drawn, frame, label_of, with_window};
+use common::steps::{as_drawn, drawn, frame, label_of, with_window};
 use common::ui::{
     agent, dark_native, fake_connection, open_shell_options, painted_at, show_runtime,
     studio_of_two,
@@ -416,7 +416,13 @@ fn the_header_detail_s_words_follow_a_hold_after_the_first_frame(cx: &mut TestAp
     h.act(cx, Action::AgentDefaultsLoaded(defaults));
     let fine = || program_entry(AgentProgram::Agy, ProgramState::Ok);
     let loaded = |entry: ProgramStatus| Action::ProgramsLoaded(status_of(vec![entry]));
-    let detail = |cx: &mut TestAppContext| label_of(cx, h.window, CHAT_DETAIL_ID);
+    let detail = |cx: &mut TestAppContext| {
+        as_drawn(cx, h.window, |window, _| {
+            window
+                .try_find(CHAT_DETAIL_ID)
+                .and_then(|e| e.value().or(e.label()).map(str::to_owned))
+        })
+    };
     h.act(cx, loaded(fine()));
     assert_eq!(
         detail(cx).as_deref(),
@@ -437,17 +443,50 @@ fn the_header_detail_s_words_follow_a_hold_after_the_first_frame(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn the_chat_view_is_told_when_a_hold_changes_its_header_s_words(cx: &mut TestAppContext) {
+    // The bar above the chat redraws the center on every change of the
+    // programs, so the drawn frame alone would not show the chat view going
+    // untold: count what it is told. Working: only the detail changes.
+    let (mars, defaults) = agy_agent("Mars", AgentState::Working);
+    let h = reading(cx, &mars, vec![]);
+    h.act(cx, Action::AgentDefaultsLoaded(defaults));
+    let fine = || program_entry(AgentProgram::Agy, ProgramState::Ok);
+    h.act(cx, Action::ProgramsLoaded(status_of(vec![fine()])));
+    let view = h.view(cx, mars.id);
+    let told = Rc::new(Cell::new(0_u32));
+    let _watch = cx.update(|cx| {
+        let told = told.clone();
+        cx.observe(&view, move |_, _| told.set(told.get() + 1))
+    });
+    let on_hold = held(fine(), HoldReason::Limit, None);
+    h.dispatch(cx, Action::ProgramsLoaded(status_of(vec![on_hold])));
+    assert!(
+        told.get() > 0,
+        "the chat view is told to redraw its header's words"
+    );
+}
+
+#[gpui_kit::test]
 fn the_header_ring_holds_the_shown_runtime_s_shape(cx: &mut TestAppContext) {
     let earth = agent("Earth");
     let h = reading(cx, &earth, vec![]);
     let state = h.shell.read_with(cx, |shell, _| shell.state().clone());
+    let ring_holds = |cx: &mut TestAppContext, shape: RuntimeShape| {
+        let look = dot_look_id(shape, DotFill::Ring);
+        as_drawn(cx, h.window, |window, _| {
+            window.within(CHAT_RING_ID).try_find(look).is_some()
+        })
+    };
+    assert!(
+        ring_holds(cx, RuntimeShape::Circle),
+        "one runtime: the circle"
+    );
     let (list, studio, _, build_box) = studio_of_two();
     show_runtime(cx, &state, &list, &studio, &build_box);
-    let look = dot_look_id(RuntimeShape::Triangle, DotFill::Ring);
-    let held = with_window(cx, h.window, |window, _| {
-        window.within(CHAT_RING_ID).try_find(look.clone()).is_some()
-    });
-    assert!(held, "the header's dot holds {look:?}");
+    assert!(
+        ring_holds(cx, RuntimeShape::Triangle),
+        "the header's dot is build box's triangle in the frame the app drew"
+    );
 }
 
 #[gpui_kit::test]
