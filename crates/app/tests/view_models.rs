@@ -8,14 +8,14 @@ use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::record_vm::place_line;
 use smithagents_app::tabs::TabError;
 use smithagents_app::view_models::{
-    agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with, banner_text,
-    center_rect, close_description, command_error_text, connection_banner, create_wait,
-    create_wait_placed, discard_title, is_undelivered_work, isolation_offer, new_agent_entries,
-    new_agent_entries_with, new_agent_plan, new_agent_plan_offering, new_agent_plan_with,
-    repo_choices, repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token,
-    status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle,
-    LeftPaneMode, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
-    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
+    agent_dot, agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with,
+    banner_text, center_rect, close_description, command_error_text, connection_banner,
+    create_wait, create_wait_placed, discard_title, is_undelivered_work, isolation_offer,
+    new_agent_entries, new_agent_entries_with, new_agent_plan, new_agent_plan_offering,
+    new_agent_plan_with, repo_choices, repo_title, sandbox_offer, state_dot, state_kind,
+    state_label, state_token, status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity,
+    DotFill, DotStyle, LeftPaneMode, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms,
+    StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
     CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
     OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
 };
@@ -612,6 +612,36 @@ fn no_two_states_share_a_fill_and_dimming() {
 }
 
 #[test]
+fn a_blocked_agent_is_red_and_split_while_not_working() {
+    let blocked = DotStyle {
+        token: "status-error",
+        fill: DotFill::Split,
+        dimmed: false,
+    };
+    assert_eq!(
+        blocked,
+        state_dot(StateKind::Dead),
+        "the stopped agent's dot"
+    );
+    let warnings = [
+        None,
+        Some(ProgramWarning::Held),
+        Some(ProgramWarning::CannotRun),
+    ];
+    for kind in KINDS {
+        for warning in warnings {
+            // Idle or done while its program is held or cannot run: blocked.
+            // Working and quiet stay green, and stopped stays stopped.
+            let want = match (kind, warning) {
+                (StateKind::Idle | StateKind::Done, Some(_)) => blocked,
+                _ => state_dot(kind),
+            };
+            assert_eq!(agent_dot(kind, warning), want, "{kind:?}, {warning:?}");
+        }
+    }
+}
+
+#[test]
 fn a_silent_daemon_has_its_own_words() {
     assert_eq!(DAEMON_SILENT_TEXT, "The daemon did not answer");
 }
@@ -781,6 +811,7 @@ fn a_rows_program_name_is_warned_muted_or_left_out() {
     let warned = Some(RowProgramVm {
         name: "agy",
         token: "status-warn",
+        warning: Some(ProgramWarning::Held),
     });
     // Held or not usable: warned, the default or not, the defaults read or not.
     for default in [
@@ -804,7 +835,8 @@ fn a_rows_program_name_is_warned_muted_or_left_out() {
         row(&other).program,
         Some(RowProgramVm {
             name: "agy",
-            token: "muted-foreground"
+            token: "muted-foreground",
+            warning: None,
         })
     );
     // The default, or the defaults not read: not drawn.
@@ -859,6 +891,80 @@ fn a_row_of_a_program_that_cannot_run_carries_its_line() {
     );
     let printed = format!("{row:?} {programs:?}");
     assert!(!printed.contains("cannot run"), "{printed}");
+}
+
+#[test]
+fn a_blocked_row_keeps_its_state_s_words() {
+    let held = RowPrograms {
+        warnings: vec![(
+            AgentProgram::ClaudeCode,
+            ProgramWarning::Held,
+            "Claude Code is held: it refused its sign-in.".into(),
+        )],
+        ..RowPrograms::default()
+    };
+    let row_of = |state: AgentState, programs: &RowPrograms| {
+        let mercury = agent_named("Mercury", AgentProgram::ClaudeCode, state);
+        agent_rows_with([&mercury], None, &[], |_| None, programs).remove(0)
+    };
+    // Done while its program is held: the dot says blocked, the words say done.
+    let done = row_of(AgentState::Done, &held);
+    assert_eq!(done.dot, state_dot(StateKind::Dead), "blocked");
+    assert_eq!(done.state_kind, StateKind::Done);
+    assert_eq!(done.state_label, "done");
+    assert_eq!(done.a11y_label, "Mercury, Claude Code is held, done");
+    // Working stays green.
+    assert_eq!(
+        row_of(AgentState::Working, &held).dot,
+        state_dot(StateKind::Working)
+    );
+    // Nothing is blocked before the programs status is read.
+    assert_eq!(
+        row_of(AgentState::Done, &RowPrograms::default()).dot,
+        state_dot(StateKind::Done)
+    );
+}
+
+#[test]
+fn a_warned_program_s_line_1_text_says_why() {
+    let programs = RowPrograms {
+        default: Some(AgentProgram::ClaudeCode),
+        warnings: vec![
+            (
+                AgentProgram::ClaudeCode,
+                ProgramWarning::Held,
+                "Claude Code is held: it refused its sign-in.".into(),
+            ),
+            (
+                AgentProgram::Codex,
+                ProgramWarning::CannotRun,
+                "This daemon cannot run Codex yet.".into(),
+            ),
+        ],
+        ..RowPrograms::default()
+    };
+    let program_of = |program: AgentProgram, state: AgentState| {
+        let agent = agent_named("Mercury", program, state);
+        agent_rows_with([&agent], None, &[], |_| None, &programs)
+            .remove(0)
+            .program
+            .unwrap_or_else(|| panic!("{program:?} is drawn on line 1"))
+    };
+    // Whatever the agent's state.
+    for state in [AgentState::Working, AgentState::Done] {
+        let claude = program_of(AgentProgram::ClaudeCode, state);
+        assert_eq!(claude.text(), "Claude Code (held)", "{state:?}");
+        assert_eq!(claude.warning, Some(ProgramWarning::Held));
+        let codex = program_of(AgentProgram::Codex, state);
+        assert_eq!(codex.text(), "Codex (cannot run)", "{state:?}");
+        assert_eq!(codex.warning, Some(ProgramWarning::CannotRun));
+        // Fine and not the default: its name alone.
+        let agy = program_of(AgentProgram::Agy, state);
+        assert_eq!(agy.text(), "agy", "{state:?}");
+        assert_eq!(agy.warning, None);
+    }
+    assert_eq!(ProgramWarning::Held.word(), "held");
+    assert_eq!(ProgramWarning::CannotRun.word(), "cannot run");
 }
 
 #[test]

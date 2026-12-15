@@ -23,6 +23,7 @@ use smithagents_core::sign_ins::{SignInKind, SignInsOverview};
 use crate::chat_vm::{program_effort_menu, program_model_menu, Menu};
 use crate::limits_vm::{at_text, moment_text, LocalZone};
 use crate::sign_ins_vm::{held_line, probing_text, Where, AGY_FAQ_TEXT};
+use crate::view_models::ProgramWarning;
 
 /// The caption of the default program's menu.
 pub const PROGRAM_CAPTION: &str = "Program";
@@ -332,24 +333,26 @@ pub fn try_again_where_text(status: Option<&ProgramsStatus>) -> Option<&'static 
         .then_some(TRY_AGAIN_IN_SETTINGS_TEXT)
 }
 
-/// Each listed program that is held (its [`held_text`]) or not usable (its
-/// status line), in [`AgentProgram::ALL`]'s order.
+/// Each listed program that is held ([`ProgramWarning::Held`], its
+/// [`held_text`]) or not usable ([`ProgramWarning::CannotRun`], its status
+/// line), in [`AgentProgram::ALL`]'s order.
 pub fn program_warnings(
     status: Option<&ProgramsStatus>,
     place: &Where,
     limits: Option<&LimitsStatus>,
     now: DateTime<Utc>,
     zone: &dyn LocalZone,
-) -> Vec<(AgentProgram, String)> {
+) -> Vec<(AgentProgram, ProgramWarning, String)> {
     listed(status)
         .filter_map(|entry| {
-            let warning = held_text(entry, limits, now, zone).or_else(|| {
-                if usable(entry.state) {
-                    return None;
-                }
-                status_line(entry, place).map(|line| line.text)
-            })?;
-            Some((entry.program, warning))
+            if let Some(line) = held_text(entry, limits, now, zone) {
+                return Some((entry.program, ProgramWarning::Held, line));
+            }
+            if usable(entry.state) {
+                return None;
+            }
+            let line = status_line(entry, place)?.text;
+            Some((entry.program, ProgramWarning::CannotRun, line))
         })
         .collect()
 }

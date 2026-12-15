@@ -22,8 +22,9 @@ use crate::programs_vm::{program_status, waiting_text};
 use crate::sign_ins_vm::{intent_sign_in_hold, waiting_sign_in_text};
 use crate::tools_vm::MAX_SHOWN_MESSAGE_CHARS;
 use crate::view_models::{
-    capitalized, one_line, state_dot, state_kind, state_label, DotFill, DotStyle,
-    DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT, FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
+    agent_dot, capitalized, one_line, state_dot, state_kind, state_label, DotFill, DotStyle,
+    ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT, FILE_UNREADABLE_TEXT,
+    FOLDER_BUSY_TEXT, NOT_CONNECTED_TEXT,
 };
 
 // ---- Kinds -------------------------------------------------------------------
@@ -316,9 +317,10 @@ pub fn age_text(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 // ---- Cards -------------------------------------------------------------------
 
-/// The dot of an intent. `agent` is the state of the agent a Sent intent
-/// started, when the model has it. Its colors mean what an agent's do
-/// ([`state_dot`]), each with the fill that color has there:
+/// The dot of an intent. `agent` is the dot of the agent a Sent intent
+/// started, when the model has it, and `warning` why the program a Queued
+/// intent would run is held or cannot run. Its colors mean what an agent's
+/// do ([`state_dot`]), each with the fill that color has there:
 /// - green, solid: something runs for it (a polish pass);
 /// - yellow, half: it waits on the person (the polish's questions, its
 ///   review, or a complete intent's Send);
@@ -326,8 +328,15 @@ pub fn age_text(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
 /// - clear, a ring: nothing happens (queued, it waits its turn; sent, its
 ///   agent is not in the app); resolved, the ring dimmed.
 ///
-/// A Sent intent's dot is its agent's.
-pub fn intent_dot(intent: &Intent, agent: Option<AgentState>) -> DotStyle {
+/// A Sent intent's dot is `agent`, its agent's dot ([`agent_dot`]), when
+/// there is one. A Queued intent whose program `warning` says is held or
+/// cannot run is blocked (the stopped agent's dot): it cannot start until its
+/// program is fixed. No other state reads `warning`.
+pub fn intent_dot(
+    intent: &Intent,
+    agent: Option<DotStyle>,
+    warning: Option<ProgramWarning>,
+) -> DotStyle {
     let (token, fill, dimmed) = match intent.state {
         IntentState::Draft => match intent.phase {
             Phase::Polishing { .. } => ("status-ok", DotFill::Solid, false),
@@ -335,9 +344,12 @@ pub fn intent_dot(intent: &Intent, agent: Option<AgentState>) -> DotStyle {
             Phase::Failed { .. } => ("status-error", DotFill::Split, false),
         },
         IntentState::Complete => ("status-warn", DotFill::Half, false),
-        IntentState::Queued => ("muted-foreground", DotFill::Ring, false),
+        IntentState::Queued => match warning {
+            Some(_) => return state_dot(StateKind::Dead),
+            None => ("muted-foreground", DotFill::Ring, false),
+        },
         IntentState::Sent => match agent {
-            Some(state) => return state_dot(state_kind(state)),
+            Some(dot) => return dot,
             None => ("muted-foreground", DotFill::Ring, false),
         },
         IntentState::Resolved => ("muted-foreground", DotFill::Ring, true),
@@ -365,13 +377,17 @@ pub struct IntentCardVm {
 
 /// A card. Its meta names a program after the intent's state word: a Sent
 /// intent's agent's, before the agent's state, and a Queued intent's own
-/// when it is not `default_program`.
+/// when it is not the runtime's default (`programs.default`, else
+/// [`AgentProgram::default`] until the defaults are read). Its dot
+/// ([`intent_dot`]) reads `programs`' warnings: a Sent intent's agent's, and
+/// a Queued intent's program's, its own or the default.
 fn card(
     agents: &[&Agent],
     intent: &Intent,
     now: DateTime<FixedOffset>,
-    default_program: AgentProgram,
+    programs: &RowPrograms,
 ) -> IntentCardVm {
+    let default_program = programs.default.unwrap_or_default();
     let agent = intent
         .agent_id
         .filter(|_| intent.state == IntentState::Sent)
@@ -402,7 +418,11 @@ fn card(
         meta: meta.join(" | "),
         // As the detail draws it: a draft still in pass 1 shows its seed.
         preview: body_preview(body_text(intent)),
-        dot: intent_dot(intent, agent.map(|a| a.state)),
+        dot: intent_dot(
+            intent,
+            agent.map(|a| agent_dot(state_kind(a.state), programs.warning_kind_of(a.program))),
+            programs.warning_kind_of(intent.program.unwrap_or(default_program)),
+        ),
         accent_hue: agent.map(|a| a.color.h),
         a11y_label: format!("{}, {state}", intent.content.title),
     }
@@ -417,24 +437,29 @@ pub fn intent_cards(
 ) -> Vec<IntentCardVm> {
     let intents = model.intents();
     let agents = model.agents();
-    intent_cards_for(&intents, &agents, filter, now, model.default_program())
+    let programs = RowPrograms {
+        default: model.agent_defaults().map(|defaults| defaults.program),
+        ..RowPrograms::default()
+    };
+    intent_cards_for(&intents, &agents, filter, now, &programs)
 }
 
-/// The cards the list draws from pre-fetched `intents` and `agents`; a
-/// Queued intent's card names its own program when it is not
-/// `default_program`, the runtime's.
+/// The cards the list draws from pre-fetched `intents` and `agents`, against
+/// what `programs` knows of the runtime's programs: its default program, so
+/// a Queued intent's card names its own program when it is not the default,
+/// and their warnings, so a card's dot shows what they block.
 pub fn intent_cards_for(
     intents: &[&Intent],
     agents: &[&Agent],
     filter: IntentFilterChoice,
     now: DateTime<FixedOffset>,
-    default_program: AgentProgram,
+    programs: &RowPrograms,
 ) -> Vec<IntentCardVm> {
     intents
         .iter()
         .copied()
         .filter(|intent| filter.matches(intent))
-        .map(|intent| card(agents, intent, now, default_program))
+        .map(|intent| card(agents, intent, now, programs))
         .collect()
 }
 

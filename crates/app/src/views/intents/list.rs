@@ -30,6 +30,7 @@ use super::{
 };
 use crate::intent_vm::{intent_cards_for, list_empty_text_for, IntentCardVm, IntentFilterChoice};
 use crate::views::pane_heading;
+use crate::views::row_programs::row_programs;
 use crate::views::status_dot::status_dot;
 
 /// The filter button's tooltip and accessible name.
@@ -59,7 +60,7 @@ impl IntentsPane {
                     &agents,
                     self.filter,
                     conn.now(),
-                    intents_state.default_program(),
+                    &row_programs(self.services.meta.read(cx), intents_state, conn),
                 ),
                 list_empty_text_for(
                     &intents,

@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::chat::{message, message_as, notice, FakeChat};
-use common::programs::programs_with_models;
+use common::programs::{held, program_entry, programs_with_models, status_of};
 use common::steps::{drawn, frame, label_of, with_window};
 use common::ui::{agent, dark_native, fake_connection, open_shell_options, painted_at};
 use futures::channel::mpsc::UnboundedSender;
@@ -39,7 +39,7 @@ use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{ChatsEvent, ChatsState};
 use smithagents_app::tabs::SharedHost;
 use smithagents_app::theme_adapter::srgb_to_hsla;
-use smithagents_app::view_models::DotFill;
+use smithagents_app::view_models::{state_dot, DotFill, StateKind};
 use smithagents_app::views::center::EMPTY_HINT_ID;
 use smithagents_app::views::chat::{
     message_row_id, mode_mark_id, notice_mark_id, notice_text_id, ChatView, CHAT_DETAIL_ID,
@@ -58,6 +58,7 @@ use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::AgentId;
 use smithagents_core::intent::{AgentDefaults, ProgramDefaults};
 use smithagents_core::parts::NoticeSeverity;
+use smithagents_core::program::{HoldReason, ProgramState, ProgramStatus};
 use smithagents_theme::regions::Part;
 
 /// A reply's chunks, as the test sends them.
@@ -325,6 +326,41 @@ fn a_stopped_agent_s_header_dot_is_split(cx: &mut TestAppContext) {
         window.within(CHAT_RING_ID).try_find(look.clone()).is_some()
     });
     assert!(held, "the header's dot holds {look:?}");
+}
+
+#[gpui_kit::test]
+fn the_header_dot_follows_a_hold_with_no_frame_drawn(cx: &mut TestAppContext) {
+    let mut earth = agent("Earth");
+    earth.state = AgentState::Done;
+    let h = reading(cx, &earth, vec![]);
+    let fine = || program_entry(earth.program, ProgramState::Ok);
+    // A usage limit's hold leaves the program's state, so the modes and the
+    // menus offered stay as they were: only the dot changes.
+    let on_hold = || held(fine(), HoldReason::Limit, None);
+    let loaded = |entry: ProgramStatus| Action::ProgramsLoaded(status_of(vec![entry]));
+    let header_dot = |cx: &mut TestAppContext| {
+        h.view(cx, earth.id)
+            .read_with(cx, |view, _| view.header_dot())
+    };
+    h.dispatch(cx, loaded(fine()));
+    assert_eq!(header_dot(cx), state_dot(StateKind::Done));
+
+    // Done while its program is held: blocked, with no frame drawn.
+    h.dispatch(cx, loaded(on_hold()));
+    assert_eq!(header_dot(cx), state_dot(StateKind::Dead), "held");
+    h.dispatch(cx, loaded(fine()));
+    assert_eq!(header_dot(cx), state_dot(StateKind::Done), "fine again");
+
+    // A frame draws the dot the view keeps.
+    let drawn = |cx: &mut TestAppContext, fill: DotFill| {
+        let look = dot_look_id(RuntimeShape::Circle, fill);
+        with_window(cx, h.window, |window, _| {
+            window.within(CHAT_RING_ID).try_find(look).is_some()
+        })
+    };
+    assert!(drawn(cx, DotFill::Half), "done");
+    h.dispatch(cx, loaded(on_hold()));
+    assert!(drawn(cx, DotFill::Split), "blocked");
 }
 
 #[gpui_kit::test]

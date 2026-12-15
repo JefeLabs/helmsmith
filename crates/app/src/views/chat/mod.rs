@@ -4,6 +4,9 @@
 //!
 //! The view keeps only GPUI parts; the chats domain ([`ChatsState`]) keeps
 //! the transcript, and the view follows its events for its own agent.
+//! - The header's status dot is the agents pane's row's for the agent: an
+//!   idle or done agent whose program is held or cannot run is blocked. The
+//!   view keeps it and follows the agents and the programs status.
 //! - A stored row's text state is made by the scroller's row renderer the
 //!   first time it lays the row out, into a cache the view shares with it.
 //! - A held reply's state is made when it is taken, so it parses while the
@@ -67,7 +70,8 @@ use crate::shell_state::{ChatNotice, ChatsEvent, ShellDispatcher, ShellServices}
 use crate::theme_adapter::{
     agent_accent, part_paint, region_paint, region_token_paint, srgb_to_hsla, Region,
 };
-use crate::view_models::{state_dot, state_kind};
+use crate::view_models::{agent_dot, state_dot, state_kind, DotStyle, StateKind};
+use crate::views::row_programs::row_programs;
 
 /// Element id of the chat's root.
 pub const CHAT_ID: &str = "chat";
@@ -163,6 +167,8 @@ pub struct ChatView {
     swap: Option<Swap>,
     /// The header's program and defaults.
     detail: String,
+    /// The header's status dot.
+    dot: DotStyle,
     /// The modes the agent's turns may run in.
     offered: Vec<TurnMode>,
     /// The composer's model and thinking dropdowns.
@@ -183,7 +189,8 @@ struct Swap {
 
 /// The colours one frame of the chat paints with: the center's, the muted
 /// tier's (the composer's card), the error and warning tones, the agent's
-/// hue, its state's dot, and the person's bubbles (the Your messages parts).
+/// hue, its status dot's token, and the person's bubbles (the Your messages
+/// parts).
 #[derive(Clone, Copy)]
 struct Paint {
     surface: Hsla,
@@ -203,7 +210,7 @@ struct Paint {
 }
 
 impl Paint {
-    fn new(services: &ShellServices, agent: &Agent, cx: &App) -> Self {
+    fn new(services: &ShellServices, agent: &Agent, dot: DotStyle, cx: &App) -> Self {
         let native = services.appearance.read(cx).native_theme();
         let (surface, chat_text) = region_paint(native, Region::Center, cx);
         let token = |name: &str| region_token_paint(native, Region::Center, name, cx);
@@ -218,7 +225,7 @@ impl Paint {
             accent: native.map_or(chat_text, |native| {
                 srgb_to_hsla(agent_accent(native, agent.color.h))
             }),
-            dot: token(state_dot(state_kind(agent.state)).token),
+            dot: token(dot.token),
             bubble: part_paint(native, Part::MessageBackground, cx),
             bubble_text: part_paint(native, Part::MessageText, cx),
         }
@@ -248,6 +255,25 @@ fn detail_of(services: &ShellServices, agent: AgentId, cx: &App) -> String {
         .agent(agent)
         .map(|agent| header_detail(agent, defaults))
         .unwrap_or_default()
+}
+
+/// The header's status dot for `agent`, as the agents pane draws its row's
+/// ([`agent_dot`]: blocked while it is idle or done and its program is held
+/// or cannot run); the idle dot for an agent the agents domain does not hold
+/// (no header is drawn then).
+fn dot_of(services: &ShellServices, agent: AgentId, cx: &App) -> DotStyle {
+    let Some(agent) = services.agents.read(cx).agent(agent) else {
+        return state_dot(StateKind::Idle);
+    };
+    let programs = row_programs(
+        services.meta.read(cx),
+        services.intents.read(cx),
+        services.connection.read(cx),
+    );
+    agent_dot(
+        state_kind(agent.state),
+        programs.warning_kind_of(agent.program),
+    )
 }
 
 /// The composer's model and thinking dropdowns; `None` is one left out.
@@ -344,19 +370,27 @@ impl ChatView {
             }),
             cx.observe(&services.agents, |this, _, cx| {
                 this.detail = detail_of(&this.services, this.agent, cx);
+                this.dot = dot_of(&this.services, this.agent, cx);
                 this.offered = offered_of(&this.services, this.agent, cx);
                 this.menus = menus_of(&this.services, this.agent, cx);
                 cx.notify();
             }),
             // The agent defaults change the header and the dropdowns' first
-            // items; the programs status, the modes, models and thinking
-            // levels offered.
+            // items; the programs status, the header's dot (a hold blocks an
+            // idle or done agent) and the modes, models and thinking levels
+            // offered.
             cx.observe(&services.intents, |this, _, cx| {
                 let detail = detail_of(&this.services, this.agent, cx);
+                let dot = dot_of(&this.services, this.agent, cx);
                 let offered = offered_of(&this.services, this.agent, cx);
                 let menus = menus_of(&this.services, this.agent, cx);
-                if detail != this.detail || offered != this.offered || menus != this.menus {
+                if detail != this.detail
+                    || dot != this.dot
+                    || offered != this.offered
+                    || menus != this.menus
+                {
                     this.detail = detail;
+                    this.dot = dot;
                     this.offered = offered;
                     this.menus = menus;
                     cx.notify();
@@ -370,6 +404,7 @@ impl ChatView {
         let count = rows.len();
         let scroller = cx.new(|cx| MessageScrollerState::new(count, cx));
         let detail = detail_of(&services, agent, cx);
+        let dot = dot_of(&services, agent, cx);
         let offered = offered_of(&services, agent, cx);
         let menus = menus_of(&services, agent, cx);
         Self {
@@ -383,6 +418,7 @@ impl ChatView {
             live: None,
             swap: None,
             detail,
+            dot,
             offered,
             menus,
             composer,
@@ -462,6 +498,12 @@ impl ChatView {
     fn can_send(&self, cx: &App) -> bool {
         let text = self.composer.read(cx).value();
         self.services.chats.read(cx).may_send(self.agent, &text, cx)
+    }
+
+    /// The header's dot as last stored by the view's observers: what the
+    /// next frame draws.
+    pub fn header_dot(&self) -> DotStyle {
+        self.dot
     }
 
     /// The live reply's state: from the turn's first text until the turn's
@@ -687,7 +729,7 @@ impl Render for ChatView {
         let Some(agent) = agents.agent(self.agent) else {
             return div().id(CHAT_ID).into_any_element();
         };
-        let paint = Paint::new(&self.services, agent, cx);
+        let paint = Paint::new(&self.services, agent, self.dot, cx);
         let chats = self.services.chats.read(cx);
         let ready = chats.ready(self.agent);
         let own_turn = chats
@@ -708,7 +750,7 @@ impl Render for ChatView {
             .test_support()
             .size_full()
             .min_h_0()
-            .child(header::header(agent, &self.detail, &paint))
+            .child(header::header(agent, &self.detail, self.dot, &paint))
             .child(self.body(agent, ready, &paint))
             .child(
                 v_flex()

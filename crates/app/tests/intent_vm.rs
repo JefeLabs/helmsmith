@@ -13,7 +13,8 @@ use smithagents_app::link::LinkError;
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::secrets_vm::{sends_to_secrets, OPEN_SECRETS_LABEL, SEE_SECRETS};
 use smithagents_app::view_models::{
-    state_dot, DotFill, DotStyle, StateKind, DAEMON_UNREACHABLE_TEXT, NOT_CONNECTED_TEXT,
+    state_dot, DotFill, DotStyle, ProgramWarning, RowPrograms, StateKind, DAEMON_UNREACHABLE_TEXT,
+    NOT_CONNECTED_TEXT,
 };
 use smithagents_core::agent::{AgentProgram, AgentState, Repo, SourceControl};
 use smithagents_core::ids::{IntentId, RepoId};
@@ -209,7 +210,11 @@ fn a_card_names_a_program_that_is_not_the_default() {
     let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
     queued.program = Some(AgentProgram::Agy);
     let parts = |default| -> Vec<String> {
-        intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, default)[0]
+        let programs = RowPrograms {
+            default: Some(default),
+            ..RowPrograms::default()
+        };
+        intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, &programs)[0]
             .meta
             .split(" | ")
             .map(str::to_owned)
@@ -241,7 +246,10 @@ fn a_sent_card_always_names_its_agents_program() {
             &[&mercury, &venus],
             IntentFilterChoice::All,
             now,
-            default,
+            &RowPrograms {
+                default: Some(default),
+                ..RowPrograms::default()
+            },
         );
         assert_eq!(cards.len(), 2);
         // Each agent's own program, after the state word and before the
@@ -261,6 +269,100 @@ fn a_sent_card_always_names_its_agents_program() {
             "{default:?}: {meta}"
         );
     }
+}
+
+#[test]
+fn a_queued_card_names_its_program_against_the_programs_default() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let mut queued = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    queued.program = Some(AgentProgram::Agy);
+    let names_agy = |default: Option<AgentProgram>| {
+        let programs = RowPrograms {
+            default,
+            ..RowPrograms::default()
+        };
+        let cards = intent_cards_for(&[&queued], &[], IntentFilterChoice::All, now, &programs);
+        cards[0].meta.split(" | ").any(|part| part == "agy")
+    };
+    assert!(names_agy(Some(AgentProgram::ClaudeCode)));
+    assert!(
+        names_agy(None),
+        "the defaults not read: against the default program"
+    );
+    assert!(!names_agy(Some(AgentProgram::Agy)), "agy is the default");
+}
+
+/// `program` held, with `default` the runtime's default program.
+fn held_programs(program: AgentProgram, default: Option<AgentProgram>) -> RowPrograms {
+    RowPrograms {
+        default,
+        warnings: vec![(
+            program,
+            ProgramWarning::Held,
+            format!("{} is held: it refused its sign-in.", program.name()),
+        )],
+        ..RowPrograms::default()
+    }
+}
+
+#[test]
+fn a_queued_card_reads_its_program_s_warning() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let blocked = state_dot(StateKind::Dead);
+    let clear = dot("muted-foreground", DotFill::Ring, false);
+    let dot_of = |intent: &Intent, programs: &RowPrograms| {
+        intent_cards_for(&[intent], &[], IntentFilterChoice::All, now, programs)[0].dot
+    };
+    let mut of_agy = intent("fix-zoom", IntentState::Queued, Phase::Review);
+    of_agy.program = Some(AgentProgram::Agy);
+    assert_eq!(
+        dot_of(&of_agy, &held_programs(AgentProgram::Agy, None)),
+        blocked
+    );
+    assert_eq!(
+        dot_of(&of_agy, &held_programs(AgentProgram::ClaudeCode, None)),
+        clear,
+        "another program held"
+    );
+    // With no program of its own, the runtime's default.
+    let of_default = intent("fix-pan", IntentState::Queued, Phase::Review);
+    let agy = Some(AgentProgram::Agy);
+    assert_eq!(
+        dot_of(&of_default, &held_programs(AgentProgram::Agy, agy)),
+        blocked
+    );
+    assert_eq!(
+        dot_of(&of_default, &held_programs(AgentProgram::ClaudeCode, agy)),
+        clear,
+        "a program other than the default held"
+    );
+}
+
+#[test]
+fn a_sent_card_s_dot_is_its_agent_s_blocked_too() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Done, false);
+    let sent = sent_by("Fix zoom", 5, &mercury);
+    let dot_of = |programs: &RowPrograms| {
+        intent_cards_for(
+            &[&sent],
+            &[&mercury],
+            IntentFilterChoice::All,
+            now,
+            programs,
+        )[0]
+        .dot
+    };
+    // Done while its program is held: its agent is blocked, and so is its dot.
+    assert_eq!(
+        dot_of(&held_programs(mercury.program, None)),
+        state_dot(StateKind::Dead)
+    );
+    assert_eq!(dot_of(&RowPrograms::default()), state_dot(StateKind::Done));
 }
 
 #[test]
@@ -427,7 +529,7 @@ fn a_polishing_drafts_card_previews_its_seed() {
 fn dots_by_state() {
     let dots: Vec<_> = one_of_each()
         .iter()
-        .map(|(_, i)| intent_dot(i, None))
+        .map(|(_, i)| intent_dot(i, None, None))
         .collect();
     // Green while something runs for it, yellow while it waits on the
     // person, red when it failed, clear while nothing happens.
@@ -446,10 +548,10 @@ fn dots_by_state() {
     );
     // A Sent intent's dot is its agent's.
     let sent = intent("g", IntentState::Sent, Phase::Review);
-    let done = intent_dot(&sent, Some(AgentState::Done));
+    let done = intent_dot(&sent, Some(state_dot(StateKind::Done)), None);
     assert_eq!(done, state_dot(StateKind::Done));
     assert_eq!(done, dot("status-warn", DotFill::Half, false));
-    let working = intent_dot(&sent, Some(AgentState::Working));
+    let working = intent_dot(&sent, Some(state_dot(StateKind::Working)), None);
     assert_eq!(working, state_dot(StateKind::Working));
     assert_eq!(working, dot("status-ok", DotFill::Solid, false));
     // A fill means one colour, the agents' dots among them: the same look
@@ -471,6 +573,49 @@ fn dots_by_state() {
             );
         }
     }
+}
+
+#[test]
+fn a_queued_intent_whose_program_is_held_is_blocked() {
+    let blocked = dot("status-error", DotFill::Split, false);
+    assert_eq!(
+        blocked,
+        state_dot(StateKind::Dead),
+        "the stopped agent's dot"
+    );
+    let warnings = [ProgramWarning::Held, ProgramWarning::CannotRun];
+    let queued = intent("f", IntentState::Queued, Phase::Review);
+    for warning in warnings {
+        assert_eq!(
+            intent_dot(&queued, None, Some(warning)),
+            blocked,
+            "{warning:?}"
+        );
+    }
+    assert_eq!(
+        intent_dot(&queued, None, None),
+        dot("muted-foreground", DotFill::Ring, false),
+        "its program fine: clear"
+    );
+    // A warning changes no other state's dot: a Sent intent's is its agent's.
+    let others = one_of_each()
+        .into_iter()
+        .filter(|(label, _)| *label != "Queued");
+    for (label, intent) in others {
+        for warning in warnings {
+            assert_eq!(
+                intent_dot(&intent, None, Some(warning)),
+                intent_dot(&intent, None, None),
+                "{label}, {warning:?}"
+            );
+        }
+    }
+    let sent = intent("g", IntentState::Sent, Phase::Review);
+    let done = Some(state_dot(StateKind::Done));
+    assert_eq!(
+        intent_dot(&sent, done, Some(ProgramWarning::Held)),
+        state_dot(StateKind::Done)
+    );
 }
 
 #[test]

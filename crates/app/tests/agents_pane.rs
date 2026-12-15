@@ -28,19 +28,19 @@ use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
 use gpui_kit::component::dock::DockPlacement;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, MouseButton, Pixels,
     Quad, Role, ScrollDelta, TestAppContext, WindowHandle,
 };
 use smithagents_app::app_state::{AppState, AppStateStore};
-use smithagents_app::layout_store::COMPACT_LEFT_PANE_WIDTH;
+use smithagents_app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
 use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::operations::OperationsRead;
 use smithagents_app::programs_vm::new_agent_item_text;
-use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID};
+use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, LEFT_PANE_RESIZE_ID};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
@@ -48,8 +48,8 @@ use smithagents_app::view_models::{
     DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
-    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_program_warning_id,
-    agent_row_id, new_agent_program_item_id, program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID,
+    agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
+    new_agent_program_item_id, program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID,
     AGENTS_EMPTY_ID, AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID,
     CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID,
     CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
@@ -1068,32 +1068,103 @@ fn the_card_of_an_operation_s_agent_names_it(cx: &mut TestAppContext) {
     );
 }
 
+/// The texts painted inside the element `id` in the last frame.
+fn shown_within(window: &gpui_kit::Window, id: &ElementId) -> Vec<String> {
+    texts_within(window, id)
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect()
+}
+
+/// Asserts that the status dot inside `item` holds the circle's look for
+/// `fill`, and paints `token` a quarter of its height below its centre.
+fn assert_dot(window: &mut gpui_kit::Window, item: ElementId, fill: DotFill, token: Background) {
+    let look = dot_look_id(RuntimeShape::Circle, fill);
+    assert!(
+        window
+            .within(item.clone())
+            .within(STATUS_DOT_ID)
+            .try_find(look.clone())
+            .is_some(),
+        "{item:?}: the dot holds {look:?}"
+    );
+    let dot = window.within(item.clone()).find(STATUS_DOT_ID).bounds();
+    assert_eq!(
+        paint_at(window, below_centre(dot)),
+        token,
+        "{item:?}: the dot's paint below its centre"
+    );
+}
+
+/// `text_sm` and `text_xs`, in rems: the sizes of a row's name and of its
+/// program's words.
+const TEXT_SM: f32 = 0.875;
+const TEXT_XS: f32 = 0.75;
+
+/// How wide `text` is in one run of the theme's font at `rems` of the
+/// window's rem size: its width when nothing cuts it.
+fn run_width(window: &gpui_kit::Window, cx: &gpui_kit::App, text: &str, rems: f32) -> Pixels {
+    let mut style = window.text_style();
+    style.font_family = cx.theme().font_family.clone();
+    window
+        .text_system()
+        .shape_line(
+            text.to_owned().into(),
+            window.rem_size() * rems,
+            &[style.to_run(text.len())],
+            None,
+        )
+        .width
+}
+
 #[gpui_kit::test]
-fn a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state(cx: &mut TestAppContext) {
+fn a_held_programs_name_sits_after_the_agents_and_a_done_agent_is_blocked(cx: &mut TestAppContext) {
     let mut mercury = agent_with("Mercury", 0, 200.0, AgentState::Done);
     mercury.program = AgentProgram::Agy;
     mercury.isolation = Isolation::Container; // a mark, to pin the order against
-    let agy = held(
+    let status = |agy: ProgramStatus| {
+        status_of(vec![
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+            agy,
+        ])
+    };
+    let mut model = connected(vec![mercury.clone()], vec![]);
+    model.apply(Action::ProgramsLoaded(status(program_entry(
+        AgentProgram::Agy,
+        ProgramState::Ok,
+    ))));
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    let native = dark_native();
+    let row = agent_row_id(mercury.id);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // Done: yellow. agy runs and the defaults are not read, so line 1
+        // draws no program.
+        let warn = token_background(&native, "status-warn");
+        assert_dot(window, row.clone(), DotFill::Half, warn);
+        assert!(window.try_find(agent_program_id(mercury.id)).is_none());
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+
+    // agy is held after the pane's first frame.
+    let held_agy = held(
         program_entry(AgentProgram::Agy, ProgramState::Ok),
         HoldReason::Refused,
         None,
     );
-    let mut model = connected(vec![mercury.clone()], vec![]);
-    model.apply(Action::ProgramsLoaded(status_of(vec![
-        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
-        agy,
-    ])));
-    let fake = Rc::new(FakeCommands::default());
-    let (window, _) = open_with_commands(cx, model, &fake, None);
-    let native = dark_native();
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::ProgramsLoaded(status(held_agy)), cx)
+    });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let program_id = agent_program_id(mercury.id);
-        let texts: Vec<String> = texts_within(window, &program_id)
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
-        assert_eq!(texts, ["agy"]);
+        // Done while its program is held: blocked, red and cut across.
+        let error = token_background(&native, "status-error");
+        assert_dot(window, row.clone(), DotFill::Split, error);
+        assert_eq!(
+            shown_within(window, &agent_program_id(mercury.id)),
+            ["agy (held)"]
+        );
         let name = window.find(agent_name_id(mercury.id)).bounds();
         let program = window.find(agent_program_id(mercury.id)).bounds();
         let mark = window
@@ -1104,18 +1175,9 @@ fn a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state(cx: &m
             program.right() <= mark.left(),
             "the program before the marks"
         );
-        // The dot says the agent is done, its program held or not.
-        let dot = window
-            .within(agent_row_id(mercury.id))
-            .find(STATUS_DOT_ID)
-            .bounds();
-        assert_eq!(
-            paint_at(window, below_centre(dot)),
-            token_background(&native, "status-warn")
-        );
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
-    rest_on(cx, window, agent_row_id(mercury.id));
+    rest_on(cx, window, row);
     let texts = card_texts(cx, window).unwrap_or_else(|| panic!("a card"));
     assert_eq!(
         texts.last().map(String::as_str),
@@ -1124,7 +1186,7 @@ fn a_held_programs_name_sits_after_the_agents_and_the_dot_keeps_its_state(cx: &m
 }
 
 #[gpui_kit::test]
-fn a_warned_program_is_marked_on_its_row_and_its_label_says_why(cx: &mut TestAppContext) {
+fn a_warned_program_is_named_in_its_label_and_blocks_an_idle_agent(cx: &mut TestAppContext) {
     let mercury = Agent {
         program: AgentProgram::Agy,
         ..agent_with("Mercury", 0, 200.0, AgentState::Working)
@@ -1151,48 +1213,134 @@ fn a_warned_program_is_marked_on_its_row_and_its_label_says_why(cx: &mut TestApp
     model.apply(Action::ProgramsLoaded(status(held_agy)));
     let fake = Rc::new(FakeCommands::default());
     let (window, state) = open_with_commands(cx, model, &fake, None);
+    let native = dark_native();
+    let ok = token_background(&native, "status-ok");
+    let error = token_background(&native, "status-error");
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        // Held: the mark, then the program's name.
-        let mark = window.find(agent_program_warning_id(mercury.id)).bounds();
-        let program = window.find(agent_program_id(mercury.id)).bounds();
-        assert!(
-            mark.right() <= program.left(),
-            "the mark before the program's name"
+        // Working while its program is held: still green; line 1 says why.
+        assert_dot(window, agent_row_id(mercury.id), DotFill::Solid, ok);
+        assert_eq!(
+            shown_within(window, &agent_program_id(mercury.id)),
+            ["agy (held)"]
         );
         assert_eq!(
             window.find(agent_row_id(mercury.id)).label(),
             Some("Mercury, agy is held, working")
         );
-        // Not usable: marked too.
-        assert!(window
-            .try_find(agent_program_warning_id(venus.id))
-            .is_some());
+        // Idle while its program cannot run: blocked.
+        assert_dot(window, agent_row_id(venus.id), DotFill::Split, error);
+        assert_eq!(
+            shown_within(window, &agent_program_id(venus.id)),
+            ["Codex (cannot run)"]
+        );
         assert_eq!(
             window.find(agent_row_id(venus.id)).label(),
             Some("Venus, Codex cannot run, idle")
         );
+        // No mark: the program's words are one line-1 gap after the name.
+        for agent in [&mercury, &venus] {
+            let name = window.find(agent_name_id(agent.id)).bounds();
+            let program = window.find(agent_program_id(agent.id)).bounds();
+            let gap = f32::from(program.left() - name.right());
+            assert!(
+                (gap - 6.).abs() <= 0.5,
+                "{}: the program starts {gap} px after the name",
+                agent.name
+            );
+        }
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
 
-    // agy runs again, still not the default: its name is drawn muted, unmarked.
+    // agy runs again, still not the default: its name alone, muted.
     let fine_agy = program_entry(AgentProgram::Agy, ProgramState::Ok);
     state.update(cx, |state, cx| {
         state.dispatch(Action::ProgramsLoaded(status(fine_agy)), cx)
     });
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(window
-            .try_find(agent_program_warning_id(mercury.id))
-            .is_none());
-        let texts: Vec<String> = texts_within(window, &agent_program_id(mercury.id))
-            .into_iter()
-            .map(|(text, _)| text)
-            .collect();
-        assert_eq!(texts, ["agy"]);
+        assert_eq!(shown_within(window, &agent_program_id(mercury.id)), ["agy"]);
         assert_eq!(
             window.find(agent_row_id(mercury.id)).label(),
             Some("Mercury, agy, working")
+        );
+        assert_dot(window, agent_row_id(mercury.id), DotFill::Solid, ok);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+
+    // The blocked agent's compact marker draws the same dot.
+    compact(cx, window, &state);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_dot(window, agent_marker_id(venus.id), DotFill::Split, error);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves(cx: &mut TestAppContext) {
+    let mercury = Agent {
+        program: AgentProgram::Codex,
+        isolation: Isolation::Container,
+        ..agent_with("Mercury of the long afternoon", 0, 200.0, AgentState::Idle)
+    };
+    let mut model = connected(vec![mercury.clone()], vec![]);
+    model.apply(Action::ProgramsLoaded(status_of(vec![
+        program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+        program_entry(AgentProgram::Codex, ProgramState::Unsupported),
+    ])));
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    // A narrow pane: its edge dragged left. Not its narrowest: there the
+    // row's parts that are never cut (the dot, the gaps and the Container
+    // mark) are wider than its content already.
+    let narrow = px(130.);
+    assert!(narrow > MIN_LEFT_PANE_WIDTH);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        // The edge follows the pointer.
+        let left = window.find(LEFT_PANE_ID).bounds().left();
+        let from = window.find(LEFT_PANE_RESIZE_ID).bounds().center();
+        window.drag(from, point(left + narrow, from.y), cx);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let pane = window.find(LEFT_PANE_ID).bounds();
+        assert_eq!(pane.size.width, narrow);
+        let row = window.find(agent_row_id(mercury.id)).bounds();
+        let inside = |b: Bounds<Pixels>| b.left() >= row.left() && b.right() <= row.right();
+        let dot = window
+            .within(agent_row_id(mercury.id))
+            .find(STATUS_DOT_ID)
+            .bounds();
+        let name = window.find(agent_name_id(mercury.id)).bounds();
+        let program = window.find(agent_program_id(mercury.id)).bounds();
+        let mark = window
+            .find(agent_mark_id(mercury.id, AgentMark::Container))
+            .bounds();
+        assert!(inside(dot), "the dot {dot:?} lies inside the row {row:?}");
+        assert!(
+            inside(mark),
+            "the mark {mark:?} lies inside the row {row:?}"
+        );
+        assert!(name.right() <= program.left(), "the program after the name");
+        assert!(
+            program.right() <= mark.left(),
+            "the program before the mark"
+        );
+        // Both are cut: each is narrower than its words in one run.
+        let name_run = run_width(window, cx, &mercury.name, TEXT_SM);
+        let program_run = run_width(window, cx, "Codex (cannot run)", TEXT_XS);
+        assert!(
+            name.size.width + px(1.) <= name_run,
+            "the name is {:?} of {name_run:?}",
+            name.size.width
+        );
+        assert!(
+            program.size.width + px(1.) <= program_run,
+            "the program's words are {:?} of {program_run:?}",
+            program.size.width
         );
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));

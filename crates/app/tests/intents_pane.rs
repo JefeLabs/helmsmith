@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
+use common::programs::{held, program_entry, status_of};
 use common::ui::{agent, below_centre, dark_native, open_shell_options, quad_at, token_background};
 use futures::FutureExt as _;
 use gpui_kit::base::Root;
@@ -43,6 +44,7 @@ use smithagents_app::workspaces::RuntimeShape;
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::IntentId;
 use smithagents_core::intent::{Intent, IntentState, Phase};
+use smithagents_core::program::{HoldReason, ProgramState};
 
 /// What the fixed clock reads: 18:15 UTC, shown in a −08:00 zone.
 const NOW: &str = "2026-11-26T10:15:00-08:00";
@@ -388,6 +390,31 @@ fn a_done_agent_s_card_dot_is_half_filled(cx: &mut TestAppContext) {
             .is_some()
     });
     assert!(held, "the card's dot holds {look:?}");
+}
+
+#[gpui_kit::test]
+fn a_sent_card_of_a_blocked_agent_is_split(cx: &mut TestAppContext) {
+    let mut mercury = agent("Mercury");
+    mercury.state = smithagents_core::agent::AgentState::Done;
+    let mut sent = intent("fix-the-zoom", IntentState::Sent, Phase::Review);
+    sent.agent_id = Some(mercury.id);
+    let mut model = model_with(vec![sent.clone()], vec![mercury.clone()], vec![]);
+    // Done while its program is held: blocked.
+    model.apply(Action::ProgramsLoaded(status_of(vec![held(
+        program_entry(mercury.program, ProgramState::Ok),
+        HoldReason::Refused,
+        None,
+    )])));
+    let opened = Setup::with_model(model).open(cx);
+    let look = dot_look_id(RuntimeShape::Circle, DotFill::Split);
+    let drawn = with_window(cx, opened.window, |window, _| {
+        window
+            .within(intent_card_id(sent.id))
+            .within(CARD_DOT_ID)
+            .try_find(look.clone())
+            .is_some()
+    });
+    assert!(drawn, "the card's dot holds {look:?}");
 }
 
 #[gpui_kit::test]

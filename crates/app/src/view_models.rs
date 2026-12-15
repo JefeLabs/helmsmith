@@ -389,7 +389,9 @@ pub const SPLIT_BAND: f32 = 0.25;
 ///
 /// Done stays yellow until the next message starts a turn, when the daemon
 /// makes the agent working. Only the red, yellow and green hues are reserved
-/// for status (agent colors avoid them).
+/// for status (agent colors avoid them). An agent's own dot is
+/// [`agent_dot`]: a blocked agent, idle or done while its program is held or
+/// cannot run, takes the stopped one's red.
 pub fn state_dot(kind: StateKind) -> DotStyle {
     let (token, fill, dimmed) = match kind {
         StateKind::Idle => ("muted-foreground", DotFill::Ring, false),
@@ -402,6 +404,16 @@ pub fn state_dot(kind: StateKind) -> DotStyle {
         token,
         fill,
         dimmed,
+    }
+}
+
+/// An agent's status dot: while `kind` is idle or done and `warning` says its
+/// program is held or cannot run, the agent is blocked and its dot is the
+/// stopped one's; else [`state_dot`]`(kind)`.
+pub fn agent_dot(kind: StateKind, warning: Option<ProgramWarning>) -> DotStyle {
+    match (kind, warning) {
+        (StateKind::Idle | StateKind::Done, Some(_)) => state_dot(StateKind::Dead),
+        _ => state_dot(kind),
     }
 }
 
@@ -419,6 +431,10 @@ pub struct AgentRowVm {
     pub initial: String,
     pub state_label: &'static str,
     pub state_kind: StateKind,
+    /// Its status dot ([`agent_dot`]): its state's, but blocked's (the
+    /// stopped agent's) while it is idle or done and its program is held or
+    /// cannot run.
+    pub dot: DotStyle,
     /// The agent color's hue in degrees, unchanged; the theme supplies the
     /// lightness and chroma.
     pub accent_hue: f32,
@@ -440,19 +456,32 @@ pub struct AgentRowVm {
     pub program: Option<RowProgramVm>,
 }
 
-/// The program's name as line 1 draws it, after the agent's name and before the marks.
+/// The program as line 1 draws it, after the agent's name and before the
+/// marks: its name, and why it is warned of in words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowProgramVm {
     pub name: &'static str,
     /// The theme token it is drawn in: "status-warn" or "muted-foreground".
     pub token: &'static str,
+    /// Why it is warned of: held, or it cannot run; `None` while it is fine.
+    pub warning: Option<ProgramWarning>,
 }
 
 impl RowProgramVm {
-    /// Whether the program is warned of: drawn in `status-warn`, after the
-    /// warning mark, so its colour is not the only cue.
+    /// Whether the program is warned of: drawn in `status-warn`, its words
+    /// ([`RowProgramVm::text`]) saying why, so its colour is not the only
+    /// cue.
     pub fn warned(&self) -> bool {
-        self.token == PROGRAM_WARN_TOKEN
+        self.warning.is_some()
+    }
+
+    /// What line 1 draws: "<name> (held)", "<name> (cannot run)", or the
+    /// name alone.
+    pub fn text(&self) -> String {
+        match self.warning {
+            Some(warning) => format!("{} ({})", self.name, warning.word()),
+            None => self.name.to_owned(),
+        }
     }
 }
 
@@ -472,6 +501,15 @@ impl ProgramWarning {
     pub fn words(self) -> &'static str {
         match self {
             Self::Held => "is held",
+            Self::CannotRun => "cannot run",
+        }
+    }
+
+    /// The word line 1 puts in brackets after the program's name: "held" or
+    /// "cannot run".
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Held => "held",
             Self::CannotRun => "cannot run",
         }
     }
@@ -539,8 +577,9 @@ const PROGRAM_WARN_TOKEN: &str = "status-warn";
 /// The token line 1 draws the name of a program other than the default in.
 const PROGRAM_MUTED_TOKEN: &str = "muted-foreground";
 
-/// How line 1 draws `program`'s name: in [`PROGRAM_WARN_TOKEN`] while
-/// `programs` warns of it, whether or not it is the default; else in
+/// How line 1 draws `program`'s name: in [`PROGRAM_WARN_TOKEN`], with why in
+/// words ([`RowProgramVm::text`]), while `programs` warns of it, whether or
+/// not it is the default; else in
 /// [`PROGRAM_MUTED_TOKEN`] while the defaults are read and name another
 /// program; else not at all.
 fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgramVm> {
@@ -554,6 +593,7 @@ fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgr
     Some(RowProgramVm {
         name: program.name(),
         token,
+        warning: programs.warning_kind_of(program),
     })
 }
 
@@ -567,6 +607,7 @@ impl std::fmt::Debug for AgentRowVm {
             .field("initial", &self.initial)
             .field("state_label", &self.state_label)
             .field("state_kind", &self.state_kind)
+            .field("dot", &self.dot)
             .field("accent_hue", &self.accent_hue)
             .field("selected", &self.selected)
             .field("has_open_tab", &self.has_open_tab)
@@ -680,6 +721,7 @@ pub fn agent_rows_with<'a>(
                 initial: agent_initial(&agent.name),
                 state_label: state_label(kind),
                 state_kind: kind,
+                dot: agent_dot(kind, programs.warning_kind_of(agent.program)),
                 accent_hue: agent.color.h,
                 selected: selected == Some(agent.id),
                 has_open_tab: tabs.contains(&agent.id),

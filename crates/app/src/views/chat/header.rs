@@ -11,7 +11,7 @@ use gpui_kit::{
 use smithagents_core::agent::Agent;
 
 use super::{Paint, CHAT_DETAIL_ID, CHAT_HEADER_ID, CHAT_RING_ID, CHAT_TITLE_ID};
-use crate::view_models::{state_dot, state_kind};
+use crate::view_models::DotStyle;
 use crate::views::status_dot::status_dot;
 
 /// The ring's size, and the status dot's inside it, in px.
@@ -19,9 +19,14 @@ const RING: f32 = 16.;
 const DOT: f32 = 8.;
 
 /// The header for `agent`; `detail` is its program and defaults
-/// ([`crate::chat_vm::header_detail`]).
-pub(super) fn header(agent: &Agent, detail: &str, paint: &Paint) -> impl IntoElement {
-    let dot = state_dot(state_kind(agent.state));
+/// ([`crate::chat_vm::header_detail`]), and `dot` its status dot
+/// ([`crate::view_models::agent_dot`]), painted in `paint.dot`.
+pub(super) fn header(
+    agent: &Agent,
+    detail: &str,
+    dot: DotStyle,
+    paint: &Paint,
+) -> impl IntoElement {
     h_flex()
         .id(CHAT_HEADER_ID)
         .test_support()

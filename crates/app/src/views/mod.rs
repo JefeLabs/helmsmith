@@ -38,6 +38,7 @@ pub(crate) mod question;
 pub mod rail;
 pub mod record_pane;
 pub mod record_sheet;
+pub(crate) mod row_programs;
 pub mod run_sheet;
 pub mod settings;
 mod sheet_menu;

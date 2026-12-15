@@ -4,10 +4,12 @@
 //!   row per agent: a left accent bar in the agent's color; on its first line
 //!   the status dot, the name (always shown, truncated only if it must be),
 //!   the agent's program's name when the row draws it ([`AgentRowVm::program`]:
-//!   in `status-warn`, after a warning mark, while the program is held or
-//!   cannot run, else muted when it is not the runtime's default program) and
-//!   the marks; on its second, starting under the name, the title of the
-//!   agent's intent, else the state's words, on one line cut to the row.
+//!   in `status-warn`, followed by "(held)" or "(cannot run)", while the
+//!   program is held or cannot run, else muted when it is not the runtime's
+//!   default program; in a narrow row it is cut, as the name is, while the
+//!   dot and the marks keep their size) and the marks; on its second,
+//!   starting under the name, the title of the agent's intent, else the
+//!   state's words, on one line cut to the row.
 //! - **Compact** (the fixed 56 px strip, about 55 px of content): an icon-only
 //!   New agent button, then one marker per agent: the agent's color as an
 //!   outline around its initial, and its status dot. The accessibility
@@ -27,12 +29,14 @@
 //! wraps or is cut and never widens it. It is built when it shows, from the
 //! agents, the intents, the programs status and the runtime shown.
 //!
-//! The status dot's fill is a second cue next to its color ([`state_dot`]):
-//! idle is a clear ring, working a solid green dot, quiet the working dot
-//! dimmed, done a yellow dot solid below its centre with the ring above it,
-//! and stopped unexpectedly a red dot cut across by an unpainted band. It
-//! tells the agent's state alone: a held program is told by its name, never
-//! by the dot.
+//! The status dot's fill is a second cue next to its color
+//! ([`agent_dot`](crate::view_models::agent_dot)): idle is a clear ring,
+//! working a solid green dot, quiet the working dot dimmed, done a yellow dot
+//! solid below its centre with the ring above it, and stopped unexpectedly a
+//! red dot cut across by an unpainted band. An idle or done agent whose
+//! program is held or cannot run is blocked: red and cut across, as a
+//! stopped one is, while a working one stays green. Line 2 and the label keep
+//! the state's words, so blocked and stopped are told apart there.
 //!
 //! In both modes a click opens the agent's chat tab (or makes it the active
 //! one). On the focused row or marker (listbox keys), Space selects and Enter
@@ -86,14 +90,11 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use chrono::Utc;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{
-    h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
-};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context, Div, ElementId,
@@ -104,26 +105,24 @@ use gpui_kit::{
 };
 use smithagents_core::agent::AgentProgram;
 use smithagents_core::ids::AgentId;
-use smithagents_core::program::ProgramsStatus;
 use smithagents_theme::native::NativeTheme;
 
 use crate::agent_card_vm::{agent_card, operation_detail, AgentCardVm};
 use crate::link::LinkError;
 use crate::model::Action;
-use crate::programs_vm::{program_notes, program_status, program_warnings};
 use crate::shell_state::{
     ChromeState, ConnectionEvent, ConnectionState, IntentsState, PluginsState, ShellDispatcher,
     ShellServices, WorkspaceAgentsState, WorkspaceMeta,
 };
-use crate::sign_ins_vm::where_of;
 use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_to_hsla, Region};
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
     agent_rows_with, close_description, command_error_text, new_agent_entries_with,
-    new_agent_plan_with, state_dot, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentEntryVm,
-    NewAgentPlan, ProgramWarning, RowPrograms, StatusMessage,
+    new_agent_plan_with, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentEntryVm,
+    NewAgentPlan, StatusMessage,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
+use crate::views::row_programs::row_programs;
 use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{runtime_shown_name, THIS_COMPUTER};
 
@@ -266,12 +265,6 @@ pub fn agent_name_id(id: AgentId) -> ElementId {
 /// The program's name on a row's line 1: element id "agent-program-<id>".
 pub fn agent_program_id(id: AgentId) -> ElementId {
     ElementId::Name(format!("agent-program-{id}").into())
-}
-
-/// The warning mark before a warned program's name on a row's line 1:
-/// element id "agent-program-warning-<id>".
-pub fn agent_program_warning_id(id: AgentId) -> ElementId {
-    ElementId::Name(format!("agent-program-warning-{id}").into())
 }
 
 /// Element id of `mark` on an agent's expanded row.
@@ -996,47 +989,6 @@ fn landing_line(style: StyleRefinement, from: usize, ix: usize, color: Hsla) -> 
     }
 }
 
-/// What the rows and the cards know of the programs now: the runtime's
-/// default program once its agent defaults are read, and each program's
-/// warning ([`program_warnings`], a hold's time read against the
-/// connection's clock) and note ([`program_notes`]).
-fn row_programs(
-    meta: &WorkspaceMeta,
-    intents: &IntentsState,
-    connection: &ConnectionState,
-) -> RowPrograms {
-    let status = intents.programs();
-    let zone = connection.zone();
-    let warnings = program_warnings(
-        status,
-        &where_of(meta.shown_runtime()),
-        intents.limits(),
-        connection.now().with_timezone(&Utc),
-        &*zone,
-    );
-    RowPrograms {
-        default: intents.agent_defaults().map(|defaults| defaults.program),
-        warnings: warnings
-            .into_iter()
-            .map(|(program, line)| (program, warning_kind(status, program), line))
-            .collect(),
-        notes: program_notes(status),
-    }
-}
-
-/// Why [`program_warnings`] names `program`: its hold's line while it is
-/// held, else its status line, as it cannot run.
-fn warning_kind(status: Option<&ProgramsStatus>, program: AgentProgram) -> ProgramWarning {
-    let held = status
-        .and_then(|status| program_status(status, program))
-        .is_some_and(|entry| entry.hold.is_some());
-    if held {
-        ProgramWarning::Held
-    } else {
-        ProgramWarning::CannotRun
-    }
-}
-
 /// What an agent's card reads: the runtime shown, the connection's clock,
 /// the agents, the intents with the runtime's agent defaults and its
 /// programs status, and the plugins with the calls of prompt-based
@@ -1150,10 +1102,12 @@ fn agent_card_view(card: AgentCardVm, warn: Hsla, cx: &App) -> impl IntoElement 
         })
 }
 
-/// A row's line 1: its status dot ([`state_dot`]: the agent's state alone),
-/// its name in `name_color` (cut only when it must be), its program's name
-/// when the row draws it ([`AgentRowVm::program`], in its token, after the
-/// warning mark while it is warned of), then its marks.
+/// A row's line 1: its status dot ([`AgentRowVm::dot`], from
+/// [`agent_dot`](crate::view_models::agent_dot)), its name in `name_color`,
+/// its program's words when the row draws them ([`AgentRowVm::program`], in
+/// its token, the name followed by why while it is warned of), then its
+/// marks. In a narrow row the name and the program's words give way first:
+/// they are cut, and the dot and the marks keep their size.
 fn row_first_line(row: &AgentRowVm, name_color: Hsla, paint: &Paint, cx: &App) -> Div {
     let id = row.id;
     let (style, color) = paint.dot(row, cx);
@@ -1176,21 +1130,17 @@ fn row_first_line(row: &AgentRowVm, name_color: Hsla, paint: &Paint, cx: &App) -
         )
         .when_some(row.program, |this, program| {
             let color = paint.token(program.token, cx);
-            this.when(program.warned(), |this| {
-                this.child(
-                    div()
-                        .id(agent_program_warning_id(id))
-                        .test_support()
-                        .flex_none()
-                        .child(Icon::new(IconName::TriangleAlert).text_color(color).small()),
-                )
-            })
-            .child(
+            this.child(
                 div()
                     .id(agent_program_id(id))
                     .test_support()
-                    .flex_none()
-                    .child(Label::new(program.name).text_xs().text_color(color)),
+                    .min_w_0()
+                    .child(
+                        Label::new(program.text())
+                            .text_xs()
+                            .text_color(color)
+                            .truncate(),
+                    ),
             )
         })
         .children(row.marks.iter().map(|mark| {
@@ -1259,12 +1209,12 @@ impl Paint {
             .map(|native| srgb_to_hsla(agent_accent(native, hue)))
     }
 
-    /// A row's status dot: its fill ([`state_dot`]) and its token's color,
+    /// A row's status dot: its fill
+    /// ([`agent_dot`](crate::view_models::agent_dot)) and its token's color,
     /// read in the pane ([`region_token_paint`]: an idle dot's
     /// `muted-foreground` is the pane's muted text).
     fn dot(&self, row: &AgentRowVm, cx: &App) -> (DotStyle, Hsla) {
-        let style = state_dot(row.state_kind);
-        (style, self.token(style.token, cx))
+        (row.dot, self.token(row.dot.token, cx))
     }
 }
 
