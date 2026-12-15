@@ -1341,12 +1341,12 @@ async fn a_service_task_that_panics_is_logged_without_its_message() {
     }
 }
 
-// A git failure answered as a 500 on an agent's route: git's words name the
-// branch it was making and the worktree folder, which the answer gives (it
-// is for the holder of the token), and the log gives by its code only. The
-// log searched is the whole log. It needs a run that is not root: root
-// writes into a folder whose mode forbids it, so git would make the
-// worktree and nothing would fail.
+// A git failure answered as a 500 on an agent's route: the answer names the
+// repository by its folder's name, as a set's refusal does, never git's
+// words, and the log gives the refusal by its code only, never the folder or
+// the branch git was making. The log searched is the whole log. It needs a
+// run that is not root: root writes into a folder whose mode forbids it, so
+// git would make the copy and nothing would fail.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_git_failure_answered_500_is_logged_by_its_code() {
@@ -1365,11 +1365,9 @@ async fn a_git_failure_answered_500_is_logged_by_its_code() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let repo: Repo = serde_json::from_value(body).unwrap();
-    // git cannot make the agent's worktree: its folder cannot be written to.
-    let worktrees = Paths {
-        home: fx.tmp.path().join("home"),
-    }
-    .repo_worktrees_dir(&repo);
+    // git makes the agent's branch, then cannot register its copy: the
+    // repository's `.git/worktrees` cannot be written to.
+    let worktrees = repo.path.join(".git/worktrees");
     std::fs::create_dir_all(&worktrees).unwrap();
     std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o500)).unwrap();
 
@@ -1384,20 +1382,17 @@ async fn a_git_failure_answered_500_is_logged_by_its_code() {
     std::fs::set_permissions(&worktrees, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert_error(&body, "git_error");
-    let message = body["message"].as_str().unwrap();
-    let branch = message
-        .split('\'')
-        .find(|part| part.starts_with("agent/"))
-        .unwrap_or_else(|| panic!("git names the branch: {message}"))
-        .to_owned();
-    assert!(message.contains("a1-api-git-folder"), "{message}");
+    assert_eq!(
+        body["message"],
+        "a1-api-git-folder cannot be set up: git could not make its working copy."
+    );
     let text = logs.text();
     assert!(
         text.lines()
-            .any(|line| line.contains("request failed: git failed: git_error")),
+            .any(|line| line.contains("request failed: refused: git_error")),
         "the failure is logged"
     );
-    for held in ["a1-api-git-folder", branch.as_str()] {
+    for held in ["a1-api-git-folder", "agent/mercury"] {
         assert!(!text.contains(held), "{held:?} is in the log");
     }
 }
@@ -5188,7 +5183,9 @@ async fn an_agent_starts_on_a_new_branch_cut_from_a_local_one() {
         git_out(&w.dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
         "main"
     );
-    let worktree = std::path::PathBuf::from(agent["worktree_path"].as_str().unwrap());
+    let worktree = serde_json::from_value::<Agent>(agent.clone())
+        .unwrap()
+        .primary_copy_folder();
     assert_eq!(
         git_out(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]),
         branch
@@ -5200,9 +5197,9 @@ async fn an_agent_starts_on_a_new_branch_cut_from_a_local_one() {
             .any(|line| line == "branch refs/heads/feat/x"),
         "{worktrees}"
     );
-    // Its folder is named as every agent's, with nothing of the base.
+    // Its folder is named as every agent's copy, with nothing of the base.
     let folder = worktree.file_name().unwrap().to_str().unwrap();
-    assert_eq!(folder, branch.replace('/', "-"));
+    assert_eq!(folder, w.dir.file_name().unwrap().to_str().unwrap());
     assert!(!folder.contains("feat"), "{folder}");
     // No turn ran and nothing was sent: no paid run starts.
     assert!(fx.harness.requests().is_empty(), "no turn ran");
@@ -5720,7 +5717,7 @@ async fn start_from_a_branch_with(program: std::path::PathBuf, version: &str) {
     )
     .await
     .unwrap();
-    let worktree = agent.worktree_path.clone();
+    let worktree = agent.primary_copy_folder();
     assert_eq!(
         std::fs::read_to_string(worktree.join("a.bin")).unwrap(),
         "a\n"
@@ -5744,7 +5741,7 @@ async fn start_from_a_branch_with(program: std::path::PathBuf, version: &str) {
     .await
     .unwrap();
     assert!(ran("post-checkout").exists(), "{version}");
-    let ordinary = ran_in(&marks, &agent.worktree_path);
+    let ordinary = ran_in(&marks, &agent.primary_copy_folder());
     if smithagents_server::git::runs_hooks_from_configuration(version) {
         // `worktree add` runs `post-checkout` itself, where `HEAD` is
         // `main`, so the include for an agent's branch does not apply to it;
@@ -5961,14 +5958,25 @@ impl Widgets {
         );
         let listed = git_out(&self.dir, &["worktree", "list", "--porcelain"]);
         assert_eq!(listed.matches("worktree ").count(), 1, "{listed}");
-        let folders = Paths {
+        let paths = Paths {
             home: fx.tmp.path().join("home"),
-        }
-        .repo_worktrees_dir(&self.repo);
+        };
+        let folders = paths.repo_worktrees_dir(&self.repo);
         let left = std::fs::read_dir(&folders)
             .map(|entries| entries.count())
             .unwrap_or(0);
         assert_eq!(left, 0, "{}", folders.display());
+        // Nor a chat agent's session folder.
+        let sessions: Vec<String> = std::fs::read_dir(paths.worktrees_dir())
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("session-"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(sessions.is_empty(), "{sessions:?}");
     }
 }
 
@@ -6398,18 +6406,26 @@ async fn a_new_agent_says_its_isolation_and_no_delivery() {
 /// What `GET /v1/agents` lists, and what the repository's worktrees folder
 /// holds: the names of both.
 async fn made_so_far(fx: &Fx, repo: &Repo) -> (usize, Vec<String>) {
-    let worktrees = Paths {
+    let paths = Paths {
         home: fx.tmp.path().join("home"),
-    }
-    .repo_worktrees_dir(repo);
-    let held = std::fs::read_dir(&worktrees)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok())
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    };
+    let names_in = |dir: &std::path::Path| -> Vec<String> {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    // A worktree of the repository's own, and a chat agent's session folder.
+    let mut held = names_in(&paths.repo_worktrees_dir(repo));
+    held.extend(
+        names_in(&paths.worktrees_dir())
+            .into_iter()
+            .filter(|name| name.starts_with("session-")),
+    );
     let listed = fx.agents().await;
     (listed.as_array().map_or(0, Vec::len), held)
 }

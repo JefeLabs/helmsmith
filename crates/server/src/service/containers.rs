@@ -642,13 +642,10 @@ impl AgentService {
             return Err(e);
         }
         drop(making);
-        // Read back, so the answer, the event and a read agree. The row is
-        // saved: a failure here takes nothing back.
-        let agent = self.inner.store.agent_with_copies(agent).await?;
-        self.inner
-            .bus
-            .publish(EventKind::AgentCreated(agent.clone()));
-        Ok(agent)
+        // The row is saved: a failed read-back takes nothing back.
+        let intent_base = opts.intent_id.and(opts.base.as_deref());
+        let copy = super::agents::copy_with_base(&checked.repo, &agent, intent_base);
+        Ok(self.publish_created(agent, vec![copy]).await)
     }
 
     /// Checks 1 to 8, in the design's order. With no program service

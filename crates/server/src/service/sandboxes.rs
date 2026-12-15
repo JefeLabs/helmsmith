@@ -12,7 +12,6 @@ use smithagents_core::agent::{
     next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
     MAX_BRANCH_BYTES, PLANETS,
 };
-use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
 use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
@@ -400,12 +399,9 @@ impl AgentService {
                 .await;
             return Err(e);
         }
-        // Read back, so the answer, the event and a read agree. The row is
-        // saved: a failure here takes nothing back.
-        let agent = self.inner.store.agent_with_copies(agent).await?;
-        self.inner
-            .bus
-            .publish(EventKind::AgentCreated(agent.clone()));
+        // The row is saved: a failed read-back takes nothing back.
+        let copy = super::agents::own_copy(&repo, &agent, &opts);
+        let agent = self.publish_created(agent, vec![copy]).await;
         drop(making);
         Ok(agent)
     }

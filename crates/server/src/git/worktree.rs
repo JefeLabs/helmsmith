@@ -412,10 +412,13 @@ pub async fn create_worktree_with(
 /// Creates `branch` from `base` in a new worktree at exactly `dir`, tracking
 /// nothing (`--no-track`: with `branch.autoSetupMerge=always` a local `base`
 /// would otherwise become the branch's upstream, and a bare `git push` would
-/// go there); the checkout runs as `checkout` says. A taken `dir` is
-/// [`GitError::WorktreeExists`] and an existing branch
-/// [`GitError::BranchExists`], both before git makes anything. The folders
-/// above `dir` are made first.
+/// go there); the checkout runs as `checkout` says. An existing branch is
+/// [`GitError::BranchExists`] before git makes anything; so is a `dir` that
+/// is a file, a link or a folder that cannot be read or holds anything, as
+/// [`GitError::WorktreeExists`]. git's own refusal of `dir` (a worktree
+/// still registered there whose folder is gone, or a folder filled since)
+/// is [`GitError::WorktreeExists`] too, but comes after git made `branch`,
+/// which it keeps. The folders above `dir` are made first.
 ///
 /// # Errors
 ///

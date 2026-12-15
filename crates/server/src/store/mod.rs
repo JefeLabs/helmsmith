@@ -290,6 +290,9 @@ pub struct Store {
     /// shared by a store's clones, so two services over one store never
     /// interleave their reads and writes.
     operation_writes: Arc<tokio::sync::Mutex<()>>,
+    /// Whether a new agent's read-back fails, for the creators' tests.
+    #[cfg(test)]
+    read_backs_fail: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
@@ -344,6 +347,8 @@ impl Store {
             unreadable_repos: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            #[cfg(test)]
+            read_backs_fail: Arc::default(),
         })
     }
 
@@ -375,6 +380,8 @@ impl Store {
             unreadable_repos: monitors::UnreadableRows::default(),
             usage_generation: Arc::new(AtomicU64::new(0)),
             operation_writes: Arc::default(),
+            #[cfg(test)]
+            read_backs_fail: Arc::default(),
         })
     }
 

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset};
 use futures::stream::{self, BoxStream, StreamExt};
-use smithagents_core::agent::{AddSourceControl, AgentProgram, AgentState, Role};
+use smithagents_core::agent::{AddSourceControl, AgentCopy, AgentProgram, AgentState, Role};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::feedback::FeedbackOrigin;
 use smithagents_core::intent::{
@@ -27,7 +27,7 @@ use crate::harness::{
 };
 use crate::limits::{FixedClock, LimitsMonitor, ScriptedProbe, WallClock};
 use crate::secrets::AgentEnvSource;
-use crate::store::{RunKind, RunUsageRow};
+use crate::store::{RunKind, RunUsageRow, UnitKey};
 use crate::test_log::Log;
 
 mod parts;
@@ -245,7 +245,17 @@ async fn a_held_repository_lock_holds_only_that_repository_s_creation() {
         .await
         .unwrap();
     let held = fx.repo_coord.git_locks().lock(&fx.repo.path).await;
-    let made = tokio::time::timeout(Duration::from_secs(30), fx.svc.create_agent(other.id)).await;
+    // An agent of one worktree, cut from a base its caller named: a chat
+    // agent's set would copy the locked repository too.
+    let one_worktree = CreateAgentOptions {
+        base: Some("main".into()),
+        ..Default::default()
+    };
+    let made = tokio::time::timeout(
+        Duration::from_secs(30),
+        fx.svc.create_agent_with(other.id, one_worktree),
+    )
+    .await;
     assert!(made
         .expect("another repository's creation waited for this one's lock")
         .is_ok());
@@ -265,6 +275,96 @@ async fn a_held_repository_lock_holds_only_that_repository_s_creation() {
         .unwrap()
         .unwrap();
     assert!(agent.worktree_path.is_dir());
+}
+
+#[tokio::test]
+async fn a_set_waits_for_each_repository_s_lock_holding_no_other() {
+    let fx = fixture(vec![]).await;
+    let other_dir = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&other_dir).unwrap();
+    git(&other_dir, &["init", "-b", "main"]);
+    git(&other_dir, &["commit", "--allow-empty", "-m", "init"]);
+    let other = fx
+        .svc
+        .add_repo(&other_dir, AddSourceControl::Git)
+        .await
+        .unwrap();
+    let locks = fx.repo_coord.git_locks();
+    let held = locks.lock(&fx.repo.path).await;
+
+    // A chat agent of `other`, whose set holds a copy of the locked one.
+    let svc = fx.svc.clone();
+    let id = other.id;
+    let mut waiting = tokio::spawn(async move { svc.create_agent(id).await });
+    // Its own copy comes first, then it waits for the locked repository's lock.
+    let worktrees = fx.paths.worktrees_dir();
+    let own_copy_made = || {
+        std::fs::read_dir(&worktrees).is_ok_and(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .any(|entry| entry.path().join("worktree/other-repo/.git").exists())
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !own_copy_made() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the set's first copy was not made");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut waiting)
+            .await
+            .is_err(),
+        "a set with a copy of the locked repository went on"
+    );
+    // While it waits, it holds no other repository's lock.
+    let other_free = tokio::time::timeout(Duration::from_secs(5), locks.lock(&other.path)).await;
+    assert!(
+        other_free.is_ok(),
+        "the waiting set holds its first repository's lock"
+    );
+    drop(other_free);
+
+    drop(held);
+    let agent = tokio::time::timeout(Duration::from_secs(30), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(agent.has_set);
+    let names: Vec<&str> = agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert_eq!(names, ["other-repo", "my-repo"]);
+}
+
+#[tokio::test]
+async fn a_set_s_branch_is_deleted_only_while_it_points_where_it_was_made() {
+    let fx = fixture(vec![]).await;
+    let repo = fx.repo_dir.as_path();
+    git(repo, &["commit", "--allow-empty", "-m", "two"]);
+    let made_at = git(repo, &["rev-parse", "main"]);
+    let before = git(repo, &["rev-parse", "main~1"]);
+    for name in ["agent/still", "agent/on", "agent/back"] {
+        git(repo, &["branch", name, &made_at]);
+    }
+    // One moved on, with a commit of its own; one moved back, to a commit
+    // that is on `main` too.
+    let own = git(
+        repo,
+        &["commit-tree", "main^{tree}", "-p", &made_at, "-m", "own"],
+    );
+    git(repo, &["update-ref", "refs/heads/agent/on", &own]);
+    git(repo, &["update-ref", "refs/heads/agent/back", &before]);
+
+    for name in ["agent/still", "agent/on", "agent/back", "agent/gone"] {
+        super::sets::delete_branch_still_at(repo, name, &made_at, AgentId::new()).await;
+    }
+
+    assert_eq!(branches(&fx), ["agent/back", "agent/on", "main"]);
 }
 
 /// No store is touched while the clock is paused: the drain reads a stream
@@ -449,11 +549,16 @@ async fn create_agent_makes_worktree_on_agent_branch() {
     let suffix = branch.strip_prefix("agent/mercury-").unwrap();
     assert_eq!(suffix, &agent.id.0.simple().to_string()[..8]);
     assert!(agent.worktree_path.is_dir());
-    assert!(agent
-        .worktree_path
-        .starts_with(fx.paths.repo_worktrees_dir(&fx.repo)));
     assert_eq!(
-        git(&agent.worktree_path, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        agent.worktree_path,
+        fx.paths
+            .unit_worktree_dir(&UnitKey::Session(agent.work_session_id.unwrap()))
+    );
+    assert_eq!(
+        git(
+            &agent.primary_copy_folder(),
+            &["rev-parse", "--abbrev-ref", "HEAD"]
+        ),
         branch
     );
     // The user's checkout is untouched.
@@ -533,8 +638,13 @@ async fn every_turn_passes_the_saved_system_prompt_append() {
     until_turn_ends(&mut rx, agent.id).await;
     let reqs = fx.harness.requests();
     assert_eq!(reqs.len(), 2);
-    assert_eq!(reqs[0].system_prompt_append.as_deref(), Some("rules"));
-    assert_eq!(reqs[1].system_prompt_append.as_deref(), Some("rules"));
+    // A chat agent's saved append is its set's; the caller's own is not kept.
+    let saved = fx.store.agent_system_prompt_append(agent.id).await.unwrap();
+    let text = saved.as_deref().unwrap_or_default();
+    assert!(!text.is_empty());
+    assert!(!text.contains("rules"), "{text}");
+    assert_eq!(reqs[0].system_prompt_append, saved);
+    assert_eq!(reqs[1].system_prompt_append, saved);
     assert_eq!(reqs[1].resume_session_id.as_deref(), Some("s1"));
 }
 
@@ -1380,6 +1490,168 @@ fn branches(fx: &Fx) -> Vec<String> {
     .collect()
 }
 
+/// What `create` made while every read-back failed: answered and published
+/// as what a read of its saved rows gives once reads work again (nothing is
+/// taken back), and the failure logged once, by its class alone.
+async fn made_while_read_backs_fail(
+    fx: &Fx,
+    create: impl std::future::Future<Output = Result<Agent, ServiceError>>,
+) -> Agent {
+    let (log, _capturing) = Log::capture();
+    let mut rx = fx.live();
+    fx.store.fail_read_backs(true);
+    let made = create.await;
+    fx.store.fail_read_backs(false);
+
+    let agent = made.unwrap_or_else(|e| panic!("the agent was not made: {e}"));
+    let created = loop {
+        if let Event {
+            kind: EventKind::AgentCreated(made),
+            ..
+        } = rx
+            .recv()
+            .await
+            .unwrap_or_else(|e| panic!("no agent_created: {e}"))
+        {
+            break made;
+        }
+    };
+    assert_eq!(created, agent);
+    let read = fx
+        .store
+        .get_agent(agent.id)
+        .await
+        .unwrap_or_else(|e| panic!("the agent was not read: {e:?}"));
+    assert_eq!(read.as_ref(), Some(&agent));
+    let lines = log.lines("could not be read back");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("unreadable"), "{lines:?}");
+    assert!(log.lines("my-repo").is_empty());
+    assert!(log.lines("agent/").is_empty());
+    agent
+}
+
+#[tokio::test]
+async fn a_chat_agent_whose_read_back_fails_is_answered_and_announced_as_saved() {
+    let fx = fixture(vec![]).await;
+
+    let agent = made_while_read_backs_fail(&fx, fx.svc.create_agent(fx.repo.id)).await;
+
+    assert!(agent.has_set);
+    assert_eq!(
+        agent.working_copies,
+        [AgentCopy {
+            repo_id: fx.repo.id,
+            name: "my-repo".into(),
+            branch: agent.branch.clone(),
+            base: Some("main".into()),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_of_one_worktree_whose_read_back_fails_is_answered_and_announced_as_saved() {
+    let fx = fixture(vec![]).await;
+    let one_worktree = CreateAgentOptions {
+        base: Some("main".into()),
+        ..Default::default()
+    };
+
+    let agent =
+        made_while_read_backs_fail(&fx, fx.svc.create_agent_with(fx.repo.id, one_worktree)).await;
+
+    assert!(!agent.has_set);
+    assert_eq!(
+        agent.working_copies,
+        [AgentCopy {
+            repo_id: fx.repo.id,
+            name: "my-repo".into(),
+            branch: agent.branch.clone(),
+            base: Some("main".into()),
+        }]
+    );
+}
+
+/// The plan of a set of `fx`'s one repository, as a new copy named
+/// `my-repo` in `unit`.
+fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
+    use super::sets::{CopyPlace, Planned, SetPlan};
+    SetPlan {
+        unit: Some(unit),
+        branch: None,
+        members: vec![Planned {
+            repo: fx.repo.clone(),
+            name: "my-repo".into(),
+            base: "main".into(),
+            start: "main".into(),
+            checkout: git::Checkout::Configured,
+            place: CopyPlace::New,
+            git_error_passes: false,
+        }],
+        outside: Vec::new(),
+        meta: None,
+        left_out: 0,
+    }
+}
+
+#[tokio::test]
+async fn a_copy_s_place_deleted_from_disk_but_still_registered_is_used() {
+    let fx = fixture(vec![]).await;
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let place = fx.paths.unit_worktree_dir(&unit).join("my-repo");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let at = |dir: &Path| dir.to_string_lossy().into_owned();
+    git(
+        &fx.repo_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "left-behind",
+            "--",
+            &at(&place),
+        ],
+    );
+    // Deleted from disk, not by git: git still has it registered.
+    std::fs::remove_dir_all(&place).unwrap();
+    // Another worktree whose folder is gone keeps its registration: nothing is pruned.
+    let elsewhere = fx.tmp.path().join("elsewhere");
+    git(
+        &fx.repo_dir,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "elsewhere",
+            "--",
+            &at(&elsewhere),
+        ],
+    );
+    std::fs::remove_dir_all(&elsewhere).unwrap();
+
+    let agent = fx
+        .svc
+        .make_set_agent(one_copy_plan(&fx, unit), CreateAgentOptions::default())
+        .await
+        .unwrap();
+
+    let branch = agent.branch.clone().unwrap();
+    assert_eq!(agent.primary_copy_folder(), place);
+    assert_eq!(git(&place, &["rev-parse", "--abbrev-ref", "HEAD"]), branch);
+    let listed = git(&fx.repo_dir, &["worktree", "list", "--porcelain"]);
+    assert_eq!(listed.matches("worktree ").count(), 3, "{listed}");
+    let mut expected = vec![
+        branch,
+        "elsewhere".into(),
+        "left-behind".into(),
+        "main".into(),
+    ];
+    expected.sort();
+    assert_eq!(branches(&fx), expected);
+}
+
 #[tokio::test]
 async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
     let fx = fixture(vec![]).await;
@@ -1415,6 +1687,13 @@ async fn an_agent_that_cannot_be_saved_leaves_no_worktree_and_no_branch() {
     let folder = fx.paths.repo_worktrees_dir(&fx.repo);
     assert!(!folder.join("intent-unsaved").exists());
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    // Nor the chat agent's session folder.
+    let sessions: Vec<_> = std::fs::read_dir(fx.paths.worktrees_dir())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("session-"))
+        .collect();
+    assert!(sessions.is_empty(), "{sessions:?}");
     assert!(fx.store.list_agents(true).await.unwrap().is_empty());
 
     // So the same branch is free for the next try.

@@ -699,6 +699,11 @@ async fn a_strands_box_agent_is_checked_prepared_and_kept_with_its_sandbox() {
         provider: SandboxKind::StrandsBox,
         policy: Some(BoxPolicy::Locked),
     };
+    let mut events = sx
+        .bus
+        .subscribe(None)
+        .unwrap_or_else(|e| panic!("no subscription: {e:?}"))
+        .live;
 
     let agent = sx
         .make(None)
@@ -706,6 +711,31 @@ async fn a_strands_box_agent_is_checked_prepared_and_kept_with_its_sandbox() {
         .unwrap_or_else(|e| panic!("the agent was refused: {e}"));
     assert_eq!(agent.sandbox, Some(want));
     assert_eq!(agent.isolation, Isolation::Worktree);
+    // A sandboxed agent gets no set: one worktree of its own repository, a
+    // session of its own, and the one copy its row gives; the event says so.
+    assert!(!agent.has_set);
+    assert!(agent
+        .worktree_path
+        .starts_with(sx.paths.repo_worktrees_dir(&sx.git)));
+    assert!(agent.work_session_id.is_some());
+    assert_eq!(agent.working_copies.len(), 1, "{:?}", agent.working_copies);
+    assert_eq!(agent.working_copies[0].repo_id, sx.git.id);
+    assert_eq!(agent.working_copies[0].branch, agent.branch);
+    let created = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(Event {
+                    kind: EventKind::AgentCreated(made),
+                    ..
+                }) => return made,
+                Ok(_) => {}
+                Err(e) => panic!("no agent_created: {e}"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no agent_created within 5 s"));
+    assert_eq!(created, agent);
     assert_eq!(
         sx.fake.calls(),
         [FakeCall::Check, FakeCall::Prepare(agent.id)]

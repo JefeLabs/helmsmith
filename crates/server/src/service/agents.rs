@@ -1,17 +1,20 @@
 use std::path::PathBuf;
 
-use smithagents_core::agent::{is_model_name, AgentPatch};
+use smithagents_core::agent::{is_model_name, AgentCopy, AgentPatch};
 use smithagents_core::ids::WorkSessionId;
 use smithagents_core::sandbox::SandboxChoice;
 
 use super::sandboxes::new_agent_sandbox;
 use super::*;
+use crate::paths::repo_folder_name;
 
 impl AgentService {
     /// Creates an idle agent with the first free planet name and palette color,
-    /// in a new worktree on its own branch off the repo's default branch. On a
-    /// repository with no source control the agent works in the folder
-    /// itself, with no branch, and no git runs.
+    /// in a folder of working copies of its session: one of each repository
+    /// with source control on this runtime, its own first, each a worktree on
+    /// the agent's own branch off that repository's default branch
+    /// ([`Self::make_set_agent`]). On a repository with no source control the
+    /// agent works in the folder itself, with no branch, and no git runs.
     pub async fn create_agent(&self, repo_id: RepoId) -> Result<Agent, ServiceError> {
         self.create_agent_with(repo_id, CreateAgentOptions::default())
             .await
@@ -168,6 +171,13 @@ impl AgentService {
     /// no git transport and downloads nothing through Git LFS, on every git
     /// from 2.36 up, or refuses ([`git::Checkout::Untrusted`]). On a
     /// repository with no source control it is `NeedsSourceControl`.
+    ///
+    /// An agent with no sandbox, of a repository with source control, with
+    /// no intent and no branch fixed by `opts.branch`, and either no
+    /// `opts.base` or a `commit`, works in a session's set
+    /// ([`Self::create_session_set_agent`]): with `commit`, its own
+    /// repository's copy is the one cut from it. Any other gets one folder
+    /// or worktree as before.
     pub(super) async fn create_agent_at(
         &self,
         repo_id: RepoId,
@@ -196,6 +206,11 @@ impl AgentService {
             .get_repo(repo_id)
             .await?
             .ok_or(ServiceError::RepoNotFound)?;
+        // A chat agent works in a set, whose making takes each repository's
+        // lock in turn and the creation lock by itself: none is held here.
+        if works_in_a_session_set(&repo, &opts, commit.as_deref()) {
+            return self.create_session_set_agent(repo, opts, commit).await;
+        }
         let _git = self.inner.repo_coord.git_lock_of(&repo).await;
         // Held from name/color selection through the insert.
         self.inner
@@ -257,15 +272,38 @@ impl AgentService {
                     }
                     return Err(e.into());
                 }
-                // Read back, so the answer, the event and a read agree. The
-                // row is saved: a failure here takes nothing back.
-                let agent = store.agent_with_copies(agent).await?;
-                self.inner
-                    .bus
-                    .publish(EventKind::AgentCreated(agent.clone()));
-                Ok(agent)
+                let copy = own_copy(&repo, &agent, &opts);
+                Ok(self.publish_created(agent, vec![copy]).await)
             })
             .await
+    }
+
+    /// Publishes `agent_created` for `agent`, whose rows were just saved,
+    /// and answers it read back with its working copies, so the answer, the
+    /// event and a read agree. The agent is saved whole, so a read that
+    /// fails takes nothing back and reports no failure: the agent is
+    /// answered with `copies`, the working copies its creator saved or built
+    /// from its row, and the read's failure is logged by its class.
+    pub(super) async fn publish_created(&self, agent: Agent, copies: Vec<AgentCopy>) -> Agent {
+        let id = agent.id;
+        let agent = match self.inner.store.agent_with_copies(agent.clone()).await {
+            Ok(read) => read,
+            Err(e) => {
+                tracing::warn!(
+                    agent_id = %id,
+                    class = e.class(),
+                    "a new agent could not be read back: it is answered as it was saved"
+                );
+                Agent {
+                    working_copies: copies,
+                    ..agent
+                }
+            }
+        };
+        self.inner
+            .bus
+            .publish(EventKind::AgentCreated(agent.clone()));
+        agent
     }
 
     /// Makes the folder or the worktree of the agent `id` named `name` in
@@ -377,7 +415,8 @@ impl AgentService {
     }
 
     /// [`Self::create_agent_from_branch`] with the options the agent is made
-    /// with (its program); `opts.base` is set from `base`.
+    /// with (its program); `opts.base` is left as given; the branch's commit
+    /// is passed.
     pub(super) async fn create_agent_from_branch_with(
         &self,
         repo_id: RepoId,
@@ -714,6 +753,36 @@ fn agent_place(
     )?;
     let sandbox = new_agent_sandbox(asked.1, isolation, defaults.isolation.sandbox.default)?;
     Ok((isolation, sandbox))
+}
+
+/// The one working copy a read gives `agent` of `repo`, an agent with no
+/// set: its repository's folder name, its branch, and the base its changes
+/// are counted against (its intent's base, from `opts`, else the
+/// repository's default branch; none for a plain repository). What a
+/// creator answers when the read-back of the agent it saved fails.
+pub(super) fn own_copy(repo: &Repo, agent: &Agent, opts: &CreateAgentOptions) -> AgentCopy {
+    copy_with_base(repo, agent, opts.intent_id.and(opts.base.as_deref()))
+}
+
+/// [`own_copy`] with the intent's base given.
+pub(super) fn copy_with_base(repo: &Repo, agent: &Agent, intent_base: Option<&str>) -> AgentCopy {
+    AgentCopy {
+        repo_id: repo.id,
+        name: repo_folder_name(&repo.path),
+        branch: agent.branch.clone(),
+        base: (!repo.is_plain()).then(|| crate::hosts::base_branch_of(intent_base, repo)),
+    }
+}
+
+/// Whether [`AgentService::create_agent_at`] makes the agent of `repo` in a
+/// session's set: a repository with source control, no intent, no branch
+/// fixed by the caller, and either no `base` or a `commit` (an agent made
+/// from a branch). The caller has decided it gets no sandbox and no container.
+fn works_in_a_session_set(repo: &Repo, opts: &CreateAgentOptions, commit: Option<&str>) -> bool {
+    !repo.is_plain()
+        && opts.intent_id.is_none()
+        && opts.branch.is_none()
+        && (opts.base.is_none() || commit.is_some())
 }
 
 /// `agent/<lowercase name, spaces as dashes>-<first 8 hex digits of the id>`.

@@ -1000,9 +1000,13 @@ pub fn create_wait(
 
 /// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be
 /// in a container (the isolation sent, else the stored default, and only in a repository with
-/// source control: a plain repository's agent works in its folder); else
+/// source control: a plain repository's agent works in its folder), and as long when the
+/// defaults are loaded and it will be a worktree agent of a repository with source control in
+/// no sandbox (the isolation and the sandbox sent, else the stored defaults'), whose working
+/// copies of every repository of the runtime are made before the answer; else
 /// `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes (the sandbox sent, else the
-/// stored default); else `command_timeout`. Never less than `command_timeout`.
+/// stored default); else `command_timeout`. With no defaults loaded, a worktree agent's wait
+/// is `command_timeout`. Never less than `command_timeout`.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
@@ -1020,13 +1024,37 @@ pub fn create_wait_placed(
         None => defaults
             .is_some_and(|d| d.isolation.sandbox.default == Some(SandboxKind::DockerSandboxes)),
     };
-    if in_container {
+    if in_container || in_a_set(isolation, sandbox, has_source_control, defaults) {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
     } else if in_docker_sandboxes {
         SANDBOX_CREATE_TIMEOUT.max(command_timeout)
     } else {
         command_timeout
     }
+}
+
+/// Whether a new agent will work in working copies of the runtime's repositories, read from
+/// the loaded `defaults` (none loaded: false): a repository with source control, a worktree
+/// (the isolation sent, else the default, which reads a stored `folder` as a worktree as the
+/// daemon does), and no sandbox of either kind (the sandbox sent, else the default).
+fn in_a_set(
+    isolation: Option<Isolation>,
+    sandbox: Option<SandboxChoice>,
+    has_source_control: bool,
+    defaults: Option<&AgentDefaults>,
+) -> bool {
+    let Some(defaults) = defaults else {
+        return false;
+    };
+    let worktree = match isolation {
+        Some(chosen) => chosen == Isolation::Worktree,
+        None => defaults.isolation.default != Isolation::Container,
+    };
+    let no_sandbox = match sandbox {
+        Some(chosen) => chosen == SandboxChoice::None,
+        None => defaults.isolation.sandbox.default.is_none(),
+    };
+    has_source_control && worktree && no_sandbox
 }
 
 /// A repository's short name: the last component of its path, or the whole

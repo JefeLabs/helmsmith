@@ -538,6 +538,13 @@ impl Store {
     ///
     /// Returns [`StoreError::Sqlx`] or [`StoreError::Corrupt`] on failure.
     pub async fn agent_with_copies(&self, agent: Agent) -> Result<Agent, StoreError> {
+        #[cfg(test)]
+        if self
+            .read_backs_fail
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(corrupt("a read made to fail"));
+        }
         let mut filled = self.agents_with_copies(vec![agent]).await?;
         filled
             .pop()
@@ -671,6 +678,17 @@ impl Store {
                 .fetch_optional(self.state.reader())
                 .await?;
         created.as_deref().map(parse_ts).transpose()
+    }
+}
+
+#[cfg(test)]
+impl Store {
+    /// While `fail` holds, every read of an agent with its copies
+    /// ([`Self::agent_with_copies`]: a creator's read-back, and
+    /// `get_agent`) fails as a row that cannot be read does.
+    pub(crate) fn fail_read_backs(&self, fail: bool) {
+        self.read_backs_fail
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

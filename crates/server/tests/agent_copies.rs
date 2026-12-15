@@ -21,7 +21,9 @@ use smithagents_server::harness::HarnessEvent;
 use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use smithagents_server::paths::Paths;
 use smithagents_server::repo_coord::RepoCoordinator;
-use smithagents_server::service::{AgentService, AgentServiceConfig, ServiceError};
+use smithagents_server::service::{
+    AgentService, AgentServiceConfig, CreateAgentOptions, ServiceError,
+};
 use smithagents_server::store::{NewCopy, Store, StoreError, UnitKey};
 use smithagents_server::tasks::TaskScope;
 use tempfile::TempDir;
@@ -228,7 +230,8 @@ async fn the_create_answer_the_event_and_a_read_agree() {
             base: Some("main".into()),
         }]
     );
-    assert!(!read.has_set);
+    // A chat agent works in a set: here of the one repository there is.
+    assert!(read.has_set);
 }
 
 #[tokio::test]
@@ -388,6 +391,7 @@ async fn an_agent_s_insert_removes_the_copies_it_replaces_in_the_same_write() {
         ..agent_row(&web, None)
     };
     let new = set_copy(&fx.tmp.path().join("second"), &web, "shop-web");
+    let new_id = new.id;
 
     let kept_both = fx
         .store
@@ -420,13 +424,132 @@ async fn an_agent_s_insert_removes_the_copies_it_replaces_in_the_same_write() {
     assert!(replaced.is_ok(), "{replaced:?}");
     let read = fx.store.get_agent(second.id).await.unwrap().unwrap();
     assert_eq!(names(&read.working_copies), ["shop-web"]);
+    // The new copy is the live one; the old one is marked removed.
+    assert_eq!(live_ids(&fx, UnitKey::Session(ws)).await, [new_id]);
+}
+
+/// The ids of `unit`'s live copies, in the set's order.
+async fn live_ids(fx: &Fx, unit: UnitKey) -> Vec<WorkingCopyId> {
+    fx.store
+        .live_copies(unit)
+        .await
+        .unwrap_or_else(|e| panic!("the live copies were not read: {e:?}"))
+        .iter()
+        .map(|copy| copy.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_refused_insert_keeps_the_copies_it_would_remove_and_writes_no_session() {
+    let fx = fx().await;
+    let web = fx.stored_repo("shop-web").await;
+    let api = fx.stored_repo("shop-api").await;
+    let held = WorkSessionId::new();
+    let unit_dir = fx.tmp.path().join("held");
+    let first = Agent {
+        has_set: true,
+        work_session_id: Some(held),
+        ..agent_row(&web, None)
+    };
+    let x = set_copy(&unit_dir, &web, "shop-web");
+    let z = NewCopy {
+        ord: 1,
+        ..set_copy(&unit_dir, &api, "shop-api")
+    };
+    fx.store
+        .insert_agent_with_copies(&first, None, &[x.clone(), z.clone()], &[])
+        .await
+        .unwrap();
+    // An agent of a fresh session whose one copy's folder is `z`'s, and that
+    // names `x` as the copy it replaces.
+    let fresh = WorkSessionId::new();
+    let second = Agent {
+        has_set: true,
+        work_session_id: Some(fresh),
+        ..agent_row(&web, None)
+    };
+    let taken = NewCopy {
+        path: z.path.clone(),
+        ..set_copy(&unit_dir, &web, "shop-web")
+    };
+
+    let refused = fx
+        .store
+        .insert_agent_with_copies(&second, None, &[taken], &[x.id])
+        .await;
+
+    assert!(
+        refused.is_err(),
+        "a folder holds one live copy: {refused:?}"
+    );
+    assert_eq!(fx.store.get_agent(second.id).await.unwrap(), None);
+    assert_eq!(live_ids(&fx, UnitKey::Session(held)).await, [x.id, z.id]);
+    assert_eq!(fx.store.get_work_session(fresh).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_agent_s_own_copy_is_found_by_its_repository_wherever_it_stands() {
+    let fx = fx().await;
+    let web = fx.stored_repo("shop-web").await;
+    let api = fx.stored_repo("shop-api").await;
+    let ws = WorkSessionId::new();
+    let unit_dir = fx.tmp.path().join("unit");
+    // The agent is `api`'s; `web`'s copy stands first.
+    let agent = Agent {
+        has_set: true,
+        work_session_id: Some(ws),
+        worktree_path: unit_dir.clone(),
+        ..agent_row(&api, None)
+    };
+    let own = NewCopy {
+        ord: 1,
+        ..set_copy(&unit_dir, &api, "shop-api")
+    };
+    let copies = [set_copy(&unit_dir, &web, "shop-web"), own.clone()];
+    fx.store
+        .insert_agent_with_copies(&agent, None, &copies, &[])
+        .await
+        .unwrap();
+
+    let read = fx.store.get_agent(agent.id).await.unwrap().unwrap();
+    assert_eq!(read.primary_copy_folder(), unit_dir.join("shop-api"));
+    assert_eq!(
+        read.copy_folders(),
+        [unit_dir.join("shop-web"), unit_dir.join("shop-api")]
+    );
+
+    // With no live copy of its repository, the agent's folder is the set's.
+    fx.store
+        .mark_copies_removed(&[own.id], Utc::now())
+        .await
+        .unwrap();
+    let read = fx.store.get_agent(agent.id).await.unwrap().unwrap();
+    assert_eq!(read.primary_copy_folder(), unit_dir);
+    assert_eq!(read.copy_folders(), [unit_dir.join("shop-web")]);
+
+    // An agent with no set has one folder: its own.
+    let alone = agent_row(&web, None);
+    assert_eq!(alone.copy_folders(), std::slice::from_ref(&web.path));
+    assert_eq!(alone.primary_copy_folder(), web.path);
 }
 
 #[tokio::test]
 async fn the_changes_route_answers_one_copy_for_an_agent_without_a_set() {
     let fx = fx().await;
     let git_repo = fx.git_repo("shop-web").await;
-    let agent = fx.agents.create_agent(git_repo.id).await.unwrap();
+    // Cut from a base the caller names: one worktree, no set.
+    let agent = fx
+        .agents
+        .create_agent_with(
+            git_repo.id,
+            CreateAgentOptions {
+                base: Some("main".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!agent.has_set);
     std::fs::write(agent.worktree_path.join("a.txt"), "a\n")
         .unwrap_or_else(|e| panic!("no changed file: {e}"));
     let finder: PathBuf = fx.tmp.path().join("finder");
