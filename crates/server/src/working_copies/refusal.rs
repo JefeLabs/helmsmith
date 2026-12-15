@@ -17,7 +17,8 @@ pub enum SetCode {
     RepositoryUnusable,
     /// Something other than the copy is at a copy's place.
     WorktreeExists,
-    /// A repository holds the unit's branch for other work.
+    /// A repository holds the unit's branch for other work, or has it
+    /// checked out in another working copy.
     BranchExists,
     /// git could not make a copy, for any other reason.
     GitFailed,
@@ -126,6 +127,19 @@ pub fn branch_taken(name: &str, branch: &str) -> SetRefusal {
         code: SetCode::BranchExists,
         sentence: format!(
             "{name} cannot be set up: its branch {branch} is already there for other work. Make a new intent to work on another branch."
+        ),
+    }
+}
+
+/// The unit's `branch`, which the copy is made on as it is, is checked out
+/// in another working copy of the repository (the person's own checkout,
+/// say), so git cannot check it out again at the copy's place.
+#[must_use]
+pub fn branch_checked_out(name: &str, branch: &str) -> SetRefusal {
+    SetRefusal {
+        code: SetCode::BranchExists,
+        sentence: format!(
+            "{name} cannot be set up: its branch {branch} is checked out in another working copy. Switch that copy to another branch, then start again."
         ),
     }
 }

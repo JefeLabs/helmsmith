@@ -47,6 +47,7 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use common::logs::logs;
+use common::sets::ReadOnly;
 
 #[derive(Default)]
 struct Recorder(Mutex<Vec<(IntentId, u8)>>);
@@ -2263,25 +2264,6 @@ async fn a_low_disk_past_unreadable_rows(f: &Fx, low: &Repo, unreadable: &[&Repo
         .unwrap_or_else(|e| panic!("the floor was not set: {e:?}"));
 }
 
-/// A folder made read-only for a test, its mode put back when it drops.
-struct ReadOnly(PathBuf);
-
-impl ReadOnly {
-    fn new(dir: PathBuf) -> Self {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-            .unwrap_or_else(|e| panic!("the folder was not made read-only: {e}"));
-        Self(dir)
-    }
-}
-
-impl Drop for ReadOnly {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-    }
-}
-
 /// Whether `sent`, a Send's answer, is an intent that waits with no start error.
 fn waits(sent: &Result<Intent, IntentError>) -> bool {
     matches!(sent, Ok(i) if i.state == IntentState::Queued && i.last_start_error.is_none())
@@ -2380,6 +2362,31 @@ async fn a_set_with_a_repository_whose_row_cannot_be_read_is_refused_by_its_code
         lines.iter().all(|line| !line.contains("unknown variant")),
         "{lines:?}"
     );
+}
+
+#[tokio::test]
+async fn a_named_repository_that_cannot_be_read_is_warned_of_once_by_its_starts() {
+    let _logs = logs();
+    let f = file_fx(true).await;
+    let (web, api) = (f.repo("shop-web").await, f.repo("shop-api").await);
+    let mut x = f.complete_intent(&web, None, None).await;
+    x.more_repo_ids = vec![api.id];
+    f.store.save_intent(&x).await.unwrap();
+    write_unreadable(&f, &api).await;
+
+    for _ in 0..2 {
+        let refused = f.svc.start(x.id).await.unwrap_err();
+        assert_eq!(refused.to_string(), UNREADABLE_NAMED);
+    }
+
+    // The second start meets the start error the first recorded.
+    let lines = logs().lines_with(&[
+        &api.id.to_string(),
+        "a repository an intent names cannot be read",
+    ]);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("WARN"), "{lines:?}");
+    assert!(lines[1].contains("DEBUG"), "{lines:?}");
 }
 
 #[tokio::test]

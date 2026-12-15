@@ -220,6 +220,18 @@ impl Store {
         };
         sqlx::query(sql).execute(self.state.writer()).await.unwrap();
     }
+
+    /// For a test of a row that cannot be read: the row of `id` written as
+    /// a later build could, with a kind of source control this build does
+    /// not read.
+    pub(crate) async fn write_repo_unreadable(&self, id: RepoId) {
+        sqlx::query("UPDATE repos SET source_control = ? WHERE id = ?")
+            .bind(r#"{"jj":{"default_branch":"main"}}"#)
+            .bind(id.to_string())
+            .execute(self.state.writer())
+            .await
+            .unwrap();
+    }
 }
 
 #[cfg(test)]

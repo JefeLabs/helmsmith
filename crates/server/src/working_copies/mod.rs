@@ -13,7 +13,8 @@ use smithagents_core::sandbox::SandboxKind;
 
 pub use crate::store::UnitKey;
 pub use refusal::{
-    branch_taken, copy_failed, in_the_way, stopping, unusable, SetCode, SetRefusal, Unusable,
+    branch_checked_out, branch_taken, copy_failed, in_the_way, stopping, unusable, SetCode,
+    SetRefusal, Unusable,
 };
 
 use crate::git;

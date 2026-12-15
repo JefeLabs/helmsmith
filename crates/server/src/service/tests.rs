@@ -1725,6 +1725,7 @@ fn one_copy_plan(fx: &Fx, unit: UnitKey) -> super::sets::SetPlan {
         }],
         outside: Vec::new(),
         meta: None,
+        left_out_meta: None,
         left_out: 0,
     }
 }
@@ -1912,6 +1913,104 @@ async fn a_set_cut_by_the_daemon_s_stop_takes_back_what_it_made() {
         let worktrees = git(dir, &["worktree", "list", "--porcelain"]);
         assert_eq!(worktrees.matches("worktree ").count(), 1, "{worktrees}");
     }
+}
+
+/// A second repository with source control on `main`, `other-repo`, added to `fx`.
+async fn other_repo(fx: &Fx) -> Repo {
+    let dir = fx.tmp.path().join("other-repo");
+    std::fs::create_dir(&dir).unwrap_or_else(|e| panic!("other-repo was not made: {e}"));
+    git(&dir, &["init", "-b", "main"]);
+    git(&dir, &["commit", "--allow-empty", "-m", "init"]);
+    fx.svc
+        .add_repo(&dir, AddSourceControl::Git)
+        .await
+        .unwrap_or_else(|e| panic!("other-repo was not added: {e}"))
+}
+
+/// `one_copy_plan` with `repo`'s copy, `other-repo`, after the first.
+fn two_copy_plan(fx: &Fx, unit: UnitKey, repo: &Repo) -> super::sets::SetPlan {
+    let mut plan = one_copy_plan(fx, unit);
+    let second = super::sets::Planned {
+        repo: repo.clone(),
+        name: "other-repo".into(),
+        ord: 1,
+        ..one_copy_plan(fx, unit).members.remove(0)
+    };
+    plan.members.push(second);
+    plan
+}
+
+#[tokio::test]
+async fn a_set_member_whose_row_cannot_be_read_is_refused_without_the_row_s_text() {
+    let fx = fixture(vec![]).await;
+    let other = other_repo(&fx).await;
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    let plan = two_copy_plan(&fx, unit, &other);
+    // Read when the set was planned; then written as a later build could.
+    fx.store.write_repo_unreadable(other.id).await;
+    let (log, _capturing) = Log::capture();
+
+    let made = fx
+        .svc
+        .make_set_agent(plan, CreateAgentOptions::default())
+        .await;
+
+    let e = made.expect_err("a set whose repository cannot be read is refused");
+    assert_eq!(
+        e.status_and_code(),
+        (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "store_error")
+    );
+    assert_eq!(
+        e.to_string(),
+        "store: corrupt stored value: a repository of this set cannot be read"
+    );
+    let lines = log.lines(&other.id.to_string());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("unreadable"), "{lines:?}");
+    assert!(log.lines("unknown variant").is_empty());
+    assert!(!fx.paths.unit_dir(&unit).exists(), "nothing is made");
+    assert!(fx.store.list_agents(true).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_set_agent_whose_read_back_fails_is_answered_with_the_copies_it_kept() {
+    // The unit's first agent made both copies; a second keeps my-repo's as it is and leaves
+    // other-repo's outside its set. Answered while read-backs fail, it holds every live copy
+    // of the unit in their order, as a read does.
+    let fx = fixture(vec![]).await;
+    let other = other_repo(&fx).await;
+    let unit = UnitKey::Session(smithagents_core::ids::WorkSessionId::new());
+    fx.svc
+        .make_set_agent(
+            two_copy_plan(&fx, unit, &other),
+            CreateAgentOptions::default(),
+        )
+        .await
+        .unwrap();
+    let rows = fx.store.live_copies(unit).await.unwrap();
+    let row_of = |repo: RepoId| {
+        rows.iter()
+            .find(|row| row.repo_id == repo)
+            .cloned()
+            .unwrap()
+    };
+    let mut plan = one_copy_plan(&fx, unit);
+    plan.branch = Some(row_of(fx.repo.id).branch);
+    plan.members[0].place = super::sets::CopyPlace::Reuse(row_of(fx.repo.id));
+    plan.outside = vec![row_of(other.id)];
+
+    let agent = made_while_read_backs_fail(
+        &fx,
+        fx.svc.make_set_agent(plan, CreateAgentOptions::default()),
+    )
+    .await;
+
+    let names: Vec<&str> = agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.as_str())
+        .collect();
+    assert_eq!(names, ["my-repo", "other-repo"]);
 }
 
 #[tokio::test]

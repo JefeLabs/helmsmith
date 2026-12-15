@@ -282,8 +282,9 @@ impl AgentService {
     /// and answers it read back with its working copies, so the answer, the
     /// event and a read agree. The agent is saved whole, so a read that
     /// fails takes nothing back and reports no failure: the agent is
-    /// answered with `copies`, the working copies its creator saved or built
-    /// from its row, and the read's failure is logged by its class.
+    /// answered with `copies`, the working copies a read would give it as its
+    /// creator knows them (built from its row, or every live copy of its
+    /// set's unit), and the read's failure is logged by its class.
     pub(super) async fn publish_created(&self, agent: Agent, copies: Vec<AgentCopy>) -> Agent {
         let id = agent.id;
         let agent = match self.inner.store.agent_with_copies(agent.clone()).await {

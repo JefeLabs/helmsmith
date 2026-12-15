@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use smithagents_core::agent::AgentCopy;
-use smithagents_core::ids::{IntentId, WorkSessionId, WorkingCopyId};
+use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::Intent;
 
 use super::agents::agent_branch;
@@ -17,9 +17,14 @@ use crate::brief::{session_append, CopyLine, SetBrief};
 use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
-    branch_taken, copy_failed, copy_names, in_the_way, intent_members, session_members, stopping,
-    unit_branch, unusable, Member, Unusable,
+    branch_checked_out, branch_taken, copy_failed, copy_names, in_the_way, intent_members,
+    session_members, stopping, unit_branch, unusable, Member, Unusable,
 };
+
+/// What a set's member whose repository's row cannot be read is answered
+/// with: as any row the store cannot read, a fixed sentence, never the row's
+/// text or the parser's.
+const UNREADABLE_SET_REPOSITORY: &str = "a repository of this set cannot be read";
 
 /// Where a copy of the set is, or will be.
 pub(crate) enum CopyPlace {
@@ -33,6 +38,17 @@ pub(crate) enum CopyPlace {
     /// A worktree of the repository left at the place on the unit's branch,
     /// with no row: given one, nothing made.
     Adopt,
+}
+
+impl CopyPlace {
+    /// Whether this creation checks the unit's branch out as it is, already
+    /// in the repository, at the copy's place.
+    fn on_branch(&self) -> bool {
+        matches!(
+            self,
+            Self::New(Cut::OnBranch) | Self::Remake(_, Cut::OnBranch)
+        )
+    }
 }
 
 /// How a copy this creation makes gets its branch.
@@ -71,28 +87,37 @@ pub(crate) struct SetPlan {
     /// The unit's branch; `None`: the agent's own ([`agent_branch`]).
     pub branch: Option<String>,
     pub members: Vec<Planned>,
-    /// Live copies of the unit outside the set: kept, and named.
+    /// Live copies of the unit outside the set: kept, and named but for
+    /// `left_out_meta`'s.
     pub outside: Vec<CopyRow>,
     /// META's copy name when it is in the set and is not the primary.
     pub meta: Option<String>,
+    /// The runtime's META when its copy is not in the set (an intent's set
+    /// that left it out): a live copy of it is kept, and never named.
+    pub left_out_meta: Option<RepoId>,
     /// How many of the runtime's repositories have no copy, past the most a
     /// set holds.
     pub left_out: usize,
 }
 
 impl SetPlan {
-    /// The brief's view of the set once its branch is known: every live copy, the set's first.
+    /// The brief's view of the set once its branch is known: every live copy, the set's
+    /// first, but a copy of META when it was left out.
     pub(crate) fn brief(&self, branch: &str) -> SetBrief {
         let members = self.members.iter().map(|m| CopyLine {
             name: m.name.clone(),
             branch: branch.to_owned(),
             base: m.base.clone(),
         });
-        let outside = self.outside.iter().map(|c| CopyLine {
-            name: c.name.clone(),
-            branch: c.branch.clone(),
-            base: c.base.clone(),
-        });
+        let outside = self
+            .outside
+            .iter()
+            .filter(|c| Some(c.repo_id) != self.left_out_meta)
+            .map(|c| CopyLine {
+                name: c.name.clone(),
+                branch: c.branch.clone(),
+                base: c.base.clone(),
+            });
         SetBrief {
             copies: members.chain(outside).collect(),
             meta: self.meta.clone(),
@@ -187,6 +212,7 @@ impl AgentService {
             members,
             outside: Vec::new(),
             meta,
+            left_out_meta: None,
             left_out,
         };
         self.make_set_agent(plan, opts).await
@@ -239,23 +265,9 @@ impl AgentService {
             .with_create_lock(|| async move {
                 let mut kept = Vec::with_capacity(repos.len());
                 for repo in repos {
-                    if repo.id != primary {
-                        let tested = crate::repo_coord::refuse_repo_under_folder_agents(
-                            store,
-                            Some(repo.id),
-                            &repo.path,
-                            crate::repo_coord::GIT_FOLDER_OPEN,
-                            crate::repo_coord::COULD_NOT_CHECK,
-                        )
-                        .await;
-                        match tested {
-                            Ok(()) => {}
-                            Err(ServiceError::Sandbox(_)) => {
-                                LeftOut::FolderAgent.log(repo.id);
-                                continue;
-                            }
-                            Err(e) => return Err(e),
-                        }
+                    if repo.id != primary && under_folder_agents(store, &repo).await? {
+                        LeftOut::FolderAgent.log(repo.id);
+                        continue;
                     }
                     kept.push(repo);
                 }
@@ -395,7 +407,9 @@ impl AgentService {
     }
 
     /// Each member's repository (its copy's name, its repository), the
-    /// primary first, read again: gone, without source control or with no
+    /// primary first, read again: a row that cannot be read is the store's
+    /// error with [`UNREADABLE_SET_REPOSITORY`], logged by the repository's
+    /// id and the error's class; gone, without source control or with no
     /// folder at its path is `repository_unusable`; then refused while an
     /// open sandboxed folder agent holds one of its git folders, or it cannot
     /// be checked against one: for a member other than the primary, that
@@ -404,7 +418,15 @@ impl AgentService {
     async fn check_set_repos(&self, members: &[(&str, &Repo)]) -> Result<(), ServiceError> {
         let store = &self.inner.store;
         for (at, &(name, member)) in members.iter().enumerate() {
-            let why = match store.get_repo(member.id).await? {
+            let read = match store.get_repo(member.id).await {
+                Err(e @ StoreError::Corrupt(_)) => {
+                    tracing::warn!(repo_id = %member.id, class = e.class(), "a repository of a set cannot be read");
+                    let fixed = StoreError::Corrupt(UNREADABLE_SET_REPOSITORY.to_owned());
+                    return Err(fixed.into());
+                }
+                read => read?,
+            };
+            let why = match read {
                 None => Some(Unusable::NotOnThisRuntime),
                 Some(repo) if repo.is_plain() => Some(Unusable::NoSourceControl),
                 Some(repo) if !is_folder(&repo.path).await => Some(Unusable::FolderGone),
@@ -568,8 +590,10 @@ impl AgentService {
     /// Under the creation lock: the repositories checked again, then the
     /// agent saved with its system append, its session, a row for each copy
     /// made or adopted, and each copy made again marked removed in its old
-    /// row, in one transaction, and published. A failure returns out of the
-    /// lock, and nothing is taken back under it.
+    /// row, in one transaction, and published (answered, when it cannot be
+    /// read back, with every live copy of the unit: those rows, the copies
+    /// kept as they are and the copies outside the set). A failure returns
+    /// out of the lock, and nothing is taken back under it.
     async fn save_set_agent(
         &self,
         plan: &SetPlan,
@@ -585,6 +609,7 @@ impl AgentService {
             .iter()
             .filter_map(|copy| new_row(plan, held, copy))
             .collect();
+        let held_copies = copies_once_saved(plan, &rows);
         let removed: Vec<WorkingCopyId> = plan
             .members
             .iter()
@@ -632,7 +657,6 @@ impl AgentService {
                     .insert_agent_with_copies(&agent, append.as_deref(), &rows, &removed)
                     .await?;
                 *saved = true;
-                let held_copies = rows.iter().map(copy_of_row).collect();
                 Ok(self.publish_created(agent, held_copies).await)
             })
             .await
@@ -669,7 +693,7 @@ impl AgentService {
 
 /// What an intent's start knows of its unit while its set is planned.
 struct UnitView<'a> {
-    intent: IntentId,
+    intent: &'a Intent,
     unit: UnitKey,
     /// The unit's branch.
     branch: &'a str,
@@ -686,15 +710,16 @@ impl AgentService {
     /// In order: the repositories, `primary` (read by the caller) first, then each one the
     /// intent names, then META, each once ([`intent_members`]). One this runtime does not
     /// have, one with no source control, or one whose folder is gone refuses the start, named
-    /// by its folder; a row that cannot be read refuses it with a fixed sentence. META is left
-    /// out when its folder is gone, and when a row that cannot be read could be it. Then each
-    /// copy's name, the one a row of the unit gives its repository kept ([`copy_names`]); the
-    /// sandboxed folder agents' test, under the creation lock and before git runs in any of
-    /// them; the unit's branch ([`Self::unit_branch_of`]); each member's place
-    /// ([`Self::place_of`]). The unit's live copies of repositories outside the set are kept
-    /// as they are, and never checked. Each copy is cut from its repository's default branch,
-    /// which its changes are counted against; the primary's from `base` when the intent has
-    /// one, and then its git errors pass through as a single worktree's did.
+    /// by its folder; a row that cannot be read refuses it with a fixed sentence. META, when
+    /// the intent does not name it, is left out when it cannot join ([`Self::intent_meta`]).
+    /// Then each copy's name, the one a row of the unit gives its repository kept
+    /// ([`copy_names`]); the sandboxed folder agents' test, under the creation lock and before
+    /// git runs in any of them; the unit's branch ([`Self::unit_branch_of`]); each member's
+    /// place ([`Self::place_of`]). The unit's live copies of repositories outside the set are
+    /// kept as they are, and never checked; one of a META left out is not named in the brief.
+    /// Each copy is cut from its repository's default branch, which its changes are counted
+    /// against; the primary's from `base` when the intent has one, and then its git errors
+    /// pass through as a single worktree's did.
     ///
     /// # Errors
     ///
@@ -708,7 +733,7 @@ impl AgentService {
         base: Option<&str>,
     ) -> Result<SetPlan, ServiceError> {
         let unit = UnitKey::Intent(intent.id);
-        let members = self.intent_set_members(intent, primary).await?;
+        let (members, meta_id) = self.intent_set_members(intent, primary).await?;
         let rows = self.inner.store.copies_of_unit(unit).await?;
         let names = copy_names(&members, &stored_names(&rows));
         let pairs: Vec<(&str, &Repo)> = members
@@ -725,7 +750,7 @@ impl AgentService {
             .unit_branch_of(intent, &members, &names, from_base)
             .await?;
         let view = UnitView {
-            intent: intent.id,
+            intent,
             unit,
             branch: &branch,
             worktree: self.inner.paths.unit_worktree_dir(&unit),
@@ -761,47 +786,88 @@ impl AgentService {
             .filter(|row| !members.iter().any(|member| member.repo.id == row.repo_id))
             .cloned()
             .collect();
+        let left_out_meta = meta_id.filter(|id| !members.iter().any(|m| m.repo.id == *id));
         Ok(SetPlan {
             unit: Some(unit),
             branch: Some(branch.clone()),
             members: planned,
             outside,
             meta,
+            left_out_meta,
             left_out: 0,
         })
     }
 
-    /// The members of `intent`'s set, as [`Self::plan_intent_set`] reads them.
+    /// The members of `intent`'s set, as [`Self::plan_intent_set`] reads them, and the
+    /// runtime's META's id when it is known.
     async fn intent_set_members(
         &self,
         intent: &Intent,
         primary: &Repo,
-    ) -> Result<Vec<Member>, ServiceError> {
+    ) -> Result<(Vec<Member>, Option<RepoId>), ServiceError> {
         let primary = usable_member(Some(primary.clone())).await?;
         let mut more = Vec::with_capacity(intent.more_repo_ids.len());
         for id in &intent.more_repo_ids {
-            let read = crate::intents::named_repo(&self.inner.store, *id).await?;
+            let read = crate::intents::named_repo_of_start(&self.inner.store, *id, intent).await?;
             more.push(usable_member(read).await?);
         }
-        let meta = self.usable_meta().await?;
-        Ok(intent_members(primary, more, meta))
+        let (meta_id, meta) = self.runtime_meta().await?;
+        let named = |id: RepoId| id == primary.id || intent.more_repo_ids.contains(&id);
+        let meta = match meta {
+            Some(meta) if !named(meta.id) => self.intent_meta(intent, meta).await?,
+            meta => meta,
+        };
+        Ok((intent_members(primary, more, meta), meta_id))
     }
 
-    /// The runtime's META as a member of an intent's set: none when none is
-    /// chosen, when a row that cannot be read could be it (that row is logged
-    /// by its id and class where the rows are read), or when it has no source
-    /// control or its folder is gone.
-    async fn usable_meta(&self) -> Result<Option<Repo>, ServiceError> {
+    /// The runtime's META as an intent's start reads it: its id, when one is
+    /// chosen and no row that cannot be read could be it (that row is logged
+    /// by its id and class where the rows are read); and its repository,
+    /// when its row is read, it has source control and its folder is there.
+    async fn runtime_meta(&self) -> Result<(Option<RepoId>, Option<Repo>), ServiceError> {
         let store = &self.inner.store;
         let read = store.readable_repos().await?;
         let ReadMeta::Known(Some(id)) = readable_meta_repo(store, &read).await? else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let Some(meta) = read.repos.into_iter().find(|repo| repo.id == id) else {
-            return Ok(None);
+            return Ok((Some(id), None));
         };
         let usable = !meta.is_plain() && is_folder(&meta.path).await;
-        Ok(usable.then_some(meta))
+        Ok((Some(id), usable.then_some(meta)))
+    }
+
+    /// `meta`, the runtime's META that the planner adds to `intent`'s set
+    /// (the intent does not name it), unless it cannot join: a start never
+    /// depends on it. It is first put to the sandboxed folder agents' test,
+    /// under the creation lock taken for that test alone and before any
+    /// other git touches it, and left out when that test refuses it; then,
+    /// with the lock given back, left out when git says its default branch
+    /// names no commit. Any other answer of git keeps it: its copy is then
+    /// made, or refused, as any other. One left out is logged once, by its id
+    /// and a fixed class. The set's own checks still refuse it when a
+    /// sandboxed folder agent opened since holds it.
+    async fn intent_meta(&self, intent: &Intent, meta: Repo) -> Result<Option<Repo>, ServiceError> {
+        let store = &self.inner.store;
+        let held = self
+            .inner
+            .repo_coord
+            .with_create_lock(|| under_folder_agents(store, &meta))
+            .await?;
+        let left_out = if held {
+            Some(LeftOut::FolderAgent)
+        } else if names_no_commit(&meta).await {
+            Some(LeftOut::NoCommit)
+        } else {
+            None
+        };
+        match left_out {
+            Some(why) => {
+                why.log_meta(intent, meta.id);
+                Ok(None)
+            }
+            None => Ok(Some(meta)),
+        }
     }
 
     /// The unit's branch: the one stored at the intent's first start, else
@@ -823,14 +889,14 @@ impl AgentService {
         }
         let plain = unit_branch(&intent.slug, intent.id, false);
         let held = self
-            .holder_of(intent.id, members, names, &plain, primary_passes)
+            .holder_of(intent, members, names, &plain, primary_passes)
             .await?;
         let chosen = if held.is_none() {
             plain
         } else {
             let suffixed = unit_branch(&intent.slug, intent.id, true);
             let held = self
-                .holder_of(intent.id, members, names, &suffixed, primary_passes)
+                .holder_of(intent, members, names, &suffixed, primary_passes)
                 .await?;
             if let Some(name) = held {
                 return Err(ServiceError::Set(branch_taken(name, &suffixed)));
@@ -848,7 +914,7 @@ impl AgentService {
     /// when `primary_passes`.
     async fn holder_of<'a>(
         &self,
-        intent: IntentId,
+        intent: &Intent,
         members: &[Member],
         names: &'a [String],
         branch: &str,
@@ -868,15 +934,18 @@ impl AgentService {
     }
 
     /// `repo`'s place in the unit, its copy named `name`. Its live row with
-    /// its folder there is kept as it is (`Reuse`); a live row whose folder
-    /// is gone is made again (`Remake`), on the unit's branch when the
-    /// repository has it, else from its start. With no live row: nothing at
-    /// the place is `New`, from its start, or on the unit's branch when the
-    /// repository has it already and a removed row of this unit of the
-    /// repository was on it, else `branch_exists`; something at the place is
-    /// `Adopt` when git has a worktree of the repository there on the unit's
-    /// branch, else `worktree_exists`. git's failure to say is the member's
-    /// `git_error`, or passes through when `passes`.
+    /// a folder of its own there (not a link to one) is kept as it is
+    /// (`Reuse`); a live row with nothing at its place is made again
+    /// (`Remake`), on the unit's branch when the repository has it, else
+    /// from its start; anything else at a live row's place (a link, a file)
+    /// is `worktree_exists`, and a place that cannot be read is the member's
+    /// `git_error`, never made again. With no live row: nothing at the place
+    /// is `New`, from its start, or on the unit's branch when the repository
+    /// has it already and a removed row of this unit of the repository was
+    /// on it, else `branch_exists`; something at the place is `Adopt` when
+    /// git has a worktree of the repository there on the unit's branch, else
+    /// `worktree_exists`. git's failure to say is the member's `git_error`,
+    /// or passes through when `passes`.
     async fn place_of(
         &self,
         view: &UnitView<'_>,
@@ -889,8 +958,11 @@ impl AgentService {
         let live = rows.clone().find(|row| row.removed_at.is_none());
         if let Some(live) = live {
             if let Some(path) = &live.path {
-                if is_folder(path).await {
-                    return Ok(CopyPlace::Reuse(live.clone()));
+                match tokio::fs::symlink_metadata(path).await {
+                    Ok(meta) if meta.is_dir() => return Ok(CopyPlace::Reuse(live.clone())),
+                    Ok(_) => return Err(ServiceError::Set(in_the_way(name, &view.unit, name))),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(failed(GitError::Io(e))),
                 }
             }
             let cut = match git::branch_exists(&repo.path, view.branch).await {
@@ -1032,22 +1104,25 @@ async fn left_on_branch(repo: &Path, place: &Path, branch: &str) -> Result<bool,
     Ok(false)
 }
 
-/// `e`, git's failure while the set of intent `intent` was planned, at the
-/// member named `name`: as it is when `passes`, else that member's
-/// `git_error`, logged by the intent's id, the refusal's code and the git
-/// error's code, never git's words or a path.
-fn plan_failed(intent: IntentId, name: &str, passes: bool, e: GitError) -> ServiceError {
+/// `e`, git's failure while the set of `intent` was planned, at the member
+/// named `name`: as it is when `passes`, else that member's `git_error`,
+/// logged by the intent's id, the refusal's code and the git error's code,
+/// never git's words or a path; at debug when the intent has recorded that
+/// refusal already (a queued intent is tried again on each pass).
+fn plan_failed(intent: &Intent, name: &str, passes: bool, e: GitError) -> ServiceError {
     if passes {
         return ServiceError::Git(e);
     }
+    let refusal = copy_failed(name);
+    let repeated = crate::intents::repeats_set_refusal(intent, &refusal);
     let git = ServiceError::Git(e);
-    let refused = ServiceError::Set(copy_failed(name));
-    tracing::warn!(
-        intent_id = %intent,
-        "a working copy could not be planned: {}, {}",
-        refused.logged(),
-        git.logged()
-    );
+    let refused = ServiceError::Set(refusal);
+    let (refused_line, git_line) = (refused.logged(), git.logged());
+    if repeated {
+        tracing::debug!(intent_id = %intent.id, "a working copy could not be planned: {refused_line}, {git_line}");
+    } else {
+        tracing::warn!(intent_id = %intent.id, "a working copy could not be planned: {refused_line}, {git_line}");
+    }
     refused
 }
 
@@ -1074,7 +1149,8 @@ fn session_copy(member: Member, name: String, ord: i64, commit: Option<&str>) ->
     }
 }
 
-/// Why a repository of the runtime is left out of a chat agent's set.
+/// Why a repository of the runtime is left out of a chat agent's set, or
+/// META out of an intent's.
 #[derive(Clone, Copy)]
 enum LeftOut {
     /// The sandboxed folder agents' test refused it.
@@ -1099,6 +1175,37 @@ impl LeftOut {
             class = self.class(),
             "a repository is left out of a new chat agent's set"
         );
+    }
+
+    /// Logs that META, the repository `id`, is left out of the set of a
+    /// start of `intent`, by the intent's id, META's id and this class:
+    /// never its folder or git's words. At debug when the intent has a start
+    /// error recorded (a queued intent is tried again on each pass).
+    fn log_meta(self, intent: &Intent, id: RepoId) {
+        if intent.last_start_error.is_some() {
+            tracing::debug!(intent_id = %intent.id, repo_id = %id, class = self.class(), "the runtime's META repository is left out of an intent's set");
+        } else {
+            tracing::info!(intent_id = %intent.id, repo_id = %id, class = self.class(), "the runtime's META repository is left out of an intent's set");
+        }
+    }
+}
+
+/// Whether the sandboxed folder agents' test refuses `repo`: an open one
+/// holds one of its git folders, or it could not be checked against one.
+/// The caller holds the creation lock, as the test asks.
+async fn under_folder_agents(store: &Store, repo: &Repo) -> Result<bool, ServiceError> {
+    let tested = crate::repo_coord::refuse_repo_under_folder_agents(
+        store,
+        Some(repo.id),
+        &repo.path,
+        crate::repo_coord::GIT_FOLDER_OPEN,
+        crate::repo_coord::COULD_NOT_CHECK,
+    )
+    .await;
+    match tested {
+        Ok(()) => Ok(false),
+        Err(ServiceError::Sandbox(_)) => Ok(true),
+        Err(e) => Err(e),
     }
 }
 
@@ -1151,19 +1258,47 @@ fn stopped(agent_id: AgentId) -> ServiceError {
     refused
 }
 
-/// The wire's entry of a copy stored from `row`.
-fn copy_of_row(row: &NewCopy) -> AgentCopy {
-    AgentCopy {
-        repo_id: row.repo_id,
-        name: row.name.clone(),
-        branch: Some(row.branch.clone()),
-        base: Some(row.base.clone()),
-    }
+/// The unit's live copies once `plan`'s agent is saved with `rows` (the
+/// copies it made or adopted), in the unit's order as a read gives them:
+/// those rows, each copy it kept as it is, and the copies outside its set.
+/// What the agent is answered with when it cannot be read back.
+fn copies_once_saved(plan: &SetPlan, rows: &[NewCopy]) -> Vec<AgentCopy> {
+    let entry = |repo_id: RepoId, name: &str, branch: &str, base: &str| AgentCopy {
+        repo_id,
+        name: name.to_owned(),
+        branch: Some(branch.to_owned()),
+        base: Some(base.to_owned()),
+    };
+    let saved = rows.iter().map(|row| {
+        (
+            row.ord,
+            entry(row.repo_id, &row.name, &row.branch, &row.base),
+        )
+    });
+    let kept = plan
+        .members
+        .iter()
+        .filter_map(|member| match &member.place {
+            CopyPlace::Reuse(row) => Some(row),
+            _ => None,
+        })
+        .chain(&plan.outside)
+        .map(|row| {
+            (
+                row.ord,
+                entry(row.repo_id, &row.name, &row.branch, &row.base),
+            )
+        });
+    let mut copies: Vec<(i64, AgentCopy)> = saved.chain(kept).collect();
+    copies.sort_by_key(|(ord, _)| *ord);
+    copies.into_iter().map(|(_, copy)| copy).collect()
 }
 
 /// `e`, met while `member`'s copy was made, as the set's refusal: a taken
-/// place is `in_the_way`, a taken branch `branch_taken`, any other failure
-/// `copy_failed`, logged by the agent's id, the refusal's code and the git
+/// place is `in_the_way`; a taken branch `branch_taken`, but for a copy made
+/// on the unit's branch as it is, whose branch git says is checked out in
+/// another working copy, `branch_checked_out`; any other failure
+/// `copy_failed`. Logged by the agent's id, the refusal's code and the git
 /// error's code, never git's words or a path. A copy whose git errors pass
 /// through answers `e` as it is, unlogged here.
 fn copy_refused(member: &Planned, held: &Held, e: GitError) -> ServiceError {
@@ -1172,6 +1307,9 @@ fn copy_refused(member: &Planned, held: &Held, e: GitError) -> ServiceError {
     }
     let refusal = match &e {
         GitError::WorktreeExists(_) => in_the_way(&member.name, &held.unit, &member.name),
+        GitError::BranchExists(_) if member.place.on_branch() => {
+            branch_checked_out(&member.name, &held.branch)
+        }
         GitError::BranchExists(_) => branch_taken(&member.name, &held.branch),
         _ => copy_failed(&member.name),
     };

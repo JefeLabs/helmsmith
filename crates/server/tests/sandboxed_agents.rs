@@ -1268,11 +1268,19 @@ async fn an_intent_s_agent_takes_the_default_sandbox() {
         })
     );
     // A sandboxed agent of an intent gets no set: one worktree of its own repository, where
-    // it was before, and no unit folder.
+    // it was before (the repository's worktrees folder, named after its branch), and no unit
+    // folder.
     assert!(!agent.has_set);
-    assert!(agent
-        .worktree_path
-        .starts_with(sx.paths.repo_worktrees_dir(&sx.git)));
+    let branch = agent
+        .branch
+        .as_deref()
+        .unwrap_or_else(|| panic!("the agent has no branch"));
+    assert_eq!(
+        agent.worktree_path,
+        sx.paths
+            .repo_worktrees_dir(&sx.git)
+            .join(branch.replace('/', "-"))
+    );
     assert!(!sx
         .paths
         .unit_dir(&smithagents_server::store::UnitKey::Intent(queued.id))

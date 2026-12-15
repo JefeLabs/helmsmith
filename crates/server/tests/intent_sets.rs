@@ -494,6 +494,10 @@ async fn a_failed_second_start_never_takes_back_a_reused_or_adopted_copy() {
     let e = fx.intents.start(id).await.unwrap_err();
 
     assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
+    assert_eq!(
         e.to_string(),
         "shop-extra cannot be set up: git could not make its working copy."
     );
@@ -535,6 +539,10 @@ async fn a_copy_made_again_on_its_branch_and_taken_back_keeps_the_branch() {
     let e = fx.intents.start(id).await.unwrap_err();
 
     assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
+    assert_eq!(
         e.to_string(),
         "shop-extra cannot be set up: git could not make its working copy."
     );
@@ -563,6 +571,10 @@ async fn a_failed_add_leaves_no_branch_and_the_next_start_uses_the_stored_one() 
 
     let e = fx.intents.start(id).await.unwrap_err();
 
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
     assert_eq!(
         e.to_string(),
         "shop-web cannot be set up: git could not make its working copy."
@@ -597,6 +609,10 @@ async fn a_file_beside_the_copies_keeps_the_unit_folder() {
 
     let e = fx.intents.start(id).await.unwrap_err();
 
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
     assert_eq!(
         e.to_string(),
         "shop-api cannot be set up: git could not make its working copy."
@@ -676,6 +692,10 @@ async fn a_sandboxed_folder_agent_holding_the_primary_keeps_its_sentence() {
     let e = fx.intents.start(id).await.unwrap_err();
 
     assert_eq!(
+        e.status_and_code(),
+        (StatusCode::CONFLICT, "sandbox_folder_refused")
+    );
+    assert_eq!(
         e.to_string(),
         "An agent in a sandbox works in a folder that holds, or lies inside, a folder this repository's git runs from (its git folder, its hooks folder or its own folder). Close that agent before making an agent here."
     );
@@ -716,4 +736,318 @@ async fn a_sandboxed_folder_agent_s_refusal_of_another_repository_names_it() {
         scratch_git(&web.path, &["branch", "--list", "intent/*"]),
         ""
     );
+}
+
+/// The log's lines that leave the repository `id` out of a set for `class`.
+fn left_out_lines(id: impl ToString, class: &str) -> Vec<String> {
+    logs().lines_with(&[&id.to_string(), class, "left out"])
+}
+
+/// The system append `agent` was saved with.
+async fn append_of(fx: &SetFx, agent: &Agent) -> String {
+    fx.store
+        .agent_system_prompt_append(agent.id)
+        .await
+        .unwrap_or_else(|e| panic!("the append was not read: {e:?}"))
+        .unwrap_or_else(|| panic!("the agent has no append"))
+}
+
+/// META, added to the set by the planner, cannot join it: the start goes on without it, the
+/// brief does not name it, and one line leaves it out by its id and `class`, never its folder.
+async fn meta_left_out(fx: &SetFx, id: IntentId, meta: &Repo, class: &str) {
+    let agent = fx.start(id).await;
+
+    assert_eq!(names(&agent.working_copies), ["shop-web", "shop-api"]);
+    let append = append_of(fx, &agent).await;
+    for left in ["shop-meta", "META"] {
+        assert!(!append.contains(left), "{append}");
+    }
+    let lines = left_out_lines(meta.id, class);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(&id.to_string()), "{lines:?}");
+    assert!(
+        !lines[0].contains(&*meta.path.to_string_lossy()),
+        "{lines:?}"
+    );
+    assert_eq!(
+        scratch_git(&meta.path, &["branch", "--list", "intent/*"]),
+        ""
+    );
+}
+
+#[tokio::test]
+async fn an_added_meta_a_sandboxed_folder_agent_holds_is_left_out() {
+    let _logs = logs();
+    let World { fx, meta, id, .. } = world().await;
+    // An open agent in a sandbox works in shop-meta's own folder.
+    let _boxed = fx.sandboxed_folder_agent_in(&meta.path).await;
+
+    meta_left_out(&fx, id, &meta, "folder_agent").await;
+}
+
+#[tokio::test]
+async fn an_added_meta_with_no_commit_is_left_out() {
+    let _logs = logs();
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    let meta = fx.repo_with_no_commit("shop-meta").await;
+    fx.set_meta(&meta).await;
+    let id = complete_intent(&fx, &web, vec![api.id]).await;
+
+    meta_left_out(&fx, id, &meta, "no_commit").await;
+}
+
+#[tokio::test]
+async fn a_named_meta_a_sandboxed_folder_agent_holds_refuses_naming_it() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let meta = fx.repo("shop-meta").await;
+    fx.set_meta(&meta).await;
+    let id = complete_intent(&fx, &web, vec![meta.id]).await;
+    let _boxed = fx.sandboxed_folder_agent_in(&meta.path).await;
+
+    let e = fx.intents.start(id).await.unwrap_err();
+
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::CONFLICT, "sandbox_folder_refused")
+    );
+    assert!(e.to_string().starts_with("shop-meta: "), "{e}");
+    assert!(!fx.paths.unit_dir(&UnitKey::Intent(id)).exists());
+}
+
+#[tokio::test]
+async fn a_named_meta_with_no_commit_refuses_naming_it() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let meta = fx.repo_with_no_commit("shop-meta").await;
+    fx.set_meta(&meta).await;
+    let id = complete_intent(&fx, &web, vec![meta.id]).await;
+
+    let e = fx.intents.start(id).await.unwrap_err();
+
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
+    assert_eq!(
+        e.to_string(),
+        "shop-meta cannot be set up: git could not make its working copy."
+    );
+    assert!(!fx
+        .paths
+        .unit_worktree_dir(&UnitKey::Intent(id))
+        .join("shop-web")
+        .exists());
+}
+
+#[tokio::test]
+async fn a_meta_left_out_at_one_start_joins_at_the_next_once_usable() {
+    let World { fx, meta, id, .. } = world().await;
+    let boxed = fx.sandboxed_folder_agent_in(&meta.path).await;
+    let first = fx.start(id).await;
+    assert_eq!(names(&first.working_copies), ["shop-web", "shop-api"]);
+    fx.as_after_a_failed_start(id, &first).await;
+    fx.store.close_agent(boxed.id, Utc::now()).await.unwrap();
+
+    let second = fx.start(id).await;
+
+    assert_eq!(
+        names(&second.working_copies),
+        ["shop-web", "shop-api", "shop-meta"]
+    );
+    assert_eq!(
+        fx.branch_of(&second.worktree_path.join("shop-meta")),
+        "intent/fix-login"
+    );
+    let append = append_of(&fx, &second).await;
+    assert!(
+        append.contains("`shop-meta` is this runtime's META repository"),
+        "{append}"
+    );
+}
+
+#[tokio::test]
+async fn a_live_meta_copy_left_out_is_kept_and_not_named_in_the_brief() {
+    let World { fx, meta, id, .. } = world().await;
+    let first = fx.start(id).await;
+    fx.as_after_a_failed_start(id, &first).await;
+    // shop-api is no longer named: its copy stays outside the set, as any other.
+    let mut i = fx.store.get_intent(id).await.unwrap().unwrap();
+    i.more_repo_ids = Vec::new();
+    fx.store.save_intent(&i).await.unwrap();
+    let _boxed = fx.sandboxed_folder_agent_in(&meta.path).await;
+
+    let second = fx.start(id).await;
+
+    // Both kept as they are, live copies of the unit; META's never named to the agent.
+    assert!(second.worktree_path.join("shop-meta/.git").exists());
+    assert_eq!(
+        names(&second.working_copies),
+        ["shop-web", "shop-api", "shop-meta"]
+    );
+    let append = append_of(&fx, &second).await;
+    assert!(!append.contains("shop-meta"), "{append}");
+    assert!(
+        append.contains(
+            "shop-web (branch intent/fix-login, from main), shop-api (branch intent/fix-login, from main)."
+        ),
+        "{append}"
+    );
+}
+
+#[tokio::test]
+async fn a_copy_made_again_on_a_branch_checked_out_elsewhere_says_so() {
+    let World {
+        fx, api, id, place, ..
+    } = world().await;
+    let first = fx.start(id).await;
+    fx.as_after_a_failed_start(id, &first).await;
+    scratch_git(&api.path, &["worktree", "remove", "--force", arg(&place)]);
+    // The person looks at the agent's work in their own checkout.
+    scratch_git(&api.path, &["checkout", "-q", "intent/fix-login"]);
+
+    let e = fx.intents.start(id).await.unwrap_err();
+
+    assert_eq!(e.status_and_code(), (StatusCode::CONFLICT, "branch_exists"));
+    assert_eq!(
+        e.to_string(),
+        "shop-api cannot be set up: its branch intent/fix-login is checked out in another working copy. Switch that copy to another branch, then start again."
+    );
+    assert_eq!(fx.branch_of(&api.path), "intent/fix-login");
+    assert!(!place.exists());
+}
+
+/// The refusal of a start whose copy of shop-api, live in the unit, has something else at its
+/// place: in the way, named by its place.
+fn refused_in_the_way(e: &smithagents_server::intents::IntentError, id: IntentId) {
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::CONFLICT, "worktree_exists")
+    );
+    assert_eq!(
+        e.to_string(),
+        format!("shop-api cannot be set up: worktrees/intent-{id}/worktree/shop-api is in the way. Move or delete that folder, then start again.")
+    );
+}
+
+#[tokio::test]
+async fn a_link_at_a_live_copy_s_place_is_in_the_way() {
+    let World {
+        fx, api, id, place, ..
+    } = world().await;
+    let first = fx.start(id).await;
+    fx.as_after_a_failed_start(id, &first).await;
+    let moved = fx.tmp.path().join("moved-copy");
+    std::fs::rename(&place, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &place).unwrap();
+
+    let e = fx.intents.start(id).await.unwrap_err();
+
+    refused_in_the_way(&e, id);
+    assert!(place.symlink_metadata().unwrap().file_type().is_symlink());
+    assert_eq!(
+        fx.live_row(id, api.id).await.path.as_deref(),
+        Some(place.as_path())
+    );
+}
+
+#[tokio::test]
+async fn a_file_or_a_dangling_link_at_a_live_copy_s_place_is_in_the_way() {
+    for dangling in [false, true] {
+        let World {
+            fx, api, id, place, ..
+        } = world().await;
+        let first = fx.start(id).await;
+        fx.as_after_a_failed_start(id, &first).await;
+        scratch_git(&api.path, &["worktree", "remove", "--force", arg(&place)]);
+        if dangling {
+            std::os::unix::fs::symlink(fx.tmp.path().join("nowhere"), &place).unwrap();
+        } else {
+            std::fs::write(&place, "the agent's").unwrap();
+        }
+
+        let e = fx.intents.start(id).await.unwrap_err();
+
+        refused_in_the_way(&e, id);
+        assert!(place.symlink_metadata().is_ok(), "what is there stays");
+        assert_eq!(fx.live_row(id, api.id).await.removed_at, None);
+    }
+}
+
+/// A folder that cannot be searched for a test (mode 0o600: what is in it cannot be looked
+/// at), its mode put back when it drops.
+struct Unsearchable(PathBuf);
+
+impl Unsearchable {
+    fn new(dir: PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o600))
+            .unwrap_or_else(|e| panic!("the folder's mode was not set: {e}"));
+        Self(dir)
+    }
+}
+
+impl Drop for Unsearchable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// The log's lines of a set of the intent `id` that could not be planned.
+fn not_planned_lines(id: IntentId) -> Vec<String> {
+    logs().lines_with(&[&id.to_string(), "could not be planned"])
+}
+
+#[tokio::test]
+async fn a_live_copy_s_place_that_cannot_be_read_refuses_and_is_never_made_again() {
+    let _logs = logs();
+    let World { fx, web, id, .. } = world().await;
+    let first = fx.start(id).await;
+    fx.as_after_a_failed_start(id, &first).await;
+    let unsearchable = Unsearchable::new(first.worktree_path.clone());
+
+    let e = fx.intents.start(id).await.unwrap_err();
+    drop(unsearchable);
+
+    assert_eq!(
+        e.status_and_code(),
+        (StatusCode::INTERNAL_SERVER_ERROR, "git_error")
+    );
+    assert_eq!(
+        e.to_string(),
+        "shop-web cannot be set up: git could not make its working copy."
+    );
+    // Refused while the set was planned, before any copy was made again.
+    let lines = not_planned_lines(id);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("refused: git_error"), "{lines:?}");
+    assert_eq!(fx.live_row(id, web.id).await.removed_at, None);
+}
+
+#[tokio::test]
+async fn a_planning_failure_met_again_is_logged_once_as_a_warning() {
+    let _logs = logs();
+    let World { fx, id, .. } = world().await;
+    // The unit's `worktree/` folder is there and cannot be searched: what is at a copy's
+    // place cannot be told.
+    let worktree = fx.paths.unit_worktree_dir(&UnitKey::Intent(id));
+    std::fs::create_dir_all(&worktree).unwrap();
+    let _unsearchable = Unsearchable::new(worktree);
+
+    for _ in 0..2 {
+        let e = fx.intents.start(id).await.unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "shop-web cannot be set up: git could not make its working copy."
+        );
+    }
+
+    // The second start meets the start error the first recorded.
+    let lines = not_planned_lines(id);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("WARN"), "{lines:?}");
+    assert!(lines[1].contains("DEBUG"), "{lines:?}");
 }
