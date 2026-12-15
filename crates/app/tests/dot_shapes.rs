@@ -86,6 +86,45 @@ fn each_shape_is_about_the_circle_s_area() {
 }
 
 #[test]
+fn each_shape_reaches_its_radius_and_its_extent_is_its_outline_s() {
+    let radii = [
+        (RuntimeShape::Triangle, 0.7),
+        (RuntimeShape::Square, 0.625),
+        (RuntimeShape::Pentagon, 0.575),
+        (RuntimeShape::Star, 0.675),
+    ];
+    for (shape, share) in radii {
+        let points = outline(shape, D);
+        let far = points.iter().map(|&p| dist(p, C)).fold(0., f32::max);
+        assert!(
+            (far - share * D).abs() <= TOL,
+            "{shape:?}: the farthest vertex is {far} px from the centre, not {}",
+            share * D
+        );
+        let greatest_y = points
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let (top, bottom) = extent(shape, D);
+        assert!(
+            (top - least_y(&points)).abs() <= TOL && (bottom - greatest_y).abs() <= TOL,
+            "{shape:?}: the extent is {top}..{bottom}, the outline's {}..{greatest_y}",
+            least_y(&points)
+        );
+    }
+    let star = outline(RuntimeShape::Star, D);
+    let near = star
+        .iter()
+        .map(|&p| dist(p, C))
+        .fold(f32::INFINITY, f32::min);
+    let inner = 0.675 * D / 3_f32.sqrt();
+    assert!(
+        (near - inner).abs() <= TOL,
+        "the star's inner corners are {near} px from the centre, not {inner}"
+    );
+}
+
+#[test]
 fn the_square_has_a_flat_top_and_the_others_a_point_up() {
     let top = topmost(&outline(RuntimeShape::Square, D));
     assert_eq!(top.len(), 2, "the square's top edge: {top:?}");

@@ -8,7 +8,7 @@
 //! the box, so that its area is about the circle's (the triangle's is 81%:
 //! its radius is capped) and no vertex lies further than 0.7 of the box from
 //! the centre. A shape may so overhang its 8 px box by up to 1.6 px, and
-//! still fits a 12 px disc about it. Sizes are px: they do not follow the
+//! still fit a 12 px disc about it. Sizes are px: they do not follow the
 //! text size. The circle has no outline here: it is drawn with quads.
 
 use crate::view_models::SPLIT_BAND;
