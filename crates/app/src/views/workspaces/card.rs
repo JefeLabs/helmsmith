@@ -121,7 +121,9 @@
 //! Every color comes from the theme: the left pane's surface and foreground
 //! ([`region_paint`]) and tokens as the pane reads them
 //! ([`region_token_paint`]); the dot is [`status_dot`];
-//! the popover has the kit's popover surface.
+//! the popover has the kit's popover surface. The legend's dots in the
+//! selector's menu and the popover, both on the kit's popup surface, take
+//! the theme's own muted text, not the pane's.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -133,7 +135,7 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::{h_flex, v_flex, ThemeStyled as _};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, ThemeStyled as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     canvas, div, px, Anchor, AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Bounds,
@@ -144,6 +146,7 @@ use gpui_kit::{
 };
 
 use super::sign_ins_popover::SignInsPopover;
+use super::LEGEND_DOT_SIZE;
 use crate::app_root::AppRoot;
 use crate::engine::{OcclusionGuard, OverlayLayer};
 use crate::limits_vm::{RuntimeInfoVm, NO_READINGS_TEXT};
@@ -158,8 +161,8 @@ use crate::view_models::LeftPaneMode;
 use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{
     card_choices, card_dot, card_vm, card_with_sign_ins, selector_vm, with_held_program,
-    workspace_menu, CardChoiceVm, CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM, LEGEND_DOT,
-    NEW_WORKSPACE_ITEM, RUNTIMES_ITEM, WORKSPACES_ITEM,
+    workspace_menu, CardChoiceVm, CardStatus, CardVm, SelectorRowVm, ADD_RUNTIME_ITEM,
+    LEGEND_DOT_STYLE, NEW_WORKSPACE_ITEM, RUNTIMES_ITEM, WORKSPACES_ITEM,
 };
 use crate::workspaces::{RuntimeId, RuntimeShape, Workspace, WorkspaceId};
 
@@ -215,10 +218,6 @@ const CLOSE_DELAY: Duration = Duration::from_millis(300);
 
 /// The expanded card's dot, as an agent row's.
 const CARD_DOT: f32 = 8.;
-/// The legend's dot ([`LEGEND_DOT`]) before a runtime's name in the
-/// selector's menu and the popover, and the empty box a menu row of a
-/// runtime this version cannot use starts with.
-const LEGEND_DOT_SIZE: f32 = 8.;
 /// The compact card's box and its color square, as an agent marker's.
 const MARKER_SIZE: f32 = 40.;
 const MARKER_INSET: f32 = 4.;
@@ -651,6 +650,12 @@ struct Paint {
     /// missing git's line).
     warn: Hsla,
     popover_foreground: Hsla,
+    /// The legend's dots in the Runtime selector's menu and the runtime's
+    /// popover. Both are drawn on the kit's popup surface, outside the
+    /// pane's region, so they take the theme's own muted text, as the kit's
+    /// popups and the start page's rows do, not the pane's: [`status_dot`]
+    /// paints the colour it is given, so each place picks its surface's.
+    popup_muted: Hsla,
 }
 
 impl Render for WorkspaceCard {
@@ -724,6 +729,7 @@ impl Render for WorkspaceCard {
             dot: token(card_dot(vm.status).token),
             warn: token("status-warn"),
             popover_foreground: token("popover-foreground"),
+            popup_muted: cx.theme().muted_foreground,
         };
 
         // Whether the popover shows, from this frame's focus and state.
@@ -791,7 +797,7 @@ impl Render for WorkspaceCard {
         };
         let menu_listener = self.menu_listener(cx);
         // The Runtime selector's menu, read as it opens like the card's.
-        let (selector_root, muted) = (self.root.clone(), paint.muted_foreground);
+        let (selector_root, muted) = (self.root.clone(), paint.popup_muted);
         let selector_menu = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
             let (rows, add_reason) = selector_root
                 .upgrade()
@@ -1395,7 +1401,7 @@ fn info_popover(
     cx: &mut Context<WorkspaceCard>,
 ) -> impl IntoElement {
     let (warn, foreground) = (paint.warn, paint.popover_foreground);
-    let muted = paint.muted_foreground;
+    let muted = paint.popup_muted;
     v_flex()
         .id(RUNTIME_INFO_ID)
         .role(Role::Tooltip)
@@ -1419,7 +1425,7 @@ fn info_popover(
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .child(status_dot(LEGEND_DOT, shape, LEGEND_DOT_SIZE, muted))
+                    .child(status_dot(LEGEND_DOT_STYLE, shape, LEGEND_DOT_SIZE, muted))
                     .child(label.min_w_0())
                     .into_any_element(),
                 None => label.into_any_element(),
@@ -1509,7 +1515,7 @@ fn runtime_item(
     let text = SharedString::from(text);
     PopupMenuItem::element(move |_, _| {
         let start = match shape {
-            Some(shape) => status_dot(LEGEND_DOT, shape, LEGEND_DOT_SIZE, color)
+            Some(shape) => status_dot(LEGEND_DOT_STYLE, shape, LEGEND_DOT_SIZE, color)
                 .id(dot_id.clone())
                 .test_support()
                 .into_any_element(),

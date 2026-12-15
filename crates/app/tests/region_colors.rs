@@ -327,6 +327,12 @@ const READS_OUTSIDE_REGIONS: &[(&str, &str, usize, &str)] = &[
         "the New agent picker and New agent's program menu, both menus",
     ),
     (
+        "views/workspaces/card.rs",
+        "cx.theme().muted_foreground",
+        1,
+        "the Runtime selector's menu and the runtime's popover, a menu and a popover",
+    ),
+    (
         "views/tab_strip.rs",
         "cx.theme().tokens",
         1,

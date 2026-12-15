@@ -138,7 +138,7 @@ use crate::views::question::{self, Question};
 use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{
     back_label, remove_title, runtime_menu_label, with_folders_text, workspace_menu_label,
-    FormField, RuntimeRowVm, WorkspaceRowVm, ADD_RUNTIME_ITEM, EDIT_LABEL, LEGEND_DOT,
+    FormField, RuntimeRowVm, WorkspaceRowVm, ADD_RUNTIME_ITEM, EDIT_LABEL, LEGEND_DOT_STYLE,
     NEW_WORKSPACE_LABEL, PAGE_INTRO, PAGE_TITLE, REMOVE_LABEL, RENAME_LABEL,
 };
 use crate::workspaces::{sign_in_folders, Place, RuntimeId, RuntimeRef, WorkspaceId};
@@ -399,7 +399,10 @@ pub struct Busy {
 
 /// The room kept around a part of the form scrolled into view.
 const REVEAL_MARGIN: Pixels = px(8.);
-/// The legend's dot ([`LEGEND_DOT`]) a runtime's row starts with.
+/// The legend's dot ([`LEGEND_DOT_STYLE`]) before a runtime's name: in a
+/// runtime's row here, and in the card's Runtime selector menu and popover;
+/// and the empty box a menu row of a runtime this version cannot use starts
+/// with.
 const LEGEND_DOT_SIZE: f32 = 8.;
 
 /// The start page. It shows what it was last given ([`WorkspacesPage::set_list`]).
@@ -1140,7 +1143,7 @@ impl WorkspacesPage {
             .then(|| runtime_menu_button(row, runtime, foreground, &self.busy, cx));
         let shape = runtime
             .shape
-            .map(|shape| status_dot(LEGEND_DOT, shape, LEGEND_DOT_SIZE, muted));
+            .map(|shape| status_dot(LEGEND_DOT_STYLE, shape, LEGEND_DOT_SIZE, muted));
         h_flex()
             .id(runtime_row_id(&row.id, &runtime.key))
             .test_support()

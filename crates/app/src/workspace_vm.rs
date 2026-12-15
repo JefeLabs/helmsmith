@@ -603,12 +603,19 @@ pub fn runtime_to_show<'a>(
         .or_else(|| workspace.first_usable())
 }
 
+/// Whether `workspace` has two or more runtimes this version can use: then,
+/// and only then, the card's line is the Runtime selector and each runtime's
+/// shape is drawn. A kept runtime does not count toward the two.
+fn shows_shapes(workspace: &Workspace) -> bool {
+    workspace.usable().count() >= 2
+}
+
 /// The shape the dots of runtime `id` of `workspace` are drawn in: the
 /// circle while `workspace` has fewer than two usable runtimes (as
 /// [`selector_vm`] counts them) or `id` is none of them; else that
 /// runtime's [`Runtime::shape`].
 pub fn runtime_shape(workspace: &Workspace, id: &RuntimeId) -> RuntimeShape {
-    if workspace.usable().count() < 2 {
+    if !shows_shapes(workspace) {
         return RuntimeShape::Circle;
     }
     workspace
@@ -883,8 +890,7 @@ pub fn workspace_rows(
             let usable = workspace.first_usable().is_some();
             let is_open = usable && &workspace.id == open;
             let several = workspace.runtimes().len() > 1;
-            // A kept runtime does not count toward the two the shapes need.
-            let shapes = workspace.usable().count() >= 2;
+            let shapes = shows_shapes(workspace);
             let has_this_computer = workspace
                 .usable()
                 .any(|runtime| runtime.place == Place::ThisComputer);
@@ -1163,7 +1169,7 @@ pub fn card_dot(status: CardStatus) -> DotStyle {
 /// runtime's popover and the start page's rows, drawn in the runtime's
 /// shape: solid, "muted-foreground", never dimmed. It says which shape is
 /// which runtime's, not a state.
-pub const LEGEND_DOT: DotStyle = DotStyle {
+pub const LEGEND_DOT_STYLE: DotStyle = DotStyle {
     token: "muted-foreground",
     fill: DotFill::Solid,
     dimmed: false,
@@ -1281,7 +1287,7 @@ pub struct SelectorVm {
 /// `None`: the selector is the line, as built. `shown` is the runtime the
 /// shell shows.
 pub fn selector_vm(workspace: &Workspace, shown: &RuntimeId) -> Option<SelectorVm> {
-    if workspace.usable().count() < 2 {
+    if !shows_shapes(workspace) {
         return None;
     }
     let (names, keys) = (shown_names(workspace), row_keys(workspace));
