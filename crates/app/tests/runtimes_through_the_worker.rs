@@ -24,22 +24,27 @@ use common::page::{
 };
 use common::remote::{scripted_config, Asked, ScriptedRemote};
 use common::root::{offline_shells_at, scripted_remote};
-use common::ui::allow_link_threads;
+use common::steps::as_drawn;
+use common::ui::{agent, allow_link_threads};
 use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle};
 use serde_json::{json, Value};
 use smithagents_app::app_root::{AppRoot, ShellFactory};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::persistence::{PersistenceWorker, QueuedFile};
 use smithagents_app::shell::ShellOptions;
+use smithagents_app::view_models::DotFill;
+use smithagents_app::views::agents::{agent_row_id, STATUS_DOT_ID};
 use smithagents_app::views::rail::RailEntry;
+use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::workspaces::{
     runtime_row_id, workspace_menu_id, PageEvent, ADD_RUNTIME_ID, DAEMON_QUESTION_CANCEL_ID,
     DAEMON_QUESTION_TITLE_ID, DESTINATION_INPUT_ID, FORM_ERROR_ID, FORM_ID, FORM_TITLE_ID,
     NAME_INPUT_ID, REMOVE_CONFIRM_ID, REMOVE_ERROR_ID, RUNTIME_NAME_INPUT_ID, SAVE_ID,
 };
 use smithagents_app::workspaces::{
-    workspace_folder, Place, RuntimeId, SshRuntime, WorkspaceId, WorkspacesStore,
+    workspace_folder, Place, RuntimeId, RuntimeShape, SshRuntime, WorkspaceId, WorkspacesStore,
     LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT, WORKSPACES_FILE,
 };
 use smithagents_app::AppPersistence;
@@ -300,6 +305,65 @@ fn a_runtime_is_removed_through_the_worker(cx: &mut TestAppContext) {
         window,
         runtime_row_id(&studio(), BUILD_BOX_RUNTIME)
     ));
+}
+
+#[gpui_kit::test]
+fn a_removal_through_the_worker_reaches_the_open_shell_once_written(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("no scratch folder: {e}"));
+    let home = dir.path().to_owned();
+    let scripted = ScriptedRemote::new(scripted_config(None, None));
+    let list = studio_list(laptop(), json!([build_box_runtime()]));
+    let mercury = agent("Mercury");
+    let in_each_shell = mercury.clone();
+    let (shells, _) = offline_shells_at(&home, move |_| vec![in_each_shell.clone()]);
+    let (window, root, worker) = open_root_on(cx, &home, list, &scripted, shells, false);
+    show(cx, window, &root, &build_box());
+    let shown = |cx: &mut TestAppContext| {
+        shell_state(cx, &root).read_with(cx, |state, cx| {
+            let meta = state.services().meta.read(cx);
+            (meta.shown_shape(), meta.shown_in_sentence())
+        })
+    };
+    // Mercury is idle: a ring, in the shape the row's dot is drawn in.
+    let row_drawn_in = |cx: &mut TestAppContext, shape: RuntimeShape| {
+        as_drawn(cx, window, |window, _| {
+            window
+                .within(agent_row_id(mercury.id))
+                .within(STATUS_DOT_ID)
+                .try_find(dot_look_id(shape, DotFill::Ring))
+                .is_some()
+        })
+    };
+    let two = (RuntimeShape::Triangle, Some("build box".to_owned()));
+    assert_eq!(shown(cx), two, "Laptop and build box, build box shown");
+    assert!(
+        row_drawn_in(cx, RuntimeShape::Triangle),
+        "build box's shape"
+    );
+
+    // Laptop is removed through the page: its save is the worker's, not
+    // written yet, and the shell is as it was.
+    press(cx, window, "cmd-shift-o");
+    open_menu_of(cx, window, &studio(), STUDIO);
+    choose_in_menu(cx, window, "Remove…");
+    click(cx, window, REMOVE_CONFIRM_ID);
+    assert_eq!(shown(cx), two, "not written yet");
+
+    // Once written, the save's completion tells the open shell: build box is
+    // left alone, the circle, and no longer said, with no frame forced.
+    cx.run_until_parked();
+    worker.drain();
+    cx.run_until_parked();
+    assert_eq!(
+        read_json(&home.join(WORKSPACES_FILE))["workspaces"][1]["runtime"]["id"],
+        BUILD_BOX_RUNTIME,
+        "written: build box is Studio's first runtime"
+    );
+    assert_eq!(shown(cx), (RuntimeShape::Circle, None), "build box alone");
+    assert!(
+        row_drawn_in(cx, RuntimeShape::Circle),
+        "the circle, in the frame the app drew"
+    );
 }
 
 fn open_workspace(

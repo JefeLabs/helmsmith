@@ -1150,7 +1150,8 @@ fn a_held_programs_name_sits_after_the_agents_and_a_done_agent_is_blocked(cx: &m
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
 
-    // agy is held after the pane's first frame.
+    // agy is held after the pane's first frame: read in the frame the app
+    // drew by itself.
     let held_agy = held(
         program_entry(AgentProgram::Agy, ProgramState::Ok),
         HoldReason::Refused,
@@ -1159,8 +1160,7 @@ fn a_held_programs_name_sits_after_the_agents_and_a_done_agent_is_blocked(cx: &m
     state.update(cx, |state, cx| {
         state.dispatch(Action::ProgramsLoaded(status(held_agy)), cx)
     });
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
+    as_drawn(cx, window, |window, _| {
         // Done while its program is held: blocked, red and cut across.
         let error = token_background(&native, "status-error");
         assert_dot(window, row.clone(), DotFill::Split, error);
@@ -1178,8 +1178,7 @@ fn a_held_programs_name_sits_after_the_agents_and_a_done_agent_is_blocked(cx: &m
             program.right() <= mark.left(),
             "the program before the marks"
         );
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
+    });
     rest_on(cx, window, row);
     let texts = card_texts(cx, window).unwrap_or_else(|| panic!("a card"));
     assert_eq!(
@@ -1255,29 +1254,29 @@ fn a_warned_program_is_named_in_its_label_and_blocks_an_idle_agent(cx: &mut Test
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
 
-    // agy runs again, still not the default: its name alone, muted.
+    // agy runs again, still not the default: its name alone, muted, in the
+    // frame the app drew by itself.
     let fine_agy = program_entry(AgentProgram::Agy, ProgramState::Ok);
     state.update(cx, |state, cx| {
         state.dispatch(Action::ProgramsLoaded(status(fine_agy)), cx)
     });
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
+    as_drawn(cx, window, |window, _| {
         assert_eq!(shown_within(window, &agent_program_id(mercury.id)), ["agy"]);
         assert_eq!(
             window.find(agent_row_id(mercury.id)).label(),
             Some("Mercury, agy, working")
         );
         assert_dot(window, agent_row_id(mercury.id), DotFill::Solid, ok);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
+    });
 
-    // The blocked agent's compact marker draws the same dot.
-    compact(cx, window, &state);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
+    // The blocked agent's compact marker draws the same dot, in the frame
+    // the app drew once the pane was made compact.
+    state.update(cx, |state, cx| {
+        state.set_left_pane_mode(LeftPaneMode::Compact, cx)
+    });
+    as_drawn(cx, window, |window, _| {
         assert_dot(window, agent_marker_id(venus.id), DotFill::Split, error);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
+    });
 }
 
 /// What a row's line 1 draws besides its dot and its name: the program's
@@ -1531,14 +1530,19 @@ fn assert_line_one_s_parts_leave_in_order(cx: &mut TestAppContext, scale: f32) {
     let widest = stages.iter().map(|row| row[0].1).fold(0., f32::max);
     let mut width = (widest + 5. + 16. * scale).ceil() + 2.;
     let mut seen: Vec<Vec<LineOne>> = vec![Vec::new(); rows.len()];
+    // Each row's line 1 at the narrowest width walked.
+    let mut last = vec![0_f32; rows.len()];
     while width >= f32::from(MIN_LEFT_PANE_WIDTH) {
         state.update(cx, |state, cx| state.set_left_expanded_width(px(width), cx));
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             let pane = window.find(LEFT_PANE_ID).bounds().size.width;
             assert_eq!(pane, px(width), "the pane is drawn as wide as asked");
-            for ((row, stages), seen) in rows.iter().zip(&stages).zip(&mut seen) {
+            for (((row, stages), seen), last) in
+                rows.iter().zip(&stages).zip(&mut seen).zip(&mut last)
+            {
                 let line = line_one_width(window, row.agent.id);
+                *last = line;
                 let drawn = line_one(window, row);
                 let what = format!("{} at line 1 {line} px", row.agent.name);
                 if stages.iter().all(|(_, need)| (line - need).abs() > 1.5) {
@@ -1554,10 +1558,22 @@ fn assert_line_one_s_parts_leave_in_order(cx: &mut TestAppContext, scale: f32) {
         .unwrap_or_else(|e| panic!("the window: {e}"));
         width -= 2.;
     }
-    for ((row, stages), seen) in rows.iter().zip(&stages).zip(&seen) {
+    // The walk ends at MIN_LEFT_PANE_WIDTH, so each row's last stage must
+    // fit the line 1 that floor leaves: Io's name alone is drawn once line 1
+    // is under about 81 px at 100% text, and the floor gives about 79 to 80.
+    // A larger MIN_LEFT_PANE_WIDTH turns this red with no stage out of turn.
+    for (((row, stages), seen), last) in rows.iter().zip(&stages).zip(&seen).zip(&last) {
         let mut order: Vec<LineOne> = stages.iter().map(|(stage, _)| stage.clone()).collect();
         order.dedup();
-        assert_eq!(seen, &order, "{}: line 1 as it narrowed", row.agent.name);
+        let needs: Vec<f32> = stages.iter().map(|(_, need)| *need).collect();
+        assert_eq!(
+            seen,
+            &order,
+            "{}: line 1 as it narrowed. Each stage is drawn from the width of line 1 it needs, \
+             {needs:?} px; the walk ended at MIN_LEFT_PANE_WIDTH ({} px), with line 1 {last} px",
+            row.agent.name,
+            f32::from(MIN_LEFT_PANE_WIDTH)
+        );
     }
 }
 
@@ -2484,18 +2500,21 @@ fn the_open_shell_s_dots_follow_the_workspace_s_runtimes(cx: &mut TestAppContext
         open_with_commands(cx, connected(vec![working.clone()], vec![]), &fake, None);
     let (mut list, studio, _, build_box) = studio_of_two();
     show_runtime(cx, &state, &list, &studio, &build_box);
-    let row_holds = |cx: &mut TestAppContext, shape: RuntimeShape| {
-        with_window(cx, window, |window, _| {
-            dot_holds(window, agent_row_id(working.id), shape, DotFill::Solid)
-        })
+    let row_holds = |window: &mut gpui_kit::Window, shape: RuntimeShape| {
+        dot_holds(window, agent_row_id(working.id), shape, DotFill::Solid)
     };
     assert!(
-        row_holds(cx, RuntimeShape::Triangle),
+        with_window(cx, window, |window, _| row_holds(
+            window,
+            RuntimeShape::Triangle
+        )),
         "build box's triangle"
     );
 
     // This computer is removed: build box is left alone, and so the circle,
-    // with no switch.
+    // with no switch and no frame forced. The pane is not cached, so any
+    // view told of the change draws it again; that the pane itself is told
+    // is counted in the_agents_pane_is_told_when_the_workspace_s_runtimes_change.
     let first = list
         .get(&studio)
         .map(|workspace| workspace.runtimes()[0].reference(0))
@@ -2503,8 +2522,11 @@ fn the_open_shell_s_dots_follow_the_workspace_s_runtimes(cx: &mut TestAppContext
     assert_eq!(list.remove_runtime(&studio, &first), Ok(()));
     show_runtime(cx, &state, &list, &studio, &build_box);
     assert!(
-        row_holds(cx, RuntimeShape::Circle),
-        "the one runtime left is the circle"
+        as_drawn(cx, window, |window, _| row_holds(
+            window,
+            RuntimeShape::Circle
+        )),
+        "the one runtime left is the circle, in the frame the app drew"
     );
 }
 
@@ -2586,13 +2608,13 @@ fn the_label_follows_the_workspace_s_runtimes(cx: &mut TestAppContext) {
         state.set_left_pane_mode(LeftPaneMode::Expanded, cx)
     });
     assert_eq!(
-        with_window(cx, window, |window, _| label_of(
+        as_drawn(cx, window, |window, _| label_of(
             window,
             agent_row_id(working.id)
         ))
         .as_deref(),
         Some(alone),
-        "the row"
+        "the row, in the frame the app drew"
     );
 }
 

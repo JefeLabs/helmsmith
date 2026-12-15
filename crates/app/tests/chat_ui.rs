@@ -332,6 +332,11 @@ fn a_stopped_agent_s_header_dot_is_split(cx: &mut TestAppContext) {
     assert!(held, "the header's dot holds {look:?}");
 }
 
+/// The view keeps the header dot a hold gives, with no frame drawn. Since
+/// the header's detail names a warned program ("agy (held)"), every hold
+/// that changes the dot changes the detail too, and the detail carries the
+/// notify: the observer's comparison of the dot stays as a defence, and this
+/// test pins the stored dot's value, not that comparison.
 #[gpui_kit::test]
 fn the_header_dot_follows_a_hold_with_no_frame_drawn(cx: &mut TestAppContext) {
     let mut earth = agent("Earth");

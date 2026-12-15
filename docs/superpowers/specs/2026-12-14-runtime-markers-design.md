@@ -97,7 +97,11 @@ pub struct Runtime { /* as today, and */ pub shape: RuntimeShape } // the shape 
 - **Kept.** A removal changes no other runtime's shape, also when the next moves into `runtime`:
   the key travels with its object. A removal that leaves one runtime makes its shape the
   `Circle` (not written while alone; the next read would give the circle too), so a runtime added
-  later never changes the look of the one already there.
+  later never changes the look of the one already there. A usable runtime left beside a kept one
+  keeps its own shape, in the file and at the next read: it is drawn as the circle while it is the
+  only usable one, and in its own shape again once another is added, which may take the circle
+  (a kept runtime's stored shape counts as held, so making the usable one the circle could give two
+  runtimes one shape once the kept one can be used, and would rewrite a stored shape).
 - **Past five** (6 to 16): shapes repeat, fewest first (the sixth is a circle). Two runtimes with
   one shape are legal, from Add or a hand edit; the spoken label and the agent's card name each.
 - **Changing one:** not in the app [my call]; the guide says to edit `shape` with SmithAgents closed.
@@ -240,8 +244,8 @@ pub enum DotFill { Solid, Ring, Half, Split } // as_str: "solid" | "ring" | "hal
   held" and "<program> cannot run", and the card its sentence. As a row narrows, line 1's parts
   leave in a fixed order, none coming back and none passing the row's edge: the program's name
   (its "(held)" or "(cannot run)" stays alone), then the marks once the agent's name would be
-  cut below min(its width, 4 rem), then the warning once it would be cut below 2 rem, the name
-  going last.
+  cut below min(its width, 4 rem), then the warning once it would be cut below min(its width,
+  2 rem), the name going last.
 - **The chat follows a hold at once.** The chat view keeps its header dot as it keeps its header
   detail, and its observer of the programs status compares the dot too, so a hold that begins or
   ends redraws the header without anything else changing.
@@ -356,7 +360,9 @@ gain `shape` on their runtimes at the next save (tests that pin those bytes are 
   runtime's marker). The shapes are a circle, a triangle, a square, a pentagon and a six-point
   star. A runtime added takes the first that no other runtime of its Workspace has, and after five
   the one fewest have; it keeps it when others are removed while two or more are left; the one
-  left alone is a circle again. With one runtime every dot is a circle. Whatever its shape, the
+  left alone is a circle again. One left beside a runtime this version cannot use keeps its own
+  shape: it is drawn as a circle while it is the only one this version can use, and in its own
+  shape again once another is added. With one runtime every dot is a circle. Whatever its shape, the
   dot's colour and fill say the agent's state: green while it works, faded while its turn is quiet, yellow and
   half filled while it waits for your next message, red and cut across the middle when it stopped
   unexpectedly or its program is held or cannot run, hollow while idle. An agent at work stays
@@ -414,7 +420,8 @@ builder: names past those above, and the legend's gap after the shape (the menu'
 ## Calls made for the owner (to verify)
 
 1. Stored per runtime in `app-workspaces.json`, given at Add as the first free in your order,
-   kept through removals; a runtime left alone becomes the circle.
+   kept through removals; a runtime left alone becomes the circle, and one left beside a kept
+   runtime keeps its own shape.
 2. Past five runtimes, shapes repeat, fewest first. 3. No change in the app; the file can.
 4. Shapes show only with two or more usable runtimes, the test that makes the selector a menu.
 5. Intent cards, the selector's dot, its menu, the popover and the start page's rows carry
