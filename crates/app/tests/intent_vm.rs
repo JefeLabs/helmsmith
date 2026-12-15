@@ -447,6 +447,50 @@ fn the_runtime_follows_the_state_in_a_card_s_label() {
 }
 
 #[test]
+fn a_card_s_debug_line_holds_no_runtime_name_or_text_of_the_intent() {
+    let (now, zone) = local(NOW);
+    let now = now.with_timezone(&zone);
+    let me = intent("me", IntentState::Queued, Phase::Review);
+    let mercury = agent_of(&me, "Mercury", AgentState::Working, false);
+    let mut sent = sent_by("Fix the zoom", 5, &mercury);
+    sent.content.current_behavior = "## Crash\nThe app quits when a tab closes".into();
+    let card = intent_cards_for(
+        &[&sent],
+        &[&mercury],
+        IntentFilterChoice::All,
+        now,
+        &RowPrograms::default(),
+        Triangle,
+        Some("build box"),
+    )
+    .remove(0);
+    assert!(card.a11y_label.contains("build box"), "the label names it");
+    assert_eq!(card.preview.heading.as_deref(), Some("Crash"));
+    assert_eq!(
+        card.preview.line.as_deref(),
+        Some("The app quits when a tab closes")
+    );
+    let printed = format!("{card:?}");
+    let texts = [
+        "build box",
+        card.title.as_str(),
+        card.slug.as_str(),
+        card.meta.as_str(),
+        "Crash",
+        "The app quits when a tab closes",
+    ];
+    let leaked: Vec<&str> = texts
+        .into_iter()
+        .filter(|text| printed.contains(text))
+        .collect();
+    assert_eq!(leaked, Vec::<&str>::new(), "{printed}");
+    assert!(
+        printed.contains("Triangle"),
+        "the shape is still shown: {printed}"
+    );
+}
+
+#[test]
 fn created_text_uses_the_offset() {
     let offset = FixedOffset::west_opt(8 * 3600).unwrap();
     assert_eq!(

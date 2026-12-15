@@ -625,7 +625,7 @@ impl AgentsPane {
     /// The rows of the agents, each with what the runtime's programs status
     /// and agent defaults say of its program ([`row_programs`]), its dot in
     /// the shown runtime's shape, and its label naming the shown runtime
-    /// while there are two or more to tell apart.
+    /// while the Workspace has two or more usable runtimes.
     fn rows(&self, cx: &App) -> Vec<AgentRowVm> {
         let services = &self.services;
         let agents = services.agents.read(cx);

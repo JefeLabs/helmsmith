@@ -87,7 +87,7 @@
 
 ## Review Focus
 
-1. **A runtime removed from the open Workspace.** With the second of two shown, its first is removed. The survivor becomes the circle and its file object loses `shape`. The open shell's dots and labels change with no switch: the panes observe `WorkspaceMeta` (Decision 2). Pinned in Task 1 (`a_removal_that_leaves_one_runtime_makes_it_the_circle`), Task 5 (`the_open_shell_s_dots_follow_the_workspace_s_runtimes`) and Task 7 (`the_label_follows_the_workspace_s_runtimes`).
+1. **A runtime removed from the open Workspace.** With the second of two shown, its first is removed. The survivor becomes the circle and its file object loses `shape`. The open shell's dots and labels change with no switch: the panes observe `WorkspaceMeta` (Decision 2). Pinned in Task 1 (`a_removal_that_leaves_one_runtime_makes_it_the_circle`), Task 5 (`the_open_shell_s_dots_follow_the_workspace_s_runtimes`, and the agents pane's observe by the notify count of `the_agents_pane_is_told_when_the_workspace_s_runtimes_change`) and Task 7 (`the_label_follows_the_workspace_s_runtimes`, which pins the label as drawn, not the observe).
 2. **A hand-edited or older file.** Cases: `"shape": "hexagon"` or `3`, two runtimes with one shape, runtimes an app that does not know shapes added without `shape`, a lone runtime that app left holding a shape after removing the first of two, and the frozen older app's rename and edit of a list that holds shapes.
    - Nothing is set aside.
    - An unreadable value is kept as it came and never written over.

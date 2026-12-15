@@ -363,7 +363,7 @@ pub fn intent_dot(
 }
 
 /// One card of the list.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct IntentCardVm {
     pub id: IntentId,
     pub slug: String,
@@ -377,6 +377,32 @@ pub struct IntentCardVm {
     /// The hue of the agent a Sent intent started, when the model has it.
     pub accent_hue: Option<f32>,
     pub a11y_label: String,
+}
+
+/// The slug, the title, the meta line and the preview are the intent's own
+/// text, and the label holds the title and may name the runtime: all are
+/// shown as their length, never their words.
+impl std::fmt::Debug for IntentCardVm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IntentCardVm")
+            .field("id", &self.id)
+            .field("slug_len", &self.slug.len())
+            .field("title_len", &self.title.len())
+            .field("meta_len", &self.meta.len())
+            .field(
+                "preview_heading_len",
+                &self.preview.heading.as_ref().map(String::len),
+            )
+            .field(
+                "preview_line_len",
+                &self.preview.line.as_ref().map(String::len),
+            )
+            .field("dot", &self.dot)
+            .field("shape", &self.shape)
+            .field("accent_hue", &self.accent_hue)
+            .field("a11y_label_len", &self.a11y_label.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A card. Its meta names a program after the intent's state word: a Sent
