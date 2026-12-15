@@ -41,7 +41,10 @@ pub fn with_window<R>(
 /// [`with_window`] and [`frame`] refresh the window, and a refresh draws
 /// every view afresh whether or not it was told, so a missing observe or
 /// notify passes there. Draw at least one frame before the change, so the
-/// cache holds the old look.
+/// cache holds the old look. It shows that the panel was drawn again, not
+/// which view was told: when the same change also tells another view in that
+/// panel (the chat panel, through its agent bar, on a change of the
+/// programs), count the one view's notifies with `cx.observe` instead.
 pub fn as_drawn<R>(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,

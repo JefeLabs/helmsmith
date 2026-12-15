@@ -20,8 +20,10 @@
 //! ([`remove`]) and says what stays of each runtime: of one on this computer
 //! the Workspace's folder, of one on another machine its daemon and its home
 //! there. Under them, `Runtimes` when there are two or more, then one row
-//! per runtime: its line, a note under it in words when this version does
-//! not use it or cannot, and, on a runtime this version uses, its menu,
+//! per runtime: its line (after the runtime's shape, in the muted tone,
+//! while the Workspace has two or more runtimes this version can use), a
+//! note under it in words when this version does not use it or cannot,
+//! and, on a runtime this version uses, its menu,
 //! whose `Edit…` opens the runtime's Edit form. A runtime on another
 //! machine's menu also has, after a separator, `Check the machine`, which
 //! shows the check in the page's panel ([`check`]), above the cards and
@@ -72,10 +74,10 @@ mod sign_ins_popover;
 mod steps;
 
 pub use card::{
-    runtime_choice_id, workspace_choice_id, WorkspaceCard, ADD_RUNTIME_ITEM_ID, CARD_DOT_ID,
-    CARD_ID, CARD_MARKER_ID, CARD_NAME_ID, CARD_RUNTIME_ID, CARD_RUNTIME_MARKER_ID,
-    CARD_RUNTIME_MARK_ID, CARD_SIGN_INS_ID, NEW_WORKSPACE_ITEM_ID, RUNTIMES_ITEM_ID,
-    RUNTIME_INFO_ID, WORKSPACES_ITEM_ID,
+    runtime_choice_dot_id, runtime_choice_id, workspace_choice_id, WorkspaceCard,
+    ADD_RUNTIME_ITEM_ID, CARD_DOT_ID, CARD_ID, CARD_MARKER_ID, CARD_NAME_ID, CARD_RUNTIME_ID,
+    CARD_RUNTIME_MARKER_ID, CARD_RUNTIME_MARK_ID, CARD_SIGN_INS_ID, NEW_WORKSPACE_ITEM_ID,
+    RUNTIMES_ITEM_ID, RUNTIME_INFO_ID, WORKSPACES_ITEM_ID,
 };
 pub use check::{
     check_line_id, CHECK_AGAIN_ID, CHECK_ID, CHECK_RUNNING_ID, CHECK_TITLE_ID, PANEL_CLOSE_ID,
@@ -133,10 +135,11 @@ use crate::install_vm::{
 };
 use crate::views::pane_heading;
 use crate::views::question::{self, Question};
+use crate::views::status_dot::status_dot;
 use crate::workspace_vm::{
     back_label, remove_title, runtime_menu_label, with_folders_text, workspace_menu_label,
-    FormField, RuntimeRowVm, WorkspaceRowVm, ADD_RUNTIME_ITEM, EDIT_LABEL, NEW_WORKSPACE_LABEL,
-    PAGE_INTRO, PAGE_TITLE, REMOVE_LABEL, RENAME_LABEL,
+    FormField, RuntimeRowVm, WorkspaceRowVm, ADD_RUNTIME_ITEM, EDIT_LABEL, LEGEND_DOT,
+    NEW_WORKSPACE_LABEL, PAGE_INTRO, PAGE_TITLE, REMOVE_LABEL, RENAME_LABEL,
 };
 use crate::workspaces::{sign_in_folders, Place, RuntimeId, RuntimeRef, WorkspaceId};
 use check::Panel;
@@ -396,6 +399,8 @@ pub struct Busy {
 
 /// The room kept around a part of the form scrolled into view.
 const REVEAL_MARGIN: Pixels = px(8.);
+/// The legend's dot ([`LEGEND_DOT`]) a runtime's row starts with.
+const LEGEND_DOT_SIZE: f32 = 8.;
 
 /// The start page. It shows what it was last given ([`WorkspacesPage::set_list`]).
 pub struct WorkspacesPage {
@@ -1117,9 +1122,9 @@ impl WorkspacesPage {
             )
     }
 
-    /// The row of `runtime`, of the Workspace of `row`: its line, the note
-    /// under it in the muted tone, and its menu button at its end when it
-    /// has a menu.
+    /// The row of `runtime`, of the Workspace of `row`: its line, after its
+    /// shape (in the muted tone) while it has one, the note under it in the
+    /// muted tone, and its menu button at its end when it has a menu.
     fn runtime_row(
         &self,
         row: &WorkspaceRowVm,
@@ -1133,6 +1138,9 @@ impl WorkspacesPage {
         let items = runtime.menu;
         let menu = (items.edit || items.remove.is_some())
             .then(|| runtime_menu_button(row, runtime, foreground, &self.busy, cx));
+        let shape = runtime
+            .shape
+            .map(|shape| status_dot(LEGEND_DOT, shape, LEGEND_DOT_SIZE, muted));
         h_flex()
             .id(runtime_row_id(&row.id, &runtime.key))
             .test_support()
@@ -1144,11 +1152,20 @@ impl WorkspacesPage {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        Label::new(runtime.line.clone())
-                            .id(ROW_LINE_ID)
-                            .text_xs()
-                            .text_color(foreground)
-                            .truncate(),
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap_2()
+                            .items_center()
+                            .children(shape)
+                            .child(
+                                Label::new(runtime.line.clone())
+                                    .id(ROW_LINE_ID)
+                                    .text_xs()
+                                    .text_color(foreground)
+                                    .min_w_0()
+                                    .truncate(),
+                            ),
                     )
                     .children(note),
             )

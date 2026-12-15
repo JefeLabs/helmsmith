@@ -44,6 +44,7 @@ use smithagents_app::check_vm::ONE_OPERATION_TEXT;
 use smithagents_app::install_vm::NOT_FOLLOWED_RUNTIME_TEXT;
 use smithagents_app::link::AssignError;
 use smithagents_app::model::Action;
+use smithagents_app::view_models::DotFill;
 use smithagents_app::view_models::LeftPaneMode;
 use smithagents_app::views::agents::agent_row_id;
 use smithagents_app::views::intents::{intent_card_id, QUEUED_REASON_ID};
@@ -53,6 +54,7 @@ use smithagents_app::views::settings::{
 };
 use smithagents_app::views::sign_ins::assign_open_id;
 use smithagents_app::views::status_bar::STATUS_BAR_ID;
+use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::workspaces::{
     check_line_id, runtime_choice_id, runtime_menu_id, runtime_row_id, step_row_id,
     workspace_choice_id, workspace_menu_id, workspace_open_id, PageEvent, ADD_RUNTIME_ID,
@@ -68,12 +70,14 @@ use smithagents_app::views::workspaces::{
     SSH_FIELDS_ID, SSH_FIELDS_REASON_ID, SSH_PORT_INPUT_ID, STEPS_ID, STEPS_TITLE_ID, WHERE_ID,
     WHERE_LOCAL_ID, WHERE_LOCAL_REASON_ID, WHERE_SSH_ID,
 };
+use smithagents_app::views::workspaces::{runtime_choice_dot_id, CARD_DOT_ID};
 use smithagents_app::workspace_vm::{
-    card_choices, remove_folders_text, workspace_rows, LAST_RUNTIME_TEXT, SHOW_ANOTHER_FIRST,
+    card_choices, daemon_version_text, remove_folders_text, workspace_rows, LAST_RUNTIME_TEXT,
+    SHOW_ANOTHER_FIRST,
 };
 use smithagents_app::workspaces::{
-    workspace_folder, Place, RuntimeId, RuntimeRef, SignInFolders, SshRuntime, WorkspaceId,
-    LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT,
+    workspace_folder, Place, RuntimeId, RuntimeRef, RuntimeShape, SignInFolders, SshRuntime,
+    WorkspaceId, LIST_READ_ONLY_TEXT, MORE_RUNTIMES_UNREADABLE_TEXT,
 };
 use smithagents_center_host::{HostCall, RecordingHost};
 use smithagents_client::remote::{BinFolder, DaemonFound, Destination, RemoteError};
@@ -3325,4 +3329,217 @@ fn the_selector_cannot_switch_to_a_runtime_that_steps_hold(cx: &mut TestAppConte
     click(cx, window, runtime_choice_id(BUILD_BOX_RUNTIME));
     assert_eq!(shown(cx, &root), BUILD_BOX_RUNTIME);
     assert_eq!(read_json(&state_file)["shown_runtime"], BUILD_BOX_RUNTIME);
+}
+
+// ---- The legend: each runtime's shape ------------------------------------------
+
+/// What `f` reads of the window, on a fresh frame.
+fn on_frame<R>(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    f: impl FnOnce(&mut gpui_kit::Window) -> R,
+) -> R {
+    let mut out = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        out = Some(f(window));
+    })
+    .unwrap_or_else(|e| panic!("the window is gone: {e}"));
+    out.unwrap_or_else(|| panic!("the window drew no frame"))
+}
+
+/// Whether the element `item`, which is drawn, holds a solid dot of
+/// `shape`, on a fresh frame.
+fn holds_shape(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    item: impl Into<ElementId>,
+    shape: RuntimeShape,
+) -> bool {
+    let item = item.into();
+    on_frame(cx, window, |window| {
+        assert!(window.try_find(item.clone()).is_some(), "{item:?} is drawn");
+        window
+            .within(item)
+            .try_find(dot_look_id(shape, DotFill::Solid))
+            .is_some()
+    })
+}
+
+/// Whether the element `item`, which is drawn, holds no dot of any shape
+/// or fill, on a fresh frame.
+fn holds_no_dot(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    item: impl Into<ElementId>,
+) -> bool {
+    let item = item.into();
+    on_frame(cx, window, |window| {
+        assert!(window.try_find(item.clone()).is_some(), "{item:?} is drawn");
+        let scope = window.within(item);
+        RuntimeShape::ORDER.into_iter().all(|shape| {
+            [DotFill::Solid, DotFill::Ring, DotFill::Half, DotFill::Split]
+                .into_iter()
+                .all(|fill| scope.try_find(dot_look_id(shape, fill)).is_none())
+        })
+    })
+}
+
+#[gpui_kit::test]
+fn the_selector_its_menu_and_the_popover_show_the_runtime_s_shape(cx: &mut TestAppContext) {
+    use RuntimeShape::{Circle, Triangle};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_owned();
+    let (shells, _) = offline_shells_at(&home, |_| vec![]);
+    let (window, root) = open_with(cx, &home, two_runtimes(), no_remote(&home), shells, false);
+    show(cx, window, &root, &build_box());
+    assert_eq!(shown(cx, &root), BUILD_BOX_RUNTIME);
+
+    // The selector's dot is build box's triangle; the Workspace's own dot
+    // stays the circle.
+    assert!(
+        holds_shape(cx, window, CARD_RUNTIME_ID, Triangle),
+        "the selector's dot is build box's shape"
+    );
+    assert!(
+        holds_shape(cx, window, CARD_DOT_ID, Circle),
+        "the Workspace's dot stays the circle"
+    );
+
+    // The menu: each runtime this version can use starts with its shape,
+    // and the kept one with an empty box as wide, so the names line up.
+    click(cx, window, CARD_RUNTIME_ID);
+    assert!(drawn(cx, window, "popup-menu"));
+    assert!(
+        holds_shape(cx, window, runtime_choice_dot_id(STUDIO), Circle),
+        "Laptop's row"
+    );
+    assert!(
+        holds_shape(
+            cx,
+            window,
+            runtime_choice_dot_id(BUILD_BOX_RUNTIME),
+            Triangle
+        ),
+        "build box's row"
+    );
+    assert!(
+        !drawn(cx, window, runtime_choice_dot_id(ORBITAL_RUNTIME)),
+        "the kept runtime has no shape"
+    );
+    let starts = on_frame(cx, window, |window| {
+        [BUILD_BOX_RUNTIME, ORBITAL_RUNTIME]
+            .map(|key| window.find(runtime_choice_id(key)).bounds().origin.x)
+    });
+    assert_eq!(
+        starts[0], starts[1],
+        "the kept row's name starts where build box's does"
+    );
+    press(cx, window, "escape");
+    assert!(!drawn(cx, window, "popup-menu"));
+
+    // The popover, held open by the focus on the selector: its runtime line
+    // starts with the shape, and what a screen reader hears of it is as it
+    // was, with no word of the shape.
+    tab_to(cx, window, CARD_ID);
+    press(cx, window, "tab");
+    assert!(has_focus(cx, window, CARD_RUNTIME_ID));
+    let description = format!(
+        "dev@build.example. Connected. {}. No readings yet.",
+        daemon_version_text()
+    );
+    assert_eq!(name(cx, window, RUNTIME_INFO_ID), description);
+    assert_eq!(
+        on_frame(cx, window, |window| window
+            .find(CARD_RUNTIME_ID)
+            .description()
+            .map(str::to_owned)),
+        Some(description)
+    );
+    assert!(
+        holds_shape(cx, window, RUNTIME_INFO_ID, Triangle),
+        "the popover's runtime line starts with build box's shape"
+    );
+}
+
+#[gpui_kit::test]
+fn the_compact_card_s_runtime_marker_shows_the_runtime_s_shape(cx: &mut TestAppContext) {
+    use RuntimeShape::{Circle, Triangle};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_owned();
+    let (shells, _) = offline_shells_at(&home, |_| vec![]);
+    let (window, root) = open_with(cx, &home, two_runtimes(), no_remote(&home), shells, false);
+    show(cx, window, &root, &build_box());
+    shell_state(cx, &root).update(cx, |state, cx| {
+        state.set_left_pane_mode(LeftPaneMode::Compact, cx)
+    });
+    frame(cx, window);
+
+    assert!(
+        holds_shape(cx, window, CARD_RUNTIME_MARKER_ID, Triangle),
+        "the runtime marker's dot is build box's shape"
+    );
+    assert!(
+        holds_shape(cx, window, CARD_MARKER_ID, Circle),
+        "the Workspace's marker's dot stays the circle"
+    );
+    // Its popover: the Workspace's name, then the runtime's line, which
+    // starts with the shape. The marker is described by every line after
+    // the name, with no word of the shape.
+    point_at(cx, window, CARD_RUNTIME_MARKER_ID);
+    wait(cx, window, OPEN_DELAY);
+    let lines = popover(cx, window).unwrap_or_else(|| panic!("the popover shows"));
+    assert_eq!(lines[..2], ["Studio", "Runtime: build box"]);
+    assert!(
+        holds_shape(cx, window, RUNTIME_INFO_ID, Triangle),
+        "the popover's runtime line"
+    );
+    assert_eq!(
+        on_frame(cx, window, |window| window
+            .find(CARD_RUNTIME_MARKER_ID)
+            .description()
+            .map(str::to_owned)),
+        Some(format!(
+            "Runtime: build box. dev@build.example. Connected. {}. No readings yet.",
+            daemon_version_text()
+        ))
+    );
+}
+
+#[gpui_kit::test]
+fn the_page_s_runtime_rows_start_with_their_shapes(cx: &mut TestAppContext) {
+    use RuntimeShape::{Circle, Triangle};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().to_owned();
+    let (shells, _) = offline_shells_at(&home, |_| vec![]);
+    let (window, root) = open_with(cx, &home, two_runtimes(), no_remote(&home), shells, false);
+    press(cx, window, "cmd-shift-o");
+    assert!(root.read_with(cx, |root, _| root.page_shown()));
+
+    assert!(
+        holds_shape(cx, window, runtime_row_id(&studio(), STUDIO), Circle),
+        "Laptop's row"
+    );
+    assert!(
+        holds_shape(
+            cx,
+            window,
+            runtime_row_id(&studio(), BUILD_BOX_RUNTIME),
+            Triangle
+        ),
+        "build box's row"
+    );
+    assert!(
+        holds_no_dot(cx, window, runtime_row_id(&studio(), ORBITAL_RUNTIME)),
+        "the kept runtime's row has no shape"
+    );
+    let main = RuntimeId::of_workspace(&WorkspaceId::local());
+    assert!(
+        holds_no_dot(
+            cx,
+            window,
+            runtime_row_id(&WorkspaceId::local(), main.as_str())
+        ),
+        "Main's one row has no shape"
+    );
 }

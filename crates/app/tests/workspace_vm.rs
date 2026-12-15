@@ -204,6 +204,8 @@ fn in_use(
             daemon,
         },
         others: Vec::new(),
+        // The Workspace's one runtime: no shape.
+        shape: None,
         remove_title: String::new(),
         remove_text: String::new(),
         local_folder: None,
@@ -224,6 +226,7 @@ fn kept(workspace: &WorkspaceId, line: &str) -> RuntimeRowVm {
         is_shown: false,
         menu: runtime_menu(false, None, false),
         others: Vec::new(),
+        shape: None,
         remove_title: String::new(),
         remove_text: String::new(),
         local_folder: None,
@@ -3498,6 +3501,96 @@ fn a_runtime_s_shape_shows_only_with_two_usable_runtimes() {
         .unwrap_or_else(|| panic!("Studio's first runtime is usable"));
     assert_eq!(first.shape, RuntimeShape::Square, "kept as read");
     assert_eq!(runtime_shape(lone, &first.id), Circle);
+}
+
+#[test]
+fn the_legend_carries_shapes_only_with_two_usable_runtimes() {
+    use RuntimeShape::{Circle, Triangle};
+    let home = Path::new(HOME);
+    let list = studio_of_three();
+    let workspace = |list: &WorkspaceList, id: &WorkspaceId| -> Workspace {
+        list.get(id)
+            .cloned()
+            .unwrap_or_else(|| panic!("the list holds {}", id.as_str()))
+    };
+    let shapes_of = |rows: &[WorkspaceRowVm], id: &WorkspaceId| -> Vec<Option<RuntimeShape>> {
+        rows.iter()
+            .find(|row| &row.id == id)
+            .unwrap_or_else(|| panic!("a card for {}", id.as_str()))
+            .runtimes
+            .iter()
+            .map(|runtime| runtime.shape)
+            .collect()
+    };
+
+    // One runtime: no shape anywhere.
+    let main = workspace(&list, &WorkspaceId::local());
+    let card = card_vm(
+        &main,
+        "This computer",
+        &Connection::Connected,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(card.shape, None, "the card of one runtime");
+    assert_eq!(selector_vm(&main, &first_shown(&main)), None);
+    let rows = workspace_rows(&list, &WorkspaceId::local(), home);
+    assert_eq!(shapes_of(&rows, &WorkspaceId::local()), [None]);
+
+    // Studio, build box shown: Laptop is the circle, build box the triangle,
+    // and the kept runtime has none.
+    let studio = workspace(&list, &id(STUDIO));
+    let build_box = RuntimeId::parse(BUILD_BOX_RUNTIME)
+        .unwrap_or_else(|| panic!("BUILD_BOX_RUNTIME is a runtime id"));
+    let card = card_vm_at(
+        &studio,
+        &build_box,
+        "build box",
+        &Connection::Connected,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(card.shape, Some(Triangle), "the card shows build box's");
+    let selector =
+        selector_vm(&studio, &build_box).unwrap_or_else(|| panic!("Studio has a selector"));
+    assert_eq!(
+        selector
+            .rows
+            .iter()
+            .map(|row| row.shape)
+            .collect::<Vec<_>>(),
+        [Some(Circle), Some(Triangle), None],
+        "the selector's rows"
+    );
+    let rows = workspace_rows_at(&list, &id(STUDIO), &build_box, home);
+    assert_eq!(
+        shapes_of(&rows, &id(STUDIO)),
+        [Some(Circle), Some(Triangle), None],
+        "Studio's rows on the page"
+    );
+    assert_eq!(shapes_of(&rows, &WorkspaceId::local()), [None], "Main's");
+
+    // One usable runtime beside a kept one: none anywhere, though each
+    // holds a shape in the file.
+    let lone_list = list_of(json!([
+        {"id": STUDIO, "name": "Studio", "runtime": {"kind": "local", "shape": "square"},
+            "more_runtimes": [{"id": ORBITAL_RUNTIME, "kind": "orbital", "shape": "triangle"}]},
+    ]));
+    let lone = workspace(&lone_list, &id(STUDIO));
+    let card = card_vm(
+        &lone,
+        "This computer",
+        &Connection::Connected,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(card.shape, None, "one usable runtime");
+    assert_eq!(selector_vm(&lone, &first_shown(&lone)), None);
+    let rows = workspace_rows(&lone_list, &id(STUDIO), home);
+    assert_eq!(shapes_of(&rows, &id(STUDIO)), [None, None]);
 }
 
 #[test]
