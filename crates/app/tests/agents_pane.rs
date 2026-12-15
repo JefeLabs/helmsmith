@@ -1324,6 +1324,14 @@ fn a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves(cx: &mut Test
             inside(mark),
             "the mark {mark:?} lies inside the row {row:?}"
         );
+        // Neither is cut: the dot keeps its 8 px, and the mark its word.
+        assert_eq!(dot.size.width, px(8.), "the dot keeps its width");
+        let mark_run = run_width(window, cx, "Container", TEXT_XS);
+        assert!(
+            mark.size.width >= mark_run - px(1.),
+            "the mark is {:?} of {mark_run:?}",
+            mark.size.width
+        );
         assert!(name.right() <= program.left(), "the program after the name");
         assert!(
             program.right() <= mark.left(),

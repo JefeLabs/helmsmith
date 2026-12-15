@@ -322,7 +322,8 @@ pub(crate) fn status_dot(style: DotStyle, size: f32, color: Hsla) -> Div; // sam
 /// "dot-<shape>-<fill>", e.g. "dot-circle-half": the id of the child that draws the dot.
 pub fn dot_look_id(shape: RuntimeShape, fill: DotFill) -> ElementId;
 // crates/app/tests/common/ui.rs
-/// The topmost quad over `at`: its border colour when it has a border, else its background.
+/// What the topmost quad that paints over `at` paints there: its border colour within its border's
+/// width of an edge, else its background when not transparent, else the quad below (a path is not seen).
 pub fn paint_at(window: &gpui_kit::Window, at: Point<Pixels>) -> Background;
 /// A quarter of `dot`'s height below its centre: painted in every fill but Ring.
 pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
@@ -347,15 +348,15 @@ pub fn below_centre(dot: Bounds<Pixels>) -> Point<Pixels>;
   - **In `agents_pane.rs`, `each_state_draws_its_own_fill_on_a_circle`:**
     - Set up one runtime, five unselected agents (Idle, Working, Quiet, Done, Dead).
     - Each row's dot holds `dot_look_id(RuntimeShape::Circle, fill)`.
-    - Read `paint_at` at five points of its 8 px box: top (4, 1), upper (4, 3.5), lower (4, 4.5), bottom (4, 7) and side (1, 3.5), in px from the box's top-left.
+    - Read `paint_at` at seven points of its 8 px box: top (4, 1), upper (4, 3.5), lower (4, 4.5), bottom (4, 7) and side (1, 3.5), then above (4, 2.5) and below (4, 5.5) the middle by 1.5 px, which bound Split's band to between 1 and 3 px, in px from the box's top-left.
     - Expected, where T is the state's token (quiet: `token.opacity(0.5)`) and S is the surface (`todays_surface(&native, Region::LeftPane)`):
 
-      | Fill | top | upper | lower | bottom | side |
-      |---|---|---|---|---|---|
-      | Solid | T | T | T | T | T |
-      | Ring | T | S | S | T | T |
-      | Half | T | S | T | T | T |
-      | Split | T | S | S | T | S |
+      | Fill | top | upper | lower | bottom | side | above | below |
+      |---|---|---|---|---|---|---|---|
+      | Solid | T | T | T | T | T | T | T |
+      | Ring | T | S | S | T | T | S | S |
+      | Half | T | S | T | T | T | S | T |
+      | Split | T | S | S | T | S | T | T |
 
     - The same in the compact pane: each marker's dot, with S the marker's disc colour.
     - The same again for Done and Dead after switching to the light theme, as `a_theme_switch_recolors_the_row_accents` switches.
@@ -494,8 +495,8 @@ pub fn intent_cards_for(intents: &[&Intent], agents: &[&Agent], filter: IntentFi
     - Then dispatch, with no frame between, the status holding agy (`held(program_entry(Agy, Ok), HoldReason::Refused, None)`), as `a_warned_program_is_named_in_its_label_and_blocks_an_idle_agent` dispatches after its first frame (`state.update(cx, |state, cx| state.dispatch(Action::ProgramsLoaded(..), cx))`).
     - Next frame: the row holds `dot_look_id(Circle, Split)`, and `paint_at(below_centre(dot))` is `status-error`. Its program's texts are `["agy (held)"]` (`["agy"]` today).
     - Its order (name, program, Container mark) and its card's last line are unchanged.
-  - **In `agents_pane.rs`, `a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves`.** The agents pane tests draw at the default width (240 px), so this one sets the pane to its narrowest, `MIN_LEFT_PANE_WIDTH` (100 px), as `shell_ui.rs`'s `dragging_the_edge_stops_at_both_limits_and_saves_the_final_width` reaches it (a drag far left). The row is an idle container agent with a long name ("Mercury of the long afternoon") whose Codex cannot run:
-    - its dot and its Container mark lie inside the row;
+  - **In `agents_pane.rs`, `a_warned_program_s_words_are_cut_before_the_dot_or_a_mark_moves`.** The agents pane tests draw at the default width (240 px), so this one drags the pane's edge (as `shell_ui.rs`'s `dragging_the_edge_stops_at_both_limits_and_saves_the_final_width` drags it) to 130 px. Not to its narrowest, `MIN_LEFT_PANE_WIDTH` (100 px): there the row's content is 79 px, and the parts of line 1 that are never cut (the 8 px dot, three 6 px gaps and the Container mark, 65 px in the tests' font) take 91 px already, so the mark would end outside the row with nothing left to cut. At 130 px the content is 109 px, which leaves 18 px for the name and the program's words, so both must be cut. The row is an idle container agent with a long name ("Mercury of the long afternoon") whose Codex cannot run:
+    - its dot and its Container mark lie inside the row, and keep their size: the dot is 8 px wide, and the mark no narrower than its word's run less 1 px;
     - the program's text starts after the name ends, and ends before the mark starts;
     - the name and the program's text are each narrower than their runs, so both are cut.
   - **In `chat_ui.rs`, `the_header_dot_follows_a_hold_with_no_frame_drawn`.** A done Earth's tab is open (`reading`).

@@ -583,7 +583,8 @@ const PROGRAM_MUTED_TOKEN: &str = "muted-foreground";
 /// [`PROGRAM_MUTED_TOKEN`] while the defaults are read and name another
 /// program; else not at all.
 fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgramVm> {
-    let token = if programs.warning_of(program).is_some() {
+    let warning = programs.warning_kind_of(program);
+    let token = if warning.is_some() {
         PROGRAM_WARN_TOKEN
     } else if programs.default.is_some_and(|default| default != program) {
         PROGRAM_MUTED_TOKEN
@@ -593,7 +594,7 @@ fn row_program(program: AgentProgram, programs: &RowPrograms) -> Option<RowProgr
     Some(RowProgramVm {
         name: program.name(),
         token,
-        warning: programs.warning_kind_of(program),
+        warning,
     })
 }
 
