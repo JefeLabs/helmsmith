@@ -395,7 +395,7 @@ This removes the whole Workspace; to take one runtime out of a Workspace, see [r
 { "id": "7c0e6c1e-6f0b-4c53-9d0b-1f6f0f5e2a11", "name": "Studio", "runtime": { "kind": "local" } }
 ```
 
-The id is the folder's name exactly, in lower case with its hyphens; the name is any name of 1 to 60 characters. The folder does not record the Workspace's name, but the folders in its `worktrees/` folder name the repositories it had: `<repository>-<8 hex>/` for agents made before working copies, and `intent-<id>/worktree/<repository>/` or `session-<id>/worktree/<repository>/` since. Check the file before you open the app: a file it cannot understand is set aside ([below](#when-the-list-cannot-be-read)). Without a list file at all, write a whole one:
+The id is the folder's name exactly, in lower case with its hyphens; the name is any name of 1 to 60 characters. The folder does not record the Workspace's name, but the folders in its `worktrees/` folder name the repositories it had: `<repository>-<8 hex>/` for agents with no set (those made before working copies among them), and `intent-<id>/worktree/<repository>/` or `session-<id>/worktree/<repository>/` for agents with one. Check the file before you open the app: a file it cannot understand is set aside ([below](#when-the-list-cannot-be-read)). Without a list file at all, write a whole one:
 
 ```json
 { "version": 1, "last_opened": null,
