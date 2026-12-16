@@ -180,11 +180,13 @@ impl Cards {
     /// which the turn's facts may have said already. The folder is the line's
     /// `cwd`, or its parent when the turn's links are made from the set's
     /// folder: the path as the program reported it, so it matches the paths
-    /// its tools give whatever links that path goes through.
+    /// its tools give whatever links that path goes through. A `cwd` with no
+    /// folder above it, or only the empty one, gives none.
     fn init(&mut self, line: &Value) {
         let cwd = str_at(line, "cwd").map(Path::new);
         self.folder = if self.facts.links_from_set {
             cwd.and_then(Path::parent)
+                .filter(|p| !p.as_os_str().is_empty())
         } else {
             cwd
         }
@@ -2024,6 +2026,27 @@ mod tests {
         assert_eq!(links[0].uri, "file:///w/shop-api/README.md");
         // Without the flag the folder is shop-web's copy, and a file outside it makes no link.
         assert!(made(false).is_empty());
+    }
+
+    #[test]
+    fn a_working_folder_of_one_relative_name_gives_no_set_folder() {
+        // Its parent is the empty path, which every path would be inside: no folder, no link.
+        let mut lines = vec![init_line("shop-web", "bypassPermissions")];
+        lines.extend(write_lines(
+            "toolu_fx_202",
+            "/elsewhere/README.md",
+            "# elsewhere\n",
+            "create",
+        ));
+        let events = cards_of_with_lines(
+            &lines,
+            TurnFacts {
+                links_from_set: true,
+                ..TurnFacts::default()
+            },
+        );
+        let links = artifacts_of(&events);
+        assert!(links.is_empty(), "{links:?}");
     }
 
     #[test]

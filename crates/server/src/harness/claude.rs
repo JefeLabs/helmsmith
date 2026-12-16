@@ -1597,4 +1597,35 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn only_a_host_reader_makes_links_from_the_set_and_only_when_its_turn_says_so() {
+        let cmd = command_with(&[]);
+        for (where_, place, from_set) in [
+            ("the host", TurnPlace::Host, true),
+            ("a container", container_place(), false),
+            (
+                "Docker Sandboxes",
+                sandbox_place(SandboxKind::DockerSandboxes),
+                false,
+            ),
+            ("Strands Box", sandbox_place(SandboxKind::StrandsBox), false),
+        ] {
+            let mut req = TurnRequest {
+                place,
+                ..turn(None, None, None)
+            };
+            req.copies.links_from_set = true;
+            assert_eq!(
+                reader_of(&req, &cmd).cards.facts().links_from_set,
+                from_set,
+                "{where_}"
+            );
+            req.copies.links_from_set = false;
+            assert!(
+                !reader_of(&req, &cmd).cards.facts().links_from_set,
+                "{where_}"
+            );
+        }
+    }
 }
