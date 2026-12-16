@@ -105,16 +105,23 @@
 #   `/home/agent`) or the view of `/sources`. git is never given a PATH
 #   recorded under `sources/`: before each `exec … git`, each is copied whole
 #   into a fresh numbered folder `sources-view/<k>/<name>`, which is made
-#   read-only (`chmod -R a-w`; the one before it is made writable again, and
-#   so is this one once git has ended), and `/sources` stands for that view:
-#   a word (or an option's `=value`) `/sources/…`, `/home/agent/…` or a W
-#   there is given git as its folder, and a remote whose address is under
-#   `/sources` is read from the view (git's `insteadOf`). A clone's remotes
-#   whose address is in the view are given back their `/sources/<name>`, as
-#   git inside records them. A write there fails because the folder is
-#   read-only, however it is spelled; git's stderr is passed on with the view
-#   written `/sources`, then, when git failed on the view or on a permission,
-#   `… Read-only file system`. An exec starts a stopped sandbox,
+#   read-only (`chmod -R a-w`) and never made writable again while the
+#   sandbox lives (`rm` makes its folder writable, then removes it; FakeSbx's
+#   drop is the backstop), and `/sources` stands for that view: a word (or an
+#   option's `=value`) `/sources/…`, `/home/agent/…` or a W there is given git
+#   as its folder, and a remote whose address is under `/sources` is read
+#   from the view (git's `insteadOf`). Such a word, value or W with a `..`
+#   part is refused (exit 1, git not run), so none climbs out of the place it
+#   names. A clone's remotes whose address is in the view are given back
+#   their `/sources/<name>`, as git inside records them; an address stored
+#   in any other way keeps the view of the exec that stored it, which stays
+#   read-only. A write there fails because the folder is read-only, however
+#   it is spelled; git's stderr is passed on with the view written
+#   `/sources`, then, when git failed on a view or on a permission,
+#   `… Read-only file system`. The limit: a view is copied with `cp -R`,
+#   links kept as links, so it is no boundary for a link in a source that
+#   points out of it (an absolute link to this computer's repository is
+#   followed there); no test's source holds one. An exec starts a stopped sandbox,
 #   saying so on stderr. Real git runs on local
 #   folders only, with no system file, no global one and a home of its own.
 #   hang           holds a subcommand word (`--version`, `diagnose`, `policy`,
@@ -457,6 +464,7 @@ exec_in_sandbox() {
   [ "$1" = git ] && make_view
   case $work_in in
     /sources|/sources/*|/home/agent|/home/agent/repos/?*)
+      no_climb "$work_in"
       work=$(inside_place "$work_in") ;;
     *)
       if [ -d "$sandboxes/$name/clone" ]; then
@@ -522,8 +530,11 @@ exec_in_sandbox() {
   count=$#
   for a in "$@"; do
     case $a in
-      /sources|/sources/*|/home/agent|/home/agent/*) a=$(inside_place "$a") ;;
+      /sources|/sources/*|/home/agent|/home/agent/*)
+        no_climb "$a"
+        a=$(inside_place "$a") ;;
       --*=/sources|--*=/sources/*|--*=/home/agent|--*=/home/agent/*)
+        no_climb "${a#*=}"
         a="${a%%=*}=$(inside_place "${a#*=}")" ;;
     esac
     set -- "$@" "$a"
@@ -536,40 +547,54 @@ exec_in_sandbox() {
   status=$?
   # What git said, with the view written as the place it stands for.
   sed "s|$sandboxes/$name/sources-view/[0-9][0-9]*|/sources|g" "$err" >&2
-  if [ "$status" != 0 ] && grep -q -e "$view" -e "ermission denied" -e "insufficient permission" "$err"; then
+  if [ "$status" != 0 ] && grep -q -e "$sandboxes/$name/sources-view/" -e "ermission denied" -e "insufficient permission" "$err"; then
     echo "fatal: /sources is mounted read-only: Read-only file system" >&2
   fi
   rm -f "$err"
-  # git inside records the mount as a clone's remote: each remote of a new
-  # clone (at a word after the subcommand, or at a folder named for its
-  # source in the working folder) whose address is in the view.
+  # git inside records the mount as a clone's remote: each remote of the new
+  # clone whose address is in the view. The clone is the last word after the
+  # subcommand that is no option; when that word is the source (in the
+  # view), the clone is the folder git names for it in the working folder.
   if [ "$status" = 0 ] && [ "$sub" = clone ]; then
-    past=false
+    past=false; dest=
     for a in "$@"; do
       if [ "$past" = true ]; then
-        for place in "$a" "$work/$a" "$work/$(basename "$a")"; do
-          [ -d "$place" ] && mount_remotes "$place"
-        done
+        case $a in -*) ;; *) dest=$a ;; esac
+      elif [ "$a" = clone ]; then
+        past=true
       fi
-      [ "$a" = clone ] && past=true
     done
+    case $dest in
+      "$view"|"$view"/*) dest=$work/$(basename -- "$dest") ;;
+      /*) ;;
+      ?*) dest=$work/$dest ;;
+    esac
+    [ -n "$dest" ] && [ -d "$dest" ] && mount_remotes "$dest"
   fi
-  chmod -R u+w "$view" 2>/dev/null
   exit $status
+}
+
+# Refuses a place inside the sandbox that has a `..` part, which could climb
+# out of the folder that stands for it.
+no_climb() {
+  case /$1/ in
+    */../*)
+      echo "fatal: $1: a place inside the sandbox may not climb with .." >&2
+      exit 1 ;;
+  esac
 }
 
 # A fresh read-only view of each recorded source, for this exec only: a new
 # numbered folder under sources-view/ holding a whole copy of each, its
-# files and folders then made read-only. The view before it is made
-# writable again first, so nothing the test's temporary folder holds is
-# left read-only. git is never given the recorded path itself.
+# files and folders then made read-only. No view is made writable again
+# while the sandbox lives, so a path to an earlier view stays read-only.
+# git is never given the recorded path itself.
 make_view() {
   [ -d "$sandboxes/$name/sources" ] || return 0
   views=$sandboxes/$name/sources-view
   mkdir -p "$views"
   n=0
   while [ -d "$views/$((n + 1))" ]; do n=$((n + 1)); done
-  [ "$n" = 0 ] || chmod -R u+w "$views/$n" 2>/dev/null
   while ! mkdir "$views/$((n + 1))" 2>/dev/null; do n=$((n + 1)); done
   view=$views/$((n + 1))
   for recorded in "$sandboxes/$name/sources"/*; do
@@ -656,6 +681,8 @@ case $2 in
     fi
     [ -d "$sandboxes/$4" ] || { echo "error: sandbox $4 not found" >&2; exit 1; }
     stop_sandbox "$4"
+    # Its read-only views are made writable first, so the removal is whole.
+    chmod -R u+w "$sandboxes/$4"
     rm -rf "$sandboxes/$4"
     exit 0 ;;
   --version)

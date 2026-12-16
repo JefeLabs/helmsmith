@@ -1222,6 +1222,32 @@ mod tests {
             crate::git(&clone, &["config", "remote.origin.url"]),
             "/sources/shop-docs"
         );
+        // So does one with an option before its source or after its
+        // destination: the clone is the last word that is no option.
+        for (git, folder) in [
+            (&["clone", "-q", "/sources/shop-docs", "q"][..], "home/q"),
+            (
+                &[
+                    "clone",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/d",
+                    "--quiet",
+                ],
+                "repos/d",
+            ),
+        ] {
+            let cloned = exec("/home/agent", git);
+            assert_eq!(cloned.status.code(), Some(0), "{git:?}");
+            assert!(
+                !String::from_utf8_lossy(&cloned.stderr).contains("basename"),
+                "{git:?}: {}",
+                String::from_utf8_lossy(&cloned.stderr)
+            );
+            assert_eq!(
+                crate::git(&held.join(folder), &["config", "remote.origin.url"]),
+                "/sources/shop-docs"
+            );
+        }
         // A view left read-only (git stopped mid-run) is made writable when
         // the stand-in is dropped, so the temporary folder goes whole.
         fake.set("exec-git-exit", "1");
