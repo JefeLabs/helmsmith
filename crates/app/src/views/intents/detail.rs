@@ -1,6 +1,7 @@
 //! The detail screen: a fixed header (the way back and the state; the slug
 //! and the kind; the title), then one scrolling column with the polish state,
-//! the Markdown body and the review sections, then the error line and the
+//! the intent's repository and the others it works in ([`super::repos`]), the
+//! Markdown body and the review sections, then the error line and the
 //! actions, fixed at the bottom.
 //!
 //! The kind and the title can be changed while the intent is a draft that is
@@ -37,17 +38,20 @@ use gpui_kit::{
     FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, WeakEntity, Window,
 };
-use smithagents_core::ids::IntentId;
+use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::intent::{Intent, IntentKind, IntentState, Patch, Phase};
 
+use super::repos::DETAIL_REPO_ID;
 use super::{Busy, IntentsPane, Paint, Screen, TITLE};
 use crate::intent_vm::{
     body_text, header_editable, intent_state_label, kind_label, polish_failed_text, polishing_text,
     KIND_CHOICES,
 };
 use crate::secrets_vm::sends_to_secrets;
+use crate::view_models::repo_title;
 use crate::views::model_text::{no_image, open_body_link};
 use crate::views::settings::open_secrets_button;
+use crate::working_copies_vm::{still_chosen, with_toggled};
 
 /// Element id of the button back to the list ("Intents").
 pub const DETAIL_BACK_ID: &str = "intent-back";
@@ -171,6 +175,7 @@ impl IntentsPane {
                     .pb_3()
                     .gap_3()
                     .children(self.polish_state(intent, paint, cx))
+                    .children(self.detail_repos(intent, paint, cx))
                     .child(intent_body(DETAIL_BODY_ID, intent, paint.foreground))
                     .children(self.detail_sections(intent, paint, cx)),
             )
@@ -530,6 +535,78 @@ impl IntentsPane {
             self.title_focus.focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// `In {name}` (the intent's repository, muted) over the `Also works in` list, which can be
+    /// changed while the header can and no command is in flight. `None` while the shown runtime
+    /// does not hold the intent's repository, or there is no row.
+    fn detail_repos(
+        &self,
+        intent: &Intent,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let name = self
+            .services
+            .agents
+            .read(cx)
+            .repos()
+            .iter()
+            .find(|repo| repo.id == intent.repo_id)
+            .map(|repo| repo_title(&repo.path))?;
+        let rows = self.also_works_in_rows_for(intent.repo_id, &intent.more_repo_ids, cx);
+        let enabled = header_editable(intent) && self.busy().is_none();
+        let list = self.also_works_in(rows, enabled, Self::tick_more_repo, paint, cx)?;
+        Some(
+            v_flex()
+                .w_full()
+                .gap_1()
+                .child(
+                    Label::new(format!("In {name}"))
+                        .id(DETAIL_REPO_ID)
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(paint.muted_foreground)
+                        .truncate(),
+                )
+                .child(list)
+                .into_any_element(),
+        )
+    }
+
+    /// A tick of `repo`'s box: sends the open intent's other repositories with `repo` added at the
+    /// end or taken out, less the ids no row holds ([`with_toggled`]). A fixed row's tick sends
+    /// nothing. The box moves when the daemon's copy reaches the model.
+    fn tick_more_repo(&mut self, repo: RepoId, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Detail(id) = self.screen else {
+            return;
+        };
+        let Some((primary, chosen)) = self
+            .services
+            .intents
+            .read(cx)
+            .intent(id)
+            .map(|intent| (intent.repo_id, intent.more_repo_ids.clone()))
+        else {
+            return;
+        };
+        let rows = self.also_works_in_rows_for(primary, &chosen, cx);
+        let list = with_toggled(&chosen, &rows, repo);
+        if list == still_chosen(&chosen, &rows) {
+            return;
+        }
+        tracing::debug!(count = list.len(), "an intent's other repositories sent");
+        let patch = Patch {
+            more_repo_ids: Some(list),
+            ..Default::default()
+        };
+        self.command(
+            Busy::Repos,
+            move |commands| commands.update_intent(id, patch),
+            |_, _, _, _| {},
+            window,
+            cx,
+        );
     }
 
     fn retry_polish(&mut self, id: IntentId, window: &mut Window, cx: &mut Context<Self>) {

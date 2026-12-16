@@ -1,7 +1,7 @@
 //! Headless checks of the Intents pane's detail screen: the header (state,
 //! slug, kind, title) and its two edits, the Markdown body, the polishing and
-//! polish-failed states, and what happens to a command still in flight when
-//! the user leaves its screen. Commands go to `FakeIntents`, so no daemon
+//! polish-failed states, the other repositories the intent works in, and
+//! what happens to a command still in flight when the user leaves its screen. Commands go to `FakeIntents`, so no daemon
 //! runs; the model changes only when the test dispatches the daemon's copy.
 //!
 //! The body is a `TextView`, whose text a test cannot read: the view draws
@@ -18,6 +18,7 @@ mod common;
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::hosts::git_repo;
 use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
@@ -25,19 +26,26 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
 use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
 use smithagents_app::intent_vm::{polish_failed_text, SectionKind, KIND_CHOICES};
-use smithagents_app::model::Action;
+use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::{RightView, ShellState};
 use smithagents_app::view_models::{SettingsSection, DAEMON_SILENT_TEXT};
 use smithagents_app::views::intents::{
-    intent_card_id, kind_item_id, section_header_id, Busy, IntentsPane, Screen, DETAIL_BACK_ID,
-    DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_SCROLL_ID, DETAIL_SLUG_ID, DETAIL_STATE_ID,
-    DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, INTENT_ERROR_ID, INTENT_LIST_ID, POLISHING_ID,
-    POLISH_FAILED_ID, POLISH_SECRETS_ID, RETRY_ID, SEND_ID,
+    also_works_in_item_id, intent_card_id, kind_item_id, section_header_id, Busy, IntentsPane,
+    Screen, ALSO_WORKS_IN_ID, DETAIL_BACK_ID, DETAIL_BODY_ID, DETAIL_KIND_ID, DETAIL_REPO_ID,
+    DETAIL_SCROLL_ID, DETAIL_SLUG_ID, DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID,
+    INTENT_ERROR_ID, INTENT_LIST_ID, POLISHING_ID, POLISH_FAILED_ID, POLISH_SECRETS_ID, RETRY_ID,
+    SEND_ID,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::intent::{Intent, IntentKind, IntentState, Patch, Phase};
+use smithagents_app::working_copies_vm::ALSO_WORKS_IN;
+use smithagents_core::agent::{Isolation, Repo};
+use smithagents_core::feedback::FeedbackSettings;
+use smithagents_core::ids::RepoId;
+use smithagents_core::intent::{
+    AgentDefaults, Intent, IntentKind, IntentState, IsolationSettings, Patch, Phase,
+};
 
 /// The shell with the Intents pane on screen.
 struct Opened {
@@ -55,11 +63,21 @@ fn open_list(
     intents: Vec<Intent>,
     command_timeout: Option<Duration>,
 ) -> Opened {
+    open_model(cx, model_with(intents, vec![], vec![]), command_timeout)
+}
+
+/// Opens the shell on `model` with the given command timeout (the shell's
+/// default without one), and shows the Intents list.
+fn open_model(
+    cx: &mut TestAppContext,
+    model: ShellModel,
+    command_timeout: Option<Duration>,
+) -> Opened {
     let fake = Rc::new(FakeIntents::default());
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
-            model: model_with(intents, vec![], vec![]),
+            model,
             intent_commands: Some(fake.clone()),
             clock: Some(fixed_clock("2026-11-26T10:15:00-08:00")),
             command_timeout,
@@ -1088,4 +1106,320 @@ fn a_command_finishing_after_its_screen_is_left_stays_off_the_new_screen(cx: &mu
     frame(cx, window);
     assert_eq!(error_line(cx, window).as_deref(), Some(DAEMON_SILENT_TEXT));
     assert_eq!(calls(&opened).len(), 3);
+}
+
+// ---- Also works in -----------------------------------------------------------
+
+/// The daemon's sentence when it refuses an intent's other repositories.
+const INVALID_REPOSITORIES_TEXT: &str = "The other repositories of an intent must be repositories \
+    of this runtime with source control, other than its own, each named once, at most 30.";
+
+/// `shop-web`, `shop-api`, `shop-docs` (a plain folder) and `shop-meta`, at
+/// `/path/to/<name>`.
+fn shop_repos() -> (Repo, Repo, Repo, Repo) {
+    let docs = Repo {
+        source_control: None,
+        ..git_repo(RepoId::new(), "/path/to/shop-docs")
+    };
+    (
+        git_repo(RepoId::new(), "/path/to/shop-web"),
+        git_repo(RepoId::new(), "/path/to/shop-api"),
+        docs,
+        git_repo(RepoId::new(), "/path/to/shop-meta"),
+    )
+}
+
+/// A worktree default with no sandbox: new agents get working copies.
+fn worktree() -> AgentDefaults {
+    AgentDefaults {
+        isolation: IsolationSettings {
+            default: Isolation::Worktree,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    }
+}
+
+/// As [`open_detail`], with `repos` in the model and, when given, the
+/// feedback settings naming `meta` and the agent defaults loaded.
+fn open_detail_in(
+    cx: &mut TestAppContext,
+    intent: &Intent,
+    repos: Vec<Repo>,
+    meta: Option<RepoId>,
+    defaults: Option<AgentDefaults>,
+) -> Opened {
+    let mut model = model_with(vec![intent.clone()], vec![], repos);
+    if let Some(meta) = meta {
+        model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
+            meta_repo_id: Some(meta),
+        }));
+    }
+    if let Some(defaults) = defaults {
+        model.apply(Action::AgentDefaultsLoaded(defaults));
+    }
+    let opened = open_model(cx, model, None);
+    click(cx, opened.window, intent_card_id(intent.id));
+    assert_eq!(screen(cx, &opened), Screen::Detail(intent.id));
+    opened
+}
+
+/// The box of each repository of `rows`, in that order: its name, whether it
+/// is ticked, and whether it is disabled; `None` for a box not drawn.
+fn boxes(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    rows: &[RepoId],
+) -> Vec<Option<(Option<String>, bool, bool)>> {
+    with_window(cx, window, |window, _| {
+        rows.iter()
+            .map(|repo| {
+                window.try_find(also_works_in_item_id(*repo)).map(|found| {
+                    (
+                        found.label().map(str::to_owned),
+                        found.checked() == Some(true),
+                        found.disabled() == Some(true),
+                    )
+                })
+            })
+            .collect()
+    })
+}
+
+/// A drawn box of [`boxes`].
+fn drawn(label: &str, ticked: bool, disabled: bool) -> Option<(Option<String>, bool, bool)> {
+    Some((Some(label.to_owned()), ticked, disabled))
+}
+
+fn more_repos_patch(list: Vec<RepoId>) -> Patch {
+    Patch {
+        more_repo_ids: Some(list),
+        ..Default::default()
+    }
+}
+
+#[gpui_kit::test]
+fn the_detail_lists_the_other_repositories_with_meta_ticked_and_fixed(cx: &mut TestAppContext) {
+    let (web, api, docs, meta) = shop_repos();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let opened = open_detail_in(
+        cx,
+        &draft,
+        vec![web.clone(), api.clone(), docs.clone(), meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    let window = opened.window;
+    assert_eq!(
+        label_of(cx, window, DETAIL_REPO_ID).as_deref(),
+        Some("In shop-web")
+    );
+    assert_eq!(
+        label_of(cx, window, ALSO_WORKS_IN_ID).as_deref(),
+        Some(ALSO_WORKS_IN)
+    );
+    assert_eq!(
+        boxes(cx, window, &[api.id, meta.id]),
+        [
+            drawn("shop-api", false, false),
+            drawn("shop-meta (META, always included)", true, true),
+        ]
+    );
+    assert!(!is_drawn(cx, window, also_works_in_item_id(docs.id)));
+    assert!(!is_drawn(cx, window, also_works_in_item_id(web.id)));
+}
+
+#[gpui_kit::test]
+fn a_tick_sends_the_list_with_that_repository_and_moves_on_the_daemon_s_copy(
+    cx: &mut TestAppContext,
+) {
+    let (web, api, docs, meta) = shop_repos();
+    let gone = RepoId::new();
+    let draft = Intent {
+        repo_id: web.id,
+        more_repo_ids: vec![meta.id, gone],
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let opened = open_detail_in(
+        cx,
+        &draft,
+        vec![web, api.clone(), docs, meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    let window = opened.window;
+    assert_eq!(
+        boxes(cx, window, &[api.id, meta.id]),
+        [
+            drawn("shop-api", false, false),
+            drawn("shop-meta", true, false)
+        ],
+        "a META the intent names is an ordinary ticked row"
+    );
+    click(cx, window, also_works_in_item_id(api.id));
+    assert_eq!(
+        calls(&opened),
+        [IntentCall::Update(
+            draft.id,
+            more_repos_patch(vec![meta.id, api.id])
+        )]
+    );
+    assert_eq!(busy(cx, &opened), Some(Busy::Repos));
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, true)],
+        "nothing moves before the daemon's copy, and no box changes while it is sent"
+    );
+    let next = changed(&draft, |i| i.more_repo_ids = vec![meta.id, api.id]);
+    opened.fake.answer(Ok(next.clone()));
+    upsert(cx, &opened, &next);
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, false)]
+    );
+
+    // Unticking the named META un-names it; the planner then adds it as it
+    // does to every intent.
+    click(cx, window, also_works_in_item_id(meta.id));
+    assert_eq!(
+        calls(&opened)[1],
+        IntentCall::Update(draft.id, more_repos_patch(vec![api.id])),
+        "the list without META"
+    );
+    let last = changed(&next, |i| i.more_repo_ids = vec![api.id]);
+    opened.fake.answer(Ok(last.clone()));
+    upsert(cx, &opened, &last);
+    assert_eq!(
+        boxes(cx, window, &[meta.id]),
+        [drawn("shop-meta (META, always included)", true, true)],
+        "fixed again"
+    );
+    click(cx, window, also_works_in_item_id(meta.id));
+    assert_eq!(calls(&opened).len(), 2, "the fixed row's box sends nothing");
+}
+
+#[gpui_kit::test]
+fn while_new_agents_get_no_set_meta_is_a_row_as_any_other(cx: &mut TestAppContext) {
+    let (web, api, docs, meta) = shop_repos();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let repos = vec![web, api, docs, meta.clone()];
+    let container = AgentDefaults {
+        isolation: IsolationSettings {
+            default: Isolation::Container,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    };
+    let opened = open_detail_in(cx, &draft, repos.clone(), Some(meta.id), Some(container));
+    assert_eq!(
+        boxes(cx, opened.window, &[meta.id]),
+        [drawn("shop-meta", false, false)]
+    );
+    click(cx, opened.window, also_works_in_item_id(meta.id));
+    assert_eq!(
+        calls(&opened),
+        [IntentCall::Update(
+            draft.id,
+            more_repos_patch(vec![meta.id])
+        )],
+        "its tick sends its id"
+    );
+
+    // With no defaults loaded yet, META's row is as any other too.
+    let opened = open_detail_in(cx, &draft, repos, Some(meta.id), None);
+    assert_eq!(
+        boxes(cx, opened.window, &[meta.id]),
+        [drawn("shop-meta", false, false)]
+    );
+}
+
+#[gpui_kit::test]
+fn the_list_cannot_be_changed_while_the_intent_cannot(cx: &mut TestAppContext) {
+    let (web, api, docs, meta) = shop_repos();
+    let sent = Intent {
+        repo_id: web.id,
+        more_repo_ids: vec![api.id],
+        ..intent("fix-login", IntentState::Sent, Phase::Review)
+    };
+    let opened = open_detail_in(
+        cx,
+        &sent,
+        vec![web, api.clone(), docs, meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    assert_eq!(
+        boxes(cx, opened.window, &[api.id]),
+        [drawn("shop-api", true, true)]
+    );
+    click(cx, opened.window, also_works_in_item_id(api.id));
+    assert!(calls(&opened).is_empty(), "a disabled box sends nothing");
+}
+
+#[gpui_kit::test]
+fn a_refused_list_says_the_daemon_s_sentence(cx: &mut TestAppContext) {
+    let (web, api, docs, meta) = shop_repos();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let opened = open_detail_in(
+        cx,
+        &draft,
+        vec![web, api.clone(), docs, meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    let window = opened.window;
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)]
+    );
+    click(cx, window, also_works_in_item_id(api.id));
+    assert_eq!(calls(&opened).len(), 1);
+    opened.fake.answer(Err(FakeIntents::api_error(
+        400,
+        "invalid_repositories",
+        INVALID_REPOSITORIES_TEXT,
+    )));
+    frame(cx, window);
+    assert_eq!(
+        label_of(cx, window, INTENT_ERROR_ID).as_deref(),
+        Some(INVALID_REPOSITORIES_TEXT)
+    );
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)]
+    );
+}
+
+#[gpui_kit::test]
+fn a_runtime_with_no_other_repository_shows_no_list(cx: &mut TestAppContext) {
+    let (web, api, _, meta) = shop_repos();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let opened = open_detail_in(cx, &draft, vec![web.clone()], None, Some(worktree()));
+    assert!(!is_drawn(cx, opened.window, DETAIL_REPO_ID));
+    assert!(!is_drawn(cx, opened.window, ALSO_WORKS_IN_ID));
+
+    // An intent whose repository this runtime does not hold.
+    let elsewhere = intent("fix-login", IntentState::Draft, Phase::Review);
+    let opened = open_detail_in(
+        cx,
+        &elsewhere,
+        vec![web, api.clone(), meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    assert!(!is_drawn(cx, opened.window, DETAIL_REPO_ID));
+    assert!(!is_drawn(cx, opened.window, ALSO_WORKS_IN_ID));
+    assert!(!is_drawn(cx, opened.window, also_works_in_item_id(api.id)));
 }

@@ -3,8 +3,9 @@
 //! ([`ShellState::right_entry`]).
 //!
 //! The pane shows one [`Screen`] at a time: the list ([`list`]), the create
-//! screen ([`create`]) or an intent's detail ([`detail`], with its review
-//! sections in [`sections`] and its actions in [`actions`]). The filter, the
+//! screen ([`create`]) or an intent's detail ([`detail`], with its other
+//! repositories in [`repos`], its review sections in [`sections`] and its
+//! actions in [`actions`]). The filter, the
 //! create screen's text and which detail sections are open live in the pane,
 //! so they reset when the app restarts.
 //!
@@ -30,6 +31,7 @@ mod actions;
 mod create;
 mod detail;
 mod list;
+mod repos;
 mod sections;
 
 pub use actions::{
@@ -52,6 +54,7 @@ pub use detail::{
     DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, POLISHING_ID, POLISH_FAILED_ID,
     POLISH_SECRETS_ID, RETRY_ID,
 };
+pub use repos::{also_works_in_item_id, ALSO_WORKS_IN_ID, DETAIL_REPO_ID};
 pub use sections::{
     item_card_id, item_confirm_id, item_edit_id, item_input_id, item_skip_id, question_card_id,
     question_option_id, question_skip_id, section_counter_id, section_header_id, section_status_id,
@@ -173,6 +176,8 @@ pub enum Busy {
     PullRequest,
     /// An idea intent's "Create implementation intent".
     Implementation,
+    /// The intent's other repositories.
+    Repos,
 }
 
 pub struct IntentsPane {

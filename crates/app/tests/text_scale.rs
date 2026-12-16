@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use common::agent_tools::FakeAgentTools;
 use common::hosts::git_repo;
-use common::intents::{intent, model_with};
+use common::intents::{intent, model_with, FakeIntents};
 use common::programs::{held, program_entry, status_of};
 use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
 use futures::future::LocalBoxFuture;
@@ -47,7 +47,9 @@ use smithagents_app::views::agents::{
     LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
-use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
+use smithagents_app::views::intents::{
+    also_works_in_item_id, intent_card_id, CARD_META_ID, DETAIL_SCROLL_ID, INTENT_LIST_ID,
+};
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
     picture_half_id, picture_part_id, repo_meta_copy_id, PicturePart, THEME_OPTIONS_ID,
@@ -56,7 +58,7 @@ use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_V
 use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
-use smithagents_app::working_copies_vm::META_HOLDS_A_COPY;
+use smithagents_app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{
@@ -1024,7 +1026,7 @@ impl AgentCommands for HeldCreates {
 /// Opens the shell on `model`, its agent commands answered by [`HeldCreates`], then sets the
 /// text scale to `scale` through the Settings path.
 fn open_held_at(cx: &mut TestAppContext, model: ShellModel, scale: f64) -> WindowHandle<Root> {
-    let (window, shell) = open_shell_options(
+    open_options_at(
         cx,
         ShellOptions {
             model,
@@ -1032,8 +1034,17 @@ fn open_held_at(cx: &mut TestAppContext, model: ShellModel, scale: f64) -> Windo
             connection_info: Some(fake_connection()),
             ..Default::default()
         },
-        (1200., 800.),
-    );
+        scale,
+    )
+}
+
+/// Opens the shell with `options`, then sets the text scale to `scale` through the Settings path.
+fn open_options_at(
+    cx: &mut TestAppContext,
+    options: ShellOptions,
+    scale: f64,
+) -> WindowHandle<Root> {
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
     let state = shell.read_with(cx, |shell, _| shell.state().clone());
     state.update(cx, |state, cx| {
         let mut settings = state.appearance_settings().clone();
@@ -1191,6 +1202,102 @@ fn settings_meta_line_wraps_in_the_settings_pane_at_the_largest_text(cx: &mut Te
         assert!(
             drawn >= lines,
             "the line needs {lines} lines of {line:?} ({needed:?} in {bounds:?}) and is drawn on \
+             {drawn}: it is cut, not wrapped"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// `text_sm`, in rems: the size of a small checkbox's label.
+const TEXT_SM: f32 = 0.875;
+
+/// At the largest text, META's fixed row in an intent's `Also works in`, whose name is 120
+/// characters with no space, wraps inside the detail's scrolling column: each text it paints lies
+/// inside the column's width, and it is drawn on no fewer lines than its text needs. One line is
+/// the height of `shop-api`'s row, a box of the same list whose name fits one line.
+#[gpui_kit::test]
+fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    let name = "shop-meta-".repeat(12);
+    let web = git_repo(RepoId::new(), "/path/to/shop-web");
+    let api = git_repo(RepoId::new(), "/path/to/shop-api");
+    let meta = git_repo(RepoId::new(), &format!("/path/to/{name}"));
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let mut model = model_with(
+        vec![draft.clone()],
+        vec![],
+        vec![web, api.clone(), meta.clone()],
+    );
+    model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
+        meta_repo_id: Some(meta.id),
+    }));
+    // A worktree default with no sandbox: new agents get working copies, so META's row is fixed.
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    let window = open_options_at(
+        cx,
+        ShellOptions {
+            model,
+            updater: Some(Rc::new(UpdateAvailable)),
+            connection_info: Some(fake_connection()),
+            intent_commands: Some(Rc::new(FakeIntents::default())),
+            ..Default::default()
+        },
+        LARGEST,
+    );
+    for id in [RailEntry::Intents.element_id(), intent_card_id(draft.id)] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+        cx.run_until_parked();
+    }
+    let label = meta_row_label(&name);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let column = window.find(DETAIL_SCROLL_ID).bounds();
+        let id = also_works_in_item_id(meta.id);
+        let Some(row) = window.try_find(id.clone()) else {
+            panic!("META's row is not drawn");
+        };
+        assert_eq!(row.label(), Some(label.as_str()), "META's fixed row");
+        let texts = texts_within(window, &id);
+        assert!(!texts.is_empty(), "the row paints no text");
+        for (text, painted) in &texts {
+            assert!(
+                painted.left() >= column.left() - px(0.01)
+                    && painted.right() <= column.right() + px(0.01),
+                "{text:?} ({painted:?}) is not inside the scrolling column's width ({column:?})"
+            );
+        }
+        let one = texts_within(window, &also_works_in_item_id(api.id));
+        let [(api_text, api_box)] = one.as_slice() else {
+            panic!("shop-api's row paints one text: {one:?}");
+        };
+        assert!(
+            run_width(window, cx, api_text, TEXT_SM) < api_box.size.width,
+            "{api_text:?} fits one line: {api_box:?}"
+        );
+        let line = api_box.size.height;
+        let Some((_, painted)) = texts.iter().find(|(text, _)| *text == label) else {
+            panic!("META's row paints its label: {texts:?}");
+        };
+        let needed = run_width(window, cx, &label, TEXT_SM);
+        let lines = ((needed - px(0.5)) / painted.size.width).ceil().max(1.);
+        assert!(
+            lines >= 2.,
+            "the row needs {lines} lines ({needed:?} in {painted:?}): it does not test a wrap"
+        );
+        let drawn = (painted.size.height / line).round();
+        assert!(
+            (painted.size.height - line * drawn).abs() <= px(0.5),
+            "the row's box is not a whole number of lines of {line:?}: {painted:?}"
+        );
+        assert!(
+            drawn >= lines,
+            "the row needs {lines} lines of {line:?} ({needed:?} in {painted:?}) and is drawn on \
              {drawn}: it is cut, not wrapped"
         );
     })
