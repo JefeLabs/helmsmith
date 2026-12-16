@@ -6,7 +6,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use smithagents_core::agent::{Agent, AgentCopy};
+use smithagents_core::agent::{Agent, AgentCopy, AgentProgram};
 use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::git;
 use smithagents_server::harness::TurnCopies;
@@ -628,9 +628,40 @@ async fn a_settings_file_that_cannot_be_written_ends_the_turn_before_the_program
         fx.harness.requests().is_empty(),
         "the program was given the turn"
     );
-    assert_eq!(replies.len(), 1, "{replies:?}");
-    assert!(
-        replies[0].starts_with("Agent process failed: failed to spawn harness process: "),
-        "{replies:?}"
+    // The sentence alone: no error's text reaches the chat.
+    assert_eq!(
+        replies,
+        ["Agent process failed: Could not prepare this turn's Claude Code settings, so the turn did not start."]
     );
+}
+
+/// Only Claude Code reads the gathered rules: another program's turn of a set gets no
+/// settings file and no deny notice, which would tell the person something that does not
+/// apply, and is still given the other folders.
+#[tokio::test]
+async fn an_agy_turn_gathers_no_deny_rules_and_says_nothing_of_them() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    commit_file(
+        &api.path,
+        ".claude/settings.json",
+        r#"{"permissions":{"deny":["Bash(rm*)","Bash(("]}}"#,
+    );
+    let agent = fx
+        .agents
+        .create_agent_with_program(web.id, None, Some(AgentProgram::Agy), None)
+        .await
+        .unwrap();
+    assert!(agent.has_set);
+
+    let req = fx.first_turn(agent.id).await;
+
+    assert_eq!(req.program, AgentProgram::Agy);
+    assert_eq!(req.copies.add_dirs.len(), 1);
+    assert!(req.copies.deny.is_empty());
+    assert_eq!(req.copies.settings_file, None);
+    assert!(fx.notices_of(agent.id).await.is_empty());
+    let dir = fx.paths.turn_settings_dir();
+    assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
 }

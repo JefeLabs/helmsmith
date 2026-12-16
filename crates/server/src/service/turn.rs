@@ -10,7 +10,7 @@ use crate::copy_settings::{gather_deny, Gathered, OtherCopy};
 use crate::events::DeltaItem;
 use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::harness::turn_settings::TurnSettingsFile;
-use crate::harness::{HarnessError, TurnCopies, TurnPlace};
+use crate::harness::{TurnCopies, TurnPlace};
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
 use crate::sandbox::SandboxTurnEnd;
 use crate::store::{unit_of, NewMessage};
@@ -22,6 +22,14 @@ pub const DENY_RULES_UNREAD: &str =
 /// The line the turn's start carries for each copy in `Gathered::partial`.
 pub const DENY_RULES_PARTIAL: &str =
     "Some of {name}'s Claude Code deny rules could not be read, so they do not apply to this turn.";
+/// The failure of a turn whose settings file could not be written: the program never starts
+/// without the rules gathered for it.
+pub const TURN_SETTINGS_UNWRITTEN: &str =
+    "Could not prepare this turn's Claude Code settings, so the turn did not start.";
+
+/// A turn's settings file could not be written ([`TURN_SETTINGS_UNWRITTEN`]); the error's
+/// kind is logged where it happened.
+struct SettingsUnwritten;
 
 impl AgentService {
     /// Records the user's message and starts a turn, returning the message.
@@ -701,7 +709,7 @@ impl AgentService {
         agent: &Agent,
         place: &TurnPlace,
         fence: MessageId,
-    ) -> Result<Result<(PathBuf, TurnCopies), HarnessError>, ServiceError> {
+    ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
         let start = if matches!(place, TurnPlace::Host) && agent.has_set {
             self.inner.store.agent_start_copy(agent.id).await?
         } else {
@@ -717,16 +725,16 @@ impl AgentService {
     /// `unread` and `partial` before it returns. Kept out of `drive_turn`, which only calls it.
     ///
     /// Each other copy whose folder is there now is given beside the start copy, and the
-    /// turn's links are made from the set's folder. The other copies' deny rules, but META's,
-    /// are gathered ([`gather_deny`]) into a file of the turn's own; a file that cannot be
-    /// written is the inner error, so the program never runs without the rules gathered for
-    /// it.
+    /// turn's links are made from the set's folder. For a Claude Code agent alone, the other
+    /// copies' deny rules, but META's, are gathered ([`gather_deny`]) into a file of the
+    /// turn's own; a file that cannot be written is the inner error, so the program never runs
+    /// without the rules gathered for it.
     async fn turn_copies(
         &self,
         agent: &Agent,
         fence: &MessageId,
         start: Option<&str>,
-    ) -> Result<Result<TurnCopies, HarnessError>, ServiceError> {
+    ) -> Result<Result<TurnCopies, SettingsUnwritten>, ServiceError> {
         let Some(start) = start else {
             return Ok(Ok(TurnCopies::default()));
         };
@@ -737,15 +745,20 @@ impl AgentService {
                 add_dirs.push(folder);
             }
         }
-        let others = self.others_to_gather(agent, start).await?;
-        let gathered = gather_deny(&others).await;
-        self.tell_deny_rules(agent.id, *fence, &others, &gathered)
-            .await?;
         let mut copies = TurnCopies {
             add_dirs,
             links_from_set: true,
             ..TurnCopies::default()
         };
+        // Only Claude Code reads the gathered rules: another program's turn is told nothing
+        // of them, which would not apply to it.
+        if agent.program != AgentProgram::ClaudeCode {
+            return Ok(Ok(copies));
+        }
+        let others = self.others_to_gather(agent, start).await?;
+        let gathered = gather_deny(&others).await;
+        self.tell_deny_rules(agent.id, *fence, &others, &gathered)
+            .await?;
         if gathered.deny.is_empty() {
             return Ok(Ok(copies));
         }
@@ -759,7 +772,7 @@ impl AgentService {
             }
             Err(e) => {
                 tracing::warn!(agent_id = %agent.id, kind = ?e.kind(), "the turn's settings file was not written");
-                Ok(Err(HarnessError::Spawn(e)))
+                Ok(Err(SettingsUnwritten))
             }
         }
     }
@@ -885,9 +898,10 @@ impl AgentService {
         let (cwd, copies) = match self.turn_folders_of(&agent, &place, message_id).await? {
             Ok(folders) => folders,
             // As a program that could not be started ends its turn.
-            Err(e) => {
-                let reason = masker.mask(&e.to_string());
-                return self.record_failure(id, message_id, None, &reason).await;
+            Err(SettingsUnwritten) => {
+                return self
+                    .record_failure(id, message_id, None, TURN_SETTINGS_UNWRITTEN)
+                    .await;
             }
         };
         let request = TurnRequest {
