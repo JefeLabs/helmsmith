@@ -138,7 +138,6 @@ fn test_config<I: IntoIterator<Item = (OsString, OsString)>>(
 /// A test's world: the stand-in `sbx` and the adapter's configuration, all
 /// under the target folder.
 struct T {
-    _dir: tempfile::TempDir,
     sbx: FakeSbx,
     config: SbxConfig,
     /// The daemon's own folders, as `config` holds them.
@@ -149,6 +148,9 @@ struct T {
     repo: PathBuf,
     /// The person's home as sbx is told it: invented, never made.
     user_home: PathBuf,
+    /// Last, so that it is removed after the stand-in's drop has made its
+    /// read-only views writable again.
+    _dir: tempfile::TempDir,
 }
 
 impl T {
@@ -893,25 +895,55 @@ async fn another_repository_is_checked_as_the_agent_s_own_is() {
     assert!(state::read(&t.paths, agent.id).await.is_none());
 }
 
-#[tokio::test]
-async fn the_sources_inside_a_sandbox_are_never_written() {
-    let t = T::with_repo();
+/// A sandbox made for a set with `shop-api`, whose `main` holds a file `a`
+/// in two versions, beside a file git does not track: the repository on this
+/// computer and the sandbox's name.
+async fn a_sandbox_with_shop_api(t: &T) -> (PathBuf, String) {
     let api = t.with_other_repo("shop-api");
+    for text in ["one\n", "two\n"] {
+        std::fs::write(api.join("a"), text).unwrap_or_else(|e| panic!("{e}"));
+        t.git_in(&api, &["add", "a"]);
+        t.git_in(&api, &["commit", "-m", text.trim()]);
+    }
+    std::fs::write(api.join("untracked"), "kept\n").unwrap_or_else(|e| panic!("{e}"));
     let agent = t.set_agent(&[("shop-api", &api)]);
     make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
         .await
         .unwrap_or_else(|e| panic!("the sandbox was not made: {e:?}"));
-    let name = sandbox_name(&t.paths.home, agent.id);
-    let refs = || t.git_in(&api, &["for-each-ref", "--format=%(refname) %(objectname)"]);
-    let before = refs();
-    let exec = |work: &str, git: &[&str]| {
-        std::process::Command::new(t.sbx.file())
-            .args(["--no-input", "exec", "-w", work, name.as_str(), "--", "git"])
-            .args(git)
-            .output()
-            .unwrap_or_else(|e| panic!("the stand-in did not start: {e}"))
+    (api, sandbox_name(&t.paths.home, agent.id))
+}
+
+/// git run inside the sandbox `name`, in `work`.
+fn git_inside(t: &T, name: &str, work: &str, git: &[&str]) -> std::process::Output {
+    std::process::Command::new(t.sbx.file())
+        .args(["--no-input", "exec", "-w", work, name, "--", "git"])
+        .args(git)
+        .output()
+        .unwrap_or_else(|e| panic!("the stand-in did not start: {e}"))
+}
+
+/// Where `shop-api` is cloned inside its sandbox.
+const SHOP_API_INSIDE: &str = "/home/agent/repos/shop-api";
+
+#[tokio::test]
+async fn the_sources_inside_a_sandbox_are_never_written() {
+    let t = T::with_repo();
+    let (api, name) = a_sandbox_with_shop_api(&t).await;
+    // The repository on this computer: its refs, its files, its status.
+    let host = || {
+        let read = |file: &str| {
+            std::fs::read_to_string(api.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+        };
+        (
+            t.git_in(&api, &["for-each-ref", "--format=%(refname) %(objectname)"]),
+            read("a"),
+            read("untracked"),
+            t.git_in(&api, &["status", "--porcelain"]),
+        )
     };
-    let inside = "/home/agent/repos/shop-api";
+    let before = host();
+    let exec = |work: &str, git: &[&str]| git_inside(&t, &name, work, git);
+    let inside = SHOP_API_INSIDE;
     // The clone's origin is the read-only mount, as git inside records it.
     let origin = exec(inside, &["config", "remote.origin.url"]);
     assert_eq!(
@@ -920,24 +952,113 @@ async fn the_sources_inside_a_sandbox_are_never_written() {
     );
     // A fetch from it reads.
     assert_eq!(exec(inside, &["fetch", "origin"]).status.code(), Some(0));
-    // A push to it, and a commit in it, are refused.
     let mut commit = IDENTITY.to_vec();
     commit.extend(["commit", "--allow-empty", "-m", "inside"]);
     assert_eq!(exec(inside, &commit).status.code(), Some(0));
-    let pushed = exec(inside, &["push", "origin", "HEAD:refs/heads/pushed"]);
-    assert_eq!(pushed.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&pushed.stderr).contains("Read-only file system"));
+    // Every write to it fails, however it is spelled, and the repository on
+    // this computer is as it was.
     let mut written = vec!["-C", "/sources/shop-api"];
     written.extend(IDENTITY);
     written.extend(["commit", "--allow-empty", "-m", "written"]);
-    let committed = exec("/home/agent", &written);
-    assert_eq!(committed.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&committed.stderr).contains("Read-only file system"));
-    assert_eq!(
-        refs(),
-        before,
-        "the repository on this computer was written"
+    let writes: [(&str, Vec<&str>); 5] = [
+        (inside, vec!["push", "origin", "HEAD:refs/heads/pushed"]),
+        ("/home/agent", written),
+        (
+            "/home/agent",
+            vec!["-C", inside, "push", "origin", "HEAD:refs/heads/p16"],
+        ),
+        (
+            inside,
+            vec![
+                "--work-tree",
+                "/sources/shop-api",
+                "checkout",
+                "HEAD~2",
+                "--",
+                "a",
+            ],
+        ),
+        (
+            inside,
+            vec![
+                "-c",
+                "remote.origin.url=/sources/shop-api",
+                "push",
+                "origin",
+                "HEAD:refs/heads/p17",
+            ],
+        ),
+    ];
+    for (work, git) in &writes {
+        let ran = exec(work, git);
+        assert_eq!(
+            host(),
+            before,
+            "{git:?} wrote the repository on this computer"
+        );
+        assert!(!ran.status.success(), "{git:?} was let through");
+        assert!(
+            String::from_utf8_lossy(&ran.stderr).contains("Read-only file system"),
+            "{git:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_lost_clone_is_remade_from_the_repository_as_it_is_now() {
+    let t = T::with_repo();
+    let (api, name) = a_sandbox_with_shop_api(&t).await;
+    let exec = |work: &str, git: &[&str]| git_inside(&t, &name, work, git);
+    // A commit made on this computer after the making.
+    std::fs::write(api.join("a"), "three\n").unwrap_or_else(|e| panic!("{e}"));
+    t.git_in(&api, &["commit", "-am", "three"]);
+    let now = t.git_in(&api, &["rev-parse", "main"]);
+    // The clone inside is lost, and made again from the mount: it holds that
+    // commit, and its origin is the mount.
+    let lost = t.sbx.repos_of(&name).join("shop-api");
+    std::fs::remove_dir_all(&lost).unwrap_or_else(|e| panic!("{e}"));
+    let again = exec(
+        "/home/agent",
+        &["clone", "/sources/shop-api", SHOP_API_INSIDE],
     );
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(t.git_in(&lost, &["rev-parse", "HEAD"]), now);
+    assert_eq!(
+        t.git_in(&lost, &["config", "remote.origin.url"]),
+        "/sources/shop-api"
+    );
+    // A later fetch reads the mount as it is then too.
+    t.git_in(&api, &["commit", "--allow-empty", "-m", "four"]);
+    let fetch = exec(SHOP_API_INSIDE, &["fetch", "origin"]);
+    assert_eq!(fetch.status.code(), Some(0));
+    let fetched = exec(SHOP_API_INSIDE, &["rev-parse", "origin/main"]);
+    assert_eq!(
+        String::from_utf8_lossy(&fetched.stdout).trim(),
+        t.git_in(&api, &["rev-parse", "main"])
+    );
+}
+
+#[tokio::test]
+async fn a_copy_name_that_cannot_be_a_place_inside_refuses_the_making_plainly() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    let agent = t.set_agent(&[("..", &api)]);
+    let refused = make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a copy named .. was accepted"));
+    assert_eq!(refused.code, SandboxCode::SetupFailed);
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes could not set up this agent."
+    );
+    assert!(t.sbx.calls().is_empty());
+    assert!(state::read(&t.paths, agent.id).await.is_none());
 }
 
 #[tokio::test]
@@ -4421,7 +4542,6 @@ const UBUNTU_24_04: &str = "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\n";
 /// folder; the person's home is a folder beside the repository's, never a
 /// parent of it.
 struct Dx {
-    dir: tempfile::TempDir,
     store: Store,
     paths: Paths,
     bus: EventBus,
@@ -4433,6 +4553,9 @@ struct Dx {
     locks: RepoLocks,
     /// The bus subscription of the message sent last, for `until_idle`.
     live: Mutex<Option<broadcast::Receiver<Event>>>,
+    /// Last, so that it is removed after the stand-in's drop has made its
+    /// read-only views writable again.
+    dir: tempfile::TempDir,
 }
 
 /// The agent environment: the two variables of `Dx::values`.

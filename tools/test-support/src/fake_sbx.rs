@@ -22,6 +22,8 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// `clone-fail` (one other repository's clone inside), as the script's header
 /// lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
+/// Its drop makes the script's read-only views of `/sources` writable again,
+/// so the folder it was made in must be removed after it.
 #[derive(Debug)]
 pub struct FakeSbx {
     file: PathBuf,
@@ -62,6 +64,12 @@ impl FakeSbxCall {
     }
 }
 
+impl Drop for FakeSbx {
+    fn drop(&mut self) {
+        self.views_writable();
+    }
+}
+
 impl FakeSbx {
     /// The tree's script.
     #[must_use]
@@ -85,6 +93,33 @@ impl FakeSbx {
         chmod(&file, 0o755);
         warm(&file);
         FakeSbx { file, dir }
+    }
+
+    /// Makes writable again every folder and file under each sandbox's
+    /// `sources-view/`, the read-only views of `/sources` the script makes,
+    /// so that the temporary folder holding them is removed whole.
+    fn views_writable(&self) {
+        fn writable(path: &Path) {
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                return;
+            };
+            if meta.file_type().is_symlink() {
+                return;
+            }
+            let mut perms = meta.permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+            if meta.is_dir() {
+                for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+                    writable(&entry.path());
+                }
+            }
+        }
+        let sandboxes = self.dir.join("sandboxes");
+        for sandbox in fs::read_dir(&sandboxes).into_iter().flatten().flatten() {
+            writable(&sandbox.path().join("sources-view"));
+        }
     }
 
     /// The stand-in `sbx`.
@@ -1125,17 +1160,86 @@ mod tests {
         assert_eq!(refused.status.code(), Some(128));
         assert_eq!(String::from_utf8_lossy(&refused.stderr), "fatal: refused\n");
         assert!(!fake.repos_of(name).join("shop-api").exists());
-        // Nothing is written under /sources.
+        assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn a_source_is_a_fresh_read_only_view_and_never_the_folder_it_copies() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let fake = FakeSbx::new(tmp.path());
+        let name = "sa-000000-000000000001";
+        let docs = tmp.path().join("shop-docs");
+        crate::init_repo(&docs);
+        let folder = tmp.path().to_string_lossy().into_owned();
+        let extra = format!("{}:/sources/shop-docs:ro", docs.display());
+        let words = [
+            "--no-input",
+            "create",
+            "--name",
+            name,
+            "--cpus",
+            "2",
+            "--memory",
+            "4096m",
+            "--skills=off",
+            "claude",
+            &folder,
+            &extra,
+        ];
+        assert_eq!(run(&fake, &words, None).status.code(), Some(0));
+        let exec = |work: &str, git: &[&str]| {
+            let mut words = vec!["--no-input", "exec", "-w", work, name, "--", "git"];
+            words.extend_from_slice(git);
+            run(&fake, &words, None)
+        };
+        let head = || crate::git(&docs, &["rev-parse", "HEAD"]);
+        let before = head();
+        // A write there fails because the view is read-only.
+        let id = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        let mut commit = id.to_vec();
+        commit.extend(["commit", "--allow-empty", "-m", "x"]);
+        let in_sources = exec("/sources/shop-docs", &commit);
+        assert!(!in_sources.status.success());
+        assert!(String::from_utf8_lossy(&in_sources.stderr).contains("Read-only file system"));
         let into_sources = exec(
             "/home/agent",
             &["clone", "/sources/shop-docs", "/sources/shop-docs/x"],
         );
-        assert_eq!(into_sources.status.code(), Some(1));
+        assert!(!into_sources.status.success());
         assert!(String::from_utf8_lossy(&into_sources.stderr).contains("Read-only file system"));
-        let in_sources = exec("/sources/shop-docs", &["commit", "-m", "x"]);
-        assert_eq!(in_sources.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&in_sources.stderr).contains("Read-only file system"));
-        assert!(!fake.forbidden_ran());
+        assert_eq!(head(), before);
+        assert!(!docs.join("x").exists());
+        // A commit made on this computer is in the next exec's view.
+        crate::git(&docs, &["commit", "--allow-empty", "-m", "later"]);
+        let seen = exec("/sources/shop-docs", &["rev-parse", "HEAD"]);
+        assert_eq!(String::from_utf8_lossy(&seen.stdout).trim(), head());
+        // A clone records the mount as its origin, never the view.
+        let cloned = exec("/home/agent", &["clone", "/sources/shop-docs"]);
+        assert_eq!(cloned.status.code(), Some(0));
+        let held = fake.dir().join("sandboxes").join(name);
+        let clone = held.join("home/shop-docs");
+        assert_eq!(
+            crate::git(&clone, &["config", "remote.origin.url"]),
+            "/sources/shop-docs"
+        );
+        // A view left read-only (git stopped mid-run) is made writable when
+        // the stand-in is dropped, so the temporary folder goes whole.
+        fake.set("exec-git-exit", "1");
+        let stopped = exec("/sources/shop-docs", &["status"]);
+        assert_eq!(stopped.status.code(), Some(1));
+        let views = held.join("sources-view");
+        let left = fs::read_dir(&views)
+            .unwrap_or_else(|e| panic!("no views: {e}"))
+            .filter_map(Result::ok)
+            .any(|view| view.metadata().is_ok_and(|m| m.permissions().readonly()));
+        assert!(left, "no view was left read-only to drop");
+        drop(fake);
+        assert!(!fs::read_dir(&views)
+            .unwrap_or_else(|e| panic!("no views: {e}"))
+            .filter_map(Result::ok)
+            .any(|view| view.metadata().is_ok_and(|m| m.permissions().readonly())));
+        tmp.close()
+            .unwrap_or_else(|e| panic!("the temporary folder was not removed whole: {e}"));
     }
 
     #[test]
