@@ -11,19 +11,23 @@ use smithagents_app::view_models::{
     agent_dot, agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with,
     banner_text, center_rect, close_description, command_error_text, connection_banner,
     create_wait, create_wait_placed, discard_title, is_undelivered_work, isolation_offer,
-    new_agent_entries, new_agent_entries_with, new_agent_plan, new_agent_plan_offering,
-    new_agent_plan_with, repo_choices, repo_title, sandbox_offer, state_dot, state_kind,
-    state_label, state_token, status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity,
-    DotFill, DotStyle, LeftPaneMode, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms,
-    StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
-    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
-    OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
+    new_agent_click, new_agent_entries, new_agent_entries_with, new_agent_plan,
+    new_agent_plan_offering, new_agent_plan_with, new_agent_repo, new_set_copies, repo_choices,
+    repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token, status_to_show,
+    tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle, LeftPaneMode,
+    NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
+    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
+    CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT,
+    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
+    SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
+use smithagents_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
-use smithagents_client::ClientError;
+use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use smithagents_core::agent::{
-    Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, CONTAINER_CLONE_TIMEOUT,
+    Agent, AgentCopy, AgentProgram, AgentState, Isolation, Repo, SourceControl,
+    CONTAINER_CLONE_TIMEOUT, MAX_SET_COPIES,
 };
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
@@ -1200,48 +1204,152 @@ fn several_repositories_preselect_the_last_used_one() {
         new_agent_plan(&repos, Some(older.id)),
         NewAgentPlan::Pick {
             repos: vec![older.id, newer.id],
-            preselected: older.id,
         }
     );
 }
 
 #[test]
-fn without_a_last_used_one_the_newest_repository_is_preselected() {
+fn without_a_last_used_one_new_agent_s_repository_comes_first() {
     let (older, newer) = (repo("/src/old", 0), repo("/src/new", 10));
     // The model's order is not the creation order.
     let repos = [newer.clone(), older.clone()];
     assert_eq!(
         new_agent_plan(&repos, None),
         NewAgentPlan::Pick {
-            repos: vec![newer.id, older.id],
-            preselected: newer.id,
+            repos: vec![older.id, newer.id],
         }
     );
 }
 
 #[test]
-fn a_last_used_repository_that_is_gone_falls_back_to_the_newest() {
+fn a_last_used_repository_that_is_gone_falls_back_to_new_agent_s() {
     let (a, b, c) = (repo("/a", 0), repo("/b", 30), repo("/c", 20));
     let repos = [a.clone(), b.clone(), c.clone()];
     assert_eq!(
         new_agent_plan(&repos, Some(RepoId::new())),
         NewAgentPlan::Pick {
-            // The preselected first, then newest first.
-            repos: vec![b.id, c.id, a.id],
-            preselected: b.id,
+            // New agent's repository first (the oldest), then the rest newest first.
+            repos: vec![a.id, b.id, c.id],
         }
     );
 }
 
 #[test]
-fn repositories_added_at_the_same_time_prefer_the_later_one() {
+fn repositories_added_at_the_same_time_prefer_the_earlier_one() {
     let (first, second) = (repo("/a", 7), repo("/b", 7));
-    let NewAgentPlan::Pick { preselected, .. } =
-        new_agent_plan(&[first.clone(), second.clone()], None)
+    let NewAgentPlan::Pick { repos } = new_agent_plan(&[first.clone(), second.clone()], None)
     else {
         panic!("two repositories pick");
     };
-    assert_eq!(preselected, second.id);
+    assert_eq!(repos.first(), Some(&first.id));
+}
+
+#[test]
+fn new_agent_makes_its_agent_in_the_last_chosen_else_the_oldest_with_source_control() {
+    let (web, api) = (repo("/path/to/shop-web", 10), repo("/path/to/shop-api", 0));
+    let notes = Repo {
+        source_control: None,
+        ..repo("/path/to/notes", -10)
+    };
+    let repos = [web.clone(), notes.clone(), api.clone()];
+    assert_eq!(new_agent_repo(&repos, Some(web.id)), Some(web.id));
+    assert_eq!(
+        new_agent_repo(&repos, Some(notes.id)),
+        Some(notes.id),
+        "the last chosen, a plain folder too"
+    );
+    assert_eq!(
+        new_agent_repo(&repos, None),
+        Some(api.id),
+        "the oldest with source control"
+    );
+    assert_eq!(
+        new_agent_repo(&repos, Some(RepoId::new())),
+        Some(api.id),
+        "a last chosen one gone"
+    );
+    assert_eq!(
+        new_agent_repo(std::slice::from_ref(&notes), None),
+        Some(notes.id),
+        "plain folders only"
+    );
+    let (first, second) = (repo("/path/to/shop-a", 7), repo("/path/to/shop-b", 7));
+    assert_eq!(
+        new_agent_repo(&[first.clone(), second], None),
+        Some(first.id),
+        "a tie: the earlier listed"
+    );
+    assert_eq!(new_agent_repo(&[], Some(web.id)), None);
+}
+
+#[test]
+fn new_agent_says_why_it_cannot_make_an_agent_and_is_disabled_only_when_expanded() {
+    let web = repo("/path/to/shop-web", 0);
+    let one = std::slice::from_ref(&web);
+    assert_eq!(
+        new_agent_click(false, one, None),
+        NewAgentClick::NotConnected
+    );
+    assert_eq!(
+        new_agent_click(false, &[], None),
+        NewAgentClick::NotConnected,
+        "the connection first"
+    );
+    assert_eq!(new_agent_click(true, &[], None), NewAgentClick::NeedRepo);
+    assert_eq!(
+        new_agent_click(true, one, None),
+        NewAgentClick::Create(web.id)
+    );
+    assert_eq!(
+        NewAgentClick::NotConnected.why_not(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert_eq!(NewAgentClick::NeedRepo.why_not(), Some(NEED_REPO_TEXT));
+    assert_eq!(NewAgentClick::Create(web.id).why_not(), None);
+    for click in [NewAgentClick::NotConnected, NewAgentClick::NeedRepo] {
+        assert!(
+            click.button_disabled(false),
+            "{click:?}: expanded, disabled"
+        );
+        assert!(
+            !click.button_disabled(true),
+            "{click:?}: compact, its click says why"
+        );
+    }
+    assert!(!NewAgentClick::Create(web.id).button_disabled(false));
+    assert!(!NewAgentClick::Create(web.id).button_disabled(true));
+}
+
+#[test]
+fn a_new_set_counts_the_repositories_with_source_control_from_one_to_thirty_two() {
+    let notes = Repo {
+        source_control: None,
+        ..repo("/path/to/notes", 0)
+    };
+    let (web, api) = (repo("/path/to/shop-web", 1), repo("/path/to/shop-api", 2));
+    assert_eq!(new_set_copies(&[]), 1, "at least one");
+    assert_eq!(
+        new_set_copies(std::slice::from_ref(&notes)),
+        1,
+        "plain folders only"
+    );
+    assert_eq!(
+        new_set_copies(&[web, notes, api]),
+        2,
+        "a plain folder has no copy"
+    );
+    let thirty_three: Vec<Repo> = (0..33)
+        .map(|i| repo(&format!("/path/to/shop-{i}"), i))
+        .collect();
+    assert_eq!(
+        new_set_copies(&thirty_three),
+        32,
+        "at most a set's 32 ({MAX_SET_COPIES})"
+    );
+    assert_eq!(
+        MAKING_COPIES_TEXT,
+        "Making a working copy of each repository\u{2026}"
+    );
 }
 
 #[test]
@@ -1256,14 +1364,10 @@ fn the_picker_shows_the_folder_name_and_the_full_path() {
 
     let (a, b) = (repo("/src/first", 0), repo("/src/second", 5));
     let repos = [a.clone(), b.clone()];
-    let NewAgentPlan::Pick {
-        repos: order,
-        preselected,
-    } = new_agent_plan(&repos, Some(a.id))
-    else {
+    let NewAgentPlan::Pick { repos: order } = new_agent_plan(&repos, Some(a.id)) else {
         panic!("two repositories pick");
     };
-    let choices = repo_choices(&repos, &order, preselected);
+    let choices = repo_choices(&repos, &order, order[0]);
     let shown: Vec<(&str, &str, bool)> = choices
         .iter()
         .map(|c| (c.title.as_str(), c.path.as_str(), c.preselected))
@@ -2474,7 +2578,6 @@ fn an_entry_s_debug_never_prints_its_repository_s_path() {
     let entries = new_agent_entries(
         std::slice::from_ref(&git),
         &[git.id],
-        git.id,
         Some(Isolation::Container),
     );
     assert_eq!(entries.len(), 2);
@@ -2494,25 +2597,23 @@ fn a_repository_with_source_control_gets_its_second_entry() {
     let entries = new_agent_entries(
         &[git.clone(), plain.clone()],
         &[git.id, plain.id],
-        git.id,
         Some(Isolation::Container),
     );
-    let shown: Vec<(&str, Option<Isolation>, bool)> = entries
+    let shown: Vec<(&str, Option<Isolation>)> = entries
         .iter()
-        .map(|e| (e.title.as_str(), e.isolation, e.preselected))
+        .map(|e| (e.title.as_str(), e.isolation))
         .collect();
     assert_eq!(
         shown,
         [
-            ("alpha", None, true),
-            ("alpha in a container", Some(Isolation::Container), false),
-            ("notes", None, false)
+            ("alpha", None),
+            ("alpha in a container", Some(Isolation::Container)),
+            ("notes", None)
         ]
     );
     let under_container = new_agent_entries(
         std::slice::from_ref(&git),
         &[git.id],
-        git.id,
         Some(Isolation::Worktree),
     );
     assert_eq!(under_container[1].title, "alpha in a worktree");
@@ -2528,8 +2629,7 @@ fn one_repository_with_an_offer_is_picked_not_created_at_once() {
     assert_eq!(
         new_agent_plan_offering(std::slice::from_ref(&git), None, Some(Isolation::Container)),
         NewAgentPlan::Pick {
-            repos: vec![git.id],
-            preselected: git.id
+            repos: vec![git.id]
         }
     );
     let plain = plain_repo("/path/to/notes");
@@ -2578,6 +2678,18 @@ fn a_create_of_a_container_agent_waits_the_container_timeout() {
         short,
         "a repository without source control: its agent works in its folder under any default"
     );
+    assert_eq!(
+        create_wait_placed(
+            Some(Isolation::Container),
+            None,
+            true,
+            2,
+            Some(&worktree),
+            short
+        ),
+        CONTAINER_COMMAND_TIMEOUT,
+        "a container's wait does not follow the count"
+    );
 }
 
 #[test]
@@ -2586,15 +2698,138 @@ fn a_worktree_agent_waits_as_long_as_a_container() {
     let worktree = defaults_with(Isolation::Worktree);
     let t = Duration::from_secs(30);
     assert_eq!(
-        create_wait_placed(None, None, true, Some(&worktree), t),
+        create_wait_placed(None, None, true, 1, Some(&worktree), t),
         CONTAINER_COMMAND_TIMEOUT
     );
-    assert_eq!(create_wait_placed(None, None, false, Some(&worktree), t), t);
     assert_eq!(
-        create_wait_placed(None, None, true, None, t),
-        t,
-        "no defaults loaded: today's wait"
+        create_wait_placed(None, None, false, 1, Some(&worktree), t),
+        t
     );
+    assert_eq!(
+        create_wait_placed(None, None, true, 1, None, t),
+        CONTAINER_COMMAND_TIMEOUT,
+        "no defaults loaded: as for a set, which the daemon may make"
+    );
+    // A stored `folder` default reads as a worktree, as the daemon reads it.
+    assert_eq!(
+        create_wait_placed(
+            None,
+            None,
+            true,
+            1,
+            Some(&defaults_with(Isolation::Folder)),
+            t
+        ),
+        CONTAINER_COMMAND_TIMEOUT
+    );
+    assert_eq!(SET_COPY_TIMEOUT, Duration::from_secs(600));
+    assert_eq!(
+        create_wait_placed(None, None, true, 2, Some(&worktree), t),
+        Duration::from_secs(1260),
+        "two copies, one after the other"
+    );
+    let thirty_three: Vec<Repo> = (0..33)
+        .map(|i| repo(&format!("/path/to/shop-{i}"), i))
+        .collect();
+    assert_eq!(
+        create_wait_placed(
+            None,
+            None,
+            true,
+            new_set_copies(&thirty_three),
+            Some(&worktree),
+            t
+        ),
+        LONG_OP_TOTAL_TIMEOUT,
+        "32 copies, and never past the client's bound"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 3, Some(&worktree), t),
+        LONG_OP_TOTAL_TIMEOUT,
+        "the bound already holds at three"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 0, Some(&worktree), t),
+        CONTAINER_COMMAND_TIMEOUT,
+        "at least one copy"
+    );
+    assert_eq!(
+        create_wait_placed(
+            None,
+            None,
+            true,
+            2,
+            Some(&worktree),
+            Duration::from_secs(2000)
+        ),
+        Duration::from_secs(2000),
+        "never less than the command's own timeout"
+    );
+}
+
+/// Before the defaults load, a create of a repository with source control waits as for a set
+/// unless what it chose rules one out: the daemon may make one under its own worktree default,
+/// and a wait is only a ceiling. A chosen container, folder or sandbox rules one out. What says
+/// that new agents get a set, or that one is being made, still waits for the defaults.
+#[test]
+fn before_the_defaults_load_a_create_waits_as_for_a_set_unless_its_choice_rules_one_out() {
+    use std::time::Duration;
+    let t = Duration::from_secs(30);
+    for (copies, wait) in [
+        (1, Duration::from_secs(660)),
+        (2, Duration::from_secs(1260)),
+        (3, LONG_OP_TOTAL_TIMEOUT),
+    ] {
+        assert_eq!(
+            create_wait_placed(None, None, true, copies, None, t),
+            wait,
+            "{copies} copies, nothing chosen"
+        );
+    }
+    assert_eq!(
+        create_wait_placed(
+            Some(Isolation::Worktree),
+            Some(SandboxChoice::None),
+            true,
+            2,
+            None,
+            t
+        ),
+        Duration::from_secs(1260),
+        "a worktree chosen, without a sandbox"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 2, None, Duration::from_secs(2000)),
+        Duration::from_secs(2000),
+        "never less than the command's own timeout"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, false, 2, None, t),
+        t,
+        "no source control"
+    );
+    assert_eq!(
+        create_wait_placed(Some(Isolation::Folder), None, true, 2, None, t),
+        t,
+        "a folder chosen"
+    );
+    assert_eq!(
+        create_wait_placed(Some(Isolation::Container), None, true, 2, None, t),
+        CONTAINER_COMMAND_TIMEOUT,
+        "a container chosen"
+    );
+    assert_eq!(
+        create_wait_placed(None, Some(SandboxChoice::StrandsBox), true, 2, None, t),
+        t,
+        "Strands Box chosen"
+    );
+    assert_eq!(
+        create_wait_placed(None, Some(SandboxChoice::DockerSandboxes), true, 2, None, t),
+        SANDBOX_CREATE_TIMEOUT,
+        "Docker Sandboxes chosen"
+    );
+    assert!(!gets_a_set(None, None, true, None));
+    assert!(!new_agents_get_a_set(None));
 }
 
 fn status_of(kind: SandboxKind, state: SandboxState) -> SandboxStatus {
@@ -2680,7 +2915,6 @@ fn the_sandbox_entries_follow_each_repository_s_own() {
     let entries = new_agent_entries_with(
         &[git.clone(), plain.clone()],
         &[git.id, plain.id],
-        git.id,
         Some(Isolation::Container),
         &[SandboxChoice::DockerSandboxes, SandboxChoice::None],
     );
@@ -2731,7 +2965,7 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
     use std::time::Duration;
 
     let wait = |isolation, sandbox, scm, d: &AgentDefaults| {
-        create_wait_placed(isolation, sandbox, scm, Some(d), Duration::from_secs(60))
+        create_wait_placed(isolation, sandbox, scm, 1, Some(d), Duration::from_secs(60))
     };
     let none = sandbox_default(None);
     assert_eq!(
@@ -2760,6 +2994,7 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
             None,
             Some(SandboxChoice::DockerSandboxes),
             true,
+            1,
             None,
             Duration::from_secs(900)
         ),
@@ -2863,6 +3098,16 @@ fn folder_agent() -> Agent {
     }
 }
 
+/// A working copy named `name`, on a branch of its own against `main`.
+fn copy_named(name: &str) -> AgentCopy {
+    AgentCopy {
+        repo_id: RepoId::new(),
+        name: name.into(),
+        branch: Some(format!("agent/venus-{name}")),
+        base: Some("main".into()),
+    }
+}
+
 #[test]
 fn the_close_question_says_what_closing_does_to_each_agent() {
     assert_eq!(
@@ -2874,12 +3119,88 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
         CLOSE_WORKTREE_TEXT
     );
     assert_eq!(close_description(&folder_agent()), CLOSE_IN_PLACE_TEXT);
+    let set = Agent {
+        has_set: true,
+        working_copies: vec![copy_named("shop-web"), copy_named("shop-api")],
+        ..worktree_agent(AgentState::Idle)
+    };
+    assert_eq!(close_description(&set), CLOSE_SET_TEXT);
+    assert_eq!(
+        close_description(&Agent {
+            branch: None,
+            ..set.clone()
+        }),
+        CLOSE_SET_TEXT,
+        "on no branch of its own too"
+    );
+    // One working copy is one worktree.
+    let one = Agent {
+        working_copies: vec![copy_named("shop-web")],
+        ..set.clone()
+    };
+    assert_eq!(close_description(&one), CLOSE_WORKTREE_TEXT, "a set of one");
+    assert_eq!(
+        close_description(&Agent {
+            branch: None,
+            ..one
+        }),
+        CLOSE_WORKTREE_TEXT,
+        "a set of one on no branch of its own"
+    );
+    assert_eq!(
+        close_description(&Agent {
+            working_copies: Vec::new(),
+            ..set.clone()
+        }),
+        CLOSE_WORKTREE_TEXT,
+        "a set with no live working copy"
+    );
+    assert_eq!(
+        CLOSE_SET_TEXT,
+        "Its chat tab closes and it leaves the list. Its working copies stay on disk."
+    );
+    assert_eq!(
+        META_HOLDS_A_COPY,
+        "Every agent's folder holds a working copy of it."
+    );
     assert_eq!(
         CLOSE_CONTAINER_TEXT,
         "Its chat tab closes and it leaves the list. Its container's work is removed after it is \
          closed. Deliver it first if you want to keep it."
     );
     assert_eq!(CLOSE_AND_DISCARD_LABEL, "Close and discard");
+}
+
+/// A container's close question and a sandbox's come before a set's, of one copy or of two.
+#[test]
+fn a_container_s_or_a_sandbox_s_close_question_comes_before_a_set_s() {
+    for copies in [
+        vec![copy_named("shop-web")],
+        vec![copy_named("shop-web"), copy_named("shop-api")],
+    ] {
+        let count = copies.len();
+        assert_eq!(
+            close_description(&Agent {
+                has_set: true,
+                working_copies: copies.clone(),
+                ..container_agent(AgentState::Idle)
+            }),
+            CLOSE_CONTAINER_TEXT,
+            "a container, {count} copies"
+        );
+        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+            let sandboxed = in_sandbox("Mars", kind, AgentState::Idle);
+            assert_eq!(
+                close_description(&Agent {
+                    has_set: true,
+                    working_copies: copies.clone(),
+                    ..sandboxed.clone()
+                }),
+                close_description(&sandboxed),
+                "{kind:?}, {count} copies"
+            );
+        }
+    }
 }
 
 #[test]

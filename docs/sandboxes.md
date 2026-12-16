@@ -94,14 +94,14 @@ A sandbox is added to an agent's isolation; it does not replace it. **Settings â
 
 Its radio sets the runtime's default for new agents: **None** (the first), Strands Box or Docker Sandboxes. While a sandbox is the default and Container is the isolation's default, it says `This sandbox applies to folder and worktree agents only. New agents here are made in a container, which keeps them apart already.`
 
-**New agent** makes each repository's agent with the default's own sandbox. Beside that entry it offers:
+**New agent** makes its agent with the default's own sandbox. Its menu (the button beside it) offers, after each repository's own entry:
 
 - `<name> in Strands Box` or `<name> in Docker Sandboxes`, for a tool that is not the default, once a check since the daemon last started found it ready;
 - `<name> without a sandbox`, when the default has one.
 
 A tool is checked only once it is the default or an agent runs in it; until then its line says `LABEL is checked only once it is chosen or an agent runs in it.` So a tool's first agent comes from choosing it as the default in Settings. The daemon keeps a check's answer only while it runs: after it restarts, a tool that is neither the default nor used by an open agent is not offered until it is the default again.
 
-An agent in a container takes no sandbox, and New agent offers none under a Container default; a request for one is refused with `A container already keeps the agent apart; a sandbox guards a folder or a worktree.`
+An agent in a container takes no sandbox, and New agent's menu offers none under a Container default; a request for one is refused with `A container already keeps the agent apart; a sandbox guards a folder or a worktree.`
 
 A sandbox is chosen when the agent is made, and the agent keeps it for its life. The bar above its chat carries its mark, `Strands Box` or `Docker Sandboxes`, and so does its row while the row has room for it ([an agent's row](agent-programs.md#an-agents-row)).
 

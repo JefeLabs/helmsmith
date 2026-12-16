@@ -12,8 +12,10 @@
 //!   runtime whose id is its Workspace's id (every older file has them
 //!   there, and an older app reads them there); every other runtime's are
 //!   in `runtimes`, an object keyed by runtime id. `tab_layout`, how the
-//!   runtime's tabs were arranged, and `agent_order`, the order the person
-//!   gave its agents list, are a runtime's values too, in the same places.
+//!   runtime's tabs were arranged, `agent_order`, the order the person gave
+//!   its agents list, and `last_agent_repo_id`, the repository last chosen in
+//!   New agent's menu, where New agent makes the runtime's next agent, are a
+//!   runtime's values too, in the same places.
 //! - `shown_runtime` is the id of the runtime the shell showed last.
 //!
 //! A store writes over what the file holds, key by key: every key it does
@@ -61,9 +63,14 @@ const SHOWN_RUNTIME_MAX_CHARS: usize = 64;
 /// unreadable is `None` without losing the others.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct AppState {
-    /// The repository the last agent was created in from the picker; the
-    /// picker preselects it while it still exists.
+    /// The repository last chosen for a new agent (in New agent's menu), a
+    /// new intent or feedback: the New intent screen, feedback and an intent
+    /// made from a record start from it while it still exists.
     pub last_repo_id: Option<RepoId>,
+    /// The repository last chosen in New agent's menu on this runtime: New agent makes its agent
+    /// there while it still exists. Written by that menu alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_agent_repo_id: Option<RepoId>,
     /// The Settings pane's sections the user collapsed (all others are
     /// expanded, so a new section starts expanded). Each name once.
     #[serde(
@@ -103,6 +110,8 @@ pub enum AppStateKey {
     BottomTool,
     TabLayout,
     AgentOrder,
+    /// `last_agent_repo_id`, a runtime's own value (one of `is_the_runtimes`).
+    LastAgentRepoId,
 }
 
 impl AppStateKey {
@@ -115,6 +124,7 @@ impl AppStateKey {
             Self::BottomTool => "bottom_tool",
             Self::TabLayout => "tab_layout",
             Self::AgentOrder => "agent_order",
+            Self::LastAgentRepoId => "last_agent_repo_id",
         }
     }
 
@@ -124,7 +134,11 @@ impl AppStateKey {
     fn is_the_runtimes(self) -> bool {
         matches!(
             self,
-            Self::LastRepoId | Self::BottomTool | Self::TabLayout | Self::AgentOrder
+            Self::LastRepoId
+                | Self::BottomTool
+                | Self::TabLayout
+                | Self::AgentOrder
+                | Self::LastAgentRepoId
         )
     }
 
@@ -133,6 +147,9 @@ impl AppStateKey {
         Ok(match self {
             Self::LastRepoId => {
                 serde_json::to_value(state.last_repo_id).map_err(io::Error::other)?
+            }
+            Self::LastAgentRepoId => {
+                serde_json::to_value(state.last_agent_repo_id).map_err(io::Error::other)?
             }
             Self::CollapsedSections => state
                 .collapsed_sections
@@ -178,6 +195,21 @@ fn is_full_tool_id(text: &str) -> bool {
     };
     text.split_once(':')
         .is_some_and(|(plugin, tool)| part(plugin) && part(tool))
+}
+
+/// The repository id `key` (`last_repo_id` or `last_agent_repo_id`) of a
+/// runtime's own values; null or absent is nothing remembered, and so is
+/// anything that is not a repository's id (with a warning that names the key
+/// and holds none of the value).
+fn repo_id_in(own: Option<&Value>, key: &str) -> Option<RepoId> {
+    let id = own?.get(key).filter(|id| !id.is_null())?;
+    match id.as_str().map(str::parse::<RepoId>) {
+        Some(Ok(id)) => Some(id),
+        _ => {
+            tracing::warn!("ignoring a {key} that is not a repository's id");
+            None
+        }
+    }
 }
 
 /// The `tab_layout` of a runtime's own values: an object as it is; null or
@@ -245,9 +277,9 @@ fn object_at<'a>(map: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Stri
 #[derive(Debug, Clone)]
 pub struct AppStateStore {
     home: PathBuf,
-    /// Whose `last_repo_id`, `bottom_tool`, `tab_layout` and `agent_order`
-    /// the store keeps: `None` for the keys at the top, else a runtime's id
-    /// (its place in `runtimes`).
+    /// Whose `last_repo_id`, `bottom_tool`, `tab_layout`, `agent_order` and
+    /// `last_agent_repo_id` the store keeps: `None` for the keys at the top,
+    /// else a runtime's id (its place in `runtimes`).
     runtime: Option<String>,
 }
 
@@ -264,9 +296,10 @@ impl AppStateStore {
     /// The store of the shell that shows `runtime` of Workspace `workspace`,
     /// whose folder is `home`. When the runtime's id is the Workspace's, it
     /// is `new(home)`: the runtime's keys at the top are that runtime's. For
-    /// any other runtime, `last_repo_id`, `bottom_tool`, `tab_layout` and
-    /// `agent_order` are read from and written to `runtimes.<runtime id>`,
-    /// and those keys at the top are neither read nor changed.
+    /// any other runtime, `last_repo_id`, `bottom_tool`, `tab_layout`,
+    /// `agent_order` and `last_agent_repo_id` are read from and written to
+    /// `runtimes.<runtime id>`, and those keys at the top are neither read
+    /// nor changed.
     pub fn for_runtime(home: &Path, workspace: &WorkspaceId, runtime: &RuntimeId) -> Self {
         if runtime.as_str() == workspace.as_str() {
             return Self::new(home);
@@ -315,16 +348,8 @@ impl AppStateStore {
                 .and_then(|runtimes| runtimes.get(id.as_str()))
                 .filter(|own| own.is_object()),
         };
-        let last_repo_id = own
-            .and_then(|own| own.get("last_repo_id"))
-            .filter(|id| !id.is_null())
-            .and_then(|id| match id.as_str().map(str::parse::<RepoId>) {
-                Some(Ok(id)) => Some(id),
-                _ => {
-                    tracing::warn!("ignoring a last_repo_id that is not a repository's id");
-                    None
-                }
-            });
+        let last_repo_id = repo_id_in(own, AppStateKey::LastRepoId.name());
+        let last_agent_repo_id = repo_id_in(own, AppStateKey::LastAgentRepoId.name());
         let collapsed_sections = match value.get("collapsed_settings_sections") {
             None | Some(Value::Null) => Vec::new(),
             Some(Value::Array(names)) => {
@@ -369,6 +394,7 @@ impl AppStateStore {
             });
         AppState {
             last_repo_id,
+            last_agent_repo_id,
             collapsed_sections,
             right_pane,
             bottom_tool,

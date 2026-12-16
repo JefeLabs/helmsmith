@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use smithagents_center_host::PixelRect;
-use smithagents_client::ClientError;
+use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
+    MAX_SET_COPIES,
 };
 use smithagents_core::feedback::{effective_meta_repo, FeedbackSettings};
 use smithagents_core::hosts::RepoHost;
@@ -25,6 +26,7 @@ use crate::link::{LinkError, LinkErrorKind, LinkFailure};
 use crate::model::{Connection, ShellModel};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
+use crate::working_copies_vm::gets_a_set;
 use crate::workspaces::RuntimeShape;
 
 /// How the connection banner is drawn.
@@ -836,30 +838,32 @@ pub fn agent_initial(name: &str) -> String {
         .map_or_else(|| "?".to_owned(), str::to_uppercase)
 }
 
-/// What the New agent button does with the repositories there are.
+/// Whether New agent's chooser (the menu beside it) lists repository entries
+/// under each program, and in what order. New agent's own click makes its
+/// agent at once in [`new_agent_repo`] ([`new_agent_click`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewAgentPlan {
-    /// No repository yet: send the user to Source repositories.
+    /// No repository yet: the chooser lists programs alone.
     NeedRepo,
-    /// Exactly one: create in it right away.
+    /// One repository and nothing else to choose: the chooser lists programs
+    /// alone, each making its agent in it.
     Create(RepoId),
-    /// Several: ask. `repos` is the order to list them in: `preselected`
-    /// first, then the rest newest first.
-    Pick {
-        repos: Vec<RepoId>,
-        preselected: RepoId,
-    },
+    /// A choice of repository, isolation or sandbox: the chooser lists the
+    /// entries under each program. `repos` is the order to list them in:
+    /// New agent's repository first, then the rest newest first.
+    Pick { repos: Vec<RepoId> },
 }
 
-/// Decides the New agent flow. With several repositories the preselected one
-/// is `last_used` while it still exists, else the most recently added (by
-/// `created_at`; on a tie, the later in `repos`).
+/// Decides what New agent's chooser lists. With several repositories the
+/// first is [`new_agent_repo`]'s: `last_used` while it still exists, else the
+/// oldest with source control, else the oldest (by `created_at`; on a tie, the
+/// earlier in `repos`).
 pub fn new_agent_plan(repos: &[Repo], last_used: Option<RepoId>) -> NewAgentPlan {
     new_agent_plan_offering(repos, last_used, None)
 }
 
 /// [`new_agent_plan`], where one repository with source control and an `offer` is
-/// picked from, not created in at once: it has two entries.
+/// listed in the chooser: it has two entries.
 pub fn new_agent_plan_offering(
     repos: &[Repo],
     last_used: Option<RepoId>,
@@ -868,8 +872,10 @@ pub fn new_agent_plan_offering(
     new_agent_plan_with(repos, last_used, offer, &[])
 }
 
-/// [`new_agent_plan_offering`], where one repository is also picked from, not created in at
-/// once, when a sandbox is offered (`sandboxes`): it has an entry for each.
+/// [`new_agent_plan_offering`], where one repository is also listed in the chooser when a
+/// sandbox is offered (`sandboxes`): it has an entry for each. With several repositories the
+/// chooser lists [`new_agent_repo`]'s first, then the rest newest first, so its first entry is
+/// what New agent's own click makes.
 pub fn new_agent_plan_with(
     repos: &[Repo],
     last_used: Option<RepoId>,
@@ -881,7 +887,6 @@ pub fn new_agent_plan_with(
         [only] if !sandboxes.is_empty() || (offer.is_some() && only.source_control.is_some()) => {
             NewAgentPlan::Pick {
                 repos: vec![only.id],
-                preselected: only.id,
             }
         }
         [only] => NewAgentPlan::Create(only.id),
@@ -890,25 +895,82 @@ pub fn new_agent_plan_with(
             // Reversed, then a stable sort: a tie keeps the later one first.
             sorted.reverse();
             sorted.sort_by_key(|repo| std::cmp::Reverse(repo.created_at));
-            let preselected = last_used
-                .filter(|id| repos.iter().any(|repo| repo.id == *id))
-                .unwrap_or(sorted[0].id);
-            let mut order = vec![preselected];
-            order.extend(
-                sorted
-                    .iter()
-                    .map(|repo| repo.id)
-                    .filter(|id| *id != preselected),
-            );
-            NewAgentPlan::Pick {
-                repos: order,
-                preselected,
-            }
+            // Never the newest here: with repositories, `new_agent_repo` has one.
+            let first = new_agent_repo(repos, last_used).unwrap_or(sorted[0].id);
+            let mut order = vec![first];
+            order.extend(sorted.iter().map(|repo| repo.id).filter(|id| *id != first));
+            NewAgentPlan::Pick { repos: order }
         }
     }
 }
 
-/// One entry of the repository picker.
+/// The repository New agent makes its agent in: `last_chosen` while it is one of `repos`, else the
+/// oldest with source control (by `created_at`; on a tie, the earlier in `repos`), else the
+/// oldest. `None` without a repository.
+pub fn new_agent_repo(repos: &[Repo], last_chosen: Option<RepoId>) -> Option<RepoId> {
+    if let Some(id) = last_chosen.filter(|id| repos.iter().any(|repo| repo.id == *id)) {
+        return Some(id);
+    }
+    // `min_by_key` keeps the first of a tie.
+    repos
+        .iter()
+        .filter(|repo| !repo.is_plain())
+        .min_by_key(|repo| repo.created_at)
+        .or_else(|| repos.iter().min_by_key(|repo| repo.created_at))
+        .map(|repo| repo.id)
+}
+
+/// What a click on New agent's label does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewAgentClick {
+    /// Makes an agent at once in this repository; the runtime's defaults do the rest.
+    Create(RepoId),
+    /// The runtime's daemon is not connected.
+    NotConnected,
+    /// The runtime has no repository.
+    NeedRepo,
+}
+
+impl NewAgentClick {
+    /// Why one click cannot make an agent: [`NOT_CONNECTED_TEXT`] or [`NEED_REPO_TEXT`]; `None` when it can.
+    pub fn why_not(self) -> Option<&'static str> {
+        match self {
+            Self::Create(_) => None,
+            Self::NotConnected => Some(NOT_CONNECTED_TEXT),
+            Self::NeedRepo => Some(NEED_REPO_TEXT),
+        }
+    }
+
+    /// Whether the button is drawn disabled: in the expanded pane when one click cannot make an
+    /// agent; never in the compact strip, where its click says why.
+    pub fn button_disabled(self, compact: bool) -> bool {
+        !compact && self.why_not().is_some()
+    }
+}
+
+/// Not `connected` first, then no repository; else [`NewAgentClick::Create`] in [`new_agent_repo`].
+pub fn new_agent_click(
+    connected: bool,
+    repos: &[Repo],
+    last_chosen: Option<RepoId>,
+) -> NewAgentClick {
+    if !connected {
+        return NewAgentClick::NotConnected;
+    }
+    new_agent_repo(repos, last_chosen).map_or(NewAgentClick::NeedRepo, NewAgentClick::Create)
+}
+
+/// How many working copies a new agent's set is made of, as far as the app can tell: the
+/// repositories of `repos` with source control, at least 1 and at most [`MAX_SET_COPIES`].
+pub fn new_set_copies(repos: &[Repo]) -> usize {
+    repos
+        .iter()
+        .filter(|repo| !repo.is_plain())
+        .count()
+        .clamp(1, MAX_SET_COPIES)
+}
+
+/// One repository of a menu that chooses one: the New intent screen's, or feedback's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoChoiceVm {
     pub id: RepoId,
@@ -919,12 +981,10 @@ pub struct RepoChoiceVm {
     pub preselected: bool,
 }
 
-/// The picker's entries for a [`NewAgentPlan::Pick`], in its order. Ids not in
-/// `repos` are skipped.
+/// The New intent screen's repository entries, in `order`'s order, `preselected` marked. Ids
+/// not in `repos` are skipped.
 pub fn repo_choices(repos: &[Repo], order: &[RepoId], preselected: RepoId) -> Vec<RepoChoiceVm> {
-    order
-        .iter()
-        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
+    in_order(repos, order)
         .map(|repo| RepoChoiceVm {
             id: repo.id,
             title: repo_title(&repo.path),
@@ -932,6 +992,14 @@ pub fn repo_choices(repos: &[Repo], order: &[RepoId], preselected: RepoId) -> Ve
             preselected: repo.id == preselected,
         })
         .collect()
+}
+
+/// The repositories of `repos` that `order` names, in `order`'s order; ids not in `repos` are
+/// skipped.
+fn in_order<'a>(repos: &'a [Repo], order: &'a [RepoId]) -> impl Iterator<Item = &'a Repo> + 'a {
+    order
+        .iter()
+        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
 }
 
 /// How long the app waits for a create in a container and for a Deliver: the daemon's
@@ -959,8 +1027,8 @@ pub fn isolation_offer(
     }
 }
 
-/// One entry of New agent's picker: a repository, with the isolation the entry sends
-/// (`None`: the runtime's default).
+/// One repository entry of New agent's chooser: a repository, with the isolation and the
+/// sandbox the entry sends (`None`: the runtime's default).
 #[derive(Clone, PartialEq, Eq)]
 pub struct NewAgentEntryVm {
     pub repo: RepoId,
@@ -968,7 +1036,6 @@ pub struct NewAgentEntryVm {
     pub path: String,
     pub isolation: Option<Isolation>,
     pub sandbox: Option<SandboxChoice>,
-    pub preselected: bool,
 }
 
 /// Prints everything but the repository's folder.
@@ -979,7 +1046,6 @@ impl std::fmt::Debug for NewAgentEntryVm {
             .field("title", &self.title)
             .field("isolation", &self.isolation)
             .field("sandbox", &self.sandbox)
-            .field("preselected", &self.preselected)
             .finish_non_exhaustive()
     }
 }
@@ -1037,15 +1103,14 @@ fn chosen_kind(choice: SandboxChoice) -> Option<SandboxKind> {
     }
 }
 
-/// The picker's entries for a [`NewAgentPlan::Pick`], in its order, each repository with
-/// source control followed by its second entry when `offer` is `Some`.
+/// New agent's chooser's repository entries for a [`NewAgentPlan::Pick`], in its order, each
+/// repository with source control followed by its second entry when `offer` is `Some`.
 pub fn new_agent_entries(
     repos: &[Repo],
     order: &[RepoId],
-    preselected: RepoId,
     offer: Option<Isolation>,
 ) -> Vec<NewAgentEntryVm> {
-    new_agent_entries_with(repos, order, preselected, offer, &[])
+    new_agent_entries_with(repos, order, offer, &[])
 }
 
 /// [`new_agent_entries`], each repository's own entries followed by one for each of
@@ -1054,23 +1119,20 @@ pub fn new_agent_entries(
 pub fn new_agent_entries_with(
     repos: &[Repo],
     order: &[RepoId],
-    preselected: RepoId,
     offer: Option<Isolation>,
     sandboxes: &[SandboxChoice],
 ) -> Vec<NewAgentEntryVm> {
     let mut entries = Vec::new();
-    for choice in repo_choices(repos, order, preselected) {
-        let has_source_control = repos
-            .iter()
-            .any(|repo| repo.id == choice.id && repo.source_control.is_some());
-        let other = offer.filter(|_| has_source_control);
+    for repo in in_order(repos, order) {
+        let title = repo_title(&repo.path);
+        let path = repo.path.display().to_string();
+        let other = offer.filter(|_| repo.source_control.is_some());
         entries.push(NewAgentEntryVm {
-            repo: choice.id,
-            title: choice.title.clone(),
-            path: choice.path.clone(),
+            repo: repo.id,
+            title: title.clone(),
+            path: path.clone(),
             isolation: None,
             sandbox: None,
-            preselected: choice.preselected,
         });
         if let Some(isolation) = other {
             let place = match isolation {
@@ -1078,34 +1140,32 @@ pub fn new_agent_entries_with(
                 _ => "a worktree",
             };
             entries.push(NewAgentEntryVm {
-                repo: choice.id,
-                title: format!("{} in {place}", choice.title),
-                path: choice.path.clone(),
+                repo: repo.id,
+                title: format!("{title} in {place}"),
+                path: path.clone(),
                 isolation: Some(isolation),
                 sandbox: None,
-                preselected: false,
             });
         }
         for &sandbox in sandboxes {
             let title = match chosen_kind(sandbox) {
-                Some(kind) => format!("{} in {}", choice.title, kind.label()),
-                None => format!("{} without a sandbox", choice.title),
+                Some(kind) => format!("{title} in {}", kind.label()),
+                None => format!("{title} without a sandbox"),
             };
             entries.push(NewAgentEntryVm {
-                repo: choice.id,
+                repo: repo.id,
                 title,
-                path: choice.path.clone(),
+                path: path.clone(),
                 isolation: None,
                 sandbox: Some(sandbox),
-                preselected: false,
             });
         }
     }
     entries
 }
 
-/// How long New agent waits for a create with no sandbox chosen (the runtime's default
-/// applies): [`create_wait_placed`].
+/// How long a create of a chat agent with no sandbox chosen (the runtime's default applies) is
+/// waited for, a set of one copy when it gets one: [`create_wait_placed`].
 pub fn create_wait(
     isolation: Option<Isolation>,
     has_source_control: bool,
@@ -1116,24 +1176,32 @@ pub fn create_wait(
         isolation,
         None,
         has_source_control,
+        1,
         defaults,
         command_timeout,
     )
 }
 
-/// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be
-/// in a container (the isolation sent, else the stored default, and only in a repository with
-/// source control: a plain repository's agent works in its folder), and as long when the
-/// defaults are loaded and it will be a worktree agent of a repository with source control in
-/// no sandbox (the isolation and the sandbox sent, else the stored defaults'), whose working
-/// copies of every repository of the runtime are made before the answer; else
-/// `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes (the sandbox sent, else the
-/// stored default); else `command_timeout`. With no defaults loaded, a worktree agent's wait
-/// is `command_timeout`. Never less than `command_timeout`.
+/// How long a create allows each working copy of its set: as long as the daemon allows each
+/// copy's checkout (its `CHECKOUT_TIMEOUT`), since it makes the copies one after another.
+pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How long a create of a chat agent is waited for: `CONTAINER_COMMAND_TIMEOUT` when the agent
+/// will be in a container; when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`]
+/// and a minute more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create,
+/// unless `command_timeout` is longer; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker
+/// Sandboxes; else `command_timeout`. Never less than `command_timeout`. `copies` is
+/// [`new_set_copies`] of the shown runtime's repositories; below 1 it counts as 1.
+///
+/// Before the defaults load, a create of a repository with source control waits as for a set
+/// unless what it chose rules one out (a container, a folder or a sandbox): the daemon may make
+/// one under its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself
+/// stays false then, so nothing says a set is made before the defaults are known.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
     has_source_control: bool,
+    copies: usize,
     defaults: Option<&AgentDefaults>,
     command_timeout: Duration,
 ) -> Duration {
@@ -1147,37 +1215,23 @@ pub fn create_wait_placed(
         None => defaults
             .is_some_and(|d| d.isolation.sandbox.default == Some(SandboxKind::DockerSandboxes)),
     };
-    if in_container || in_a_set(isolation, sandbox, has_source_control, defaults) {
+    let may_get_a_set = defaults.is_none()
+        && has_source_control
+        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree)
+        && sandbox.is_none_or(|chosen| chosen == SandboxChoice::None);
+    if in_container {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
+    } else if may_get_a_set || gets_a_set(isolation, sandbox, has_source_control, defaults) {
+        SET_COPY_TIMEOUT
+            .saturating_mul(u32::try_from(copies.max(1)).unwrap_or(u32::MAX))
+            .saturating_add(Duration::from_secs(60))
+            .min(LONG_OP_TOTAL_TIMEOUT)
+            .max(command_timeout)
     } else if in_docker_sandboxes {
         SANDBOX_CREATE_TIMEOUT.max(command_timeout)
     } else {
         command_timeout
     }
-}
-
-/// Whether a new agent will work in working copies of the runtime's repositories, read from
-/// the loaded `defaults` (none loaded: false): a repository with source control, a worktree
-/// (the isolation sent, else the default, which reads a stored `folder` as a worktree as the
-/// daemon does), and no sandbox of either kind (the sandbox sent, else the default).
-fn in_a_set(
-    isolation: Option<Isolation>,
-    sandbox: Option<SandboxChoice>,
-    has_source_control: bool,
-    defaults: Option<&AgentDefaults>,
-) -> bool {
-    let Some(defaults) = defaults else {
-        return false;
-    };
-    let worktree = match isolation {
-        Some(chosen) => chosen == Isolation::Worktree,
-        None => defaults.isolation.default != Isolation::Container,
-    };
-    let no_sandbox = match sandbox {
-        Some(chosen) => chosen == SandboxChoice::None,
-        None => defaults.isolation.sandbox.default.is_none(),
-    };
-    has_source_control && worktree && no_sandbox
 }
 
 /// A repository's short name: the last component of its path, or the whole
@@ -1196,6 +1250,8 @@ pub const NOT_CONNECTED_TEXT: &str = "Not connected to the daemon";
 pub const DAEMON_SILENT_TEXT: &str = "The daemon did not answer";
 /// What the New agent button says when there is no repository.
 pub const NEED_REPO_TEXT: &str = "Add a source repository first";
+/// What New agent says while its create makes working copies of two or more repositories.
+pub const MAKING_COPIES_TEXT: &str = "Making a working copy of each repository\u{2026}";
 
 /// The title of the notification for a chat tab that did not open, and the
 /// start of its status line ("Cannot open the chat: <error>").
@@ -1231,9 +1287,13 @@ pub fn command_error_text(error: &LinkError) -> String {
     }
 }
 
-/// What the close question says of an agent with a worktree.
+/// What the close question says of an agent with a worktree, a set of one working copy or none
+/// among them: one working copy is one worktree.
 pub const CLOSE_WORKTREE_TEXT: &str =
     "Its chat tab closes and it leaves the list. Its worktree stays on disk.";
+/// What the close question says of an agent with a set of two or more working copies.
+pub const CLOSE_SET_TEXT: &str =
+    "Its chat tab closes and it leaves the list. Its working copies stay on disk.";
 /// What it says of an agent that works in place (`Agent::works_in_place`).
 pub const CLOSE_IN_PLACE_TEXT: &str =
     "Its chat tab closes and it leaves the list. The folder is not touched.";
@@ -1252,7 +1312,8 @@ pub const CLOSE_SANDBOX_IN_PLACE_TEXT: &str =
 pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 
 /// What closing `agent` does, for the close question's text: a container agent's, else by its
-/// sandbox's tool and whether it works in place.
+/// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
+/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one or none.
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
         return CLOSE_CONTAINER_TEXT;
@@ -1263,6 +1324,8 @@ pub fn close_description(agent: &Agent) -> &'static str {
         Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
         Some(SandboxKind::DockerSandboxes) if in_place => CLOSE_SANDBOX_IN_PLACE_TEXT,
         Some(SandboxKind::DockerSandboxes) => CLOSE_SANDBOX_WORKTREE_TEXT,
+        None if agent.has_set && agent.working_copies.len() >= 2 => CLOSE_SET_TEXT,
+        None if agent.has_set => CLOSE_WORKTREE_TEXT,
         None if in_place => CLOSE_IN_PLACE_TEXT,
         None => CLOSE_WORKTREE_TEXT,
     }

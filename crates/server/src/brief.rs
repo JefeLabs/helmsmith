@@ -192,7 +192,7 @@ pub fn set_append(set: &SetBrief) -> String {
         format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to.")
     });
     format!(
-        "You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
+        "You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
         list = set.list()
     )
 }
@@ -211,7 +211,7 @@ pub fn session_append(set: &SetBrief) -> String {
         n => format!(" {n} other repositories of this runtime have no working copy here: a folder holds at most {MAX_SET_COPIES}."),
     };
     format!(
-        "You work in a folder that holds a working copy of each repository with source control on this runtime. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}",
+        "You work in a folder that holds a working copy of each repository with source control on this runtime. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}",
         list = set.list()
     )
 }

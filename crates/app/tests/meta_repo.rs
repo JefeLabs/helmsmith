@@ -20,11 +20,14 @@ use smithagents_app::model::Action;
 use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::views::settings::{
-    repo_meta_tag_id, repo_use_meta_id, META_TAG, REPO_META_ERROR_ID,
+    repo_meta_copy_id, repo_meta_tag_id, repo_use_meta_id, META_TAG, REPO_META_ERROR_ID,
 };
-use smithagents_core::agent::{Repo, SourceControl};
+use smithagents_app::working_copies_vm::META_HOLDS_A_COPY;
+use smithagents_core::agent::{Isolation, Repo, SourceControl};
 use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::RepoId;
+use smithagents_core::intent::{AgentDefaults, IsolationSettings};
+use smithagents_core::sandbox::SandboxKind;
 
 struct Opened {
     window: WindowHandle<Root>,
@@ -53,11 +56,17 @@ fn open(cx: &mut TestAppContext, count: usize, stored: Option<Option<usize>>) ->
     let repos: Vec<Repo> = (0..count)
         .map(|i| repo(&format!("/work/repo-{i}")))
         .collect();
-    open_with(cx, repos, stored)
+    open_with(cx, repos, stored, None)
 }
 
-/// [`open`] with these repositories.
-fn open_with(cx: &mut TestAppContext, repos: Vec<Repo>, stored: Option<Option<usize>>) -> Opened {
+/// [`open`] with these repositories, and the agent defaults `defaults` loaded (`None`: not
+/// loaded).
+fn open_with(
+    cx: &mut TestAppContext,
+    repos: Vec<Repo>,
+    stored: Option<Option<usize>>,
+    defaults: Option<AgentDefaults>,
+) -> Opened {
     let fake = Rc::new(FakeFeedback::default());
     let home = tempfile::tempdir().unwrap();
     let mut model = model_with(vec![], vec![], repos.clone());
@@ -65,6 +74,9 @@ fn open_with(cx: &mut TestAppContext, repos: Vec<Repo>, stored: Option<Option<us
         model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
             meta_repo_id: stored.map(|i| repos[i].id),
         }));
+    }
+    if let Some(defaults) = defaults {
+        model.apply(Action::AgentDefaultsLoaded(defaults));
     }
     let (window, shell) = open_shell_options(
         cx,
@@ -243,7 +255,7 @@ fn plain(path: &str) -> Repo {
 fn a_plain_folder_is_never_the_meta_repository(cx: &mut TestAppContext) {
     // Alone, and even when the stored setting names it.
     for stored in [Some(None), Some(Some(0))] {
-        let opened = open_with(cx, vec![plain("/work/folder")], stored);
+        let opened = open_with(cx, vec![plain("/work/folder")], stored, None);
         let id = opened.repos[0].id;
         assert!(
             !exists(cx, opened.window, repo_meta_tag_id(id)),
@@ -260,6 +272,7 @@ fn a_plain_folder_is_never_the_meta_repository(cx: &mut TestAppContext) {
         cx,
         vec![plain("/work/folder"), repo("/work/a"), repo("/work/b")],
         Some(Some(1)),
+        None,
     );
     let ids: Vec<RepoId> = opened.repos.iter().map(|repo| repo.id).collect();
     let window = opened.window;
@@ -269,7 +282,12 @@ fn a_plain_folder_is_never_the_meta_repository(cx: &mut TestAppContext) {
     assert!(exists(cx, window, repo_use_meta_id(ids[2])));
 
     // Beside one: that one is the meta repository, with nothing to choose.
-    let opened = open_with(cx, vec![plain("/work/folder"), repo("/work/a")], Some(None));
+    let opened = open_with(
+        cx,
+        vec![plain("/work/folder"), repo("/work/a")],
+        Some(None),
+        None,
+    );
     let ids: Vec<RepoId> = opened.repos.iter().map(|repo| repo.id).collect();
     let window = opened.window;
     assert!(exists(cx, window, repo_meta_tag_id(ids[1])));
@@ -277,4 +295,54 @@ fn a_plain_folder_is_never_the_meta_repository(cx: &mut TestAppContext) {
         assert!(!exists(cx, window, repo_use_meta_id(*id)));
     }
     assert!(!exists(cx, window, repo_meta_tag_id(ids[0])));
+}
+
+/// Agent defaults whose new agents get `isolation`, with no sandbox.
+fn defaults(isolation: Isolation) -> AgentDefaults {
+    AgentDefaults {
+        isolation: IsolationSettings {
+            default: isolation,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    }
+}
+
+#[gpui_kit::test]
+fn the_meta_line_shows_only_while_new_agents_get_working_copies(cx: &mut TestAppContext) {
+    let repos = vec![repo("/path/to/shop-web"), repo("/path/to/shop-meta")];
+    // A stored `folder` default is read as a worktree.
+    for isolation in [Isolation::Worktree, Isolation::Folder] {
+        let opened = open_with(cx, repos.clone(), Some(Some(1)), Some(defaults(isolation)));
+        assert_eq!(
+            label_of(cx, opened.window, repo_meta_copy_id(repos[1].id)).as_deref(),
+            Some(META_HOLDS_A_COPY),
+            "{isolation:?}"
+        );
+        assert_eq!(
+            label_of(cx, opened.window, repo_meta_copy_id(repos[0].id)),
+            None,
+            "{isolation:?}: META's row alone"
+        );
+    }
+
+    // Under a container default, a sandbox default, or with no defaults loaded: not drawn.
+    let mut sandboxed = defaults(Isolation::Worktree);
+    sandboxed.isolation.sandbox.default = Some(SandboxKind::StrandsBox);
+    for (what, loaded) in [
+        ("a container default", Some(defaults(Isolation::Container))),
+        ("a sandbox default", Some(sandboxed)),
+        ("no defaults loaded", None),
+    ] {
+        let opened = open_with(cx, repos.clone(), Some(Some(1)), loaded);
+        assert!(
+            exists(cx, opened.window, repo_meta_tag_id(repos[1].id)),
+            "{what}: META is tagged"
+        );
+        assert_eq!(
+            label_of(cx, opened.window, repo_meta_copy_id(repos[1].id)),
+            None,
+            "{what}"
+        );
+    }
 }

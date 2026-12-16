@@ -215,15 +215,18 @@ pub fn message_hidden(message: &str) -> bool {
         .any(|c| hidden(c) && !matches!(c, '\n' | '\r' | '\t'))
 }
 
-/// How long Start is waited for: a create's wait for `chat` (a container's
-/// clone can take minutes), the command timeout for `intent`.
+/// How long Start is waited for: a create's wait for `chat`, its set of `copies` with it; the
+/// command timeout for `intent`.
 pub fn start_wait(
     outcome: OperationOutcome,
+    copies: usize,
     defaults: Option<&AgentDefaults>,
     command_timeout: Duration,
 ) -> Duration {
     match outcome {
-        OperationOutcome::Chat => create_wait_placed(None, None, true, defaults, command_timeout),
+        OperationOutcome::Chat => {
+            create_wait_placed(None, None, true, copies, defaults, command_timeout)
+        }
         OperationOutcome::Intent => command_timeout,
     }
 }

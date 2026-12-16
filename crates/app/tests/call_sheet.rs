@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::hosts::git_repo;
 use common::monitors::{event, monitor};
 use common::operations::{
     automatic, call, caps, container_defaults, operation, preview, repo_at, repo_id,
@@ -53,7 +54,7 @@ use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::{ChromeEvent, ShellServices, ShellState};
 use smithagents_app::table_vm::LOADING_TEXT;
 use smithagents_app::view_models::{
-    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
 };
 use smithagents_app::views::alerts_watch::REREAD_GAP;
 use smithagents_app::views::call_sheet::{
@@ -64,11 +65,16 @@ use smithagents_app::views::call_sheet::{
 };
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::prompt_operation::{
     CallStarter, CallState, OperationCall, OperationOutcome, OperationScope, PromptOperation,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a chat's Start is waited for before the defaults load: as for a set of one working
+/// copy, which the daemon may make under its own worktree default.
+const BEFORE_THE_DEFAULTS: Duration = SET_COPY_TIMEOUT.saturating_add(Duration::from_secs(60));
 
 /// The daemon's sentence when no repository can be found for a call.
 const NO_REPOSITORY: &str = "there is no repository to run this in: the operation names none, the records name no repository added to this daemon, and none was used before";
@@ -523,7 +529,7 @@ fn a_silent_start_never_offers_start_again(cx: &mut TestAppContext) {
     click(cx, opened.window, CALL_START_ID);
     assert_eq!(starts(&opened.fake).len(), 1);
     assert!(!start_on(cx, &opened), "Start is off while it waits");
-    advance(cx, &opened, TIMEOUT + Duration::from_millis(1));
+    advance(cx, &opened, BEFORE_THE_DEFAULTS + Duration::from_millis(1));
     assert_eq!(
         said(cx, &opened).as_deref(),
         Some(start_silent_text(OperationOutcome::Chat))
@@ -684,6 +690,36 @@ fn a_chat_s_start_waits_as_a_create_does(cx: &mut TestAppContext) {
     assert_eq!(said(cx, &opened), None, "Start still waits");
     assert!(!start_on(cx, &opened));
     advance(cx, &opened, CONTAINER_COMMAND_TIMEOUT - TIMEOUT);
+    assert_eq!(
+        said(cx, &opened).as_deref(),
+        Some(start_silent_text(OperationOutcome::Chat))
+    );
+}
+
+/// New agents work in a worktree with no sandbox, and two repositories have source control: a
+/// chat's Start waits for both working copies, ten minutes each and a minute more.
+#[gpui_kit::test]
+fn a_chat_s_start_waits_for_each_working_copy(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    answer_connect(&fake, vec![triage()]);
+    let opened = open_shell(cx, fake, |model| {
+        model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+        model.apply(Action::RepoAdded(git_repo(repo_id(1), "/path/to/shop-web")));
+        model.apply(Action::RepoAdded(git_repo(repo_id(2), "/path/to/shop-api")));
+    });
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    open_sheet(cx, &opened, request());
+    assert!(start_on(cx, &opened));
+    opened.fake.hold_answers();
+    click(cx, opened.window, CALL_START_ID);
+    advance(cx, &opened, Duration::from_secs(1259));
+    assert_eq!(
+        said(cx, &opened),
+        None,
+        "Start still waits a second before 1,260 s"
+    );
+    assert!(!start_on(cx, &opened));
+    advance(cx, &opened, Duration::from_secs(2));
     assert_eq!(
         said(cx, &opened).as_deref(),
         Some(start_silent_text(OperationOutcome::Chat))
@@ -1024,7 +1060,7 @@ fn a_sheet_closed_before_a_refusal_or_no_answer_tells_it(cx: &mut TestAppContext
     opened.fake.hold_answers();
     click(cx, opened.window, CALL_START_ID);
     click(cx, opened.window, CALL_CANCEL_ID);
-    advance(cx, &opened, TIMEOUT + Duration::from_millis(1));
+    advance(cx, &opened, BEFORE_THE_DEFAULTS + Duration::from_millis(1));
     let notices: Vec<String> = with_window(cx, opened.window, |window, _| {
         window
             .find_all(CALL_NOTICE_ID)

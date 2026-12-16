@@ -10,16 +10,19 @@ use chrono::Utc;
 use common::intents::intent;
 use common::ui::agent;
 use smithagents_app::agent_tools_vm::{
-    against_line, change_counts, change_mark, changed_files_title, child_path, tree_lines,
-    turn_ended, AgentTool, FolderRead, ReadCue, ReadWatch, Seen, ToolLight, ToolSubject, TreeLine,
-    NO_AGENT, NO_INTENT, NO_SOURCE_CONTROL, UNAVAILABLE,
+    against_line, change_counts, change_mark, changed_files_title, changes_count, changes_view,
+    child_path, copy_folder_names, copy_heading, copy_note, is_copy_folder, tree_lines, turn_ended,
+    AgentTool, ChangesView, FolderRead, ReadCue, ReadWatch, Seen, ToolLight, ToolSubject, TreeLine,
+    COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, NO_AGENT, NO_CHANGES, NO_INTENT,
+    NO_SOURCE_CONTROL, READ_FAILED, UNAVAILABLE,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{
-    ChangeStatus, ChangedFile, EntryKind, FolderEntry, FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
+    FolderListing,
 };
-use smithagents_core::ids::AgentId;
+use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{IntentState, Phase};
 use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
 
@@ -384,6 +387,58 @@ fn tree_lines_put_an_open_folder_s_entries_beneath_it_one_level_deeper() {
 }
 
 #[test]
+fn a_working_copy_s_folder_is_a_root_folder_named_as_one_of_the_set() {
+    let copies = vec!["shop-web".to_owned(), "shop-api".to_owned()];
+    assert!(is_copy_folder(
+        &copies,
+        &entry("shop-web", EntryKind::Folder, 0, false)
+    ));
+    assert!(!is_copy_folder(
+        &copies,
+        &entry("notes", EntryKind::Folder, 0, false)
+    ));
+    assert!(!is_copy_folder(
+        &copies,
+        &entry("shop-web", EntryKind::File, 0, false)
+    ));
+    assert!(
+        !is_copy_folder(&copies, &entry("shop-web", EntryKind::Folder, 1, false)),
+        "below the root"
+    );
+    assert!(!is_copy_folder(&copies, &TreeLine::Cut { depth: 0 }));
+    assert_eq!(COPY_FOLDER, "Working copy");
+}
+
+/// A working copy `name`, on an agent branch against `main`: a copy of Earth's set, or the
+/// one entry of Venus, which has no set.
+fn agent_copy(name: &str) -> AgentCopy {
+    AgentCopy {
+        repo_id: RepoId::new(),
+        name: name.into(),
+        branch: Some("agent/0a1b2c3d".into()),
+        base: Some("main".into()),
+    }
+}
+
+#[test]
+fn an_agent_without_a_set_has_no_copy_folders() {
+    // The daemon gives an agent with no set one entry built from its row, named as its
+    // repository's folder.
+    let alone = Agent {
+        working_copies: vec![agent_copy("shop-web")],
+        has_set: false,
+        ..agent("Venus")
+    };
+    assert_eq!(copy_folder_names(&alone), Vec::<String>::new());
+    let earth = Agent {
+        working_copies: vec![agent_copy("shop-web"), agent_copy("shop-api")],
+        has_set: true,
+        ..agent("Earth")
+    };
+    assert_eq!(copy_folder_names(&earth), ["shop-web", "shop-api"]);
+}
+
+#[test]
 fn the_changed_files_title_shows_a_count_above_zero() {
     assert_eq!(changed_files_title(None), "Changed files");
     assert_eq!(changed_files_title(Some(0)), "Changed files");
@@ -425,4 +480,198 @@ fn a_change_shows_its_mark_and_its_counts() {
     assert_eq!(change_counts(&nested), None, "no counts");
 
     assert_eq!(against_line("main"), "Against main");
+}
+
+/// The working copy `name`, of a repository under Git, counted against `main`, in `state`,
+/// with `files`.
+fn copy(name: &str, state: CopyState, files: Vec<ChangedFile>) -> CopyChanges {
+    CopyChanges {
+        name: name.into(),
+        repo_id: RepoId::new(),
+        git: true,
+        base: Some("main".into()),
+        files,
+        truncated: false,
+        state,
+    }
+}
+
+/// A file changed at `path`, one line added.
+fn file(path: &str) -> ChangedFile {
+    change(path, ChangeStatus::Modified, Some((1, 0)), false)
+}
+
+#[test]
+fn a_copy_s_heading_names_it_and_its_base() {
+    assert_eq!(
+        copy_heading("shop-web", Some("main")),
+        "shop-web \u{b7} Against main"
+    );
+    assert_eq!(copy_heading("shop-web", None), "shop-web");
+}
+
+#[test]
+fn a_copy_says_why_it_draws_no_rows() {
+    assert_eq!(
+        copy_note(&copy("shop-web", CopyState::TimedOut, vec![])),
+        Some(COPY_TIMED_OUT)
+    );
+    assert_eq!(
+        copy_note(&copy("shop-web", CopyState::Gone, vec![])),
+        Some(COPY_GONE)
+    );
+    assert_eq!(
+        copy_note(&copy("shop-web", CopyState::Unreadable, vec![])),
+        Some(COPY_UNREADABLE)
+    );
+    let plain = CopyChanges {
+        git: false,
+        base: None,
+        ..copy("notes", CopyState::Read, vec![])
+    };
+    assert_eq!(copy_note(&plain), Some(NO_SOURCE_CONTROL));
+    for (state, note) in [
+        (CopyState::TimedOut, COPY_TIMED_OUT),
+        (CopyState::Gone, COPY_GONE),
+        (CopyState::Unreadable, COPY_UNREADABLE),
+    ] {
+        let not_read_plain = CopyChanges {
+            git: false,
+            base: None,
+            ..copy("notes", state, vec![])
+        };
+        assert_eq!(
+            copy_note(&not_read_plain),
+            Some(note),
+            "the state's line comes before the source control's: {state:?}"
+        );
+    }
+    assert_eq!(
+        copy_note(&copy("shop-api", CopyState::Read, vec![])),
+        Some(NO_CHANGES)
+    );
+    assert_eq!(
+        copy_note(&copy("shop-api", CopyState::Read, vec![file("a.rs")])),
+        None
+    );
+    assert_eq!(
+        COPY_TIMED_OUT,
+        "Took too long to read. Press ↻ to try again."
+    );
+    assert_eq!(COPY_GONE, "This working copy is no longer on disk.");
+    assert_eq!(COPY_UNREADABLE, "This working copy could not be read.");
+}
+
+#[test]
+fn an_agent_with_a_set_draws_a_section_per_copy_and_one_without_draws_as_before() {
+    let two = AgentChanges {
+        copies: vec![
+            copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+            copy("shop-api", CopyState::TimedOut, vec![]),
+        ],
+    };
+    assert_eq!(changes_view(&two, true), ChangesView::Sections(&two.copies));
+    let first_timed_out = AgentChanges {
+        copies: vec![
+            copy("shop-api", CopyState::TimedOut, vec![]),
+            copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+        ],
+    };
+    assert_eq!(
+        changes_view(&first_timed_out, true),
+        ChangesView::Sections(&first_timed_out.copies),
+        "a set's first copy not read hides none of the others"
+    );
+    let one = AgentChanges {
+        copies: vec![copy("shop-web", CopyState::Read, vec![file("a.rs")])],
+    };
+    assert_eq!(changes_view(&one, false), ChangesView::One(&one.copies[0]));
+    assert_eq!(
+        changes_view(&one, true),
+        ChangesView::Sections(&one.copies),
+        "a set of one is a set"
+    );
+    for state in [CopyState::TimedOut, CopyState::Gone, CopyState::Unreadable] {
+        let failed = AgentChanges {
+            copies: vec![copy("shop-web", state, vec![])],
+        };
+        assert_eq!(
+            changes_view(&failed, false),
+            ChangesView::Line(READ_FAILED),
+            "{state:?}"
+        );
+    }
+    let plain = AgentChanges {
+        copies: vec![CopyChanges {
+            git: false,
+            base: None,
+            ..copy("notes", CopyState::Read, vec![])
+        }],
+    };
+    assert_eq!(
+        changes_view(&plain, false),
+        ChangesView::Line(NO_SOURCE_CONTROL)
+    );
+    let none = AgentChanges { copies: vec![] };
+    assert_eq!(changes_view(&none, false), ChangesView::Line(NO_CHANGES));
+    assert_eq!(changes_view(&none, true), ChangesView::Line(NO_CHANGES));
+}
+
+#[test]
+fn the_title_counts_the_files_of_every_copy_drawn() {
+    let answer = AgentChanges {
+        copies: vec![
+            copy(
+                "shop-web",
+                CopyState::Read,
+                vec![file("a.rs"), file("b.rs")],
+            ),
+            copy("shop-api", CopyState::Read, vec![file("c.rs")]),
+            copy("shop-meta", CopyState::TimedOut, vec![file("d.rs")]),
+        ],
+    };
+    assert_eq!(changes_count(&answer), 3);
+    assert_eq!(
+        changed_files_title(Some(changes_count(&answer))),
+        "Changed files 3"
+    );
+    assert_eq!(changes_count(&AgentChanges { copies: vec![] }), 0);
+    for state in [CopyState::TimedOut, CopyState::Gone, CopyState::Unreadable] {
+        let one_read = AgentChanges {
+            copies: vec![
+                copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+                copy("shop-api", state, vec![file("b.rs"), file("c.rs")]),
+            ],
+        };
+        assert_eq!(changes_count(&one_read), 1, "{state:?} is not counted");
+    }
+}
+
+#[test]
+fn the_title_counts_only_the_files_drawn() {
+    let plain = CopyChanges {
+        git: false,
+        base: None,
+        ..copy("notes", CopyState::Read, vec![file("n.md"), file("o.md")])
+    };
+    assert_eq!(copy_note(&plain), Some(NO_SOURCE_CONTROL), "no rows drawn");
+    let answer = AgentChanges {
+        copies: vec![
+            copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+            plain.clone(),
+        ],
+    };
+    assert_eq!(
+        changes_count(&answer),
+        1,
+        "a copy without source control draws none of its files"
+    );
+    let alone = AgentChanges {
+        copies: vec![plain],
+    };
+    assert_eq!(
+        changes_view(&alone, false),
+        ChangesView::Line(NO_SOURCE_CONTROL)
+    );
+    assert_eq!(changes_count(&alone), 0);
 }

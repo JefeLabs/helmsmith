@@ -22,6 +22,9 @@ use smithagents_app::call_vm::{
 };
 use smithagents_app::plugins_model::PluginsModel;
 use smithagents_app::view_models::CONTAINER_COMMAND_TIMEOUT;
+use smithagents_client::LONG_OP_TOTAL_TIMEOUT;
+use smithagents_core::agent::MAX_SET_COPIES;
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::prompt_operation::{CallStarter, CallState, OperationCall, OperationOutcome};
 
 /// The notice of `call`, which must have one.
@@ -261,14 +264,42 @@ fn the_message_is_drawn_line_by_line_and_a_hidden_character_is_found() {
 fn start_waits_as_a_create_does() {
     let t = Duration::from_secs(10);
     assert_eq!(
-        start_wait(OperationOutcome::Intent, Some(&container_defaults()), t),
+        start_wait(OperationOutcome::Intent, 1, Some(&container_defaults()), t),
         t
     );
     assert_eq!(
-        start_wait(OperationOutcome::Chat, Some(&container_defaults()), t),
+        start_wait(OperationOutcome::Chat, 1, Some(&container_defaults()), t),
         CONTAINER_COMMAND_TIMEOUT.max(t)
     );
-    assert_eq!(start_wait(OperationOutcome::Chat, None, t), t);
+    assert_eq!(
+        start_wait(OperationOutcome::Chat, 1, None, t),
+        Duration::from_secs(660),
+        "before the defaults load, as for a set of one copy, which the daemon may make"
+    );
+    assert_eq!(
+        start_wait(OperationOutcome::Intent, 1, None, t),
+        t,
+        "an intent's start makes no agent"
+    );
+    // A worktree with no sandbox: the agent gets a working copy of each repository.
+    let worktree = AgentDefaults::default();
+    assert_eq!(
+        start_wait(OperationOutcome::Chat, 1, Some(&worktree), t),
+        CONTAINER_COMMAND_TIMEOUT
+    );
+    assert_eq!(
+        start_wait(OperationOutcome::Chat, 2, Some(&worktree), t),
+        Duration::from_secs(1260)
+    );
+    assert_eq!(
+        start_wait(OperationOutcome::Chat, MAX_SET_COPIES, Some(&worktree), t),
+        LONG_OP_TOTAL_TIMEOUT
+    );
+    assert_eq!(
+        start_wait(OperationOutcome::Intent, MAX_SET_COPIES, Some(&worktree), t),
+        t,
+        "an intent's start makes no agent"
+    );
 }
 
 #[test]

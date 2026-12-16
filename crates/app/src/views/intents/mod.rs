@@ -3,10 +3,11 @@
 //! ([`ShellState::right_entry`]).
 //!
 //! The pane shows one [`Screen`] at a time: the list ([`list`]), the create
-//! screen ([`create`]) or an intent's detail ([`detail`], with its review
-//! sections in [`sections`] and its actions in [`actions`]). The filter, the
-//! create screen's text and which detail sections are open live in the pane,
-//! so they reset when the app restarts.
+//! screen ([`create`]) or an intent's detail ([`detail`], with its other
+//! repositories in [`repos`], its review sections in [`sections`] and its
+//! actions in [`actions`]). The filter, the create screen's text and which
+//! detail sections are open live in the pane, so they reset when the app
+//! restarts.
 //!
 //! Every daemon command goes through [`IntentsPane::run`]: one at a time, so
 //! while one is in flight the others do nothing. Nothing changes on screen
@@ -30,6 +31,7 @@ mod actions;
 mod create;
 mod detail;
 mod list;
+mod repos;
 mod sections;
 
 pub use actions::{
@@ -52,6 +54,7 @@ pub use detail::{
     DETAIL_STATE_ID, DETAIL_TITLE_ID, DETAIL_TITLE_INPUT_ID, POLISHING_ID, POLISH_FAILED_ID,
     POLISH_SECRETS_ID, RETRY_ID,
 };
+pub use repos::{also_works_in_item_id, ALSO_WORKS_IN_ID, DETAIL_REPO_ID};
 pub use sections::{
     item_card_id, item_confirm_id, item_edit_id, item_input_id, item_skip_id, question_card_id,
     question_option_id, question_skip_id, section_counter_id, section_header_id, section_status_id,
@@ -173,6 +176,8 @@ pub enum Busy {
     PullRequest,
     /// An idea intent's "Create implementation intent".
     Implementation,
+    /// The intent's other repositories.
+    Repos,
 }
 
 pub struct IntentsPane {
@@ -200,6 +205,9 @@ pub struct IntentsPane {
     text_box: Entity<TextareaState>,
     /// The repository picked in the create screen's menu.
     picked_repo: Option<RepoId>,
+    /// The other repositories ticked on the create screen, in the order
+    /// ticked; cleared with `picked_repo`.
+    picked_more: Vec<RepoId>,
     /// The kind of the create in flight, whose row shows the spinner.
     creating_kind: Option<IntentKind>,
     /// The detail's scroll position; a new one for each detail opened.
@@ -319,6 +327,7 @@ impl IntentsPane {
             scroll: ScrollHandle::new(),
             text_box,
             picked_repo: None,
+            picked_more: Vec::new(),
             creating_kind: None,
             detail_scroll: ScrollHandle::new(),
             title_focus: cx.focus_handle().tab_stop(true),
@@ -633,7 +642,10 @@ impl Render for IntentsPane {
         let paint = Paint::new(self.services.appearance.read(cx).shared_native_theme(), cx);
         let content = match self.screen {
             Screen::List => self.list_screen(&paint, cx).into_any_element(),
-            Screen::Create => self.create_screen(&paint, cx).into_any_element(),
+            Screen::Create => {
+                self.untick_create_repo(cx);
+                self.create_screen(&paint, cx).into_any_element()
+            }
             Screen::Detail(id) => self.detail_screen(id, &paint, cx),
         };
         v_flex()

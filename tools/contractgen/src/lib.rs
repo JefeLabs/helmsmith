@@ -17,8 +17,8 @@ use smithagents_core::agent::{
     SetSourceControlRequest, TurnMode,
 };
 use smithagents_core::agent_files::{
-    AgentChanges, ChangeStatus, ChangedFile, ChangesListing, CopyChanges, CopyState, EntryKind,
-    FolderEntry, FolderListing,
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
+    FolderListing,
 };
 use smithagents_core::daemon::{
     DaemonInfo, ErrorBody, EventsQuery, Health, HostInfo, IdentifyQuery, IdentifyResponse,
@@ -269,7 +269,6 @@ macro_rules! wire_types {
             Catalog,
             ChangeStatus,
             ChangedFile,
-            ChangesListing,
             ChatMessage,
             CheckRequest,
             CloseAgentRequest,
@@ -1149,5 +1148,20 @@ mod tests {
                 "{name} is no longer a core schema type"
             );
         }
+    }
+
+    /// One folder's changes are read into `ChangesListing` by the daemon; the wire carries
+    /// each copy's in `AgentChanges`, and names no type that is off it.
+    #[test]
+    fn changes_listing_is_off_the_wire() {
+        let schemas = collect_schemas().unwrap();
+        assert!(!schemas.contains_key("ChangesListing"));
+        assert!(schemas.contains_key("AgentChanges"));
+        assert!(!core_schema_types(&workspace_root()).contains("ChangesListing"));
+        let files = render_all(&workspace_root()).unwrap();
+        assert!(
+            !files.wire_schema.contains("ChangesListing"),
+            "not even in a doc string"
+        );
     }
 }

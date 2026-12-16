@@ -1,7 +1,7 @@
 //! Helpers shared by the headless shell tests (`shell_ui`, `agents_pane`,
 //! `status_bar`, `settings_pane`): opening the shell in a test window, test
-//! agents, a Workspace of two runtimes, a fake OS appearance, and reading the
-//! colors the last frame painted.
+//! agents, a Workspace of two runtimes, a fake OS appearance, reading the
+//! colors the last frame painted, and whether a text is drawn wrapped.
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -407,6 +407,27 @@ pub fn scroll_changes_to_a_row(cx: &mut TestAppContext, window: WindowHandle<Roo
         );
     })
     .unwrap();
+}
+
+/// That a text `needed` wide, drawn in `painted`, needs two lines or more at that width, and is
+/// drawn on as many: `painted` is a whole number of lines of `line` tall (within `px(0.5)`), and
+/// no fewer than the text needs. `what` names it in the messages.
+pub fn assert_wraps(needed: Pixels, painted: Bounds<Pixels>, line: Pixels, what: &str) {
+    let lines = ((needed - px(0.5)) / painted.size.width).ceil().max(1.);
+    assert!(
+        lines >= 2.,
+        "the {what} needs {lines} lines ({needed:?} in {painted:?}): it does not test a wrap"
+    );
+    let drawn = (painted.size.height / line).round();
+    assert!(
+        (painted.size.height - line * drawn).abs() <= px(0.5),
+        "the {what}'s box is not a whole number of lines of {line:?}: {painted:?}"
+    );
+    assert!(
+        drawn >= lines,
+        "the {what} needs {lines} lines of {line:?} ({needed:?} in {painted:?}) and is drawn on \
+         {drawn}: it is cut, not wrapped"
+    );
 }
 
 /// For a test whose shell has a link with a thread of its own: the thread

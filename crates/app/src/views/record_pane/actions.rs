@@ -39,7 +39,7 @@ use crate::record_actions_vm::{
 };
 use crate::shell_state::{RightView, SelectedRecord, ShellDispatcher};
 use crate::tools_vm::{plugin_name, shown_text, MAX_SHOWN_MESSAGE_CHARS};
-use crate::view_models::{create_wait_placed, StatusMessage};
+use crate::view_models::{create_wait_placed, new_set_copies, StatusMessage};
 use crate::views::answered;
 use crate::views::command_slot::CommandOutcome;
 use crate::views::question::{self, Question};
@@ -627,7 +627,8 @@ impl RecordPanel {
     /// It is waited for as New agent waits for an agent of a repository
     /// with source control by the runtime's defaults
     /// ([`create_wait_placed`]): a worktree agent's working copies of every
-    /// repository are made before the answer.
+    /// repository are made, one after another, before the answer, so the
+    /// wait follows the number of working copies ([`new_set_copies`]).
     fn start_agent(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_slot.is_busy() {
             tracing::debug!("a command is already in flight");
@@ -636,11 +637,12 @@ impl RecordPanel {
         let (command, timeout) = {
             let conn = self.services.connection.read(cx);
             let defaults = self.services.intents.read(cx).agent_defaults();
+            let copies = new_set_copies(self.services.agents.read(cx).repos());
             (
                 conn.tool_commands().map(|commands| {
                     commands.create_agent_from_branch(start.repo_id, &start.offered.branch)
                 }),
-                create_wait_placed(None, None, true, defaults, conn.command_timeout()),
+                create_wait_placed(None, None, true, copies, defaults, conn.command_timeout()),
             )
         };
         let Some(command) = command else {

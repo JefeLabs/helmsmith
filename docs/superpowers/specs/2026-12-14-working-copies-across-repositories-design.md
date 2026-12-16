@@ -275,7 +275,13 @@ fixed at Send: such an edit is not refused. A start then makes the copies the se
 primary (coordinator's call).
 
 **A session's set** [owner: "every repo available to agent"]:
-1. the primary: the repository chosen at New agent (that choice still chooses the runtime, D37);
+1. the primary: the repository New agent makes the agent in. New agent is one click with the runtime's defaults
+   [owner, decision 375: "as simple as one click create agent using defaults"], on the runtime shown in the
+   Runtime selector: the shown runtime decides and the repository follows from it, so here choosing the
+   repository no longer chooses the runtime as D37 has it (coordinator's call). The repository is the one last
+   chosen in New agent's menu on that runtime, else the runtime's oldest repository with source control, else its
+   oldest repository, which the runtime's default isolation places as usual (coordinator's call, decision 375);
+   the menu still chooses another;
 2. then every other repository of that runtime that has source control and whose folder is there, in the order they
    were added, META among them (coordinator's call).
 
@@ -434,7 +440,12 @@ is refused (coordinator's call).
 - The guard of today stays: a start is refused while an open agent is attached to the intent.
 
 **Time.** A set takes longer to make than one worktree. The create must not leave a half-made agent in any list. The
-app waits for it as it waits for a container's (section 11).
+app waits for it by the set's size (coordinator's call, decision 383): `copies` × 600 s (each copy's checkout) and a
+minute more, at least the command time-out, and at most the client's 30 minutes unless the command time-out is
+longer. `copies` counts the runtime's repositories with source control, from 1 to 32. Before the runtime's defaults
+load, a create that nothing chosen rules out of a set (a container, a folder or a sandbox) waits the same way, since
+the daemon may make one; nothing says a set is being made until the defaults are known. While New agent's create
+makes working copies of two or more repositories, it says so (section 8.10).
 
 ### 8.6 Where the program runs, and what it is told
 
@@ -444,14 +455,14 @@ app waits for it as it waits for a container's (section 11).
   coordinator's call, and so are one pull request per changed repository and META changed only when the intent asks:
   - **An intent's agent,** in place of today's worktree text (`crates/server/src/brief.rs:74-77`):
     > You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on
-    > a branch of its own: {list}. {meta_sentence} Each repository may have its own instructions (CLAUDE.md, AGENTS.md):
-    > read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance
-    > criterion in the intent you are given. In each repository you change, commit your work on its branch, and
-    > open its pull request when you are done; leave the repositories you did not change as they are. Check
+    > a branch of its own: {list}. {meta_sentence} Each repository may have its own instructions (CLAUDE.md, AGENTS.md,
+    > GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every
+    > acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch,
+    > and open its pull request when you are done; leave the repositories you did not change as they are. Check
     > `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on
     > its branch, skip its pull request, and say so.
   - **`{list}`:** one entry per live copy of the unit (section 8.5): `shop-web (branch intent/fix-login, from main)`.
-  - **`{meta_sentence}`:** when META is in the set and is not the primary: "`{meta}` is this Workspace's META
+  - **`{meta_sentence}`:** when META is in the set and is not the primary: "`{meta}` is this runtime's META
     repository: it holds intents and feedback. Change it only when the intent asks you to.", with `{meta}` its
     folder's name (`shop-meta`). When META is the primary or the only repository, or the set has none: nothing, so
     the brief does not hold the agent back from its own repository (coordinator's call).
@@ -586,13 +597,25 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 
 ### 8.10 The app
 
-- **New agent:** the flow does not change. The person picks the repository, and so the runtime (D37).
-  - The picker says once, under its list: `New agents get a working copy of every repository with source control on
-    this runtime.` It says so only while the runtime's new agents get a set (section 8.7) (coordinator's call).
+- **New agent:** one click makes the agent at once with the runtime's defaults [owner, decision 375: "as simple as
+  one click create agent using defaults"], on the shown runtime and in the repository section 8.2 names. It asks
+  nothing.
+  - Beside it, a menu chooses the program, the repository, and the isolation or sandbox the runtime offers [owner,
+    decision 375: "a nice to have would be allowing user to select runtime/program/model/repos"]: the menu built
+    before, behind a caret, as a split button; the runtime stays the Runtime selector's, and the model is later
+    work (coordinator's call). No entry is checked [owner, decision 372: "the check is confusing"].
+  - The menu's last line says once: `New agents get a working copy of every repository with source control on this
+    runtime.` It says so only while the runtime's new agents get a set (section 8.7) (coordinator's call).
+  - When it cannot make an agent (not connected to the runtime's daemon, or no repository on the runtime), the
+    expanded agents pane draws it disabled with a line saying why, and the compact strip keeps it enabled and says
+    why when it is clicked. A held default program does not block it (coordinator's call, decision 375).
 - **The intent editor:**
   - Under `Repository`, a list `Also works in` shows the intent's runtime's other repositories with source control,
     each with a box.
-  - META's row is ticked and cannot be changed: `shop-meta (META, always included)`.
+  - META's row is ticked and cannot be changed, `shop-meta (META, always included)`, while the runtime's new agents
+    get a set (section 8.7) and the intent does not name it; otherwise it is a row like the others. Ticking it names
+    META in the list, where it is in the set once (section 8.2); unticking a META the intent names un-names it, and
+    META then joins as it does for every intent, left out when it cannot be used (coordinator's call).
   - It can be edited whenever the intent can, between starts too (section 8.2).
 - **Files:** no change but one. A root folder that names one of the agent's `working_copies` is drawn with a
   repository icon (coordinator's call).
@@ -600,24 +623,31 @@ The names and codes of this section, and the texts of section 8.10, are the coor
   - One section per copy, in the set's order. Its heading is `shop-web · Against main`; its files follow, then its
     own cut line.
   - A copy with no changes shows `No changes yet.` under its heading.
+  - A copy git could not read (`unreadable`, section 8.9) shows `This working copy could not be read.` under its
+    heading (coordinator's call, decision 376).
   - The panel title's count is the sum of all the copies' changes.
   - The panel reads again on the same four occasions as today.
-- **Settings, Source repositories:** META's row adds `Every agent's folder holds a working copy of it.`
-- **The close question** of an agent with a set says `Its working copies stay on disk.`, until decision 355's
-  removal lands (section 8.11).
+- **Settings, Source repositories:** META's row adds `Every agent's folder holds a working copy of it.` while the
+  runtime's new agents get a set (section 8.7) (coordinator's call).
+- **The close question** of an agent with a set of two or more copies says `Its working copies stay on disk.`, and of
+  a set of one copy the worktree's `Its worktree stays on disk.`, since one working copy is one worktree (coordinator's
+  call), until decision 355's removal lands (section 8.11).
 
 | Where | Text |
 |---|---|
 | Intent editor, the list's label | `Also works in` |
-| Its META row | `{name} (META, always included)` |
-| New agent picker, under the list | `New agents get a working copy of every repository with source control on this runtime.` |
+| Its META row, while new agents get a set and the intent does not name it | `{name} (META, always included)` |
+| New agent's menu, its last line | `New agents get a working copy of every repository with source control on this runtime.` |
+| New agent, while its create makes working copies of two or more repositories (the line under the pane's header; the compact strip's tooltip) | `Making a working copy of each repository…` |
 | Changed files, a copy's heading | `{name} · Against {base}` |
 | A copy read past its time | `Took too long to read. Press ↻ to try again.` |
 | A copy whose folder is gone | `This working copy is no longer on disk.` |
+| A copy git could not read | `This working copy could not be read.` |
 | A start refused (daemon) | `{name} cannot be used for this intent: its folder is gone.` (or `it has no source control`, `it is not on this runtime`) |
 | A start refused at a copy's place (daemon) | `{name} cannot be set up: worktrees/{unit}/worktree/{folder} is in the way. Move or delete that folder, then start again.` |
-| Settings, META's row | `Every agent's folder holds a working copy of it.` |
-| Close question, an agent with a set | `Its chat tab closes and it leaves the list. Its working copies stay on disk.` |
+| Settings, META's row, while new agents get a set | `Every agent's folder holds a working copy of it.` |
+| Close question, an agent with a set of two or more copies | `Its chat tab closes and it leaves the list. Its working copies stay on disk.` |
+| Close question, an agent with a set of one copy | `Its chat tab closes and it leaves the list. Its worktree stays on disk.` |
 
 The guides change with it: `docs/isolation.md` (a worktree is now a folder per unit holding a copy of each
 repository) and `docs/workspaces.md` (what the remote home holds).
@@ -829,11 +859,19 @@ These are the only constraints this design puts on them.
 
 Made by the coordinator under decision 141's rules (its own configuration folder, `env -i`, scratch repositories),
 never by a test.
-- **R-M1, Claude Code in a `worktree/` folder** holding two copies, each with its own `CLAUDE.md` and
-  `.claude/settings.json`. Which `CLAUDE.md` loads at start, which on a read, and whether either settings file is
-  read. It decides the guide's sentence, not the build: the brief already tells the agent to read the instructions.
-- **R-M2, agy the same,** with `AGENTS.md` and its own instruction files. Nothing in `recordings/agy/` says what agy
-  reads.
+- **R-M1, Claude Code in a `worktree/` folder: recorded** (`recordings/claude/R-M1-FINDINGS.md`, Claude Code
+  2.1.348, 2026-12-15), holding two copies, each with its own `CLAUDE.md` and `.claude/settings.json`. Which
+  `CLAUDE.md` loads at start, which on a read, and whether either settings file is read. It decides the guide's
+  sentence, not the build: the brief already tells the agent to read the instructions.
+  - **Settled:** no copy's `CLAUDE.md` loads at start; a copy's loads once the agent reads a file in that copy, and
+    only that copy's; no copy's `.claude/settings.json` is read. The run left MCP configuration out
+    (`--strict-mcp-config`), so whether a copy's `.mcp.json` servers start is not settled, and the guides warn that
+    they may.
+- **R-M2, agy the same: recorded** (`recordings/agy/R-M2-FINDINGS.md`, agy 1.5.30, 2026-12-16), with `AGENTS.md`,
+  `GEMINI.md` and agy's own instruction and settings files.
+  - **Settled:** from `worktree/`, agy loads no copy's `AGENTS.md` or `GEMINI.md`, at start or after a read, and
+    reads no settings file in a repository; inside a copy it loads both. The brief names `GEMINI.md` with the other
+    two since.
 - **R-M3, before the polish pass reads a whole set:** a structured run with `--add-dir` for a second folder. Reads
   inside both are allowed, and a read of a third folder is refused, as R7-outside showed for one folder.
 - **R-M4, Docker Sandboxes with two repositories: recorded** (`recordings/sbx/R-M4-FINDINGS-2026-12-14.md`, sbx

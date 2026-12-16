@@ -821,3 +821,112 @@ fn an_agent_order_skips_what_is_not_an_agent_id_and_names_each_once() {
         );
     }
 }
+
+#[test]
+fn the_last_agent_repo_is_a_runtime_s_own_and_an_older_file_has_none() {
+    let home = tempfile::tempdir().unwrap();
+    // An older file: `last_repo_id` at the top and in GPU's place, and no `last_agent_repo_id`.
+    fs::write(
+        home.path().join("app-state.json"),
+        format!(
+            r#"{{"last_repo_id": "{REPO}", "runtimes": {{"{GPU}": {{"last_repo_id": "{REPO}"}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let gpu = AppStateStore::for_runtime(home.path(), &studio(), &runtime(GPU));
+    let first_store = AppStateStore::for_runtime(home.path(), &studio(), &first());
+    assert_eq!(
+        gpu.load().last_agent_repo_id,
+        None,
+        "an older file has none"
+    );
+    assert_eq!(
+        first_store.load().last_agent_repo_id,
+        None,
+        "nor is it read from last_repo_id"
+    );
+
+    // A runtime of its own: under its id in `runtimes`, beside its `last_repo_id`.
+    let (web, api) = (RepoId::new(), RepoId::new());
+    let state = AppState {
+        last_agent_repo_id: Some(web),
+        ..gpu.load()
+    };
+    gpu.save_key(&state, AppStateKey::LastAgentRepoId).unwrap();
+    let written = file(home.path());
+    assert_eq!(
+        written["runtimes"][GPU]["last_agent_repo_id"],
+        web.to_string()
+    );
+    assert_eq!(
+        keys(&written["runtimes"][GPU]),
+        ["last_repo_id", "last_agent_repo_id"]
+    );
+    assert_eq!(
+        written["runtimes"][GPU]["last_repo_id"], REPO,
+        "last_repo_id stays"
+    );
+    assert_eq!(
+        written.get("last_agent_repo_id"),
+        None,
+        "nothing at the top"
+    );
+    assert_eq!(gpu.load().last_agent_repo_id, Some(web));
+    assert_eq!(
+        first_store.load().last_agent_repo_id,
+        None,
+        "not the other's"
+    );
+
+    // The runtime whose id is the Workspace's: at the top.
+    let state = AppState {
+        last_agent_repo_id: Some(api),
+        ..first_store.load()
+    };
+    first_store
+        .save_key(&state, AppStateKey::LastAgentRepoId)
+        .unwrap();
+    let written = file(home.path());
+    assert_eq!(written["last_agent_repo_id"], api.to_string());
+    assert_eq!(written["last_repo_id"], REPO);
+    assert_eq!(
+        written["runtimes"][GPU]["last_agent_repo_id"],
+        web.to_string(),
+        "the other runtime's stays"
+    );
+    assert_eq!(first_store.load().last_agent_repo_id, Some(api));
+}
+
+#[test]
+fn a_last_agent_repo_that_is_not_an_id_is_forgotten_and_a_whole_save_keeps_it() {
+    let home = tempfile::tempdir().unwrap();
+    let store = AppStateStore::new(home.path());
+    let path = home.path().join("app-state.json");
+    let write = |last: Value| {
+        let text = json!({"last_repo_id": REPO, "last_agent_repo_id": last});
+        fs::write(&path, serde_json::to_vec(&text).unwrap()).unwrap();
+    };
+    for (what, last) in [
+        ("a text", json!("junk")),
+        ("a number", json!(3)),
+        ("null", json!(null)),
+    ] {
+        write(last);
+        let loaded = store.load();
+        assert_eq!(loaded.last_agent_repo_id, None, "{what}");
+        assert_eq!(
+            loaded.last_repo_id.map(|id| id.to_string()).as_deref(),
+            Some(REPO),
+            "{what}"
+        );
+    }
+
+    // A good one at the top, saved whole: `save` writes the four keys an older app knows,
+    // and this one only `save_key` writes.
+    let web = RepoId::new();
+    write(json!(web.to_string()));
+    assert_eq!(store.load().last_agent_repo_id, Some(web));
+    store.save(&AppState::default()).unwrap();
+    assert_eq!(file(home.path())["last_agent_repo_id"], web.to_string());
+    assert_eq!(store.load().last_agent_repo_id, Some(web));
+}

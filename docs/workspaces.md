@@ -431,6 +431,7 @@ A daemon's folder holds its database (`smithagents.db`), its agents' worktrees (
 
 - The right pane and the Settings sections closed are the Workspace's.
 - `last_repo_id` and `bottom_tool` at the top are the values of the runtime whose id is the Workspace's id: every older file has them there, and an older SmithAgents reads them there. Every other runtime's are in `runtimes`, an object keyed by runtime id. A runtime that is added, or that takes the first place when the first is removed, has an id of its own and starts without them.
+- `last_agent_repo_id`, the repository last chosen in New agent's menu, where New agent makes the runtime's next agent, is a runtime's value as `last_repo_id` is, in the same places. A file without it starts New agent at the runtime's oldest repository with source control.
 - `shown_runtime` is the id of the runtime the shell showed last. Only a choice in the Runtime selector writes it: launching, and opening a Workspace, write nothing to the file by themselves. A Workspace opens at that runtime; when it names none this version can use (a runtime that is gone, one this version cannot use, or `"all"`, which a later version may write), it opens at its first runtime this version can use.
 - A key the app does not know is kept, with its value, whenever the app writes the file. A runtime's object in `runtimes` that a removed runtime left is never read again, since an id is not reused.
 

@@ -53,8 +53,8 @@ pub const AGY_MODEL_NOTE: &str =
     "agy's model names carry their effort, as gemini-4-carbon-medium does.";
 /// The last of agy's lines in its block.
 pub const AGY_OWN_FOLDER_TEXT: &str = "SmithAgents runs agy in a folder of its own, so agents run by agy do not use your MCP servers, plugins or hooks.";
-/// The accessible label of New agent's program menu.
-pub const NEW_AGENT_PROGRAM_LABEL: &str = "Choose the program for a new agent";
+/// The accessible label of New agent's chooser, the menu button beside it.
+pub const NEW_AGENT_PROGRAM_LABEL: &str = "Choose the program and repository for a new agent";
 /// The caption of an intent's Program menu.
 pub const INTENT_PROGRAM_CAPTION: &str = "Program:";
 

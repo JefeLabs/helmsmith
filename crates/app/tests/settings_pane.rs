@@ -44,7 +44,7 @@ use smithagents_app::view_models::{
     SettingsSection, StatusKind, ABSOLUTE_PATH_TEXT, CLONE_UNSUPPORTED_TEXT, DAEMON_SILENT_TEXT,
     NO_REPOS_TEXT,
 };
-use smithagents_app::views::agents::NEW_AGENT_ID;
+use smithagents_app::views::agents::NEW_AGENT_NOTE_ID;
 use smithagents_app::views::rail::{RailEntry, RAIL_ID};
 use smithagents_app::views::settings::REPO_PATH_LABEL_ID;
 use smithagents_app::views::settings::{
@@ -2077,7 +2077,7 @@ fn a_collapsed_section_stays_collapsed_after_a_reopen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn new_agent_without_a_repository_opens_settings_on_the_path_field(cx: &mut TestAppContext) {
+fn new_agent_s_line_without_a_repository_opens_settings_on_the_path_field(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     // A short window, so the sections do not fit and must scroll.
     let setup = Setup {
@@ -2109,7 +2109,7 @@ fn new_agent_without_a_repository_opens_settings_on_the_path_field(cx: &mut Test
     frame(cx, window);
     assert!(!open(cx));
 
-    with_window(cx, window, |window, cx| window.click(NEW_AGENT_ID, cx));
+    with_window(cx, window, |window, cx| window.click(NEW_AGENT_NOTE_ID, cx));
     frame(cx, window);
     frame(cx, window);
     assert!(open(cx), "the Settings dock is shown");

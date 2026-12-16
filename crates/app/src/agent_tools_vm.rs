@@ -9,7 +9,9 @@
 use std::collections::{HashMap, HashSet};
 
 use smithagents_core::agent::{Agent, AgentState, Repo};
-use smithagents_core::agent_files::{ChangeStatus, ChangedFile, EntryKind, FolderListing};
+use smithagents_core::agent_files::{
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderListing,
+};
 use smithagents_core::ids::AgentId;
 
 /// A muted tool's hover, and a shown panel's line, with no active agent.
@@ -258,6 +260,29 @@ fn push_folder(
     }
 }
 
+/// A working copy's folder in Files, for a screen reader.
+pub const COPY_FOLDER: &str = "Working copy";
+
+/// The folder names of `agent`'s working copies, in the set's order; none for an agent with no set.
+pub fn copy_folder_names(agent: &Agent) -> Vec<String> {
+    if !agent.has_set {
+        return Vec::new();
+    }
+    agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.clone())
+        .collect()
+}
+
+/// Whether `line` is a folder at the root named as one of `copies`.
+pub fn is_copy_folder(copies: &[String], line: &TreeLine) -> bool {
+    matches!(
+        line,
+        TreeLine::Entry { name, kind: EntryKind::Folder, depth: 0, .. } if copies.contains(name)
+    )
+}
+
 /// The Changed files panel's title: its label, and the count of the files it holds while
 /// there are any (none held, or none changed: the label alone).
 pub fn changed_files_title(count: Option<usize>) -> String {
@@ -271,6 +296,76 @@ pub fn changed_files_title(count: Option<usize>) -> String {
 /// The line that names the branch the changes are counted against.
 pub fn against_line(base: &str) -> String {
     format!("Against {base}")
+}
+
+/// Under a copy's heading: its read ran past its time.
+pub const COPY_TIMED_OUT: &str = "Took too long to read. Press ↻ to try again.";
+/// Under a copy's heading: its folder is not there.
+pub const COPY_GONE: &str = "This working copy is no longer on disk.";
+/// Under a copy's heading: its place is there, but git could not read it as a working copy.
+pub const COPY_UNREADABLE: &str = "This working copy could not be read.";
+
+/// A copy's heading: `{name} · Against {base}`, or `{name}` with no base.
+pub fn copy_heading(name: &str, base: Option<&str>) -> String {
+    match base {
+        Some(base) => format!("{name} \u{b7} {}", against_line(base)),
+        None => name.to_owned(),
+    }
+}
+
+/// The one line a copy's section draws in place of its rows; `None` for a copy read with files.
+pub fn copy_note(copy: &CopyChanges) -> Option<&'static str> {
+    match copy.state {
+        CopyState::TimedOut => Some(COPY_TIMED_OUT),
+        CopyState::Gone => Some(COPY_GONE),
+        CopyState::Unreadable => Some(COPY_UNREADABLE),
+        CopyState::Read if !copy.git => Some(NO_SOURCE_CONTROL),
+        CopyState::Read if copy.files.is_empty() => Some(NO_CHANGES),
+        CopyState::Read => None,
+    }
+}
+
+/// What Changed files draws of an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangesView<'a> {
+    /// One line alone.
+    Line(&'static str),
+    /// An agent with no set, its one copy read: the line naming its base, then its rows, with
+    /// no heading.
+    One(&'a CopyChanges),
+    /// An agent with a set: a section per copy, in the answer's order.
+    Sections(&'a [CopyChanges]),
+}
+
+/// What Changed files draws of `answer`. An agent with a set (`has_set`, a set of one copy
+/// too) draws a section per copy. An agent with no set draws its one copy with no heading:
+/// [`READ_FAILED`] when it was not read, [`NO_SOURCE_CONTROL`] without source control, else
+/// its list. An answer with no copies draws [`NO_CHANGES`] alone.
+pub fn changes_view(answer: &AgentChanges, has_set: bool) -> ChangesView<'_> {
+    if has_set {
+        return if answer.copies.is_empty() {
+            ChangesView::Line(NO_CHANGES)
+        } else {
+            ChangesView::Sections(&answer.copies)
+        };
+    }
+    match answer.copies.first() {
+        None => ChangesView::Line(NO_CHANGES),
+        Some(copy) if copy.state != CopyState::Read => ChangesView::Line(READ_FAILED),
+        Some(copy) if !copy.git => ChangesView::Line(NO_SOURCE_CONTROL),
+        Some(copy) => ChangesView::One(copy),
+    }
+}
+
+/// The title's count: the files drawn, summed. Those of a copy whose section draws a line
+/// in place of its rows ([`copy_note`]: not read, or without source control) are not.
+pub fn changes_count(answer: &AgentChanges) -> usize {
+    answer
+        .copies
+        .iter()
+        .filter(|copy| copy_note(copy).is_none())
+        .map(|copy| copy.files.len())
+        .sum()
 }
 
 /// A changed file's mark: `A` added, `M` changed, `D` deleted, `R` renamed.

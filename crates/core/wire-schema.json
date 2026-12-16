@@ -1853,10 +1853,10 @@
           "type": "object"
         },
         "CopyChanges": {
-          "description": "What one working copy's branch changes since it left its base, as [`ChangesListing`]\ngives it, with the copy's folder name, its repository and whether it was read. Paths are\nfrom the copy's folder.",
+          "description": "What one working copy's branch changes since it left its base, as one folder's changes\nare read, with the copy's folder name, its repository and whether it was read. Paths are\nfrom the copy's folder.",
           "properties": {
             "base": {
-              "description": "The branch the changes are counted against, as [`ChangesListing::base`] names it.",
+              "description": "The branch the changes are counted against; named also when it no longer resolves,\nand they are counted from the copy's `HEAD`.",
               "type": [
                 "string",
                 "null"
@@ -4630,95 +4630,6 @@
       "title": "ChangedFile",
       "type": "object"
     },
-    "ChangesListing": {
-      "$defs": {
-        "ChangeStatus": {
-          "description": "How a file changed since the point the agent's branch left its base.",
-          "enum": [
-            "added",
-            "modified",
-            "deleted",
-            "renamed"
-          ],
-          "type": "string"
-        },
-        "ChangedFile": {
-          "description": "One changed file: its path from the agent's folder, exactly as on disk, how it changed,\nand its lines added and removed.",
-          "properties": {
-            "added": {
-              "description": "Lines added; left out for a binary file and a nested repository.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "binary": {
-              "type": "boolean"
-            },
-            "from": {
-              "description": "A renamed file's path before.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "path": {
-              "type": "string"
-            },
-            "removed": {
-              "description": "Lines removed; left out as `added` is.",
-              "format": "uint64",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "status": {
-              "$ref": "#/$defs/ChangeStatus"
-            }
-          },
-          "required": [
-            "path",
-            "status",
-            "binary"
-          ],
-          "type": "object"
-        }
-      },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "What the agent's branch changes since it left its base: committed, uncommitted and\nuntracked files, in path order. `git` false (and `base` none): the repository was added\nwithout source control, and nothing was read. `truncated`: there were more than\n[`MAX_CHANGED_FILES`], and only the first are here.",
-      "properties": {
-        "base": {
-          "description": "The branch the changes are counted against; named also when it no longer resolves,\nand they are counted from the folder's `HEAD`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "files": {
-          "items": {
-            "$ref": "#/$defs/ChangedFile"
-          },
-          "type": "array"
-        },
-        "git": {
-          "type": "boolean"
-        },
-        "truncated": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "git",
-        "files",
-        "truncated"
-      ],
-      "title": "ChangesListing",
-      "type": "object"
-    },
     "ChatMessage": {
       "$defs": {
         "AgentId": {
@@ -5113,10 +5024,10 @@
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "What one working copy's branch changes since it left its base, as [`ChangesListing`]\ngives it, with the copy's folder name, its repository and whether it was read. Paths are\nfrom the copy's folder.",
+      "description": "What one working copy's branch changes since it left its base, as one folder's changes\nare read, with the copy's folder name, its repository and whether it was read. Paths are\nfrom the copy's folder.",
       "properties": {
         "base": {
-          "description": "The branch the changes are counted against, as [`ChangesListing::base`] names it.",
+          "description": "The branch the changes are counted against; named also when it no longer resolves,\nand they are counted from the copy's `HEAD`.",
           "type": [
             "string",
             "null"

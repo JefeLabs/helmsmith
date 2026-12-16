@@ -21,11 +21,13 @@ fn loading_a_file_of_junk_values_logs_no_value() {
     let home = tempfile::tempdir().unwrap();
     let junk = json!({
         "last_repo_id": "junk-value",
+        "last_agent_repo_id": "junk-value",
         "collapsed_settings_sections": ["junk-value", 3],
         "right_pane": "junk-value",
         "bottom_tool": "junk-value",
         "runtimes": {GPU: {
             "last_repo_id": "junk-value",
+            "last_agent_repo_id": "junk-value",
             "bottom_tool": "junk-value",
         }},
     });
@@ -52,6 +54,7 @@ fn loading_a_file_of_junk_values_logs_no_value() {
     }
     for key in [
         "last_repo_id",
+        "last_agent_repo_id",
         "collapsed section",
         "right_pane",
         "bottom_tool",

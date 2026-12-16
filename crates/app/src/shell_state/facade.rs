@@ -578,6 +578,11 @@ impl ShellState {
         self.app_state.last_repo_id = Some(id);
     }
 
+    /// The repository last chosen in New agent's menu on this runtime.
+    pub fn last_agent_repo_id(&self) -> Option<RepoId> {
+        self.app_state_holder.borrow().state.last_agent_repo_id
+    }
+
     pub fn settings_section_expanded(&self, section: SettingsSection) -> bool {
         !self
             .app_state_holder

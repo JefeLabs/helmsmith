@@ -45,6 +45,7 @@ use crate::view_models::{
     ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
 };
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
+use crate::working_copies_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
 use crate::workspace_vm::repo_path_label;
 
 /// Element id of the list of repositories.
@@ -95,6 +96,11 @@ pub fn repo_row_id(id: RepoId) -> ElementId {
 
 pub fn repo_meta_tag_id(id: RepoId) -> ElementId {
     ElementId::Name(format!("repo-meta-{id}").into())
+}
+
+/// Element id of the line under META's tag (`repo-meta-copy-<id>`).
+pub fn repo_meta_copy_id(id: RepoId) -> ElementId {
+    ElementId::Name(format!("repo-meta-copy-{id}").into())
 }
 
 pub fn repo_use_meta_id(id: RepoId) -> ElementId {
@@ -688,16 +694,45 @@ impl RepositoriesSection {
                     .text_color(paint.muted_foreground),
             )
     }
-}
 
-impl Render for RepositoriesSection {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
+    /// The list of the runtime's repositories, a row each; a line saying there is none while
+    /// there is none.
+    fn repo_list(&self, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
         let rows = repo_rows(
             self.agents.read(cx).repos(),
             self.intents.read(cx).feedback_settings(),
             self.hosts.read(cx).repo_hosts(),
         );
+        if rows.is_empty() {
+            return Label::new(NO_REPOS_TEXT)
+                .id(REPOS_EMPTY_ID)
+                .text_xs()
+                .text_color(paint.muted_foreground)
+                .into_any_element();
+        }
+        let sets_on = new_agents_get_a_set(self.intents.read(cx).agent_defaults());
+        let choosing = self.meta_slot.key().copied();
+        let switches = Switches {
+            busy: self.switch_slot.key().copied(),
+            error: self.switch_error.clone(),
+        };
+        v_flex()
+            .id(REPO_LIST_ID)
+            .role(Role::List)
+            .test_support()
+            .aria_label("Source repositories")
+            .w_full()
+            .gap_2()
+            .children(
+                rows.into_iter()
+                    .map(|row| repo_row(row, choosing, &switches, paint, sets_on, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// The "Add repository" form: how to add one, its path, a clone's address, the path's error,
+    /// and its buttons.
+    fn add_form(&self, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
         let adding = self.add_slot.is_busy();
         let (path_label, remote) = {
             let meta = self.meta.read(cx);
@@ -707,11 +742,6 @@ impl Render for RepositoriesSection {
             )
         };
         let (button_label, button_name) = self.add_button_texts();
-        let choosing = self.meta_slot.key().copied();
-        let switches = Switches {
-            busy: self.switch_slot.key().copied(),
-            error: self.switch_error.clone(),
-        };
         let choices = ADD_CHOICES
             .iter()
             .map(|(choice, label)| OptionVm {
@@ -722,27 +752,88 @@ impl Render for RepositoriesSection {
             .collect();
         v_flex()
             .w_full()
-            .gap_3()
-            .child(if rows.is_empty() {
-                Label::new(NO_REPOS_TEXT)
-                    .id(REPOS_EMPTY_ID)
+            .gap_1p5()
+            .child(caption("Add repository", paint))
+            .child(radio_group(
+                ADD_CHOICES_ID,
+                ADD_CHOICES_LABEL,
+                choices,
+                &self.add_choice_focus,
+                adding,
+                paint,
+                Self::choose_add_choice,
+                Self::step_add_choice,
+                cx,
+            ))
+            .child(
+                Label::new(path_label.clone())
+                    .id(REPO_PATH_LABEL_ID)
                     .text_xs()
-                    .text_color(paint.muted_foreground)
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .id(REPO_LIST_ID)
-                    .role(Role::List)
-                    .test_support()
-                    .aria_label("Source repositories")
+                    .text_color(paint.muted_foreground),
+            )
+            .child(
+                Input::new(&self.path_input)
+                    .id(REPO_PATH_INPUT_ID)
+                    .aria_label(path_label)
+                    .small()
+                    .disabled(adding),
+            )
+            .when(self.add_choice == AddSourceControl::Clone, |this| {
+                this.child(self.address_block(adding, paint))
+            })
+            .when_some(self.path_error.clone(), |this, text| {
+                this.child(
+                    div()
+                        .id(REPO_PATH_ERROR_ID)
+                        .role(Role::Status)
+                        .test_support()
+                        .aria_label(text.clone())
+                        .text_xs()
+                        .text_color(paint.destructive)
+                        .child(text),
+                )
+            })
+            .child(
+                h_flex()
                     .w_full()
                     .gap_2()
-                    .children(
-                        rows.into_iter()
-                            .map(|row| repo_row(row, choosing, &switches, &paint, cx)),
-                    )
-                    .into_any_element()
-            })
+                    .justify_end()
+                    .when(!remote, |this| {
+                        this.child(
+                            Button::new(BROWSE_REPO_ID)
+                                .label("Browse…")
+                                .outline()
+                                .small()
+                                .accessibility_label("Choose a folder")
+                                .disabled(adding || self.browsing.is_some())
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.browse(window, cx)),
+                                ),
+                        )
+                    })
+                    .child(
+                        Button::new(ADD_REPO_ID)
+                            .label(button_label)
+                            .primary()
+                            .small()
+                            .accessibility_label(button_name)
+                            .loading(adding)
+                            .disabled(adding)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.submit_repo(window, cx)),
+                            ),
+                    ),
+            )
+    }
+}
+
+impl Render for RepositoriesSection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
+        v_flex()
+            .w_full()
+            .gap_3()
+            .child(self.repo_list(&paint, cx))
             .when_some(self.meta_error.clone(), |this, text| {
                 this.child(
                     div()
@@ -755,82 +846,7 @@ impl Render for RepositoriesSection {
                         .child(text),
                 )
             })
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(caption("Add repository", &paint))
-                    .child(radio_group(
-                        ADD_CHOICES_ID,
-                        ADD_CHOICES_LABEL,
-                        choices,
-                        &self.add_choice_focus,
-                        adding,
-                        &paint,
-                        Self::choose_add_choice,
-                        Self::step_add_choice,
-                        cx,
-                    ))
-                    .child(
-                        Label::new(path_label.clone())
-                            .id(REPO_PATH_LABEL_ID)
-                            .text_xs()
-                            .text_color(paint.muted_foreground),
-                    )
-                    .child(
-                        Input::new(&self.path_input)
-                            .id(REPO_PATH_INPUT_ID)
-                            .aria_label(path_label)
-                            .small()
-                            .disabled(adding),
-                    )
-                    .when(self.add_choice == AddSourceControl::Clone, |this| {
-                        this.child(self.address_block(adding, &paint))
-                    })
-                    .when_some(self.path_error.clone(), |this, text| {
-                        this.child(
-                            div()
-                                .id(REPO_PATH_ERROR_ID)
-                                .role(Role::Status)
-                                .test_support()
-                                .aria_label(text.clone())
-                                .text_xs()
-                                .text_color(paint.destructive)
-                                .child(text),
-                        )
-                    })
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .justify_end()
-                            .when(!remote, |this| {
-                                this.child(
-                                    Button::new(BROWSE_REPO_ID)
-                                        .label("Browse…")
-                                        .outline()
-                                        .small()
-                                        .accessibility_label("Choose a folder")
-                                        .disabled(adding || self.browsing.is_some())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.browse(window, cx)
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new(ADD_REPO_ID)
-                                    .label(button_label)
-                                    .primary()
-                                    .small()
-                                    .accessibility_label(button_name)
-                                    .loading(adding)
-                                    .disabled(adding)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.submit_repo(window, cx)
-                                    })),
-                            ),
-                    ),
-            )
+            .child(self.add_form(&paint, cx))
     }
 }
 
@@ -848,11 +864,36 @@ fn detail_label(text: String, id: ElementId, paint: &Paint) -> impl IntoElement 
         .truncate()
 }
 
+/// META's tag.
+fn meta_tag(id: RepoId, cx: &App) -> impl IntoElement {
+    div().child(
+        Tag::secondary().small().child(
+            Label::new(META_TAG)
+                .id(repo_meta_tag_id(id))
+                .text_color(cx.theme().secondary_foreground),
+        ),
+    )
+}
+
+/// The line under META's tag, muted and wrapped at the row's width.
+fn meta_copy_line(id: RepoId, paint: &Paint) -> impl IntoElement {
+    Label::new(META_HOLDS_A_COPY)
+        .id(repo_meta_copy_id(id))
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .text_xs()
+        .text_color(paint.muted_foreground)
+}
+
+/// A repository's row; META's draws its tag, and the line under it while new agents get
+/// working copies (`sets_on`).
 fn repo_row(
     row: RepoRowVm,
     choosing: Option<RepoId>,
     switches: &Switches,
     paint: &Paint,
+    sets_on: bool,
     cx: &Context<RepositoriesSection>,
 ) -> impl IntoElement {
     let id = row.id;
@@ -893,15 +934,8 @@ fn repo_row(
             this.child(detail_label(host, repo_host_id(id), paint))
         })
         .when(row.is_meta, |this| {
-            this.child(
-                div().child(
-                    Tag::secondary().small().child(
-                        Label::new(META_TAG)
-                            .id(repo_meta_tag_id(id))
-                            .text_color(cx.theme().secondary_foreground),
-                    ),
-                ),
-            )
+            this.child(meta_tag(id, cx))
+                .when(sets_on, |this| this.child(meta_copy_line(id, paint)))
         })
         .child(
             h_flex()

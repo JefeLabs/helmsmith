@@ -127,6 +127,10 @@ pub const CHANGED_FILES_SENTENCE_ID: &str = "changed-files-sentence";
 pub const AGENT_INTENT_BODY_ID: &str = "agent-intent-body";
 /// Element id of the Intent panel's button that shows the intent in the Intents pane.
 pub const AGENT_INTENT_OPEN_ID: &str = "agent-intent-open";
+/// Element id prefix of a copy's heading in Changed files, `(CHANGED_FILES_COPY_ID, copy index)`.
+pub const CHANGED_FILES_COPY_ID: &str = "changed-files-copy";
+/// Element id prefix of the one line under a copy's heading, `(CHANGED_FILES_COPY_NOTE_ID, copy index)`.
+pub const CHANGED_FILES_COPY_NOTE_ID: &str = "changed-files-copy-note";
 
 /// The light of `tool` for the active agent: its repository and whether the app knows its
 /// intent, read from the state, then the tool's own rule.

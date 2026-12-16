@@ -29,7 +29,8 @@ use smithagents_core::ids::AgentId;
 use super::{drawn_agent, follow_on, panel, refresh_button, seen, Follows, FrameIds, RowPaint};
 use super::{FILES_BAR_ID, FILES_REFRESH_ID, FILES_SENTENCE_ID, FILES_TITLE_ID};
 use crate::agent_tools_vm::{
-    tree_lines, AgentTool, FolderRead, ReadCue, ReadWatch, TreeLine, FOLDER_CUT, READ_FAILED,
+    copy_folder_names, is_copy_folder, tree_lines, AgentTool, FolderRead, ReadCue, ReadWatch,
+    TreeLine, COPY_FOLDER, FOLDER_CUT, READ_FAILED,
 };
 use crate::link::LinkError;
 use crate::shell::FILES_PANEL;
@@ -229,6 +230,13 @@ impl FilesPanel {
             return None;
         }
         let paint = RowPaint::new(&self.services, cx);
+        let copies = {
+            let agents = self.services.agents.read(cx);
+            agent
+                .and_then(|agent| agents.agent(agent))
+                .map(copy_folder_names)
+                .unwrap_or_default()
+        };
         // Entries and notes are numbered apart, so the entries' ids run unbroken.
         let (mut entries, mut notes) = (0, 0);
         let lines: Vec<AnyElement> = tree_lines(&self.folders, &self.open)
@@ -240,7 +248,8 @@ impl FilesPanel {
                 };
                 let ix = *next;
                 *next += 1;
-                self.line(ix, line, &paint, cx)
+                let is_copy = is_copy_folder(&copies, &line);
+                self.line(ix, line, is_copy, &paint, cx)
             })
             .collect();
         Some(
@@ -258,8 +267,16 @@ impl FilesPanel {
     }
 
     /// A line of the tree: entry `ix`, with its icon, indented by its depth; or note `ix`,
-    /// the line that says its folder was cut or could not be read.
-    fn line(&self, ix: usize, line: TreeLine, paint: &RowPaint, cx: &Context<Self>) -> AnyElement {
+    /// the line that says its folder was cut or could not be read. A working copy's folder
+    /// (`is_copy`) has a repository's icon and says what it is.
+    fn line(
+        &self,
+        ix: usize,
+        line: TreeLine,
+        is_copy: bool,
+        paint: &RowPaint,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let (path, name, kind, depth, open) = match line {
             TreeLine::Entry {
                 path,
@@ -273,6 +290,7 @@ impl FilesPanel {
         };
         let selected = self.selected.as_deref() == Some(path.as_str());
         let icon = match kind {
+            EntryKind::Folder if is_copy => IconName::FolderGit2,
             EntryKind::Folder if open => IconName::FolderOpen,
             EntryKind::Folder => IconName::Folder,
             EntryKind::File => IconName::File,
@@ -286,6 +304,7 @@ impl FilesPanel {
             .aria_selected(selected)
             .aria_level(depth + 1)
             .when(kind == EntryKind::Folder, |row| row.aria_expanded(open))
+            .when(is_copy, |row| row.aria_description(COPY_FOLDER))
             .flex_none()
             .w_full()
             .gap_1p5()

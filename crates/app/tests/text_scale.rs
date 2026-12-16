@@ -13,9 +13,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::intents::intent;
+use common::agent_tools::FakeAgentTools;
+use common::hosts::git_repo;
+use common::intents::{intent, model_with, FakeIntents};
 use common::programs::{held, program_entry, status_of};
-use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
+use common::ui::{
+    agent, assert_wraps, fake_connection, open_shell_options, show_runtime, studio_of_two,
+};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
@@ -26,34 +30,51 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
+use smithagents_app::agent_tools_vm::{AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES};
 use smithagents_app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
 };
+use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
-use smithagents_app::shell::{ShellOptions, LEFT_PANE_ID, SETTINGS_PANEL};
+use smithagents_app::shell::{ShellOptions, CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage};
+use smithagents_app::view_models::{
+    center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT,
+    NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
+};
+use smithagents_app::views::agent_tools::{CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID};
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
-    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
-use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
+use smithagents_app::views::intents::{
+    also_works_in_item_id, intent_card_id, CARD_META_ID, CREATE_SCREEN_ID, DETAIL_SCROLL_ID,
+    INTENTS_NEW_ID, INTENT_LIST_ID,
+};
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
-    picture_half_id, picture_part_id, PicturePart, THEME_OPTIONS_ID,
+    picture_half_id, picture_part_id, repo_meta_copy_id, PicturePart, THEME_OPTIONS_ID,
 };
 use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
 use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
+use smithagents_app::working_copies_vm::{meta_row_label, META_HOLDS_A_COPY};
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
-use smithagents_core::agent::{Agent, AgentProgram, Isolation};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,
+};
+use smithagents_core::agent_files::{
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState,
+};
+use smithagents_core::feedback::FeedbackSettings;
+use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
 use smithagents_core::program::{HoldReason, ProgramState};
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
+use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 use smithagents_theme::tokens::Appearance;
 
 /// The largest text scale the design tokens allow.
@@ -865,4 +886,543 @@ fn the_center_rect_is_the_content_area_at_the_largest_text(cx: &mut TestAppConte
     .unwrap();
     cx.run_until_parked();
     assert_eq!(seen.borrow().last().copied(), expected);
+}
+
+/// Opens the shell on `agent`, working in `repo`, whose changes are answered with `answer`,
+/// with its tab open and the text scale set to `scale` as [`open_at`] sets it, then shows
+/// Changed files.
+fn open_changes_at(
+    cx: &mut TestAppContext,
+    scale: f64,
+    agent: &Agent,
+    repo: Repo,
+    answer: AgentChanges,
+) -> WindowHandle<Root> {
+    let tools = Rc::new(FakeAgentTools::default());
+    tools.answer_changes(agent.id, Ok(answer));
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: model_with(vec![], vec![agent.clone()], vec![repo]),
+            connection_info: Some(fake_connection()),
+            agent_tool_commands: Some(tools),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::OpenTab(agent.id), cx);
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.rem_size(),
+            px(16. * scale as f32),
+            "the text scale reached the window"
+        );
+        window.click(RailEntry::Agent(AgentTool::ChangedFiles).element_id(), cx);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    window
+}
+
+/// At the largest text, the heading of a working copy with a long name stays on one line
+/// inside the Changed files panel.
+#[gpui_kit::test]
+fn a_long_copy_heading_stays_in_its_panel_at_the_largest_text(cx: &mut TestAppContext) {
+    let repo = git_repo(RepoId::new(), "/path/to/alpha");
+    let name = "shop-web-".repeat(12);
+    let earth = Agent {
+        repo_id: repo.id,
+        has_set: true,
+        working_copies: vec![AgentCopy {
+            repo_id: repo.id,
+            name: name.clone(),
+            branch: Some("agent/earth-0a1b2c3d".into()),
+            base: Some("main".into()),
+        }],
+        ..agent("Earth")
+    };
+    let answer = AgentChanges {
+        copies: vec![CopyChanges {
+            name,
+            repo_id: repo.id,
+            git: true,
+            base: Some("main".into()),
+            files: vec![],
+            truncated: false,
+            state: CopyState::Read,
+        }],
+    };
+    let window = open_changes_at(cx, LARGEST, &earth, repo, answer);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let heading_id = ElementId::from((CHANGED_FILES_COPY_ID, 0_usize));
+        let Some(heading) = window.try_find(heading_id.clone()).map(|h| h.bounds()) else {
+            panic!("the copy's heading is not drawn");
+        };
+        let panel = window.find(CHANGED_FILES_PANEL).bounds();
+        let texts = texts_within(window, &heading_id);
+        assert!(!texts.is_empty(), "the heading paints no text");
+        for (text, bounds) in texts {
+            assert_inside(bounds, panel, &format!("the heading's text {text:?}"));
+        }
+        assert!(
+            heading.size.height < window.rem_size() * 2.,
+            "the heading is one line: {heading:?}"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// The height of `text` drawn inside the element `id` on one line: its run is narrower than
+/// its box.
+fn one_line_of(window: &gpui_kit::Window, cx: &gpui_kit::App, id: ElementId, text: &str) -> Pixels {
+    let texts = texts_within(window, &id);
+    let Some((_, bounds)) = texts.iter().find(|(drawn, _)| drawn == text) else {
+        panic!("{id:?} draws {text:?}: {texts:?}");
+    };
+    assert!(
+        run_width(window, cx, text, TEXT_SM) < bounds.size.width,
+        "{text:?} fits one line: {bounds:?}"
+    );
+    bounds.size.height
+}
+
+/// At the largest text, the line under a copy's heading (`Took too long to read. Press ↻ to
+/// try again.`, the longest) and a copy's cut line wrap inside the Changed files panel, each
+/// drawn once ([`assert_wraps`]). A line is measured on a text drawn the same way on one line:
+/// a copy's `No changes yet.` for the copy's line, a row's path (a kit `Label`, as the cut line
+/// is) for the cut line.
+#[gpui_kit::test]
+fn a_copy_s_lines_wrap_in_their_panel_at_the_largest_text(cx: &mut TestAppContext) {
+    let repo = git_repo(RepoId::new(), "/path/to/shop-web");
+    let copy =
+        |name: &str, state: CopyState, files: Vec<ChangedFile>, truncated: bool| CopyChanges {
+            name: name.into(),
+            repo_id: repo.id,
+            git: true,
+            base: Some("main".into()),
+            files,
+            truncated,
+            state,
+        };
+    let lib = ChangedFile {
+        path: "src/lib.rs".into(),
+        status: ChangeStatus::Modified,
+        from: None,
+        added: Some(1),
+        removed: Some(0),
+        binary: false,
+    };
+    let answer = AgentChanges {
+        copies: vec![
+            copy("shop-web", CopyState::Read, vec![lib], true),
+            copy("shop-api", CopyState::TimedOut, vec![], false),
+            copy("shop-meta", CopyState::Read, vec![], false),
+        ],
+    };
+    let earth = Agent {
+        repo_id: repo.id,
+        has_set: true,
+        working_copies: ["shop-web", "shop-api", "shop-meta"]
+            .into_iter()
+            .map(|name| AgentCopy {
+                repo_id: repo.id,
+                name: name.into(),
+                branch: Some("agent/earth-0a1b2c3d".into()),
+                base: Some("main".into()),
+            })
+            .collect(),
+        ..agent("Earth")
+    };
+    let window = open_changes_at(cx, LARGEST, &earth, repo, answer);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let copy_line = one_line_of(
+            window,
+            cx,
+            ElementId::from((CHANGED_FILES_COPY_NOTE_ID, 2_usize)),
+            NO_CHANGES,
+        );
+        let label_line = one_line_of(
+            window,
+            cx,
+            ElementId::from(("changed-files-row", 0_usize)),
+            "src/lib.rs",
+        );
+        let panel = window.find(CHANGED_FILES_PANEL).bounds();
+        for (text, line) in [(COPY_TIMED_OUT, copy_line), (CHANGES_CUT, label_line)] {
+            let drawn: Vec<Bounds<Pixels>> = test_support::texts(window)
+                .into_iter()
+                .filter(|drawn| drawn.text() == text)
+                .map(|drawn| drawn.bounds())
+                .collect();
+            let [painted] = drawn.as_slice() else {
+                panic!("{text:?} is drawn once: {drawn:?}");
+            };
+            assert_inside(*painted, panel, &format!("{text:?}"));
+            let needed = run_width(window, cx, text, TEXT_SM);
+            assert_wraps(needed, *painted, line, &format!("line {text:?}"));
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// Agent commands whose create never answers, so New agent's create stays in flight. Nothing
+/// else is sent here, and would wait as long.
+struct HeldCreates;
+
+impl AgentCommands for HeldCreates {
+    fn create_agent(
+        &self,
+        _: RepoId,
+        _: Option<Isolation>,
+        _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn close_agent(&self, _: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn close_agent_discarding(&self, _: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn deliver_agent(
+        &self,
+        _: AgentId,
+    ) -> LocalBoxFuture<'static, Result<DeliverAnswer, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn add_repo(
+        &self,
+        _: &std::path::Path,
+        _: AddSourceControl,
+    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn set_source_control(
+        &self,
+        _: RepoId,
+        _: bool,
+    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+}
+
+/// Opens the shell on `model`, its agent commands answered by [`HeldCreates`], then sets the
+/// text scale to `scale` through the Settings path.
+fn open_held_at(cx: &mut TestAppContext, model: ShellModel, scale: f64) -> WindowHandle<Root> {
+    open_options_at(
+        cx,
+        ShellOptions {
+            model,
+            commands: Some(Rc::new(HeldCreates)),
+            connection_info: Some(fake_connection()),
+            ..Default::default()
+        },
+        scale,
+    )
+}
+
+/// Opens the shell with `options`, then sets the text scale to `scale` through the Settings path.
+fn open_options_at(
+    cx: &mut TestAppContext,
+    options: ShellOptions,
+    scale: f64,
+) -> WindowHandle<Root> {
+    let (window, shell) = open_shell_options(cx, options, (1200., 800.));
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.rem_size(),
+            px(16. * scale as f32),
+            "the text scale reached the window"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    window
+}
+
+/// One drawn line of a `text_xs` label at the largest text: an agent row's second line, whose
+/// run is narrower than its box, so its box holds one whole line.
+fn one_text_xs_line_at_the_largest(cx: &mut TestAppContext) -> Pixels {
+    let venus = agent("Venus");
+    let (window, _) = open_at(cx, std::slice::from_ref(&venus), LARGEST);
+    let mut line = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let detail = window.within(agent_row_id(venus.id)).find(ROW_DETAIL_ID);
+        let text = detail
+            .value()
+            .unwrap_or_else(|| panic!("the row's second line is drawn"))
+            .to_owned();
+        let bounds = detail.bounds();
+        assert!(
+            run_width(window, cx, &text, TEXT_XS) < bounds.size.width,
+            "{text:?} fits one line: {bounds:?}"
+        );
+        line = Some(bounds.size.height);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    line.unwrap_or_else(|| panic!("the row's second line was measured"))
+}
+
+/// New agent's line in `window` draws `sentence`, inside the agents pane and wrapped, not cut.
+/// The harness records a text's whole string and its box, not the lines it is shaped into (so
+/// no `…` of a cut shows there, and a sentence may end with its own): a text wider than its box
+/// is cut unless the box is as many drawn lines tall as the text needs.
+fn assert_new_agent_s_line_inside(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    sentence: &str,
+) {
+    let line = one_text_xs_line_at_the_largest(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let pane = window.find(LEFT_PANE_CONTENT_ID).bounds();
+        let texts = texts_within(window, &ElementId::from(NEW_AGENT_NOTE_ID));
+        assert!(!texts.is_empty(), "{sentence:?}: the line paints no text");
+        for (text, bounds) in &texts {
+            assert_inside(*bounds, pane, &format!("the line's text {text:?}"));
+            let needed = run_width(window, cx, text, TEXT_XS);
+            let lines = ((needed - px(0.5)) / bounds.size.width).ceil().max(1.);
+            assert!(
+                bounds.size.height >= line * lines - px(0.5),
+                "{text:?} needs {lines} lines of {line:?} ({needed:?} in {bounds:?}): it is cut, \
+                 not wrapped"
+            );
+        }
+        let words: Vec<&str> = texts
+            .iter()
+            .flat_map(|(text, _)| text.split_whitespace())
+            .collect();
+        assert_eq!(words.join(" "), sentence, "the whole sentence is drawn");
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn new_agent_s_line_stays_in_the_agents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    // No repository: the expanded New agent is disabled, and its line says why.
+    let (window, _) = open_at(cx, &[], LARGEST);
+    assert_new_agent_s_line_inside(cx, window, NEED_REPO_TEXT);
+
+    // Not connected yet: the line says so.
+    let web = git_repo(RepoId::new(), "/path/to/shop-web");
+    let mut connecting = ShellModel::new();
+    connecting.apply(Action::Snapshot {
+        agents: vec![],
+        repos: vec![web.clone()],
+        latest_seq: 1,
+    });
+    let window = open_held_at(cx, connecting, LARGEST);
+    assert_new_agent_s_line_inside(cx, window, NOT_CONNECTED_TEXT);
+
+    // A held create that makes working copies of two repositories, the longest sentence.
+    let mut making = model_with(
+        vec![],
+        vec![],
+        vec![web, git_repo(RepoId::new(), "/path/to/shop-api")],
+    );
+    making.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    let window = open_held_at(cx, making, LARGEST);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(NEW_AGENT_ID, cx)
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    assert_new_agent_s_line_inside(cx, window, MAKING_COPIES_TEXT);
+}
+
+/// At the largest text, the line under META's tag in Settings, Source repositories, needs two
+/// lines or more at the Settings pane's width, and is drawn on as many: its box is a whole number
+/// of drawn lines tall, and no fewer than its text needs.
+#[gpui_kit::test]
+fn settings_meta_line_wraps_in_the_settings_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    let line = one_text_xs_line_at_the_largest(cx);
+    let web = git_repo(RepoId::new(), "/path/to/shop-web");
+    let meta = git_repo(RepoId::new(), "/path/to/shop-meta");
+    let mut model = model_with(vec![], vec![], vec![web, meta.clone()]);
+    model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
+        meta_repo_id: Some(meta.id),
+    }));
+    // A worktree default with no sandbox: new agents get working copies, so the line shows.
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    let window = open_held_at(cx, model, LARGEST);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let id = repo_meta_copy_id(meta.id);
+        let Some(found) = window.try_find(id.clone()) else {
+            panic!("META's line is not drawn");
+        };
+        assert_eq!(found.value(), Some(META_HOLDS_A_COPY));
+        let bounds = found.bounds();
+        let panel = window.find(SETTINGS_PANEL).bounds();
+        let texts = texts_within(window, &id);
+        assert!(!texts.is_empty(), "the line paints no text");
+        for (text, painted) in &texts {
+            assert!(
+                painted.left() >= panel.left() - px(0.01)
+                    && painted.right() <= panel.right() + px(0.01),
+                "{text:?} ({painted:?}) is not inside the Settings pane's width ({panel:?})"
+            );
+        }
+        let needed = run_width(window, cx, META_HOLDS_A_COPY, TEXT_XS);
+        assert_wraps(needed, bounds, line, "line");
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// `text_sm`, in rems: the size of a small checkbox's label.
+const TEXT_SM: f32 = 0.875;
+
+/// `shop-web`, `shop-api` and a META whose name, returned first, is 120 characters with no space.
+fn a_long_meta() -> (String, Repo, Repo, Repo) {
+    let name = "shop-meta-".repeat(12);
+    let meta = git_repo(RepoId::new(), &format!("/path/to/{name}"));
+    (
+        name,
+        git_repo(RepoId::new(), "/path/to/shop-web"),
+        git_repo(RepoId::new(), "/path/to/shop-api"),
+        meta,
+    )
+}
+
+/// The shell at the largest text on `intents` and `repos`, with the feedback settings naming
+/// `meta` and a worktree default with no sandbox (new agents get working copies, so META's row is
+/// fixed), after a click on each of `clicks`.
+fn open_intents_at_the_largest(
+    cx: &mut TestAppContext,
+    intents: Vec<Intent>,
+    repos: Vec<Repo>,
+    meta: RepoId,
+    clicks: [ElementId; 2],
+) -> WindowHandle<Root> {
+    let mut model = model_with(intents, vec![], repos);
+    model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
+        meta_repo_id: Some(meta),
+    }));
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    let window = open_options_at(
+        cx,
+        ShellOptions {
+            model,
+            updater: Some(Rc::new(UpdateAvailable)),
+            connection_info: Some(fake_connection()),
+            intent_commands: Some(Rc::new(FakeIntents::default())),
+            ..Default::default()
+        },
+        LARGEST,
+    );
+    for id in clicks {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap_or_else(|e| panic!("the window: {e}"));
+        cx.run_until_parked();
+    }
+    window
+}
+
+/// That META's fixed row in an `Also works in` list, for `meta` named `name`, wraps inside
+/// `column`, the screen or column that holds it: each text it paints lies inside the column's
+/// width, and it is drawn on no fewer lines than its text needs. One line is the height of
+/// `one_line`'s row, a box of the same list whose name fits one line.
+fn assert_meta_row_wraps(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    column: impl Into<ElementId>,
+    meta: RepoId,
+    name: &str,
+    one_line: RepoId,
+) {
+    let column = column.into();
+    let label = meta_row_label(name);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let column = window.find(column).bounds();
+        let id = also_works_in_item_id(meta);
+        let Some(row) = window.try_find(id.clone()) else {
+            panic!("META's row is not drawn");
+        };
+        assert_eq!(row.label(), Some(label.as_str()), "META's fixed row");
+        let texts = texts_within(window, &id);
+        assert!(!texts.is_empty(), "the row paints no text");
+        for (text, painted) in &texts {
+            assert!(
+                painted.left() >= column.left() - px(0.01)
+                    && painted.right() <= column.right() + px(0.01),
+                "{text:?} ({painted:?}) is not inside the column's width ({column:?})"
+            );
+        }
+        let one = texts_within(window, &also_works_in_item_id(one_line));
+        let [(one_text, one_box)] = one.as_slice() else {
+            panic!("the one-line row paints one text: {one:?}");
+        };
+        assert!(
+            run_width(window, cx, one_text, TEXT_SM) < one_box.size.width,
+            "{one_text:?} fits one line: {one_box:?}"
+        );
+        let Some((_, painted)) = texts.iter().find(|(text, _)| *text == label) else {
+            panic!("META's row paints its label: {texts:?}");
+        };
+        let needed = run_width(window, cx, &label, TEXT_SM);
+        assert_wraps(needed, *painted, one_box.size.height, "row");
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// At the largest text, a long META's fixed row in an intent's `Also works in` wraps inside the
+/// detail's scrolling column ([`assert_meta_row_wraps`]).
+#[gpui_kit::test]
+fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    let (name, web, api, meta) = a_long_meta();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let window = open_intents_at_the_largest(
+        cx,
+        vec![draft.clone()],
+        vec![web, api.clone(), meta.clone()],
+        meta.id,
+        [RailEntry::Intents.element_id(), intent_card_id(draft.id)],
+    );
+    assert_meta_row_wraps(cx, window, DETAIL_SCROLL_ID, meta.id, &name, api.id);
+}
+
+/// At the largest text, a long META's fixed row in the create screen's `Also works in` wraps
+/// inside the create screen ([`assert_meta_row_wraps`]).
+#[gpui_kit::test]
+fn a_long_meta_row_stays_in_the_create_screen_at_the_largest_text(cx: &mut TestAppContext) {
+    let (name, web, api, meta) = a_long_meta();
+    let window = open_intents_at_the_largest(
+        cx,
+        vec![],
+        vec![web, api.clone(), meta.clone()],
+        meta.id,
+        [RailEntry::Intents.element_id(), INTENTS_NEW_ID.into()],
+    );
+    assert_meta_row_wraps(cx, window, CREATE_SCREEN_ID, meta.id, &name, api.id);
 }
