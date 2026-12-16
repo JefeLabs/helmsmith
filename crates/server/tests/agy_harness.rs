@@ -298,8 +298,6 @@ async fn a_resumed_turn_adds_its_conversation() {
 }
 
 #[tokio::test]
-// Every field is given: the update keeps the literal whole when the struct grows.
-#[allow(clippy::needless_update)]
 async fn an_agy_turn_takes_no_other_folder() {
     let (name, value) = fixture("agy_stream_hello.jsonl");
     let env = setup(&[(name, &value)]);

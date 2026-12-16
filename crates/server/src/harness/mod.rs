@@ -68,6 +68,8 @@ pub struct TurnCopies {
     /// Whether the turn's chat links are made relative to the folder above the working
     /// folder (the set's `worktree/`), so a file in any copy gets its link.
     pub links_from_set: bool,
+    /// The settings file itself, handed to the program's run so it is removed after the program.
+    pub keep: Option<Arc<turn_settings::TurnSettingsFile>>,
 }
 
 impl fmt::Debug for TurnCopies {
@@ -77,6 +79,7 @@ impl fmt::Debug for TurnCopies {
             .field("deny", &self.deny.len())
             .field("settings_file", &self.settings_file.is_some())
             .field("links_from_set", &self.links_from_set)
+            .field("keep", &self.keep.is_some())
             .finish()
     }
 }

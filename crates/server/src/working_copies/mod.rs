@@ -3,6 +3,7 @@
 //! copies share, and which starts make a set. Pure: no store, no disk, no
 //! git.
 
+pub mod deny;
 pub mod refusal;
 
 use std::collections::{HashMap, HashSet};

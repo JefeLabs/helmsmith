@@ -14,7 +14,9 @@ use smithagents_server::store::UnitKey;
 
 use common::logs::logs;
 use common::scratch_git;
-use common::sets::{ignore_local_settings, write_file, GitRuns, ReadOnly, SetFx};
+use common::sets::{
+    commit_file, ignore_local_settings, wait_until, write_file, GitRuns, ReadOnly, SetFx,
+};
 
 /// The names of `copies`, in order.
 fn names(copies: &[AgentCopy]) -> Vec<&str> {
@@ -533,5 +535,102 @@ async fn a_local_settings_file_git_does_not_ignore_is_not_copied() {
     assert!(
         !lines[0].contains(&*fx.tmp.path().to_string_lossy()),
         "{lines:?}"
+    );
+}
+
+#[tokio::test]
+async fn every_other_copy_s_deny_rules_reach_the_turn_but_meta_s() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    let meta = fx.repo("shop-meta").await;
+    fx.set_meta(&meta).await;
+    commit_file(
+        &api.path,
+        ".claude/settings.json",
+        r#"{"permissions":{"deny":["Read(./secret.txt)","Bash(rm -rf*)"]}}"#,
+    );
+    ignore_local_settings(&api.path);
+    write_file(
+        &api.path.join(LOCAL_SETTINGS),
+        br#"{"permissions":{"deny":["Edit(/src/**)"]}}"#,
+    );
+    for repo in [&web, &meta] {
+        commit_file(
+            &repo.path,
+            ".claude/settings.json",
+            r#"{"permissions":{"deny":["Bash(curl*)"]}}"#,
+        );
+    }
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    let api_copy = std::fs::canonicalize(agent.worktree_path.join("shop-api")).unwrap();
+    let api_copy = api_copy.display();
+    assert_eq!(
+        req.copies.deny,
+        [
+            format!("Read(/{api_copy}/secret.txt)"),
+            "Bash(rm -rf*)".to_owned(),
+            format!("Edit(/{api_copy}/src/**)"),
+        ]
+    );
+    // The file was named on the turn, and is gone once the turn ended.
+    let file = req.copies.settings_file.clone().unwrap();
+    assert!(file.starts_with(fx.paths.turn_settings_dir()));
+    wait_until(|| !file.exists()).await;
+}
+
+#[tokio::test]
+async fn an_agent_whose_others_deny_nothing_is_given_no_settings_file() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    assert!(req.copies.deny.is_empty());
+    assert_eq!(req.copies.settings_file, None);
+    let dir = fx.paths.turn_settings_dir();
+    assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
+}
+
+/// The program never runs without the rules gathered for it: a settings file that cannot be
+/// written ends the turn before the program starts, as a program that could not be started
+/// ends it.
+#[tokio::test]
+async fn a_settings_file_that_cannot_be_written_ends_the_turn_before_the_program() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    commit_file(
+        &api.path,
+        ".claude/settings.json",
+        r#"{"permissions":{"deny":["Bash(rm*)"]}}"#,
+    );
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    // A file where the folder of the turns' settings would be made.
+    write_file(&fx.paths.turn_settings_dir(), b"in the way");
+
+    fx.agents.send_message(agent.id, "go".into()).await.unwrap();
+    let mut replies = Vec::new();
+    for _ in 0..200 {
+        replies = fx.replies_of(agent.id).await;
+        if !replies.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    assert!(
+        fx.harness.requests().is_empty(),
+        "the program was given the turn"
+    );
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert!(
+        replies[0].starts_with("Agent process failed: failed to spawn harness process: "),
+        "{replies:?}"
     );
 }

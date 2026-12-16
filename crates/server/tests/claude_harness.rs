@@ -1,5 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -8,6 +9,7 @@ use smithagents_core::limits::{PlanStatus, RateLimitReading, TurnUsage};
 use smithagents_core::parts::ToolStatus;
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
+use smithagents_server::harness::turn_settings::TurnSettingsFile;
 use smithagents_server::harness::{
     Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnCopies, TurnPlace,
     TurnRequest,
@@ -693,6 +695,47 @@ async fn a_turn_given_up_on_kills_claude_if_it_does_not_stop() {
         let_others_run().await;
     }
     tokio::time::resume();
+}
+
+/// The turn's settings file is there while claude runs, and goes only once claude has
+/// ended, here after a turn given up on.
+#[tokio::test]
+async fn a_turn_s_settings_file_outlives_claude() {
+    let dir = tempfile::tempdir().unwrap();
+    let (claude_pid, asked) = (dir.path().join("pid"), dir.path().join("asked"));
+    let env = setup(&[
+        ("FAKE_CLAUDE_SLEEP", OUTLASTS_PATIENCE),
+        ("FAKE_CLAUDE_PID_FILE", claude_pid.to_str().unwrap()),
+        ("FAKE_CLAUDE_TERM_FILE", asked.to_str().unwrap()),
+    ]);
+    let file =
+        TurnSettingsFile::write(&dir.path().join("turn-settings"), &["Bash(rm*)".to_owned()])
+            .unwrap();
+    let path = file.path().to_owned();
+    let mut r = req(env.dir.path(), None);
+    r.copies = TurnCopies {
+        settings_file: Some(path.clone()),
+        keep: Some(Arc::new(file)),
+        ..TurnCopies::default()
+    };
+    let stream = env.harness.run_turn(r).await.unwrap();
+    let claude = pid_from(&claude_pid).await;
+    assert!(path.exists(), "the settings file went while claude ran");
+
+    drop(stream);
+    let start = Instant::now();
+    while path.exists() {
+        assert!(
+            start.elapsed() < PATIENCE,
+            "the settings file was never removed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(asked.exists(), "claude was never asked to stop");
+    assert!(
+        !pid_alive(&claude),
+        "the settings file went before claude ended"
+    );
 }
 
 #[tokio::test]

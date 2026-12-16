@@ -1,15 +1,21 @@
 //! A repository's Claude Code settings files, as the daemon reads or copies them for an
-//! agent's working copies. A settings file is content: it is read only when it is a regular
-//! file reached through no link, never past [`SETTINGS_FILE_MAX`], and never logged.
+//! agent's working copies, and the deny rules a turn gathers from the other copies. A
+//! settings file is content: it is read only when it is a regular file reached through no
+//! link, never past [`SETTINGS_FILE_MAX`], and never logged.
 
+use std::collections::HashSet;
+use std::fmt;
 use std::io::{Read, Write};
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
 
 use crate::git;
+use crate::working_copies::deny::{
+    deny_rules_of, rewrite_rule, well_formed, DENY_RULES_MAX, DENY_TOTAL_MAX_BYTES,
+};
 
 /// The most bytes of a settings file the daemon reads or copies.
 pub const SETTINGS_FILE_MAX: u64 = 256 * 1024;
@@ -22,6 +28,8 @@ pub const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 const CLAUDE_FOLDER: &str = ".claude";
 /// [`LOCAL_SETTINGS`]'s name in [`CLAUDE_FOLDER`].
 const LOCAL_NAME: &str = "settings.local.json";
+/// [`PROJECT_SETTINGS`]'s name in [`CLAUDE_FOLDER`].
+const PROJECT_NAME: &str = "settings.json";
 
 /// What copying the local settings into a new copy did. `Left` carries a fixed class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,11 +100,16 @@ fn link_or_not_folder(e: Errno) -> bool {
     e == Errno::LOOP || e == Errno::NOTDIR
 }
 
-/// The local settings file of `repository`, read whole; `None` when it or its `.claude` is
-/// not there. A link (the file or its folder), anything but a regular file, or a file past
-/// [`SETTINGS_FILE_MAX`] is refused by its class.
+/// The local settings file of `repository`, read whole, as [`read_settings`] reads it.
 fn read_source(repository: &Path) -> Result<Option<Vec<u8>>, &'static str> {
-    let root = match open_root(repository) {
+    read_settings(repository, LOCAL_NAME)
+}
+
+/// The settings file `name` in `folder`'s `.claude`, read whole; `None` when it, its
+/// `.claude` or `folder` is not there. A link (the file or its folder), anything but a
+/// regular file, or a file past [`SETTINGS_FILE_MAX`] is refused by its class.
+fn read_settings(folder: &Path, name: &str) -> Result<Option<Vec<u8>>, &'static str> {
+    let root = match open_root(folder) {
         Ok(root) => root,
         Err(e) if e == Errno::NOENT => return Ok(None),
         Err(_) => return Err("source_unreadable"),
@@ -109,7 +122,7 @@ fn read_source(repository: &Path) -> Result<Option<Vec<u8>>, &'static str> {
     };
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let file = match rustix::fs::openat(&folder, LOCAL_NAME, flags, Mode::empty()) {
+    let file = match rustix::fs::openat(&folder, name, flags, Mode::empty()) {
         Ok(file) => file,
         Err(e) if e == Errno::NOENT => return Ok(None),
         Err(e) if e == Errno::LOOP => return Err("source_not_a_file"),
@@ -232,4 +245,132 @@ fn link_new(holder: &OwnedFd, folder: &OwnedFd, text: &[u8]) -> Result<(), &'sta
     };
     let _ = rustix::fs::unlinkat(holder, partial.as_str(), AtFlags::empty());
     linked
+}
+
+/// One other copy whose rules a turn gathers: its name in the set, its canonical folder, and
+/// its registered repository's folder (`None` when its row cannot be read or is gone).
+pub struct OtherCopy {
+    pub name: String,
+    pub copy: PathBuf,
+    pub repository: Option<PathBuf>,
+}
+
+/// What a gathering gave: the rules in order, each once, well formed and within the bounds;
+/// how many files and rules were left out; the names of the copies one of whose files was
+/// there but could not be read as settings (`unread`); and the names of the other copies any
+/// of whose rules was left out (`partial`: not well formed, not writable for its copy, or past
+/// a bound). Each list in the set's order, each name once, no name in both. `Debug` prints
+/// counts only.
+#[derive(Default)]
+pub struct Gathered {
+    pub deny: Vec<String>,
+    pub files_left: usize,
+    pub rules_left: usize,
+    pub unread: Vec<String>,
+    pub partial: Vec<String>,
+}
+
+impl fmt::Debug for Gathered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Gathered")
+            .field("deny", &self.deny.len())
+            .field("files_left", &self.files_left)
+            .field("rules_left", &self.rules_left)
+            .field("unread", &self.unread.len())
+            .field("partial", &self.partial.len())
+            .finish()
+    }
+}
+
+/// For each of `others` in order: `copy/PROJECT_SETTINGS`, then `repository/LOCAL_SETTINGS`;
+/// each read as `copy_local_settings` reads a source (a regular file, not a link, its
+/// `.claude` not a link, at most `SETTINGS_FILE_MAX`), its rules by `deny_rules_of`, each
+/// rewritten by `rewrite_rule` against that copy's folder. A file that is absent counts for
+/// nothing; one that cannot be read or is not rules counts in `files_left`; a rule past a
+/// bound, or one `rewrite_rule` drops, counts in `rules_left`.
+pub async fn gather_deny(others: &[OtherCopy]) -> Gathered {
+    let mut gathering = Gathering::default();
+    for other in others {
+        let (mut unread, mut partial) = (false, false);
+        let local = other.repository.clone().map(|repo| (repo, LOCAL_NAME));
+        for (folder, name) in [Some((other.copy.clone(), PROJECT_NAME)), local]
+            .into_iter()
+            .flatten()
+        {
+            let Some(rules) = rules_in(folder, name).await else {
+                gathering.got.files_left += 1;
+                unread = true;
+                continue;
+            };
+            for rule in rules {
+                partial |= !gathering.keep(&rule, &other.copy);
+            }
+        }
+        if unread {
+            gathering.got.unread.push(other.name.clone());
+        } else if partial {
+            gathering.got.partial.push(other.name.clone());
+        }
+    }
+    gathering.got
+}
+
+/// The deny rules of the settings file `name` in `folder`'s `.claude`, read as
+/// [`read_settings`] reads it: none when it is not there; `None` when it is there but cannot
+/// be read as settings.
+async fn rules_in(folder: PathBuf, name: &'static str) -> Option<Vec<String>> {
+    let text = off_thread(move || read_settings(&folder, name), "source_unreadable")
+        .await
+        .ok()?;
+    let Some(text) = text else {
+        return Some(Vec::new());
+    };
+    deny_rules_of(std::str::from_utf8(&text).ok()?).ok()
+}
+
+/// A gathering under way: what it gave so far, the rules kept (to drop repeats), and their
+/// bytes together.
+#[derive(Default)]
+struct Gathering {
+    got: Gathered,
+    seen: HashSet<String>,
+    bytes: usize,
+}
+
+impl Gathering {
+    /// Keeps `rule` of the copy at `copy`, each of its forms once, and answers whether it was
+    /// kept (a rule all of whose forms are kept already is); a rule that is not well formed,
+    /// that cannot be written for `copy`, or that would pass a bound is left whole and
+    /// counted.
+    fn keep(&mut self, rule: &str, copy: &Path) -> bool {
+        if !well_formed(rule) {
+            return self.left();
+        }
+        let forms = rewrite_rule(rule, copy);
+        if forms.is_empty() || !forms.iter().all(|form| well_formed(form)) {
+            return self.left();
+        }
+        let new: Vec<String> = forms
+            .into_iter()
+            .filter(|form| !self.seen.contains(form))
+            .collect();
+        let bytes: usize = new.iter().map(String::len).sum();
+        if self.got.deny.len() + new.len() > DENY_RULES_MAX
+            || self.bytes + bytes > DENY_TOTAL_MAX_BYTES
+        {
+            return self.left();
+        }
+        self.bytes += bytes;
+        for form in new {
+            self.seen.insert(form.clone());
+            self.got.deny.push(form);
+        }
+        true
+    }
+
+    /// Counts a rule left out; always `false`.
+    fn left(&mut self) -> bool {
+        self.got.rules_left += 1;
+        false
+    }
 }

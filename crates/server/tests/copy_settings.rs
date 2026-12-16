@@ -3,17 +3,22 @@
 //! file, and only where git ignores it in the copy, so it never shows as a change. The
 //! daemon's git runs through `common::sets::daemon_git`'s wrapper, so no configuration of
 //! this computer reaches it; the test's own git through `common::scratch_git`.
+//!
+//! Then the other copies' deny rules a turn gathers (`gather_deny`), read the same way from
+//! scratch folders, with no git.
 
 mod common;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::scratch_git;
 use common::sets::{daemon_git, ReadOnly};
 use smithagents_server::copy_settings::{
-    copy_local_settings, LocalCopy, LOCAL_SETTINGS, SETTINGS_FILE_MAX,
+    copy_local_settings, gather_deny, LocalCopy, OtherCopy, LOCAL_SETTINGS, PROJECT_SETTINGS,
+    SETTINGS_FILE_MAX,
 };
+use smithagents_server::working_copies::deny::{DENY_RULES_MAX, DENY_RULE_MAX_CHARS};
 
 const RULE: &[u8] = br#"{"permissions":{"deny":["Bash(rm*)"]}}"#;
 
@@ -307,7 +312,7 @@ async fn the_file_is_written_outside_the_copy_before_it_is_linked_in() {
 }
 
 /// The names in `dir`, sorted.
-fn names_in(dir: &std::path::Path) -> Vec<String> {
+fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("the folder was not read: {e}"))
         .map(|entry| match entry {
@@ -317,4 +322,172 @@ fn names_in(dir: &std::path::Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// A folder under `tmp` named `name` whose `.claude/settings.json` holds `deny` as its rules.
+fn copy_with(tmp: &Path, name: &str, deny: &[&str]) -> PathBuf {
+    let dir = tmp.join(name);
+    std::fs::create_dir_all(dir.join(".claude")).unwrap_or_else(|e| panic!("no folder: {e}"));
+    std::fs::write(
+        dir.join(PROJECT_SETTINGS),
+        serde_json::json!({"permissions": {"deny": deny}}).to_string(),
+    )
+    .unwrap_or_else(|e| panic!("no settings file: {e}"));
+    std::fs::canonicalize(&dir).unwrap_or_else(|e| panic!("no canonical folder: {e}"))
+}
+
+fn other(name: &str, copy: &Path, repository: Option<&Path>) -> OtherCopy {
+    OtherCopy {
+        name: name.to_owned(),
+        copy: copy.to_owned(),
+        repository: repository.map(Path::to_owned),
+    }
+}
+
+#[tokio::test]
+async fn gathering_keeps_order_and_drops_repeats() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let a = copy_with(tmp.path(), "a", &["Bash(x)", "Read(./a)"]);
+    let ra = copy_with(tmp.path(), "ra", &[]);
+    std::fs::write(
+        ra.join(LOCAL_SETTINGS),
+        r#"{"permissions":{"deny":["Bash(x)","Edit(/b)"]}}"#,
+    )
+    .unwrap();
+    let b = copy_with(tmp.path(), "b", &["Bash(y)"]);
+    let got = gather_deny(&[other("a", &a, Some(&ra)), other("b", &b, None)]).await;
+    assert_eq!(
+        got.deny,
+        [
+            "Bash(x)".to_owned(),
+            format!("Read(/{}/a)", a.display()),
+            format!("Edit(/{}/b)", a.display()),
+            "Bash(y)".to_owned(),
+        ]
+    );
+    assert_eq!(
+        (
+            got.files_left,
+            got.rules_left,
+            got.unread.len(),
+            got.partial.len()
+        ),
+        (0, 0, 0, 0)
+    );
+}
+
+#[tokio::test]
+async fn a_rule_that_is_not_well_formed_is_left_and_its_copy_named() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let odd = copy_with(tmp.path(), "odd", &["Bash((", "Bash(ok)", "Read(a\nb)"]);
+    let fine = copy_with(tmp.path(), "fine", &["Bash(fine)"]);
+    let got = gather_deny(&[other("odd", &odd, None), other("fine", &fine, None)]).await;
+    assert_eq!(got.deny, ["Bash(ok)", "Bash(fine)"]);
+    assert_eq!((got.files_left, got.rules_left), (0, 2));
+    assert_eq!(got.partial, ["odd"]);
+    assert!(got.unread.is_empty());
+}
+
+#[tokio::test]
+async fn a_rule_made_too_long_by_its_copy_s_folder_is_left() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // 998 characters as written: well formed; made absolute to a folder of more than 26
+    // characters, it passes 1,024 and is left whole, counted once.
+    let long = format!("Read(./{})", "y".repeat(990));
+    let deep = copy_with(
+        tmp.path(),
+        "a-copy-whose-folder-is-deep-enough",
+        &[long.as_str(), "Read(./ok)"],
+    );
+    assert!(deep.to_string_lossy().chars().count() > 26);
+    let got = gather_deny(&[other("deep", &deep, None)]).await;
+    assert_eq!(got.deny, [format!("Read(/{}/ok)", deep.display())]);
+    assert_eq!(got.rules_left, 1);
+    assert_eq!(got.partial, ["deep"]);
+}
+
+#[tokio::test]
+async fn gathering_keeps_within_its_three_bounds() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let many: Vec<String> = (0..=DENY_RULES_MAX)
+        .map(|n| format!("Bash(c{n})"))
+        .collect();
+    let many = copy_with(
+        tmp.path(),
+        "many",
+        &many.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let got = gather_deny(&[other("many", &many, None)]).await;
+    assert_eq!((got.deny.len(), got.rules_left), (DENY_RULES_MAX, 1));
+    assert_eq!(got.partial, ["many"]);
+
+    let long = format!("Bash({})", "x".repeat(DENY_RULE_MAX_CHARS));
+    let long = copy_with(tmp.path(), "long", &[long.as_str(), "Bash(short)"]);
+    let got = gather_deny(&[other("long", &long, None)]).await;
+    assert_eq!(
+        (got.deny, got.rules_left),
+        (vec!["Bash(short)".to_owned()], 1)
+    );
+    assert_eq!(got.partial, ["long"]);
+
+    // 200 rules of 1,000 bytes each (`Bash(`, three digits, 991 `w`, `)`): 131 fit in
+    // 128 KiB (131,000 bytes of 131,072), the other 69 are left.
+    let wide: Vec<String> = (0..200)
+        .map(|n| format!("Bash({n:03}{})", "w".repeat(991)))
+        .collect();
+    let wide = copy_with(
+        tmp.path(),
+        "wide",
+        &wide.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let got = gather_deny(&[other("wide", &wide, None)]).await;
+    assert_eq!((got.deny.len(), got.rules_left), (131, 69));
+    assert_eq!(got.partial, ["wide"]);
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_read_as_settings_is_counted_and_named() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // A linked settings.json.
+    let linked = copy_with(tmp.path(), "linked", &[]);
+    std::fs::remove_file(linked.join(PROJECT_SETTINGS)).unwrap();
+    std::os::unix::fs::symlink(
+        tmp.path().join("nowhere.json"),
+        linked.join(PROJECT_SETTINGS),
+    )
+    .unwrap();
+    // A local file past the bound.
+    let large = copy_with(tmp.path(), "large", &[]);
+    let large_repo = copy_with(tmp.path(), "large-repo", &[]);
+    let big = usize::try_from(SETTINGS_FILE_MAX).unwrap() + 1;
+    std::fs::write(large_repo.join(LOCAL_SETTINGS), vec![b' '; big]).unwrap();
+    // A `.claude` that is a link.
+    let claude_link = tmp.path().join("claude-link");
+    std::fs::create_dir(&claude_link).unwrap();
+    std::os::unix::fs::symlink(large_repo.join(".claude"), claude_link.join(".claude")).unwrap();
+    let claude_link = std::fs::canonicalize(&claude_link).unwrap();
+    // Not JSON.
+    let broken = copy_with(tmp.path(), "broken", &[]);
+    std::fs::write(broken.join(PROJECT_SETTINGS), "not json").unwrap();
+    // A copy whose rules are fine, last.
+    let fine = copy_with(tmp.path(), "fine", &["Bash(ok)"]);
+
+    let got = gather_deny(&[
+        other("linked", &linked, None),
+        other("large", &large, Some(&large_repo)),
+        other("claude-link", &claude_link, None),
+        other("broken", &broken, None),
+        other("fine", &fine, None),
+    ])
+    .await;
+
+    assert_eq!(got.deny, ["Bash(ok)"]);
+    assert_eq!(got.files_left, 4);
+    assert_eq!(got.unread, ["linked", "large", "claude-link", "broken"]);
+    assert!(got.partial.is_empty());
+    // Absent files are nothing to say.
+    let bare = tmp.path().join("bare");
+    std::fs::create_dir(&bare).unwrap();
+    let got = gather_deny(&[other("bare", &bare, Some(&bare))]).await;
+    assert_eq!((got.files_left, got.unread.len()), (0, 0));
 }

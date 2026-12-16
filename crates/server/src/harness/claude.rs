@@ -636,7 +636,7 @@ impl ClaudeCodeHarness {
 impl Harness for ClaudeCodeHarness {
     async fn run_turn(
         &self,
-        req: TurnRequest,
+        mut req: TurnRequest,
     ) -> Result<BoxStream<'static, HarnessEvent>, HarnessError> {
         // The program's own arguments, wherever it runs: an option it refuses
         // is read against them, in each of the three places.
@@ -665,6 +665,7 @@ impl Harness for ClaudeCodeHarness {
                 explain: place.adapter.exit_sentence(),
                 stop_grace: place.adapter.stop().grace,
                 stderr: Some(place.adapter.stderr_sorter(place)),
+                keep: None,
             };
             let events = run::turn_events_shaped(child, req.prompt, lines, WORD, shape);
             return Ok(said_by_the_daemon(events, args, version));
@@ -679,8 +680,14 @@ impl Harness for ClaudeCodeHarness {
             cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
         }
         let lines = reader_of(&req, &cmd);
+        // The turn's settings file stays until the program has been reaped.
+        let keep = req
+            .copies
+            .keep
+            .take()
+            .map(|file| Box::new(file) as Box<dyn Send + Sync>);
         let child = run::spawn(cmd, &req.cwd, WORD).await?;
-        let events = run::turn_events(child, req.prompt, lines, WORD);
+        let events = run::turn_events(child, req.prompt, lines, WORD, keep);
         Ok(said_by_the_daemon(events, line, version))
     }
 
@@ -974,8 +981,6 @@ mod tests {
     }
 
     #[test]
-    // Every field is given: the update keeps the literal whole when the struct grows.
-    #[allow(clippy::needless_update)]
     fn a_turn_names_each_other_folder_then_its_settings_file() {
         let mut req = turn(None, None, Some("brief"));
         req.copies = TurnCopies {
@@ -1040,8 +1045,6 @@ mod tests {
     }
 
     #[test]
-    // Every field is given: the update keeps the literal whole when the struct grows.
-    #[allow(clippy::needless_update)]
     fn turn_copies_print_counts_only() {
         let copies = TurnCopies {
             add_dirs: vec![PathBuf::from("/w/shop-api")],

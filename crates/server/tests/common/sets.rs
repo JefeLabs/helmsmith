@@ -8,11 +8,14 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use chrono::Utc;
-use smithagents_core::agent::{AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentProgram, AgentState, ChatMessage, Isolation, Repo, Role,
+};
 use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::palette::AgentColor;
+use smithagents_core::parts::{Part, PartKind};
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::events::{DeltaHub, EventBus};
@@ -372,6 +375,79 @@ impl SetFx {
             .into_iter()
             .find(|row| row.repo_id == repo)
             .unwrap_or_else(|| panic!("no live copy of {repo}"))
+    }
+
+    /// Agent `id`'s chat rows, in order.
+    async fn chat_of(&self, id: AgentId) -> Vec<ChatMessage> {
+        self.store
+            .list_messages(id, 0, 1000)
+            .await
+            .unwrap_or_else(|e| panic!("the messages could not be read: {e:?}"))
+    }
+
+    /// The text of each of agent `id`'s own rows (`Role::Assistant`), in order.
+    pub async fn replies_of(&self, id: AgentId) -> Vec<String> {
+        self.chat_of(id)
+            .await
+            .into_iter()
+            .filter(|message| message.role == Role::Assistant)
+            .map(|message| message.text)
+            .collect()
+    }
+
+    /// The title of each notice part in agent `id`'s chat, in order.
+    pub async fn notices_of(&self, id: AgentId) -> Vec<String> {
+        self.chat_of(id)
+            .await
+            .iter()
+            .filter_map(ChatMessage::decoded_part)
+            .filter_map(|part| match part {
+                Ok(Part::Notice(notice)) => Some(notice.title),
+                Ok(_) => None,
+                Err(e) => panic!("a part could not be read: {e:?}"),
+            })
+            .collect()
+    }
+
+    /// The kind of each part stored after the person's first message in agent `id`'s chat
+    /// (`"notice"`, `"text"` and so on, as the kinds serialize), in order; a row stored
+    /// before parts is `"text"`.
+    pub async fn part_kinds_after_message(&self, id: AgentId) -> Vec<String> {
+        let chat = self.chat_of(id).await;
+        let first = chat
+            .iter()
+            .position(|message| message.role == Role::User)
+            .unwrap_or_else(|| panic!("the person said nothing"));
+        chat[first + 1..]
+            .iter()
+            .map(|message| {
+                let kind = message.kind.unwrap_or(PartKind::Text);
+                match serde_json::to_value(kind) {
+                    Ok(serde_json::Value::String(word)) => word,
+                    other => panic!("a kind is not a word: {other:?}"),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Writes `text` to `name` in the repository at `repo` (its parent folders made first) and
+/// commits it there with `scratch_git`.
+pub fn commit_file(repo: &Path, name: &str, text: &str) {
+    write_file(&repo.join(name), text.as_bytes());
+    scratch_git(repo, &["add", name]);
+    scratch_git(repo, &["commit", "-q", "-m", &format!("add {name}")]);
+}
+
+/// Waits until `done` holds, looking every 50 ms; panics after 10 s.
+pub async fn wait_until(done: impl Fn() -> bool) {
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "what was waited for did not happen within 10 s"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 

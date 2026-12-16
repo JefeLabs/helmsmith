@@ -32,6 +32,22 @@ impl TurnSettingsFile {
     }
 }
 
+/// Two are the same file when their paths are.
+impl PartialEq for TurnSettingsFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Eq for TurnSettingsFile {}
+
+/// Its type's name only: never its path.
+impl std::fmt::Debug for TurnSettingsFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TurnSettingsFile")
+    }
+}
+
 impl Drop for TurnSettingsFile {
     fn drop(&mut self) {
         if let Err(e) = std::fs::remove_file(&self.path) {
@@ -68,5 +84,12 @@ mod tests {
         let path = file.path().to_owned();
         drop(file);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn the_file_prints_its_type_alone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let file = TurnSettingsFile::write(&tmp.path().join("turn-settings"), &[]).unwrap();
+        assert_eq!(format!("{file:?}"), "TurnSettingsFile");
     }
 }

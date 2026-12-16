@@ -2803,21 +2803,19 @@ sandbox, its one folder and branch), with no agent; no agent program has run
 in them. No message is sent, so the agent program does not run and
 nothing is spent. Once you send the agent a message, the agent program runs
 with its permissions bypassed, as every agent's does, in the agent's folder,
-which holds that checkout (for an agent in a sandbox, the checkout itself),
+which holds that checkout (for an agent with working copies or in a sandbox,
+the checkout itself),
 and can read the branch's own instruction and settings files, which the branch's
 author wrote; they can instruct the agent and run commands on the runtime
 shown (this computer, or another machine). An agent in a sandbox runs in the
 checkout, and Claude Code there reads the branch's `CLAUDE.md` files, its
 `.claude/settings.json`, whose hooks run commands, and `.mcp.json`, whose
-servers it starts. An agent with working copies runs in the folder that holds
-them: Claude Code reads the branch's `CLAUDE.md` files once the agent reads a
-file of its copy, and does not read its `.claude/settings.json`; nothing has
-shown that it leaves the branch's `.mcp.json` alone, so its servers may start,
-and they run commands too. agy reads the branch's `AGENTS.md` and `GEMINI.md`
-only because the agent's brief tells it to read a repository's instructions
-before changing it; no settings file tried in a branch changed what it may
-do, and nothing has shown that it leaves the branch's `.agents/` folder (its
-rules, skills and workflows) alone
+servers it starts. An agent with working copies runs in the copy of its own
+repository, the branch's own checkout, so Claude Code reads the branch's
+`CLAUDE.md` files, its `.claude/settings.json`, whose hooks run commands, and
+`.mcp.json`, whose servers it starts, as in a sandbox; agy reads the branch's
+`AGENTS.md` and `GEMINI.md`; nothing has shown that agy leaves the branch's
+`.agents/` folder (its rules, skills and workflows) alone
 ([isolation](isolation.md#working-copies-of-several-repositories)). The agent
 runs on the program a new agent gets.
 
