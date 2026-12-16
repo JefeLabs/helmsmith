@@ -50,18 +50,20 @@ use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
-    picture_half_id, picture_part_id, PicturePart, THEME_OPTIONS_ID,
+    picture_half_id, picture_part_id, repo_meta_copy_id, PicturePart, THEME_OPTIONS_ID,
 };
 use smithagents_app::views::status_bar::{STATUS_BAR_ID, STATUS_TEXT_ID, STATUS_VERSION_ID};
 use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
+use smithagents_app::working_copies_vm::META_HOLDS_A_COPY;
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,
 };
 use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState};
+use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
 use smithagents_core::program::{HoldReason, ProgramState};
@@ -1140,4 +1142,57 @@ fn new_agent_s_line_stays_in_the_agents_pane_at_the_largest_text(cx: &mut TestAp
     .unwrap_or_else(|e| panic!("the window: {e}"));
     cx.run_until_parked();
     assert_new_agent_s_line_inside(cx, window, MAKING_COPIES_TEXT);
+}
+
+/// At the largest text, the line under META's tag in Settings, Source repositories, needs two
+/// lines or more at the Settings pane's width, and is drawn on as many: its box is a whole number
+/// of drawn lines tall, and no fewer than its text needs.
+#[gpui_kit::test]
+fn settings_meta_line_wraps_in_the_settings_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    let line = one_text_xs_line_at_the_largest(cx);
+    let web = git_repo(RepoId::new(), "/path/to/shop-web");
+    let meta = git_repo(RepoId::new(), "/path/to/shop-meta");
+    let mut model = model_with(vec![], vec![], vec![web, meta.clone()]);
+    model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
+        meta_repo_id: Some(meta.id),
+    }));
+    // A worktree default with no sandbox: new agents get working copies, so the line shows.
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    let window = open_held_at(cx, model, LARGEST);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let id = repo_meta_copy_id(meta.id);
+        let Some(found) = window.try_find(id.clone()) else {
+            panic!("META's line is not drawn");
+        };
+        assert_eq!(found.value(), Some(META_HOLDS_A_COPY));
+        let bounds = found.bounds();
+        let panel = window.find(SETTINGS_PANEL).bounds();
+        let texts = texts_within(window, &id);
+        assert!(!texts.is_empty(), "the line paints no text");
+        for (text, painted) in &texts {
+            assert!(
+                painted.left() >= panel.left() - px(0.01)
+                    && painted.right() <= panel.right() + px(0.01),
+                "{text:?} ({painted:?}) is not inside the Settings pane's width ({panel:?})"
+            );
+        }
+        let needed = run_width(window, cx, META_HOLDS_A_COPY, TEXT_XS);
+        let lines = ((needed - px(0.5)) / bounds.size.width).ceil().max(1.);
+        assert!(
+            lines >= 2.,
+            "the line needs {lines} lines ({needed:?} in {bounds:?}): it does not test a wrap"
+        );
+        let drawn = (bounds.size.height / line).round();
+        assert!(
+            (bounds.size.height - line * drawn).abs() <= px(0.5),
+            "the line's box is not a whole number of lines of {line:?}: {bounds:?}"
+        );
+        assert!(
+            drawn >= lines,
+            "the line needs {lines} lines of {line:?} ({needed:?} in {bounds:?}) and is drawn on \
+             {drawn}: it is cut, not wrapped"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
 }

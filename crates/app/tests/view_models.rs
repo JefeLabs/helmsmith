@@ -26,8 +26,8 @@ use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
 use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use smithagents_core::agent::{
-    Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, CONTAINER_CLONE_TIMEOUT,
-    MAX_SET_COPIES,
+    Agent, AgentCopy, AgentProgram, AgentState, Isolation, Repo, SourceControl,
+    CONTAINER_CLONE_TIMEOUT, MAX_SET_COPIES,
 };
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
@@ -1204,7 +1204,6 @@ fn several_repositories_preselect_the_last_used_one() {
         new_agent_plan(&repos, Some(older.id)),
         NewAgentPlan::Pick {
             repos: vec![older.id, newer.id],
-            preselected: older.id,
         }
     );
 }
@@ -1218,7 +1217,6 @@ fn without_a_last_used_one_new_agent_s_repository_comes_first() {
         new_agent_plan(&repos, None),
         NewAgentPlan::Pick {
             repos: vec![older.id, newer.id],
-            preselected: older.id,
         }
     );
 }
@@ -1232,7 +1230,6 @@ fn a_last_used_repository_that_is_gone_falls_back_to_new_agent_s() {
         NewAgentPlan::Pick {
             // New agent's repository first (the oldest), then the rest newest first.
             repos: vec![a.id, b.id, c.id],
-            preselected: a.id,
         }
     );
 }
@@ -1240,12 +1237,11 @@ fn a_last_used_repository_that_is_gone_falls_back_to_new_agent_s() {
 #[test]
 fn repositories_added_at_the_same_time_prefer_the_earlier_one() {
     let (first, second) = (repo("/a", 7), repo("/b", 7));
-    let NewAgentPlan::Pick { preselected, .. } =
-        new_agent_plan(&[first.clone(), second.clone()], None)
+    let NewAgentPlan::Pick { repos } = new_agent_plan(&[first.clone(), second.clone()], None)
     else {
         panic!("two repositories pick");
     };
-    assert_eq!(preselected, first.id);
+    assert_eq!(repos.first(), Some(&first.id));
 }
 
 #[test]
@@ -1368,14 +1364,10 @@ fn the_picker_shows_the_folder_name_and_the_full_path() {
 
     let (a, b) = (repo("/src/first", 0), repo("/src/second", 5));
     let repos = [a.clone(), b.clone()];
-    let NewAgentPlan::Pick {
-        repos: order,
-        preselected,
-    } = new_agent_plan(&repos, Some(a.id))
-    else {
+    let NewAgentPlan::Pick { repos: order } = new_agent_plan(&repos, Some(a.id)) else {
         panic!("two repositories pick");
     };
-    let choices = repo_choices(&repos, &order, preselected);
+    let choices = repo_choices(&repos, &order, order[0]);
     let shown: Vec<(&str, &str, bool)> = choices
         .iter()
         .map(|c| (c.title.as_str(), c.path.as_str(), c.preselected))
@@ -2637,8 +2629,7 @@ fn one_repository_with_an_offer_is_picked_not_created_at_once() {
     assert_eq!(
         new_agent_plan_offering(std::slice::from_ref(&git), None, Some(Isolation::Container)),
         NewAgentPlan::Pick {
-            repos: vec![git.id],
-            preselected: git.id
+            repos: vec![git.id]
         }
     );
     let plain = plain_repo("/path/to/notes");
@@ -3042,6 +3033,16 @@ fn folder_agent() -> Agent {
     }
 }
 
+/// A working copy named `name`, on a branch of its own against `main`.
+fn copy_named(name: &str) -> AgentCopy {
+    AgentCopy {
+        repo_id: RepoId::new(),
+        name: name.into(),
+        branch: Some(format!("agent/venus-{name}")),
+        base: Some("main".into()),
+    }
+}
+
 #[test]
 fn the_close_question_says_what_closing_does_to_each_agent() {
     assert_eq!(
@@ -3055,6 +3056,7 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
     assert_eq!(close_description(&folder_agent()), CLOSE_IN_PLACE_TEXT);
     let set = Agent {
         has_set: true,
+        working_copies: vec![copy_named("shop-web"), copy_named("shop-api")],
         ..worktree_agent(AgentState::Idle)
     };
     assert_eq!(close_description(&set), CLOSE_SET_TEXT);
@@ -3065,6 +3067,20 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
         }),
         CLOSE_SET_TEXT,
         "on no branch of its own too"
+    );
+    // One working copy is one worktree.
+    let one = Agent {
+        working_copies: vec![copy_named("shop-web")],
+        ..set.clone()
+    };
+    assert_eq!(close_description(&one), CLOSE_WORKTREE_TEXT, "a set of one");
+    assert_eq!(
+        close_description(&Agent {
+            branch: None,
+            ..one
+        }),
+        CLOSE_WORKTREE_TEXT,
+        "a set of one on no branch of its own"
     );
     assert_eq!(
         CLOSE_SET_TEXT,

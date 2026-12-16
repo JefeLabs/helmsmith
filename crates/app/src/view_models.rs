@@ -850,12 +850,8 @@ pub enum NewAgentPlan {
     Create(RepoId),
     /// A choice of repository, isolation or sandbox: the chooser lists the
     /// entries under each program. `repos` is the order to list them in:
-    /// `preselected`, New agent's repository, first, then the rest newest
-    /// first.
-    Pick {
-        repos: Vec<RepoId>,
-        preselected: RepoId,
-    },
+    /// New agent's repository first, then the rest newest first.
+    Pick { repos: Vec<RepoId> },
 }
 
 /// Decides what New agent's chooser lists. With several repositories the
@@ -891,7 +887,6 @@ pub fn new_agent_plan_with(
         [only] if !sandboxes.is_empty() || (offer.is_some() && only.source_control.is_some()) => {
             NewAgentPlan::Pick {
                 repos: vec![only.id],
-                preselected: only.id,
             }
         }
         [only] => NewAgentPlan::Create(only.id),
@@ -901,18 +896,10 @@ pub fn new_agent_plan_with(
             sorted.reverse();
             sorted.sort_by_key(|repo| std::cmp::Reverse(repo.created_at));
             // Never the newest here: with repositories, `new_agent_repo` has one.
-            let preselected = new_agent_repo(repos, last_used).unwrap_or(sorted[0].id);
-            let mut order = vec![preselected];
-            order.extend(
-                sorted
-                    .iter()
-                    .map(|repo| repo.id)
-                    .filter(|id| *id != preselected),
-            );
-            NewAgentPlan::Pick {
-                repos: order,
-                preselected,
-            }
+            let first = new_agent_repo(repos, last_used).unwrap_or(sorted[0].id);
+            let mut order = vec![first];
+            order.extend(sorted.iter().map(|repo| repo.id).filter(|id| *id != first));
+            NewAgentPlan::Pick { repos: order }
         }
     }
 }
@@ -997,9 +984,7 @@ pub struct RepoChoiceVm {
 /// The picker's entries for a [`NewAgentPlan::Pick`], in its order. Ids not in
 /// `repos` are skipped.
 pub fn repo_choices(repos: &[Repo], order: &[RepoId], preselected: RepoId) -> Vec<RepoChoiceVm> {
-    order
-        .iter()
-        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
+    in_order(repos, order)
         .map(|repo| RepoChoiceVm {
             id: repo.id,
             title: repo_title(&repo.path),
@@ -1007,6 +992,14 @@ pub fn repo_choices(repos: &[Repo], order: &[RepoId], preselected: RepoId) -> Ve
             preselected: repo.id == preselected,
         })
         .collect()
+}
+
+/// The repositories of `repos` that `order` names, in `order`'s order; ids not in `repos` are
+/// skipped.
+fn in_order<'a>(repos: &'a [Repo], order: &'a [RepoId]) -> impl Iterator<Item = &'a Repo> + 'a {
+    order
+        .iter()
+        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
 }
 
 /// How long the app waits for a create in a container and for a Deliver: the daemon's
@@ -1130,10 +1123,7 @@ pub fn new_agent_entries_with(
     sandboxes: &[SandboxChoice],
 ) -> Vec<NewAgentEntryVm> {
     let mut entries = Vec::new();
-    for repo in order
-        .iter()
-        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
-    {
+    for repo in in_order(repos, order) {
         let title = repo_title(&repo.path);
         let path = repo.path.display().to_string();
         let other = offer.filter(|_| repo.source_control.is_some());
@@ -1288,10 +1278,11 @@ pub fn command_error_text(error: &LinkError) -> String {
     }
 }
 
-/// What the close question says of an agent with a worktree.
+/// What the close question says of an agent with a worktree, a set of one working copy among
+/// them: one working copy is one worktree.
 pub const CLOSE_WORKTREE_TEXT: &str =
     "Its chat tab closes and it leaves the list. Its worktree stays on disk.";
-/// What the close question says of an agent with working copies of several repositories.
+/// What the close question says of an agent with a set of two or more working copies.
 pub const CLOSE_SET_TEXT: &str =
     "Its chat tab closes and it leaves the list. Its working copies stay on disk.";
 /// What it says of an agent that works in place (`Agent::works_in_place`).
@@ -1313,7 +1304,7 @@ pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 
 /// What closing `agent` does, for the close question's text: a container agent's, else by its
 /// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
-/// [`CLOSE_SET_TEXT`].
+/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one.
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
         return CLOSE_CONTAINER_TEXT;
@@ -1324,7 +1315,8 @@ pub fn close_description(agent: &Agent) -> &'static str {
         Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
         Some(SandboxKind::DockerSandboxes) if in_place => CLOSE_SANDBOX_IN_PLACE_TEXT,
         Some(SandboxKind::DockerSandboxes) => CLOSE_SANDBOX_WORKTREE_TEXT,
-        None if agent.has_set => CLOSE_SET_TEXT,
+        None if agent.has_set && agent.working_copies.len() >= 2 => CLOSE_SET_TEXT,
+        None if agent.has_set => CLOSE_WORKTREE_TEXT,
         None if in_place => CLOSE_IN_PLACE_TEXT,
         None => CLOSE_WORKTREE_TEXT,
     }

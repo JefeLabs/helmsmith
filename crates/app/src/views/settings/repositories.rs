@@ -694,17 +694,46 @@ impl RepositoriesSection {
                     .text_color(paint.muted_foreground),
             )
     }
-}
 
-impl Render for RepositoriesSection {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
+    /// The list of the runtime's repositories, a row each; a line saying there is none while
+    /// there is none.
+    fn repo_list(&self, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
         let rows = repo_rows(
             self.agents.read(cx).repos(),
             self.intents.read(cx).feedback_settings(),
             self.hosts.read(cx).repo_hosts(),
         );
+        if rows.is_empty() {
+            return Label::new(NO_REPOS_TEXT)
+                .id(REPOS_EMPTY_ID)
+                .text_xs()
+                .text_color(paint.muted_foreground)
+                .into_any_element();
+        }
         let sets_on = new_agents_get_a_set(self.intents.read(cx).agent_defaults());
+        let choosing = self.meta_slot.key().copied();
+        let switches = Switches {
+            busy: self.switch_slot.key().copied(),
+            error: self.switch_error.clone(),
+        };
+        v_flex()
+            .id(REPO_LIST_ID)
+            .role(Role::List)
+            .test_support()
+            .aria_label("Source repositories")
+            .w_full()
+            .gap_2()
+            .children(
+                rows.into_iter()
+                    .map(|row| repo_row(row, choosing, &switches, paint, sets_on, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for RepositoriesSection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
         let adding = self.add_slot.is_busy();
         let (path_label, remote) = {
             let meta = self.meta.read(cx);
@@ -714,11 +743,6 @@ impl Render for RepositoriesSection {
             )
         };
         let (button_label, button_name) = self.add_button_texts();
-        let choosing = self.meta_slot.key().copied();
-        let switches = Switches {
-            busy: self.switch_slot.key().copied(),
-            error: self.switch_error.clone(),
-        };
         let choices = ADD_CHOICES
             .iter()
             .map(|(choice, label)| OptionVm {
@@ -730,26 +754,7 @@ impl Render for RepositoriesSection {
         v_flex()
             .w_full()
             .gap_3()
-            .child(if rows.is_empty() {
-                Label::new(NO_REPOS_TEXT)
-                    .id(REPOS_EMPTY_ID)
-                    .text_xs()
-                    .text_color(paint.muted_foreground)
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .id(REPO_LIST_ID)
-                    .role(Role::List)
-                    .test_support()
-                    .aria_label("Source repositories")
-                    .w_full()
-                    .gap_2()
-                    .children(
-                        rows.into_iter()
-                            .map(|row| repo_row(row, choosing, &switches, &paint, sets_on, cx)),
-                    )
-                    .into_any_element()
-            })
+            .child(self.repo_list(&paint, cx))
             .when_some(self.meta_error.clone(), |this, text| {
                 this.child(
                     div()
