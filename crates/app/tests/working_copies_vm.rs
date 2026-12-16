@@ -1,11 +1,37 @@
 //! What the app says and sends of an agent's working copies of several repositories: whether a
-//! new agent gets a working copy of each repository, read as the daemon reads it, and the line
-//! New agent's chooser ends with.
+//! new agent gets a working copy of each repository, read as the daemon reads it, the line
+//! New agent's chooser ends with, and the intent editor's list of its other repositories.
 
-use smithagents_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, NEW_AGENTS_GET_A_SET};
-use smithagents_core::agent::Isolation;
+use smithagents_app::working_copies_vm::{
+    also_works_in_rows, gets_a_set, meta_row_label, new_agents_get_a_set, still_chosen,
+    with_toggled, AlsoWorksInRow, ALSO_WORKS_IN, NEW_AGENTS_GET_A_SET,
+};
+use smithagents_core::agent::{Isolation, Repo, SourceControl};
+use smithagents_core::ids::RepoId;
 use smithagents_core::intent::{AgentDefaults, IsolationSettings};
 use smithagents_core::sandbox::{SandboxChoice, SandboxKind, SandboxSettings};
+
+/// A repository at `path` with source control.
+fn git_repo(path: &str) -> Repo {
+    Repo {
+        source_control: Some(SourceControl::Git {
+            default_branch: "main".into(),
+        }),
+        ..plain_repo(path)
+    }
+}
+
+/// A repository at `path` added without source control.
+fn plain_repo(path: &str) -> Repo {
+    Repo {
+        id: RepoId::new(),
+        path: path.into(),
+        source_control: None,
+        created_at: "2026-11-20T09:00:00Z"
+            .parse()
+            .unwrap_or_else(|e| panic!("a time: {e}")),
+    }
+}
 
 /// Defaults whose isolation is `isolation` and whose sandbox is `sandbox`.
 fn defaults(isolation: Isolation, sandbox: Option<SandboxKind>) -> AgentDefaults {
@@ -94,5 +120,132 @@ fn new_agents_get_a_set_under_a_worktree_default_with_no_sandbox() {
     assert_eq!(
         NEW_AGENTS_GET_A_SET,
         "New agents get a working copy of every repository with source control on this runtime."
+    );
+}
+
+#[test]
+fn the_list_is_the_other_repositories_with_source_control_with_meta_fixed() {
+    let (web, api, docs, meta) = (
+        git_repo("/path/to/shop-web"),
+        git_repo("/path/to/shop-api"),
+        plain_repo("/path/to/shop-docs"),
+        git_repo("/path/to/shop-meta"),
+    );
+    let repos = [web.clone(), api.clone(), docs, meta.clone()];
+    let rows = also_works_in_rows(web.id, &[], &repos, Some(meta.id));
+    assert_eq!(
+        rows,
+        [
+            AlsoWorksInRow {
+                repo: api.id,
+                label: "shop-api".into(),
+                ticked: false,
+                fixed: false
+            },
+            AlsoWorksInRow {
+                repo: meta.id,
+                label: "shop-meta (META, always included)".into(),
+                ticked: true,
+                fixed: true
+            },
+        ]
+    );
+    let ticked = also_works_in_rows(web.id, &[api.id], &repos, Some(meta.id));
+    assert!(ticked[0].ticked);
+    assert!(
+        also_works_in_rows(meta.id, &[], &repos, Some(meta.id))
+            .iter()
+            .all(|row| !row.fixed),
+        "META as the primary has no row"
+    );
+    let unfixed = also_works_in_rows(web.id, &[], &repos, None);
+    assert_eq!(
+        unfixed[1],
+        AlsoWorksInRow {
+            repo: meta.id,
+            label: "shop-meta".into(),
+            ticked: false,
+            fixed: false
+        },
+        "while new agents get no set, META's row is as any other"
+    );
+    assert!(
+        also_works_in_rows(web.id, &[meta.id], &repos, None)[1].ticked,
+        "ticked when the intent names it"
+    );
+    assert_eq!(
+        also_works_in_rows(web.id, &[meta.id], &repos, Some(meta.id))[1],
+        AlsoWorksInRow {
+            repo: meta.id,
+            label: "shop-meta".into(),
+            ticked: true,
+            fixed: false
+        },
+        "a META the intent names is an ordinary ticked row, even while new agents get a set"
+    );
+    assert_eq!(ALSO_WORKS_IN, "Also works in");
+    assert_eq!(
+        meta_row_label("shop-meta"),
+        "shop-meta (META, always included)"
+    );
+}
+
+#[test]
+fn a_tick_adds_at_the_end_or_takes_out_and_drops_only_ids_no_row_holds() {
+    let (web, api, docs2, meta) = (
+        git_repo("/path/to/shop-web"),
+        git_repo("/path/to/shop-api"),
+        git_repo("/path/to/shop-docs"),
+        git_repo("/path/to/shop-meta"),
+    );
+    let repos = [web.clone(), api.clone(), docs2.clone(), meta.clone()];
+    // The rows of web's intent: api, docs2 and meta, META fixed while `chosen` does not name it.
+    let rows = |chosen: &[RepoId]| also_works_in_rows(web.id, chosen, &repos, Some(meta.id));
+    // The same while new agents get no set: META's row is as any other.
+    let unfixed = |chosen: &[RepoId]| also_works_in_rows(web.id, chosen, &repos, None);
+    // No repository has this id.
+    let gone = RepoId::new();
+    let (api, docs2, meta) = (api.id, docs2.id, meta.id);
+
+    assert_eq!(
+        with_toggled(&[meta, gone, api], &rows(&[meta, gone, api]), docs2),
+        [meta, api, docs2],
+        "added at the end; the id no row holds is dropped"
+    );
+    assert_eq!(
+        with_toggled(&[meta, api], &rows(&[meta, api]), api),
+        [meta],
+        "taken out"
+    );
+    assert_eq!(
+        with_toggled(&[meta, api], &rows(&[meta, api]), meta),
+        [api],
+        "a named META is unticked"
+    );
+    assert_eq!(
+        with_toggled(&[api], &rows(&[api]), meta),
+        [api],
+        "a fixed row changes nothing"
+    );
+    assert_eq!(still_chosen(&[gone, api], &rows(&[gone, api])), [api]);
+    assert_eq!(
+        with_toggled(&[gone, api], &rows(&[gone, api]), meta),
+        [api],
+        "a fixed row's tick gives what is still chosen"
+    );
+    assert_eq!(
+        with_toggled(&[api], &rows(&[api]), web.id),
+        [api],
+        "no row's tick changes nothing"
+    );
+
+    assert_eq!(
+        with_toggled(&[api], &unfixed(&[api]), meta),
+        [api, meta],
+        "META's row ticks as any other"
+    );
+    assert_eq!(
+        with_toggled(&[meta, api], &unfixed(&[meta, api]), meta),
+        [api]
     );
 }
