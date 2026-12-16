@@ -6,8 +6,9 @@
 pub mod refusal;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
-use smithagents_core::agent::{Isolation, Repo, MAX_SET_COPIES};
+use smithagents_core::agent::{Agent, Isolation, Repo, MAX_SET_COPIES};
 use smithagents_core::ids::{IntentId, RepoId};
 use smithagents_core::sandbox::SandboxKind;
 
@@ -191,6 +192,23 @@ pub fn gets_set(
     sandbox: Option<SandboxKind>,
 ) -> bool {
     primary_has_source_control && isolation == Isolation::Worktree && sandbox.is_none()
+}
+
+/// Where a host turn of `agent` runs, and the folders it is given beside it: with
+/// `start_copy`, `worktree_path/<start_copy>` and every other folder of `copy_folders()` in
+/// the set's order; without, `worktree_path` and none.
+#[must_use]
+pub fn turn_folders(agent: &Agent, start_copy: Option<&str>) -> (PathBuf, Vec<PathBuf>) {
+    let Some(start_copy) = start_copy else {
+        return (agent.worktree_path.clone(), Vec::new());
+    };
+    let start = agent.worktree_path.join(start_copy);
+    let others = agent
+        .copy_folders()
+        .into_iter()
+        .filter(|folder| *folder != start)
+        .collect();
+    (start, others)
 }
 
 #[cfg(test)]
@@ -561,5 +579,73 @@ mod tests {
     fn a_refusal_prints_its_code_only() {
         let refused = branch_taken("shop-api", "intent/fix-login");
         assert_eq!(format!("{refused:?}"), "SetRefusal(\"branch_exists\")");
+    }
+
+    /// An agent with a set in `folder`, with one copy of each of `names` in that order.
+    fn set_agent(folder: &str, names: &[&str]) -> Agent {
+        use smithagents_core::agent::{AgentCopy, AgentProgram, AgentState};
+        use smithagents_core::ids::AgentId;
+        use smithagents_core::palette::AgentColor;
+
+        Agent {
+            id: AgentId::new(),
+            name: "Mercury".into(),
+            color: AgentColor {
+                l: 0.5,
+                c: 0.25,
+                h: 180.0,
+            },
+            repo_id: RepoId::new(),
+            isolation: Isolation::Worktree,
+            worktree_path: PathBuf::from(folder),
+            branch: Some("agent/mercury-1a2b3c4d".into()),
+            harness_session_id: None,
+            state: AgentState::Idle,
+            created_at: added(0),
+            closed_at: None,
+            intent_id: None,
+            program: AgentProgram::ClaudeCode,
+            delivery: None,
+            sandbox: None,
+            model: None,
+            effort: None,
+            work_session_id: None,
+            working_copies: names
+                .iter()
+                .map(|name| AgentCopy {
+                    repo_id: RepoId::new(),
+                    name: (*name).to_owned(),
+                    branch: Some("agent/mercury-1a2b3c4d".into()),
+                    base: Some("main".into()),
+                })
+                .collect(),
+            has_set: true,
+        }
+    }
+
+    #[test]
+    fn a_turn_starts_in_its_start_copy_and_is_given_the_others_in_order() {
+        let agent = set_agent(
+            "/h/worktrees/session-x/worktree",
+            &["shop-web", "shop-api", "shop-meta"],
+        );
+        let (cwd, others) = turn_folders(&agent, Some("shop-web"));
+        assert_eq!(cwd, Path::new("/h/worktrees/session-x/worktree/shop-web"));
+        assert_eq!(
+            others,
+            [
+                Path::new("/h/worktrees/session-x/worktree/shop-api"),
+                Path::new("/h/worktrees/session-x/worktree/shop-meta")
+            ]
+        );
+    }
+
+    #[test]
+    fn with_no_start_copy_a_turn_runs_in_its_folder_with_nothing_beside_it() {
+        let agent = set_agent("/h/worktrees/session-x/worktree", &["shop-web", "shop-api"]);
+        assert_eq!(
+            turn_folders(&agent, None),
+            (PathBuf::from("/h/worktrees/session-x/worktree"), vec![])
+        );
     }
 }

@@ -2293,7 +2293,8 @@ async fn send_message_persists_and_streams_reply() {
     let reqs = fx.harness.requests();
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0].prompt, "hi");
-    assert_eq!(reqs[0].cwd, agent.worktree_path);
+    // Its program starts in its own repository's copy.
+    assert_eq!(reqs[0].cwd, agent.primary_copy_folder());
     assert_eq!(reqs[0].resume_session_id, None);
     assert_eq!(fx.svc.running_agent_count(), 0);
 }

@@ -8,6 +8,7 @@ mod common;
 use axum::http::StatusCode;
 use smithagents_core::agent::{Agent, AgentCopy};
 use smithagents_server::git;
+use smithagents_server::harness::TurnCopies;
 use smithagents_server::store::UnitKey;
 
 use common::logs::logs;
@@ -67,9 +68,7 @@ async fn a_chat_agent_gets_a_copy_of_every_repository_with_source_control() {
         .await
         .unwrap()
         .unwrap();
-    assert!(append.starts_with(
-        "You work in a folder that holds a working copy of each repository with source control on this runtime."
-    ));
+    assert!(append.starts_with("You start in `shop-api`, the working copy of your own repository. Its parent folder holds a working copy of each repository with source control on this runtime, so each other one is at `../<name>` from here."), "{append}");
     assert!(append.contains("`shop-meta` is this runtime's META repository"));
     let rows = fx.store.live_copies(UnitKey::Session(ws)).await.unwrap();
     assert_eq!(rows.len(), 3);
@@ -403,4 +402,64 @@ async fn a_folder_agent_and_a_sandboxed_agent_get_no_set() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn a_new_chat_agent_s_program_starts_in_its_own_copy_and_is_given_the_others() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let meta = fx.repo("shop-meta").await;
+    fx.set_meta(&meta).await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    let req = fx.first_turn(agent.id).await;
+    assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
+    assert_eq!(
+        req.copies.add_dirs,
+        [
+            agent.worktree_path.join("shop-api"),
+            agent.worktree_path.join("shop-meta")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_made_before_starts_where_it_did() {
+    let fx = SetFx::on_disk().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let before = fx.agents.create_agent(web.id).await.unwrap();
+    fx.as_made_before(before.id).await;
+    fx.store
+        .set_harness_session(before.id, "s-before")
+        .await
+        .unwrap();
+    let append = fx
+        .store
+        .agent_system_prompt_append(before.id)
+        .await
+        .unwrap();
+
+    let req = fx.first_turn(before.id).await;
+
+    assert_eq!(req.cwd, before.worktree_path);
+    assert_eq!(req.resume_session_id.as_deref(), Some("s-before"));
+    assert_eq!(req.copies, TurnCopies::default());
+    assert_eq!(req.system_prompt_append, append);
+}
+
+#[tokio::test]
+async fn another_copy_whose_folder_is_gone_is_not_given() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    fx.repo("shop-ops").await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    std::fs::remove_dir_all(agent.worktree_path.join("shop-api")).unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
+    assert_eq!(req.copies.add_dirs, [agent.worktree_path.join("shop-ops")]);
+    assert!(req.copies.links_from_set);
 }

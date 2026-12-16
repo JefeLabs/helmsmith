@@ -17,6 +17,7 @@ use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git;
 use smithagents_server::harness::fake::FakeHarness;
+use smithagents_server::harness::TurnRequest;
 use smithagents_server::intents::{IntentService, IntentServiceConfig, PolishRunner};
 use smithagents_server::paths::Paths;
 use smithagents_server::repo_coord::RepoCoordinator;
@@ -87,6 +88,9 @@ pub struct SetFx {
     pub paths: Paths,
     pub agents: AgentService,
     pub intents: IntentService,
+    /// The agents' harness: with its empty script, each turn records its request and then
+    /// fails.
+    pub harness: Arc<FakeHarness>,
 }
 
 impl SetFx {
@@ -140,7 +144,7 @@ impl SetFx {
         let intents = IntentService::new(IntentServiceConfig {
             store: store.clone(),
             bus: bus.clone(),
-            harness,
+            harness: harness.clone(),
             agents: agents.clone(),
             paths: paths.clone(),
             kicker: None,
@@ -154,7 +158,49 @@ impl SetFx {
             paths,
             agents,
             intents,
+            harness,
         }
+    }
+
+    /// The first turn request the harness was given, waiting at most 10 s for one.
+    pub async fn first_request(&self) -> TurnRequest {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(first) = self.harness.requests().into_iter().next() {
+                    return first;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the harness was given no turn"))
+    }
+
+    /// Sends `"go"` to agent `id`, and returns the first turn request the harness was given.
+    pub async fn first_turn(&self, id: AgentId) -> TurnRequest {
+        self.agents
+            .send_message(id, "go".into())
+            .await
+            .unwrap_or_else(|e| panic!("the message was not sent: {e:?}"));
+        self.first_request().await
+    }
+
+    /// Agent `id`'s row written with no start copy, as an agent made before the start copy
+    /// was stored, through a connection of its own to the store's file: for a world made
+    /// [`Self::on_disk`].
+    pub async fn as_made_before(&self, id: AgentId) {
+        let raw = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(Self::db_file(&self.tmp)),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("no connection to the store's file: {e}"));
+        let written = sqlx::query("UPDATE agents SET start_copy = NULL WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&raw)
+            .await
+            .unwrap_or_else(|e| panic!("the row was not written: {e}"));
+        assert_eq!(written.rows_affected(), 1, "no row of {id}");
+        raw.close().await;
     }
 
     /// A repository named `name` with source control on `main`, made with `scratch_repo`.

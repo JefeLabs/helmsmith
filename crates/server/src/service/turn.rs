@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use smithagents_core::agent::{TurnMode, KEY_SOURCE_NOTICE, SETTINGS_KEY_NOTICE};
 use smithagents_core::parts::{NoticeSeverity, PartKind};
 
@@ -9,6 +11,7 @@ use crate::harness::{TurnCopies, TurnPlace};
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
 use crate::sandbox::SandboxTurnEnd;
 use crate::store::{unit_of, NewMessage};
+use crate::working_copies::turn_folders;
 
 impl AgentService {
     /// Records the user's message and starts a turn, returning the message.
@@ -677,6 +680,40 @@ impl AgentService {
         }
     }
 
+    /// Where a turn of `agent` at `place` runs, and what it is given of its
+    /// set. On the host, an agent with a set and a start copy starts in that
+    /// copy and is given each other copy whose folder is there now, its links
+    /// made from the set's folder; a start copy whose folder is gone is still
+    /// its folder, so the turn fails as any turn whose folder is gone does.
+    /// Any other turn runs in `worktree_path` with nothing beside it.
+    async fn turn_folders_of(
+        &self,
+        agent: &Agent,
+        place: &TurnPlace,
+    ) -> Result<(PathBuf, TurnCopies), ServiceError> {
+        let start = if matches!(place, TurnPlace::Host) && agent.has_set {
+            self.inner.store.agent_start_copy(agent.id).await?
+        } else {
+            None
+        };
+        let (cwd, others) = turn_folders(agent, start.as_deref());
+        if start.is_none() {
+            return Ok((cwd, TurnCopies::default()));
+        }
+        let mut add_dirs = Vec::with_capacity(others.len());
+        for folder in others {
+            if tokio::fs::metadata(&folder).await.is_ok_and(|m| m.is_dir()) {
+                add_dirs.push(folder);
+            }
+        }
+        let copies = TurnCopies {
+            add_dirs,
+            links_from_set: true,
+            ..TurnCopies::default()
+        };
+        Ok((cwd, copies))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn drive_turn(
         &self,
@@ -727,10 +764,11 @@ impl AgentService {
             // A failure that is the model's own holds no program.
             watch.own_model();
         }
+        let (cwd, copies) = self.turn_folders_of(&agent, &place).await?;
         let request = TurnRequest {
             program: agent.program,
             prompt,
-            cwd: agent.worktree_path,
+            cwd,
             resume_session_id: agent.harness_session_id,
             model,
             effort: own.effort.or(settings.effort),
@@ -738,7 +776,7 @@ impl AgentService {
             env,
             place,
             mode,
-            copies: TurnCopies::default(),
+            copies,
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.

@@ -1116,3 +1116,19 @@ async fn a_planning_failure_met_again_is_logged_once_as_a_warning() {
     assert!(lines[0].contains("WARN"), "{lines:?}");
     assert!(lines[1].contains("DEBUG"), "{lines:?}");
 }
+
+#[tokio::test]
+async fn an_intent_s_agent_starts_in_its_primary_copy() {
+    let w = world().await;
+    let agent = w.fx.start(w.id).await;
+    // The start sends the intent's first message: the harness's first request is that turn's.
+    let req = w.fx.first_request().await;
+    let unit = w.fx.paths.unit_worktree_dir(&UnitKey::Intent(w.id));
+    assert_eq!(agent.worktree_path, unit);
+    assert_eq!(req.cwd, unit.join("shop-web"));
+    assert_eq!(
+        req.copies.add_dirs,
+        [unit.join("shop-api"), unit.join("shop-meta")]
+    );
+    assert!(req.copies.links_from_set);
+}

@@ -605,7 +605,8 @@ impl AgentService {
     }
 
     /// Under the creation lock: the repositories checked again, then the
-    /// agent saved with its system append, its session, a row for each copy
+    /// agent saved with its system append, its session, its start copy (the
+    /// primary's, where its program starts), a row for each copy
     /// made or adopted, and each copy made again marked removed in its old
     /// row, in one transaction, and published (answered, when it cannot be
     /// read back, with every live copy of the unit: those rows, the copies
@@ -671,7 +672,13 @@ impl AgentService {
                 };
                 self.inner
                     .store
-                    .insert_agent_with_copies(&agent, append.as_deref(), &rows, &removed)
+                    .insert_agent_starting_in(
+                        &agent,
+                        append.as_deref(),
+                        &rows,
+                        &removed,
+                        &primary.name,
+                    )
                     .await?;
                 *saved = true;
                 Ok(self.publish_created(agent, held_copies).await)

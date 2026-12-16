@@ -178,6 +178,11 @@ impl SetBrief {
     fn primary(&self) -> Option<&str> {
         self.copies.first().map(|c| c.name.as_str())
     }
+
+    /// `{primary}`: the primary copy's name as [`name_text`] writes it.
+    fn primary_text(&self) -> String {
+        name_text(self.primary().unwrap_or_default())
+    }
 }
 
 /// Follows the "Depends on" section of an intent whose agent works in a
@@ -192,7 +197,8 @@ pub fn set_append(set: &SetBrief) -> String {
         format!(" `{meta}` is this runtime's META repository: it holds intents and feedback. Change it only when the intent asks you to.")
     });
     format!(
-        "You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
+        "You start in `{primary}`, the working copy of this intent's own repository. Its parent folder holds one working copy of each repository of this intent, so each other one is at `../<name>` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch, and open its pull request when you are done; leave the repositories you did not change as they are. Check `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on its branch, skip its pull request, and say so.",
+        primary = set.primary_text(),
         list = set.list()
     )
 }
@@ -211,22 +217,24 @@ pub fn session_append(set: &SetBrief) -> String {
         n => format!(" {n} other repositories of this runtime have no working copy here: a folder holds at most {MAX_SET_COPIES}."),
     };
     format!(
-        "You work in a folder that holds a working copy of each repository with source control on this runtime. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}",
+        "You start in `{primary}`, the working copy of your own repository. Its parent folder holds a working copy of each repository with source control on this runtime, so each other one is at `../<name>` from here. Each is a git worktree on a branch of its own: {list}.{meta} Each repository may have its own instructions (CLAUDE.md, AGENTS.md, GEMINI.md): read a repository's before you change it. Run git inside a repository's folder.{left_out}",
+        primary = set.primary_text(),
         list = set.list()
     )
 }
 
 /// The system-prompt append of an intent's agent that works in `set`: an
-/// idea intent's keeps [`IDEA_SYSTEM_APPEND`], with the copies and where the
-/// issue folder is; any other's is [`set_append`].
+/// idea intent's keeps [`IDEA_SYSTEM_APPEND`], with the copy it starts in,
+/// which holds the issue folder, and the copies; any other's is
+/// [`set_append`].
 fn set_brief_append(intent: &Intent, set: &SetBrief) -> String {
     if idea_of(intent).is_none() {
         return set_append(set);
     }
     format!(
-        "{IDEA_SYSTEM_APPEND} This folder holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}. The issue folder is in {primary}: run git inside that repository's folder.",
-        list = set.list(),
-        primary = name_text(set.primary().unwrap_or_default())
+        "{IDEA_SYSTEM_APPEND} You start in `{primary}`, the working copy of this intent's own repository, which holds the issue folder. Its parent folder holds a working copy of each repository of this intent, each a git worktree on a branch of its own: {list}.",
+        primary = set.primary_text(),
+        list = set.list()
     )
 }
 
@@ -293,7 +301,8 @@ fn relative_folder(folder: &str) -> Option<&str> {
 }
 
 /// `folder`, a repository-relative path, written under `primary`, the
-/// primary copy's name, for an agent that works in a set; none when
+/// primary copy's name, for an agent that works in the folder that holds
+/// the copies of a set; none when
 /// [`name_text`] would change that name, since a path the agent must follow
 /// is never changed.
 fn in_primary(primary: Option<&str>, folder: &str) -> Option<String> {
@@ -306,7 +315,7 @@ fn in_primary(primary: Option<&str>, folder: &str) -> Option<String> {
 
 /// The Evidence section of an intent made by Submit (an idea intent has its
 /// own brief), naming the folder from the origin the daemon stored, in the
-/// primary copy (`primary`) for an agent that works in a set; none when that
+/// primary copy (`primary`) when one is given; none when that
 /// folder is not a plain path or [`in_primary`] cannot name it.
 fn evidence(intent: &Intent, primary: Option<&str>) -> Option<String> {
     let origin = intent.feedback_origin().filter(|o| o.idea.is_none())?;
@@ -389,8 +398,8 @@ fn idea_of(intent: &Intent) -> Option<&IdeaPackage> {
 }
 
 /// An idea intent's "Idea package" section, naming the folder from the
-/// origin the daemon stored, in the primary copy (`primary`) for an agent
-/// that works in a set; none when that folder is not a plain path or
+/// origin the daemon stored, in the primary copy (`primary`) when one is
+/// given; none when that folder is not a plain path or
 /// [`in_primary`] cannot name it.
 fn idea_section(intent: &Intent, primary: Option<&str>) -> Option<String> {
     let idea = idea_of(intent)?;
@@ -405,10 +414,6 @@ fn idea_section(intent: &Intent, primary: Option<&str>) -> Option<String> {
 /// is told it does not have.
 pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[String]) -> Brief {
     let c = &intent.content;
-    let primary = match &place {
-        Place::Set(set) => set.primary().map(str::to_owned),
-        _ => None,
-    };
     // One line: a title polish made of a ticket could otherwise open a
     // section above the daemon's own.
     let title = line(&c.title, TITLE_CHARS);
@@ -425,8 +430,10 @@ pub fn compose(intent: &Intent, deps: &[DepSummary], place: Place, left_out: &[S
     if !behavior.is_empty() {
         parts.push(format!("## Current behavior\n\n{behavior}"));
     }
-    parts.extend(evidence(intent, primary.as_deref()));
-    parts.extend(idea_section(intent, primary.as_deref()));
+    // An agent with a set starts in its own copy, which holds the folder: it
+    // is named from there, as for an agent with no set.
+    parts.extend(evidence(intent, None));
+    parts.extend(idea_section(intent, None));
     parts.extend(section("Preconditions", bullets(&c.preconditions)));
     let criteria = accepted(&c.criteria)
         .enumerate()

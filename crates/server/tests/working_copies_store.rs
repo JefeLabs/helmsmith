@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use common::agent_row;
 use smithagents_core::agent::{Agent, Repo, SourceControl};
-use smithagents_core::ids::{IntentId, RepoId, WorkSessionId, WorkingCopyId};
+use smithagents_core::ids::{AgentId, IntentId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::intent::{
     Content, Intent, IntentKind, IntentState, IntentVersion, Phase, Seed, SeedSource, VersionAuthor,
 };
@@ -593,5 +593,42 @@ fn a_unit_s_folder_name_writes_its_id_with_hyphens() {
     assert_eq!(
         UnitKey::Session(id).folder_name(),
         "session-6f1c2d3e-0000-4000-8000-000000000002"
+    );
+}
+
+#[tokio::test]
+async fn a_start_copy_is_stored_with_its_agent_and_none_for_one_made_before() {
+    let w = World::stored().await.unwrap();
+    // As plans 1 and 2 saved every agent.
+    let before = agent_row(&w.web_repo, None);
+    w.store
+        .insert_agent_with_copies(&before, None, &[], &[])
+        .await
+        .unwrap();
+    let new = Agent {
+        id: AgentId::new(),
+        ..agent_row(&w.web_repo, None)
+    };
+    w.store
+        .insert_agent_starting_in(&new, Some("brief"), &[], &[], "shop-web")
+        .await
+        .unwrap();
+
+    assert_eq!(w.store.agent_start_copy(before.id).await.unwrap(), None);
+    assert_eq!(
+        w.store.agent_start_copy(new.id).await.unwrap().as_deref(),
+        Some("shop-web")
+    );
+    assert_eq!(
+        w.store
+            .agent_system_prompt_append(new.id)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("brief")
+    );
+    assert_eq!(
+        w.store.agent_start_copy(AgentId::new()).await.unwrap(),
+        None
     );
 }

@@ -634,6 +634,21 @@ impl Store {
                 .await?;
         Ok(v.flatten())
     }
+
+    /// The start copy of agent `id` (`agents.start_copy`); `None` for one
+    /// with none or not stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn agent_start_copy(&self, id: AgentId) -> Result<Option<String>, StoreError> {
+        let v: Option<Option<String>> =
+            sqlx::query_scalar("SELECT start_copy FROM agents WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(self.state.reader())
+                .await?;
+        Ok(v.flatten())
+    }
 }
 
 #[cfg(test)]

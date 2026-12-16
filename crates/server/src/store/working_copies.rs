@@ -569,12 +569,65 @@ impl Store {
         copies: &[NewCopy],
         removed: &[WorkingCopyId],
     ) -> Result<(), StoreError> {
+        self.insert_agent_with_copies_starting_in(
+            agent,
+            system_prompt_append,
+            copies,
+            removed,
+            None,
+        )
+        .await
+    }
+
+    /// As [`Self::insert_agent_with_copies`], with `agents.start_copy` set to
+    /// `start_copy` in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::insert_agent_with_copies`].
+    pub async fn insert_agent_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: &str,
+    ) -> Result<(), StoreError> {
+        self.insert_agent_with_copies_starting_in(
+            agent,
+            system_prompt_append,
+            copies,
+            removed,
+            Some(start_copy),
+        )
+        .await
+    }
+
+    /// The one transaction of [`Self::insert_agent_with_copies`] and
+    /// [`Self::insert_agent_starting_in`]: the agent row with its append and
+    /// its start copy when there is one, the copies `removed` marked removed,
+    /// and `copies` stored in the agent's unit.
+    async fn insert_agent_with_copies_starting_in(
+        &self,
+        agent: &Agent,
+        system_prompt_append: Option<&str>,
+        copies: &[NewCopy],
+        removed: &[WorkingCopyId],
+        start_copy: Option<&str>,
+    ) -> Result<(), StoreError> {
         let unit = unit_of(agent);
         if unit.is_none() && !copies.is_empty() {
             return Err(corrupt("working copies of an agent with no unit"));
         }
         let mut tx = self.state.begin_write().await?;
         insert_agent_in(&mut tx, agent, system_prompt_append).await?;
+        if let Some(start_copy) = start_copy {
+            sqlx::query("UPDATE agents SET start_copy = ? WHERE id = ?")
+                .bind(start_copy)
+                .bind(agent.id.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
         mark_removed_in(&mut tx, removed, agent.created_at).await?;
         if let Some(unit) = unit {
             insert_copies_in(&mut tx, unit, copies, agent.created_at).await?;
