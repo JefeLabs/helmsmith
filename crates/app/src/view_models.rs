@@ -970,7 +970,7 @@ pub fn new_set_copies(repos: &[Repo]) -> usize {
         .clamp(1, MAX_SET_COPIES)
 }
 
-/// One entry of the repository picker.
+/// One repository of a menu that chooses one: the New intent screen's, or feedback's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoChoiceVm {
     pub id: RepoId,
@@ -981,8 +981,8 @@ pub struct RepoChoiceVm {
     pub preselected: bool,
 }
 
-/// The picker's entries for a [`NewAgentPlan::Pick`], in its order. Ids not in
-/// `repos` are skipped.
+/// The New intent screen's repository entries, in `order`'s order, `preselected` marked. Ids
+/// not in `repos` are skipped.
 pub fn repo_choices(repos: &[Repo], order: &[RepoId], preselected: RepoId) -> Vec<RepoChoiceVm> {
     in_order(repos, order)
         .map(|repo| RepoChoiceVm {
@@ -1027,8 +1027,8 @@ pub fn isolation_offer(
     }
 }
 
-/// One entry of New agent's picker: a repository, with the isolation the entry sends
-/// (`None`: the runtime's default).
+/// One repository entry of New agent's chooser: a repository, with the isolation and the
+/// sandbox the entry sends (`None`: the runtime's default).
 #[derive(Clone, PartialEq, Eq)]
 pub struct NewAgentEntryVm {
     pub repo: RepoId,
@@ -1103,8 +1103,8 @@ fn chosen_kind(choice: SandboxChoice) -> Option<SandboxKind> {
     }
 }
 
-/// The picker's entries for a [`NewAgentPlan::Pick`], in its order, each repository with
-/// source control followed by its second entry when `offer` is `Some`.
+/// New agent's chooser's repository entries for a [`NewAgentPlan::Pick`], in its order, each
+/// repository with source control followed by its second entry when `offer` is `Some`.
 pub fn new_agent_entries(
     repos: &[Repo],
     order: &[RepoId],
@@ -1164,8 +1164,8 @@ pub fn new_agent_entries_with(
     entries
 }
 
-/// How long New agent waits for a create with no sandbox chosen (the runtime's default
-/// applies), a set of one copy when it gets one: [`create_wait_placed`].
+/// How long a create of a chat agent with no sandbox chosen (the runtime's default applies) is
+/// waited for, a set of one copy when it gets one: [`create_wait_placed`].
 pub fn create_wait(
     isolation: Option<Isolation>,
     has_source_control: bool,
@@ -1186,12 +1186,17 @@ pub fn create_wait(
 /// copy's checkout (its `CHECKOUT_TIMEOUT`), since it makes the copies one after another.
 pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be in
-/// a container; when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`] and a
-/// minute more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create, unless
-/// `command_timeout` is longer; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes;
-/// else `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of
-/// the shown runtime's repositories; below 1 it counts as 1.
+/// How long a create of a chat agent is waited for: `CONTAINER_COMMAND_TIMEOUT` when the agent
+/// will be in a container; when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`]
+/// and a minute more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create,
+/// unless `command_timeout` is longer; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker
+/// Sandboxes; else `command_timeout`. Never less than `command_timeout`. `copies` is
+/// [`new_set_copies`] of the shown runtime's repositories; below 1 it counts as 1.
+///
+/// Before the defaults load, a create of a repository with source control waits as for a set
+/// unless what it chose rules one out (a container, a folder or a sandbox): the daemon may make
+/// one under its own worktree default, and the wait is only a ceiling. [`gets_a_set`] itself
+/// stays false then, so nothing says a set is made before the defaults are known.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
@@ -1210,9 +1215,13 @@ pub fn create_wait_placed(
         None => defaults
             .is_some_and(|d| d.isolation.sandbox.default == Some(SandboxKind::DockerSandboxes)),
     };
+    let may_get_a_set = defaults.is_none()
+        && has_source_control
+        && isolation.is_none_or(|chosen| chosen == Isolation::Worktree)
+        && sandbox.is_none_or(|chosen| chosen == SandboxChoice::None);
     if in_container {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
-    } else if gets_a_set(isolation, sandbox, has_source_control, defaults) {
+    } else if may_get_a_set || gets_a_set(isolation, sandbox, has_source_control, defaults) {
         SET_COPY_TIMEOUT
             .saturating_mul(u32::try_from(copies.max(1)).unwrap_or(u32::MAX))
             .saturating_add(Duration::from_secs(60))

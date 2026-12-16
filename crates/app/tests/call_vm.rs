@@ -271,7 +271,16 @@ fn start_waits_as_a_create_does() {
         start_wait(OperationOutcome::Chat, 1, Some(&container_defaults()), t),
         CONTAINER_COMMAND_TIMEOUT.max(t)
     );
-    assert_eq!(start_wait(OperationOutcome::Chat, 1, None, t), t);
+    assert_eq!(
+        start_wait(OperationOutcome::Chat, 1, None, t),
+        Duration::from_secs(660),
+        "before the defaults load, as for a set of one copy, which the daemon may make"
+    );
+    assert_eq!(
+        start_wait(OperationOutcome::Intent, 1, None, t),
+        t,
+        "an intent's start makes no agent"
+    );
     // A worktree with no sandbox: the agent gets a working copy of each repository.
     let worktree = AgentDefaults::default();
     assert_eq!(

@@ -583,17 +583,6 @@ impl ShellState {
         self.app_state_holder.borrow().state.last_agent_repo_id
     }
 
-    /// Remembers `id` and saves `AppStateKey::LastAgentRepoId` alone, as `set_last_repo_id` does its key.
-    pub fn set_last_agent_repo_id(&mut self, id: RepoId) {
-        let mut holder = self.app_state_holder.borrow_mut();
-        if holder.state.last_agent_repo_id == Some(id) {
-            return;
-        }
-        holder.state.last_agent_repo_id = Some(id);
-        holder.save(AppStateKey::LastAgentRepoId);
-        self.app_state.last_agent_repo_id = Some(id);
-    }
-
     pub fn settings_section_expanded(&self, section: SettingsSection) -> bool {
         !self
             .app_state_holder

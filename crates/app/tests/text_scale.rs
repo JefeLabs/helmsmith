@@ -17,7 +17,9 @@ use common::agent_tools::FakeAgentTools;
 use common::hosts::git_repo;
 use common::intents::{intent, model_with, FakeIntents};
 use common::programs::{held, program_entry, status_of};
-use common::ui::{agent, fake_connection, open_shell_options, show_runtime, studio_of_two};
+use common::ui::{
+    agent, assert_wraps, fake_connection, open_shell_options, show_runtime, studio_of_two,
+};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui_kit::base::{test_support, Root};
@@ -28,7 +30,7 @@ use gpui_kit::{
     point, px, size, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
     WindowHandle,
 };
-use smithagents_app::agent_tools_vm::AgentTool;
+use smithagents_app::agent_tools_vm::{AgentTool, CHANGES_CUT, COPY_TIMED_OUT, NO_CHANGES};
 use smithagents_app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
 };
@@ -41,7 +43,7 @@ use smithagents_app::view_models::{
     center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT,
     NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
-use smithagents_app::views::agent_tools::CHANGED_FILES_COPY_ID;
+use smithagents_app::views::agent_tools::{CHANGED_FILES_COPY_ID, CHANGED_FILES_COPY_NOTE_ID};
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
     LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
@@ -65,7 +67,9 @@ use smithagents_center_host::PixelRect;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,
 };
-use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState};
+use smithagents_core::agent_files::{
+    AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState,
+};
 use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
@@ -977,6 +981,100 @@ fn a_long_copy_heading_stays_in_its_panel_at_the_largest_text(cx: &mut TestAppCo
     .unwrap_or_else(|e| panic!("the window: {e}"));
 }
 
+/// The height of `text` drawn inside the element `id` on one line: its run is narrower than
+/// its box.
+fn one_line_of(window: &gpui_kit::Window, cx: &gpui_kit::App, id: ElementId, text: &str) -> Pixels {
+    let texts = texts_within(window, &id);
+    let Some((_, bounds)) = texts.iter().find(|(drawn, _)| drawn == text) else {
+        panic!("{id:?} draws {text:?}: {texts:?}");
+    };
+    assert!(
+        run_width(window, cx, text, TEXT_SM) < bounds.size.width,
+        "{text:?} fits one line: {bounds:?}"
+    );
+    bounds.size.height
+}
+
+/// At the largest text, the line under a copy's heading (`Took too long to read. Press ↻ to
+/// try again.`, the longest) and a copy's cut line wrap inside the Changed files panel, each
+/// drawn once ([`assert_wraps`]). A line is measured on a text drawn the same way on one line:
+/// a copy's `No changes yet.` for the copy's line, a row's path (a kit `Label`, as the cut line
+/// is) for the cut line.
+#[gpui_kit::test]
+fn a_copy_s_lines_wrap_in_their_panel_at_the_largest_text(cx: &mut TestAppContext) {
+    let repo = git_repo(RepoId::new(), "/path/to/shop-web");
+    let copy =
+        |name: &str, state: CopyState, files: Vec<ChangedFile>, truncated: bool| CopyChanges {
+            name: name.into(),
+            repo_id: repo.id,
+            git: true,
+            base: Some("main".into()),
+            files,
+            truncated,
+            state,
+        };
+    let lib = ChangedFile {
+        path: "src/lib.rs".into(),
+        status: ChangeStatus::Modified,
+        from: None,
+        added: Some(1),
+        removed: Some(0),
+        binary: false,
+    };
+    let answer = AgentChanges {
+        copies: vec![
+            copy("shop-web", CopyState::Read, vec![lib], true),
+            copy("shop-api", CopyState::TimedOut, vec![], false),
+            copy("shop-meta", CopyState::Read, vec![], false),
+        ],
+    };
+    let earth = Agent {
+        repo_id: repo.id,
+        has_set: true,
+        working_copies: ["shop-web", "shop-api", "shop-meta"]
+            .into_iter()
+            .map(|name| AgentCopy {
+                repo_id: repo.id,
+                name: name.into(),
+                branch: Some("agent/earth-0a1b2c3d".into()),
+                base: Some("main".into()),
+            })
+            .collect(),
+        ..agent("Earth")
+    };
+    let window = open_changes_at(cx, LARGEST, &earth, repo, answer);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let copy_line = one_line_of(
+            window,
+            cx,
+            ElementId::from((CHANGED_FILES_COPY_NOTE_ID, 2_usize)),
+            NO_CHANGES,
+        );
+        let label_line = one_line_of(
+            window,
+            cx,
+            ElementId::from(("changed-files-row", 0_usize)),
+            "src/lib.rs",
+        );
+        let panel = window.find(CHANGED_FILES_PANEL).bounds();
+        for (text, line) in [(COPY_TIMED_OUT, copy_line), (CHANGES_CUT, label_line)] {
+            let drawn: Vec<Bounds<Pixels>> = test_support::texts(window)
+                .into_iter()
+                .filter(|drawn| drawn.text() == text)
+                .map(|drawn| drawn.bounds())
+                .collect();
+            let [painted] = drawn.as_slice() else {
+                panic!("{text:?} is drawn once: {drawn:?}");
+            };
+            assert_inside(*painted, panel, &format!("{text:?}"));
+            let needed = run_width(window, cx, text, TEXT_SM);
+            assert_wraps(needed, *painted, line, &format!("line {text:?}"));
+        }
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
 /// Agent commands whose create never answers, so New agent's create stays in flight. Nothing
 /// else is sent here, and would wait as long.
 struct HeldCreates;
@@ -1193,27 +1291,6 @@ fn settings_meta_line_wraps_in_the_settings_pane_at_the_largest_text(cx: &mut Te
         assert_wraps(needed, bounds, line, "line");
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
-}
-
-/// That a text `needed` wide, drawn in `painted`, needs two lines or more at that width, and is
-/// drawn on as many: `painted` is a whole number of lines of `line` tall (within `px(0.5)`), and
-/// no fewer than the text needs. `what` names it in the messages.
-fn assert_wraps(needed: Pixels, painted: Bounds<Pixels>, line: Pixels, what: &str) {
-    let lines = ((needed - px(0.5)) / painted.size.width).ceil().max(1.);
-    assert!(
-        lines >= 2.,
-        "the {what} needs {lines} lines ({needed:?} in {painted:?}): it does not test a wrap"
-    );
-    let drawn = (painted.size.height / line).round();
-    assert!(
-        (painted.size.height - line * drawn).abs() <= px(0.5),
-        "the {what}'s box is not a whole number of lines of {line:?}: {painted:?}"
-    );
-    assert!(
-        drawn >= lines,
-        "the {what} needs {lines} lines of {line:?} ({needed:?} in {painted:?}) and is drawn on \
-         {drawn}: it is cut, not wrapped"
-    );
 }
 
 /// `text_sm`, in rems: the size of a small checkbox's label.

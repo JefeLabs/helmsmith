@@ -21,7 +21,7 @@ use smithagents_app::view_models::{
     MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
     SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
-use smithagents_app::working_copies_vm::META_HOLDS_A_COPY;
+use smithagents_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
 use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
@@ -1343,8 +1343,8 @@ fn a_new_set_counts_the_repositories_with_source_control_from_one_to_thirty_two(
         .collect();
     assert_eq!(
         new_set_copies(&thirty_three),
-        MAX_SET_COPIES,
-        "at most a set's"
+        32,
+        "at most a set's 32 ({MAX_SET_COPIES})"
     );
     assert_eq!(
         MAKING_COPIES_TEXT,
@@ -2707,8 +2707,8 @@ fn a_worktree_agent_waits_as_long_as_a_container() {
     );
     assert_eq!(
         create_wait_placed(None, None, true, 1, None, t),
-        t,
-        "no defaults loaded: today's wait"
+        CONTAINER_COMMAND_TIMEOUT,
+        "no defaults loaded: as for a set, which the daemon may make"
     );
     // A stored `folder` default reads as a worktree, as the daemon reads it.
     assert_eq!(
@@ -2765,6 +2765,71 @@ fn a_worktree_agent_waits_as_long_as_a_container() {
         Duration::from_secs(2000),
         "never less than the command's own timeout"
     );
+}
+
+/// Before the defaults load, a create of a repository with source control waits as for a set
+/// unless what it chose rules one out: the daemon may make one under its own worktree default,
+/// and a wait is only a ceiling. A chosen container, folder or sandbox rules one out. What says
+/// that new agents get a set, or that one is being made, still waits for the defaults.
+#[test]
+fn before_the_defaults_load_a_create_waits_as_for_a_set_unless_its_choice_rules_one_out() {
+    use std::time::Duration;
+    let t = Duration::from_secs(30);
+    for (copies, wait) in [
+        (1, Duration::from_secs(660)),
+        (2, Duration::from_secs(1260)),
+        (3, LONG_OP_TOTAL_TIMEOUT),
+    ] {
+        assert_eq!(
+            create_wait_placed(None, None, true, copies, None, t),
+            wait,
+            "{copies} copies, nothing chosen"
+        );
+    }
+    assert_eq!(
+        create_wait_placed(
+            Some(Isolation::Worktree),
+            Some(SandboxChoice::None),
+            true,
+            2,
+            None,
+            t
+        ),
+        Duration::from_secs(1260),
+        "a worktree chosen, without a sandbox"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 2, None, Duration::from_secs(2000)),
+        Duration::from_secs(2000),
+        "never less than the command's own timeout"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, false, 2, None, t),
+        t,
+        "no source control"
+    );
+    assert_eq!(
+        create_wait_placed(Some(Isolation::Folder), None, true, 2, None, t),
+        t,
+        "a folder chosen"
+    );
+    assert_eq!(
+        create_wait_placed(Some(Isolation::Container), None, true, 2, None, t),
+        CONTAINER_COMMAND_TIMEOUT,
+        "a container chosen"
+    );
+    assert_eq!(
+        create_wait_placed(None, Some(SandboxChoice::StrandsBox), true, 2, None, t),
+        t,
+        "Strands Box chosen"
+    );
+    assert_eq!(
+        create_wait_placed(None, Some(SandboxChoice::DockerSandboxes), true, 2, None, t),
+        SANDBOX_CREATE_TIMEOUT,
+        "Docker Sandboxes chosen"
+    );
+    assert!(!gets_a_set(None, None, true, None));
+    assert!(!new_agents_get_a_set(None));
 }
 
 fn status_of(kind: SandboxKind, state: SandboxState) -> SandboxStatus {
@@ -3098,31 +3163,44 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
         META_HOLDS_A_COPY,
         "Every agent's folder holds a working copy of it."
     );
-    // A container's text and a sandbox's come first.
-    assert_eq!(
-        close_description(&Agent {
-            has_set: true,
-            ..container_agent(AgentState::Idle)
-        }),
-        CLOSE_CONTAINER_TEXT
-    );
-    for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
-        let sandboxed = in_sandbox("Mars", kind, AgentState::Idle);
-        assert_eq!(
-            close_description(&Agent {
-                has_set: true,
-                ..sandboxed.clone()
-            }),
-            close_description(&sandboxed),
-            "{kind:?}"
-        );
-    }
     assert_eq!(
         CLOSE_CONTAINER_TEXT,
         "Its chat tab closes and it leaves the list. Its container's work is removed after it is \
          closed. Deliver it first if you want to keep it."
     );
     assert_eq!(CLOSE_AND_DISCARD_LABEL, "Close and discard");
+}
+
+/// A container's close question and a sandbox's come before a set's, of one copy or of two.
+#[test]
+fn a_container_s_or_a_sandbox_s_close_question_comes_before_a_set_s() {
+    for copies in [
+        vec![copy_named("shop-web")],
+        vec![copy_named("shop-web"), copy_named("shop-api")],
+    ] {
+        let count = copies.len();
+        assert_eq!(
+            close_description(&Agent {
+                has_set: true,
+                working_copies: copies.clone(),
+                ..container_agent(AgentState::Idle)
+            }),
+            CLOSE_CONTAINER_TEXT,
+            "a container, {count} copies"
+        );
+        for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+            let sandboxed = in_sandbox("Mars", kind, AgentState::Idle);
+            assert_eq!(
+                close_description(&Agent {
+                    has_set: true,
+                    working_copies: copies.clone(),
+                    ..sandboxed.clone()
+                }),
+                close_description(&sandboxed),
+                "{kind:?}, {count} copies"
+            );
+        }
+    }
 }
 
 #[test]

@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
@@ -278,6 +279,7 @@ impl ChangedFilesPanel {
             Some(text) => vec![copy_line(i, text, paint.muted)],
             None => self.rows(copy, first_row, paint, cx),
         };
+        let hover = heading.clone();
         v_flex()
             .flex_none()
             .w_full()
@@ -289,6 +291,11 @@ impl ChangedFilesPanel {
                     .role(Role::Heading)
                     .test_support()
                     .aria_label(heading.clone())
+                    // A long name cuts the base off the line: the hover shows it whole.
+                    .tooltip(move |window, cx| {
+                        let hover = hover.clone();
+                        Tooltip::element(move |_, _| Label::new(hover.clone())).build(window, cx)
+                    })
                     .flex_none()
                     .w_full()
                     .min_w_0()
@@ -297,7 +304,7 @@ impl ChangedFilesPanel {
                     .truncate()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(Label::new(heading)),
+                    .child(plain(heading)),
             )
             .children(body)
             .into_any_element()
@@ -451,8 +458,15 @@ fn copy_line(i: usize, text: &'static str, colour: Hsla) -> AnyElement {
         .pb_2()
         .text_sm()
         .text_color(colour)
-        .child(Label::new(text))
+        .child(plain(text.into()))
         .into_any_element()
+}
+
+/// `text` as plain text, which is not in the accessibility tree: the node around it is named
+/// by it, so a screen reader reads it once. Its box is recorded for the tests' text queries,
+/// as a kit `Label` records its own.
+fn plain(text: SharedString) -> impl IntoElement {
+    div().child(text.clone()).test_text(text)
 }
 
 agent_tool_panel!(

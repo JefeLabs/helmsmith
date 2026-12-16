@@ -22,9 +22,9 @@ use common::steps::{
 };
 use common::tools::github_status;
 use common::ui::{
-    agent, below_centre, dark_native, fake_connection, open_shell, open_shell_options, paint_at,
-    painted_at, quad_at, show_runtime, studio_of_two, theme_state, todays_surface,
-    token_background,
+    agent, assert_wraps, below_centre, dark_native, fake_connection, open_shell,
+    open_shell_options, paint_at, painted_at, quad_at, show_runtime, studio_of_two, theme_state,
+    todays_surface, token_background,
 };
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
@@ -49,7 +49,7 @@ use smithagents_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Reg
 use smithagents_app::view_models::{
     AgentMark, DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
     DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
-    SANDBOX_CREATE_TIMEOUT,
+    SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
@@ -3196,7 +3196,10 @@ fn a_create_the_daemon_never_answers_is_given_up_after_the_timeout(cx: &mut Test
     .unwrap();
     cx.run_until_parked();
     assert!(disabled(cx));
-    cx.executor().advance_clock(Duration::from_secs(4));
+    // Before the defaults load, a create waits as for a set of one working copy, which the
+    // daemon may make under its own worktree default.
+    cx.executor()
+        .advance_clock(SET_COPY_TIMEOUT + Duration::from_secs(59));
     cx.run_until_parked();
     assert!(disabled(cx), "still waiting before the timeout");
     cx.executor().advance_clock(Duration::from_secs(2));
@@ -3456,6 +3459,63 @@ fn while_a_create_runs_the_focus_falls_to_the_pane(cx: &mut TestAppContext) {
     assert_ne!(focused(cx, NEW_AGENT_ID), Some(true));
 }
 
+/// The controls of the pane's header and the line under it that `key` reaches in turn from the
+/// pane's root, which a click on its empty list focuses: for each press, the one of New agent,
+/// its caret and the line that is focused.
+fn tabbed_from_the_pane(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    key: &str,
+    presses: usize,
+) -> Vec<Option<&'static str>> {
+    click(cx, window, AGENTS_EMPTY_ID);
+    let root = with_window(cx, window, |window, _| {
+        window.find(LEFT_PANE_CONTENT_ID).focused()
+    });
+    assert_eq!(root, Some(true), "the pane's root has the focus");
+    (0..presses)
+        .map(|_| {
+            with_window(cx, window, |window, cx| {
+                window.press(key, cx);
+                window.render_frame(cx);
+                [NEW_AGENT_ID, NEW_AGENT_PROGRAM_ID, NEW_AGENT_NOTE_ID]
+                    .into_iter()
+                    .find(|id| window.try_find(*id).and_then(|e| e.focused()) == Some(true))
+            })
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn tab_reaches_only_the_controls_new_agent_can_use_in_order(cx: &mut TestAppContext) {
+    // No repository: New agent and its caret are disabled, and Tab skips them both ways.
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _) = open_with_commands(cx, with_programs(connected(vec![], vec![])), &fake, None);
+    assert!(disabled(cx, window, NEW_AGENT_ID) && disabled(cx, window, NEW_AGENT_PROGRAM_ID));
+    assert_eq!(
+        tabbed_from_the_pane(cx, window, "tab", 1),
+        [Some(NEW_AGENT_NOTE_ID)],
+        "Tab lands on the line that opens Source repositories"
+    );
+    assert_eq!(
+        tabbed_from_the_pane(cx, window, "shift-tab", 1),
+        [None],
+        "Shift-Tab leaves the header for what comes before it"
+    );
+
+    // A repository: New agent, then its caret.
+    let (window, _) = open_with_commands(
+        cx,
+        with_programs(connected(vec![], vec![repo("/path/to/shop-web", 0)])),
+        &fake,
+        None,
+    );
+    assert_eq!(
+        tabbed_from_the_pane(cx, window, "tab", 2),
+        [Some(NEW_AGENT_ID), Some(NEW_AGENT_PROGRAM_ID)]
+    );
+}
+
 fn defaults_with(isolation: Isolation) -> AgentDefaults {
     AgentDefaults {
         isolation: IsolationSettings {
@@ -3677,6 +3737,41 @@ fn new_agent_waits_for_each_working_copy(cx: &mut TestAppContext) {
     click(cx, window, NEW_AGENT_ID);
     assert_eq!(fake.creates.borrow().len(), 1, "the create is held");
     // Two copies, made one after the other: ten minutes each and a minute more.
+    cx.executor().advance_clock(Duration::from_secs(1259));
+    cx.run_until_parked();
+    assert!(disabled(cx, window, NEW_AGENT_ID), "still waiting");
+    assert_eq!(notice(cx, window), None, "not given up yet");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(notice(cx, window).as_deref(), Some(DAEMON_SILENT_TEXT));
+}
+
+/// Before the defaults load, New agent's create waits as for a set, which the daemon may make
+/// under its own worktree default; its line does not say working copies are being made, which
+/// is not known yet.
+#[gpui_kit::test]
+fn before_the_defaults_load_new_agent_waits_as_for_a_set_and_says_nothing_of_copies(
+    cx: &mut TestAppContext,
+) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _state) = open_pane(
+        cx,
+        ShellOptions {
+            model: connected(
+                vec![],
+                vec![repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1)],
+            ),
+            commands: Some(fake.clone()),
+            command_timeout: Some(Duration::from_secs(5)),
+            ..Default::default()
+        },
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(fake.creates.borrow().len(), 1, "the create is held");
+    assert!(
+        !drawn(cx, window, NEW_AGENT_NOTE_ID),
+        "no line: a set is not known yet"
+    );
     cx.executor().advance_clock(Duration::from_secs(1259));
     cx.run_until_parked();
     assert!(disabled(cx, window, NEW_AGENT_ID), "still waiting");
@@ -4310,59 +4405,137 @@ fn the_chooser_ticks_no_entry(cx: &mut TestAppContext) {
     }
 }
 
+/// New agent's chooser open at `scale` on `repos`, the programs status loaded and a worktree
+/// default with no sandbox, so it ends with its last line.
+fn chooser_at(
+    cx: &mut TestAppContext,
+    repos: Vec<Repo>,
+    scale: f64,
+    fake: &Rc<FakeCommands>,
+) -> WindowHandle<Root> {
+    let model = with_programs(connected_with(
+        repos,
+        defaults_with(Isolation::Worktree),
+        None,
+    ));
+    let (window, state) = open_with_commands(cx, model, fake, None);
+    state.update(cx, |state, cx| {
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    window
+}
+
+/// Codex's line in New agent's chooser: Codex cannot run, so its item draws this under its name.
+const CODEX_LINE: &str = "This daemon cannot run Codex yet.";
+
+/// One drawn line of the chooser's `text_xs` at `scale`: Codex's item (its name over its line)
+/// less a one-line program item's height, both built by the same function. Each text's run is
+/// narrower than its item, so each is drawn on one line.
+fn one_text_xs_line_in_the_chooser(cx: &mut TestAppContext, scale: f64) -> Pixels {
+    let fake = Rc::new(FakeCommands::default());
+    let window = chooser_at(cx, vec![repo("/path/to/shop-web", 0)], scale, &fake);
+    with_window(cx, window, |window, cx| {
+        let codex = window
+            .find(new_agent_program_item_id(AgentProgram::Codex))
+            .bounds();
+        let claude = window
+            .find(new_agent_program_item_id(AgentProgram::ClaudeCode))
+            .bounds();
+        let name = new_agent_item_text(AgentProgram::ClaudeCode, AgentProgram::ClaudeCode);
+        assert!(
+            run_width(window, cx, &name, TEXT_SM) < claude.size.width
+                && run_width(window, cx, CODEX_LINE, TEXT_XS) < codex.size.width,
+            "each text of the two items fits one line: {claude:?}, {codex:?}"
+        );
+        codex.size.height - claude.size.height
+    })
+}
+
+/// The chooser's last line in `window` wraps inside the menu: drawn on as many lines of `line`
+/// as its sentence needs ([`assert_wraps`]), and drawn once, last.
+fn assert_the_set_note_wraps(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    line: Pixels,
+    what: &str,
+) {
+    let labels = menu_labels(cx, window);
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| *label == NEW_AGENTS_GET_A_SET)
+            .count(),
+        1,
+        "{what}: the line, once"
+    );
+    assert_eq!(
+        labels.last().map(String::as_str),
+        Some(NEW_AGENTS_GET_A_SET),
+        "{what}: the last line"
+    );
+    with_window(cx, window, |window, cx| {
+        let note = window.find(NEW_AGENT_SET_NOTE_ID).bounds();
+        let menu = window.find("popup-menu").bounds();
+        assert!(
+            note.left() >= menu.left()
+                && note.right() <= menu.right()
+                && note.bottom() <= menu.bottom(),
+            "{what}: {note:?} is not inside {menu:?}"
+        );
+        let needed = run_width(window, cx, NEW_AGENTS_GET_A_SET, TEXT_XS);
+        assert_wraps(needed, note, line, &format!("chooser's last line ({what})"));
+    });
+}
+
 #[gpui_kit::test]
 fn the_chooser_s_last_line_says_new_agents_get_a_working_copy_of_every_repository(
     cx: &mut TestAppContext,
 ) {
     let (web, api) = (repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1));
+    let line = one_text_xs_line_in_the_chooser(cx, 1.);
     // One repository: program items alone; two: program headings over the entries.
     for (what, repos) in [
         ("one repository", vec![web.clone()]),
         ("two", vec![web.clone(), api.clone()]),
     ] {
         let fake = Rc::new(FakeCommands::default());
-        let model = with_programs(connected_with(
-            repos,
-            defaults_with(Isolation::Worktree),
-            None,
-        ));
-        let (window, _state) = open_with_commands(cx, model, &fake, None);
-        click(cx, window, NEW_AGENT_PROGRAM_ID);
+        let window = chooser_at(cx, repos, 1., &fake);
         assert_eq!(
             menu_entry(cx, window, NEW_AGENT_SET_NOTE_ID),
             Some((NEW_AGENTS_GET_A_SET.to_owned(), false)),
             "{what}"
         );
-        assert_eq!(
-            menu_labels(cx, window).last().map(String::as_str),
-            Some(NEW_AGENTS_GET_A_SET),
-            "{what}: the last line, once"
-        );
-        // Wider than the menu's widest (420 px) in one run of its size (`text_xs`): it wraps
-        // inside the menu, on two lines at least.
-        let (line, menu, text_xs) = with_window(cx, window, |window, _| {
-            (
-                window.find(NEW_AGENT_SET_NOTE_ID).bounds(),
-                window.find("popup-menu").bounds(),
-                window.rem_size() * 0.75,
-            )
-        });
-        assert!(
-            line.left() >= menu.left()
-                && line.right() <= menu.right()
-                && line.bottom() <= menu.bottom(),
-            "{what}: {line:?} is not inside {menu:?}"
-        );
-        assert!(
-            line.size.height >= text_xs * 2.,
-            "{what}: {line:?} is one line"
-        );
+        // Wider than the menu's widest (420 px) in one run of its size (`text_xs`).
+        assert_the_set_note_wraps(cx, window, line, what);
         click(cx, window, NEW_AGENT_SET_NOTE_ID);
         assert!(
             menu_open(cx, window),
             "{what}: the sentence is not an entry"
         );
         assert!(fake.creates.borrow().is_empty(), "{what}");
+    }
+}
+
+/// The largest text the Settings pane offers.
+const LARGEST: f64 = 1.5;
+
+#[gpui_kit::test]
+fn the_chooser_s_last_line_wraps_in_the_menu_at_the_largest_text(cx: &mut TestAppContext) {
+    let (web, api) = (repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1));
+    let line = one_text_xs_line_in_the_chooser(cx, LARGEST);
+    for (what, repos) in [
+        ("one repository", vec![web.clone()]),
+        ("two", vec![web.clone(), api.clone()]),
+    ] {
+        let fake = Rc::new(FakeCommands::default());
+        let window = chooser_at(cx, repos, LARGEST, &fake);
+        let rem = with_window(cx, window, |window, _| window.rem_size());
+        assert_eq!(rem, px(16. * LARGEST as f32), "{what}: the text scale");
+        assert_the_set_note_wraps(cx, window, line, what);
     }
 }
 

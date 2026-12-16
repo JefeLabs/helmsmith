@@ -61,7 +61,9 @@ use smithagents_app::record_actions_vm::{
 use smithagents_app::shell::{Shell, ShellOptions, RECORD_PANEL};
 use smithagents_app::shell_state::{Clock, RightView, SelectedRecord, ShellState};
 use smithagents_app::tools_vm::tool_button_id;
-use smithagents_app::view_models::{CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT};
+use smithagents_app::view_models::{
+    CONTAINER_COMMAND_TIMEOUT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
+};
 use smithagents_app::views::intents::DETAIL_TITLE_ID;
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::record_pane::{
@@ -2822,9 +2824,11 @@ fn a_start_that_fails_or_gets_no_answer_says_what_to_do(cx: &mut TestAppContext)
         clear_notices(cx, window);
     }
 
-    // No answer within the command timeout.
+    // No answer within the wait: before the defaults load, a start waits as for a set of one
+    // working copy, which the daemon may make under its own worktree default.
     start_agent(cx, window);
-    cx.executor().advance_clock(Duration::from_secs(4));
+    cx.executor()
+        .advance_clock(SET_COPY_TIMEOUT + Duration::from_secs(59));
     frame(cx, window);
     assert_eq!(
         disabled(cx, window, start_button()),
@@ -2931,7 +2935,7 @@ fn a_start_that_makes_working_copies_waits_as_long_as_new_agent_does(cx: &mut Te
 #[gpui_kit::test]
 fn a_start_waits_for_each_working_copy_up_to_the_client_s_bound(cx: &mut TestAppContext) {
     // Two copies, made one after the other: ten minutes each and a minute more. Thirty-three
-    // repositories make a set of 32, past the client's bound on any create.
+    // repositories wait the client's bound on any create.
     for (copies, wait) in [(2, Duration::from_secs(1260)), (33, LONG_OP_TOTAL_TIMEOUT)] {
         let (opened, _repo) = start_offered(
             cx,

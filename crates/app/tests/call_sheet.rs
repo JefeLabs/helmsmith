@@ -54,7 +54,7 @@ use smithagents_app::shell::ShellOptions;
 use smithagents_app::shell_state::{ChromeEvent, ShellServices, ShellState};
 use smithagents_app::table_vm::LOADING_TEXT;
 use smithagents_app::view_models::{
-    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, SET_COPY_TIMEOUT,
 };
 use smithagents_app::views::alerts_watch::REREAD_GAP;
 use smithagents_app::views::call_sheet::{
@@ -71,6 +71,10 @@ use smithagents_core::prompt_operation::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a chat's Start is waited for before the defaults load: as for a set of one working
+/// copy, which the daemon may make under its own worktree default.
+const BEFORE_THE_DEFAULTS: Duration = SET_COPY_TIMEOUT.saturating_add(Duration::from_secs(60));
 
 /// The daemon's sentence when no repository can be found for a call.
 const NO_REPOSITORY: &str = "there is no repository to run this in: the operation names none, the records name no repository added to this daemon, and none was used before";
@@ -525,7 +529,7 @@ fn a_silent_start_never_offers_start_again(cx: &mut TestAppContext) {
     click(cx, opened.window, CALL_START_ID);
     assert_eq!(starts(&opened.fake).len(), 1);
     assert!(!start_on(cx, &opened), "Start is off while it waits");
-    advance(cx, &opened, TIMEOUT + Duration::from_millis(1));
+    advance(cx, &opened, BEFORE_THE_DEFAULTS + Duration::from_millis(1));
     assert_eq!(
         said(cx, &opened).as_deref(),
         Some(start_silent_text(OperationOutcome::Chat))
@@ -1056,7 +1060,7 @@ fn a_sheet_closed_before_a_refusal_or_no_answer_tells_it(cx: &mut TestAppContext
     opened.fake.hold_answers();
     click(cx, opened.window, CALL_START_ID);
     click(cx, opened.window, CALL_CANCEL_ID);
-    advance(cx, &opened, TIMEOUT + Duration::from_millis(1));
+    advance(cx, &opened, BEFORE_THE_DEFAULTS + Duration::from_millis(1));
     let notices: Vec<String> = with_window(cx, opened.window, |window, _| {
         window
             .find_all(CALL_NOTICE_ID)

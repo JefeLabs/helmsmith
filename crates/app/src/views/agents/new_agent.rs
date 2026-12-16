@@ -148,15 +148,16 @@ impl AgentsPane {
 
     /// Sends the create, under `program` (`None`: the runtime's default), and
     /// waits for it as [`create_wait_placed`] says: as long as a container's
-    /// clone may take when the agent will be in a container; when, with the
-    /// defaults loaded, it gets a set ([`gets_a_set`]), whose working copies
-    /// of every repository are made one after another before the answer, as
-    /// long as each copy's checkout may take; as long as Docker Sandboxes'
-    /// create may take when it will be in Docker Sandboxes; else the shell's
-    /// command timeout. Cancelling or giving up drops the wait. It notes
-    /// whether the create makes working copies of two or more repositories,
-    /// which the line under the header (the compact strip's tooltip) reads
-    /// while the create runs.
+    /// clone may take when the agent will be in a container; when it gets a
+    /// set ([`gets_a_set`]), or may get one before the defaults load, whose
+    /// working copies of every repository are made one after another before
+    /// the answer, as long as each copy's checkout may take; as long as
+    /// Docker Sandboxes' create may take when it will be in Docker
+    /// Sandboxes; else the shell's command timeout. Cancelling or giving up
+    /// drops the wait. It notes whether the create makes working copies of
+    /// two or more repositories, known only once the defaults load, which the
+    /// line under the header (the compact strip's tooltip) reads while the
+    /// create runs.
     fn start_create(
         &mut self,
         repo: RepoId,

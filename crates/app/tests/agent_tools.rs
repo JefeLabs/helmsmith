@@ -1915,6 +1915,67 @@ fn a_copy_s_heading_and_its_line_reach_assistive_technology(cx: &mut TestAppCont
     );
 }
 
+/// A copy's heading and its line are each one node of assistive technology: the text inside
+/// them is plain, so a screen reader does not read it a second time.
+#[gpui_kit::test]
+fn a_copy_s_heading_and_its_line_are_each_named_once(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    w.show_changed(
+        cx,
+        &earth,
+        one_copy(set_changes("shop-web", CopyState::Gone, vec![])),
+    );
+    for id in [
+        ElementId::from((CHANGED_FILES_COPY_ID, 0_usize)),
+        ElementId::from((CHANGED_FILES_COPY_NOTE_ID, 0_usize)),
+    ] {
+        let (drawn, inside) = w.with_window(cx, |window, _| {
+            (
+                window.try_find(id.clone()).is_some(),
+                window
+                    .within(id.clone())
+                    .find_all_by_role(Role::Label)
+                    .len(),
+            )
+        });
+        assert!(drawn, "{id:?} is drawn");
+        assert_eq!(inside, 0, "{id:?} holds no node of its own text");
+    }
+}
+
+/// The pointer resting on a copy's heading shows the heading's whole text, so a long name's
+/// base can be read.
+#[gpui_kit::test]
+fn a_copy_s_heading_s_hover_is_its_whole_text(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    w.show_changed(
+        cx,
+        &earth,
+        one_copy(set_changes("shop-web", CopyState::Read, vec![])),
+    );
+    let heading = "shop-web \u{b7} Against main";
+    let drawn = |cx: &mut TestAppContext| {
+        w.with_window(cx, |window, _| {
+            test_support::texts(window)
+                .iter()
+                .filter(|text| text.text() == heading)
+                .count()
+        })
+    };
+    let before = drawn(cx);
+    cx.update_window(w.window.into(), |_, window, cx| {
+        window.hover(ElementId::from((CHANGED_FILES_COPY_ID, 0_usize)), cx)
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        drawn(cx),
+        before + 1,
+        "the hover draws the heading once more"
+    );
+}
+
 /// A copy whose section draws a line in place of its rows may still hold files: the rows
 /// after it are numbered on from the rows before it, so each row of the others is drawn.
 #[gpui_kit::test]
