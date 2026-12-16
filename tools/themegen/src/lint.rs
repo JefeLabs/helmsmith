@@ -23,7 +23,9 @@ const EXTENSIONS: &[&str] = &[
     "rs", "css", "scss", "js", "mjs", "cjs", "ts", "tsx", "jsx", "html", "svg",
 ];
 const SKIP_DIR_NAMES: &[&str] = &["target", "node_modules", "tests", "fixtures"];
-const SKIP_REL_DIRS: &[&str] = &["design/tokens", "design/generated"];
+/// Folders the walk never enters, by their path from the root: the token sources and their output, and the
+/// TypeScript and Java packages that share this repository and follow their own checks.
+const SKIP_REL_DIRS: &[&str] = &["design/tokens", "design/generated", "apps", "platform"];
 const ALLOW_MARKER: &str = "theme-lint: allow";
 
 static HEX: LazyLock<Regex> = LazyLock::new(|| {

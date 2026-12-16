@@ -66,6 +66,8 @@ fn lint_repo_walks_and_skips() {
         ".worktrees/w/a.rs",
         "design/tokens/a.css",
         "design/generated/a.css",
+        "apps/a.ts",
+        "platform/p/a.ts",
         "x/tests/a.rs",
         "x/fixtures/a.rs",
         "ignored.css",
