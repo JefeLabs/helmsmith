@@ -2811,10 +2811,11 @@ checkout, and Claude Code there reads the branch's `CLAUDE.md` files, its
 `.claude/settings.json`, whose hooks run commands, and `.mcp.json`, whose
 servers it starts. An agent with working copies runs in the folder that holds
 them: Claude Code reads the branch's `CLAUDE.md` files once the agent reads a
-file of its copy, and does not read its `.claude/settings.json`; agy reads the
-branch's `AGENTS.md` and `GEMINI.md` only because the agent's brief tells it
-to read a repository's instructions before changing it, and reads no settings
-file of the branch
+file of its copy, and does not read its `.claude/settings.json`; nothing has
+shown that it leaves the branch's `.mcp.json` alone, so its servers may start,
+and they run commands too. agy reads the branch's `AGENTS.md` and `GEMINI.md`
+only because the agent's brief tells it to read a repository's instructions
+before changing it, and reads no settings file of the branch
 ([isolation](isolation.md#working-copies-of-several-repositories)). The agent
 runs on the program a new agent gets.
 
