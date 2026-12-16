@@ -2805,11 +2805,18 @@ nothing is spent. Once you send the agent a message, the agent program runs
 with its permissions bypassed, as every agent's does, in the agent's folder,
 which holds that checkout (for an agent in a sandbox, the checkout itself),
 and can read the branch's own instruction and settings files, which the branch's
-author wrote: with Claude Code, its `CLAUDE.md` files, and its
+author wrote; they can instruct the agent and run commands on the runtime
+shown (this computer, or another machine). An agent in a sandbox runs in the
+checkout, and Claude Code there reads the branch's `CLAUDE.md` files, its
 `.claude/settings.json`, whose hooks run commands, and `.mcp.json`, whose
-servers it starts; they can instruct the agent and run commands on the
-runtime shown (this computer, or another machine). The agent runs on
-the program a new agent gets.
+servers it starts. An agent with working copies runs in the folder that holds
+them: Claude Code reads the branch's `CLAUDE.md` files once the agent reads a
+file of its copy, and does not read its `.claude/settings.json`; agy reads the
+branch's `AGENTS.md` and `GEMINI.md` only because the agent's brief tells it
+to read a repository's instructions before changing it, and reads no settings
+file of the branch
+([isolation](isolation.md#working-copies-of-several-repositories)). The agent
+runs on the program a new agent gets.
 
 **A plugin's actions.** A plugin's [actions](#actions) are offered where
 their records are, and only while the plugin is `ready` and the action's
@@ -5758,6 +5765,16 @@ null` and no files, and runs no git.
   Changed files reads `changes`. Nothing watches the folder, and a read the
   panel gave up (the dock closed, or another agent became active) is never
   drawn.
+- **What the app draws:** for an agent with working copies, Changed files
+  draws one section per entry of `copies`, in their order, headed by its name
+  and base (`shop-web · Against main`), with its files and its own cut line,
+  or its sentence when it is `timed_out` (`Took too long to read. Press ↻ to
+  try again.`), `gone` (`This working copy is no longer on disk.`) or
+  `unreadable` (`This working copy could not be read.`); for any other agent,
+  its one copy's files as one list, with no heading. Files marks each working
+  copy's folder at the top with a repository icon. The [isolation
+  guide](isolation.md#working-copies-in-the-app) says what else the app
+  shows of working copies.
 
 ## The GitHub plugin
 

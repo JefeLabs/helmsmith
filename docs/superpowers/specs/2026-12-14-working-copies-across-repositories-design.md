@@ -450,10 +450,10 @@ app waits for it as it waits for a container's (section 11).
   coordinator's call, and so are one pull request per changed repository and META changed only when the intent asks:
   - **An intent's agent,** in place of today's worktree text (`crates/server/src/brief.rs:74-77`):
     > You work in a folder that holds one working copy of each repository of this intent. Each is a git worktree on
-    > a branch of its own: {list}. {meta_sentence} Each repository may have its own instructions (CLAUDE.md, AGENTS.md):
-    > read a repository's before you change it. Run git inside a repository's folder. Satisfy every acceptance
-    > criterion in the intent you are given. In each repository you change, commit your work on its branch, and
-    > open its pull request when you are done; leave the repositories you did not change as they are. Check
+    > a branch of its own: {list}. {meta_sentence} Each repository may have its own instructions (CLAUDE.md, AGENTS.md,
+    > GEMINI.md): read a repository's before you change it. Run git inside a repository's folder. Satisfy every
+    > acceptance criterion in the intent you are given. In each repository you change, commit your work on its branch,
+    > and open its pull request when you are done; leave the repositories you did not change as they are. Check
     > `git remote` in each: a GitHub remote is not required, and where a repository has none, leave the commits on
     > its branch, skip its pull request, and say so.
   - **`{list}`:** one entry per live copy of the unit (section 8.5): `shop-web (branch intent/fix-login, from main)`.
@@ -607,7 +607,10 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 - **The intent editor:**
   - Under `Repository`, a list `Also works in` shows the intent's runtime's other repositories with source control,
     each with a box.
-  - META's row is ticked and cannot be changed: `shop-meta (META, always included)`.
+  - META's row is ticked and cannot be changed, `shop-meta (META, always included)`, while the runtime's new agents
+    get a set (section 8.7) and the intent does not name it; otherwise it is a row like the others. Ticking it names
+    META in the list, where it is in the set once (section 8.2); unticking a META the intent names un-names it, and
+    META then joins as it does for every intent, left out when it cannot be used (coordinator's call).
   - It can be edited whenever the intent can, between starts too (section 8.2).
 - **Files:** no change but one. A root folder that names one of the agent's `working_copies` is drawn with a
   repository icon (coordinator's call).
@@ -615,24 +618,30 @@ The names and codes of this section, and the texts of section 8.10, are the coor
   - One section per copy, in the set's order. Its heading is `shop-web · Against main`; its files follow, then its
     own cut line.
   - A copy with no changes shows `No changes yet.` under its heading.
+  - A copy git could not read (`unreadable`, section 8.9) shows `This working copy could not be read.` under its
+    heading (coordinator's call, decision 376).
   - The panel title's count is the sum of all the copies' changes.
   - The panel reads again on the same four occasions as today.
 - **Settings, Source repositories:** META's row adds `Every agent's folder holds a working copy of it.`
-- **The close question** of an agent with a set says `Its working copies stay on disk.`, until decision 355's
-  removal lands (section 8.11).
+- **The close question** of an agent with a set of two or more copies says `Its working copies stay on disk.`, and of
+  a set of one copy the worktree's `Its worktree stays on disk.`, since one working copy is one worktree (coordinator's
+  call), until decision 355's removal lands (section 8.11).
 
 | Where | Text |
 |---|---|
 | Intent editor, the list's label | `Also works in` |
-| Its META row | `{name} (META, always included)` |
+| Its META row, while new agents get a set and the intent does not name it | `{name} (META, always included)` |
 | New agent's menu, its last line | `New agents get a working copy of every repository with source control on this runtime.` |
+| New agent, while its create makes working copies of two or more repositories (the line under the pane's header; the compact strip's tooltip) | `Making a working copy of each repository…` |
 | Changed files, a copy's heading | `{name} · Against {base}` |
 | A copy read past its time | `Took too long to read. Press ↻ to try again.` |
 | A copy whose folder is gone | `This working copy is no longer on disk.` |
+| A copy git could not read | `This working copy could not be read.` |
 | A start refused (daemon) | `{name} cannot be used for this intent: its folder is gone.` (or `it has no source control`, `it is not on this runtime`) |
 | A start refused at a copy's place (daemon) | `{name} cannot be set up: worktrees/{unit}/worktree/{folder} is in the way. Move or delete that folder, then start again.` |
 | Settings, META's row | `Every agent's folder holds a working copy of it.` |
-| Close question, an agent with a set | `Its chat tab closes and it leaves the list. Its working copies stay on disk.` |
+| Close question, an agent with a set of two or more copies | `Its chat tab closes and it leaves the list. Its working copies stay on disk.` |
+| Close question, an agent with a set of one copy | `Its chat tab closes and it leaves the list. Its worktree stays on disk.` |
 
 The guides change with it: `docs/isolation.md` (a worktree is now a folder per unit holding a copy of each
 repository) and `docs/workspaces.md` (what the remote home holds).
