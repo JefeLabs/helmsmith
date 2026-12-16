@@ -1,7 +1,7 @@
-//! The detail's `In {name}` line and its `Also works in` list: the other repositories of the shown
-//! runtime with source control that the intent's agent also works in, a box each. META's row is
-//! ticked and fixed while the runtime's new agents get working copies and the intent does not
-//! name it ([`also_works_in_rows`]).
+//! The detail's `In {name}` line, and the `Also works in` list the detail and the create screen
+//! draw: the other repositories of the shown runtime with source control that the intent's agent
+//! also works in, a box each. META's row is ticked and fixed while the runtime's new agents get
+//! working copies and the intent does not name it ([`also_works_in_rows`]).
 
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::label::Label;

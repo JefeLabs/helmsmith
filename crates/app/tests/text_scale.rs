@@ -48,7 +48,8 @@ use smithagents_app::views::agents::{
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{
-    also_works_in_item_id, intent_card_id, CARD_META_ID, DETAIL_SCROLL_ID, INTENT_LIST_ID,
+    also_works_in_item_id, intent_card_id, CARD_META_ID, CREATE_SCREEN_ID, DETAIL_SCROLL_ID,
+    INTENTS_NEW_ID, INTENT_LIST_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::{
@@ -1218,29 +1219,32 @@ fn assert_wraps(needed: Pixels, painted: Bounds<Pixels>, line: Pixels, what: &st
 /// `text_sm`, in rems: the size of a small checkbox's label.
 const TEXT_SM: f32 = 0.875;
 
-/// At the largest text, META's fixed row in an intent's `Also works in`, whose name is 120
-/// characters with no space, wraps inside the detail's scrolling column: each text it paints lies
-/// inside the column's width, and it is drawn on no fewer lines than its text needs. One line is
-/// the height of `shop-api`'s row, a box of the same list whose name fits one line.
-#[gpui_kit::test]
-fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+/// `shop-web`, `shop-api` and a META whose name, returned first, is 120 characters with no space.
+fn a_long_meta() -> (String, Repo, Repo, Repo) {
     let name = "shop-meta-".repeat(12);
-    let web = git_repo(RepoId::new(), "/path/to/shop-web");
-    let api = git_repo(RepoId::new(), "/path/to/shop-api");
     let meta = git_repo(RepoId::new(), &format!("/path/to/{name}"));
-    let draft = Intent {
-        repo_id: web.id,
-        ..intent("fix-login", IntentState::Draft, Phase::Review)
-    };
-    let mut model = model_with(
-        vec![draft.clone()],
-        vec![],
-        vec![web, api.clone(), meta.clone()],
-    );
+    (
+        name,
+        git_repo(RepoId::new(), "/path/to/shop-web"),
+        git_repo(RepoId::new(), "/path/to/shop-api"),
+        meta,
+    )
+}
+
+/// The shell at the largest text on `intents` and `repos`, with the feedback settings naming
+/// `meta` and a worktree default with no sandbox (new agents get working copies, so META's row is
+/// fixed), after a click on each of `clicks`.
+fn open_intents_at_the_largest(
+    cx: &mut TestAppContext,
+    intents: Vec<Intent>,
+    repos: Vec<Repo>,
+    meta: RepoId,
+    clicks: [ElementId; 2],
+) -> WindowHandle<Root> {
+    let mut model = model_with(intents, vec![], repos);
     model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
-        meta_repo_id: Some(meta.id),
+        meta_repo_id: Some(meta),
     }));
-    // A worktree default with no sandbox: new agents get working copies, so META's row is fixed.
     model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
     let window = open_options_at(
         cx,
@@ -1253,7 +1257,7 @@ fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAp
         },
         LARGEST,
     );
-    for id in [RailEntry::Intents.element_id(), intent_card_id(draft.id)] {
+    for id in clicks {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             window.click(id, cx);
@@ -1261,11 +1265,27 @@ fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAp
         .unwrap_or_else(|e| panic!("the window: {e}"));
         cx.run_until_parked();
     }
-    let label = meta_row_label(&name);
+    window
+}
+
+/// That META's fixed row in an `Also works in` list, for `meta` named `name`, wraps inside
+/// `column`, the screen or column that holds it: each text it paints lies inside the column's
+/// width, and it is drawn on no fewer lines than its text needs. One line is the height of
+/// `one_line`'s row, a box of the same list whose name fits one line.
+fn assert_meta_row_wraps(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    column: impl Into<ElementId>,
+    meta: RepoId,
+    name: &str,
+    one_line: RepoId,
+) {
+    let column = column.into();
+    let label = meta_row_label(name);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let column = window.find(DETAIL_SCROLL_ID).bounds();
-        let id = also_works_in_item_id(meta.id);
+        let column = window.find(column).bounds();
+        let id = also_works_in_item_id(meta);
         let Some(row) = window.try_find(id.clone()) else {
             panic!("META's row is not drawn");
         };
@@ -1276,23 +1296,56 @@ fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAp
             assert!(
                 painted.left() >= column.left() - px(0.01)
                     && painted.right() <= column.right() + px(0.01),
-                "{text:?} ({painted:?}) is not inside the scrolling column's width ({column:?})"
+                "{text:?} ({painted:?}) is not inside the column's width ({column:?})"
             );
         }
-        let one = texts_within(window, &also_works_in_item_id(api.id));
-        let [(api_text, api_box)] = one.as_slice() else {
-            panic!("shop-api's row paints one text: {one:?}");
+        let one = texts_within(window, &also_works_in_item_id(one_line));
+        let [(one_text, one_box)] = one.as_slice() else {
+            panic!("the one-line row paints one text: {one:?}");
         };
         assert!(
-            run_width(window, cx, api_text, TEXT_SM) < api_box.size.width,
-            "{api_text:?} fits one line: {api_box:?}"
+            run_width(window, cx, one_text, TEXT_SM) < one_box.size.width,
+            "{one_text:?} fits one line: {one_box:?}"
         );
-        let line = api_box.size.height;
         let Some((_, painted)) = texts.iter().find(|(text, _)| *text == label) else {
             panic!("META's row paints its label: {texts:?}");
         };
         let needed = run_width(window, cx, &label, TEXT_SM);
-        assert_wraps(needed, *painted, line, "row");
+        assert_wraps(needed, *painted, one_box.size.height, "row");
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// At the largest text, a long META's fixed row in an intent's `Also works in` wraps inside the
+/// detail's scrolling column ([`assert_meta_row_wraps`]).
+#[gpui_kit::test]
+fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    let (name, web, api, meta) = a_long_meta();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let window = open_intents_at_the_largest(
+        cx,
+        vec![draft.clone()],
+        vec![web, api.clone(), meta.clone()],
+        meta.id,
+        [RailEntry::Intents.element_id(), intent_card_id(draft.id)],
+    );
+    assert_meta_row_wraps(cx, window, DETAIL_SCROLL_ID, meta.id, &name, api.id);
+}
+
+/// At the largest text, a long META's fixed row in the create screen's `Also works in` wraps
+/// inside the create screen ([`assert_meta_row_wraps`]).
+#[gpui_kit::test]
+fn a_long_meta_row_stays_in_the_create_screen_at_the_largest_text(cx: &mut TestAppContext) {
+    let (name, web, api, meta) = a_long_meta();
+    let window = open_intents_at_the_largest(
+        cx,
+        vec![],
+        vec![web, api.clone(), meta.clone()],
+        meta.id,
+        [RailEntry::Intents.element_id(), INTENTS_NEW_ID.into()],
+    );
+    assert_meta_row_wraps(cx, window, CREATE_SCREEN_ID, meta.id, &name, api.id);
 }

@@ -205,6 +205,9 @@ pub struct IntentsPane {
     text_box: Entity<TextareaState>,
     /// The repository picked in the create screen's menu.
     picked_repo: Option<RepoId>,
+    /// The other repositories ticked on the create screen, in the order
+    /// ticked; cleared with `picked_repo`.
+    picked_more: Vec<RepoId>,
     /// The kind of the create in flight, whose row shows the spinner.
     creating_kind: Option<IntentKind>,
     /// The detail's scroll position; a new one for each detail opened.
@@ -324,6 +327,7 @@ impl IntentsPane {
             scroll: ScrollHandle::new(),
             text_box,
             picked_repo: None,
+            picked_more: Vec::new(),
             creating_kind: None,
             detail_scroll: ScrollHandle::new(),
             title_focus: cx.focus_handle().tab_stop(true),

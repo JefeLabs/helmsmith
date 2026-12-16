@@ -1,7 +1,8 @@
-//! The create screen: a text box, the repository the intent goes in, and one
-//! row per kind ([`KIND_CHOICES`]). Choosing a row, or pressing its ⌥ key
-//! while the focus is on the screen, creates an intent of that kind from the
-//! text as typed; the daemon then polishes it.
+//! The create screen: a text box, the repository the intent goes in, the
+//! other repositories it also works in, and one row per kind
+//! ([`KIND_CHOICES`]). Choosing a row, or pressing its ⌥ key while the focus
+//! is on the screen, creates an intent of that kind from the text as typed;
+//! the daemon then polishes it.
 //!
 //! The rows are disabled while the text is blank, while there is no
 //! repository and while a command is in flight; the ⌥ keys then do nothing.
@@ -14,6 +15,12 @@
 //! opens its detail. A refused one keeps the text and shows the error line
 //! under the rows. Close and Escape go back to the list; the text waits for
 //! the next visit.
+//!
+//! Under the repository, `Also works in` lists the shown runtime's other
+//! repositories with source control ([`super::repos`]). Its ticks are the
+//! screen's own until the create, which sends those that still have a row;
+//! a repository picked as the intent's own leaves them, and they are cleared
+//! with the box.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -35,6 +42,7 @@ use crate::view_models::{
     repo_choices, RepoChoiceVm, SettingsSection, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::pane_heading;
+use crate::working_copies_vm::{still_chosen, with_toggled};
 
 gpui_kit::actions!(
     smithagents_intents,
@@ -172,16 +180,44 @@ impl IntentsPane {
         }
     }
 
+    /// The intent goes in `repo`, which leaves the other repositories ticked.
     fn pick_repo(&mut self, repo: RepoId, cx: &mut Context<Self>) {
         tracing::debug!(%repo, "new intent in");
         self.picked_repo = Some(repo);
+        self.picked_more.retain(|id| *id != repo);
+        cx.notify();
+    }
+
+    /// `Also works in` for the repository a create goes in, with the
+    /// repositories ticked; changed while no command is in flight. `None`
+    /// without a repository, or without a row.
+    fn create_also_works_in(&self, paint: &Paint, cx: &Context<Self>) -> Option<AnyElement> {
+        let primary = self.create_repo(cx)?;
+        let rows = self.also_works_in_rows_for(primary, &self.picked_more, cx);
+        self.also_works_in(rows, self.busy().is_none(), Self::tick_new_repo, paint, cx)
+    }
+
+    /// A tick of `repo`'s box: adds it to the repositories ticked, at the
+    /// end, or takes it out, less the ids no row holds ([`with_toggled`]).
+    /// Nothing is sent until the create.
+    fn tick_new_repo(&mut self, repo: RepoId, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(primary) = self.create_repo(cx) else {
+            return;
+        };
+        let rows = self.also_works_in_rows_for(primary, &self.picked_more, cx);
+        self.picked_more = with_toggled(&self.picked_more, &rows, repo);
+        tracing::debug!(
+            count = self.picked_more.len(),
+            "a new intent's other repositories"
+        );
         cx.notify();
     }
 
     /// Creates an intent of `kind` from the text as typed, in the chosen
-    /// repository. Does nothing while the text is blank, without a
-    /// repository, or while a command is in flight: the rows are disabled
-    /// then, and the ⌥ keys come here too.
+    /// repository, with the other repositories ticked that still have a row.
+    /// Does nothing while the text is blank, without a repository, or while
+    /// a command is in flight: the rows are disabled then, and the ⌥ keys
+    /// come here too.
     fn choose_kind(&mut self, kind: IntentKind, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text_box.read(cx).value().to_string();
         let repo = self.create_repo(cx);
@@ -189,11 +225,14 @@ impl IntentsPane {
             tracing::debug!(?kind, "no intent to create yet");
             return;
         };
+        let rows = self.also_works_in_rows_for(repo, &self.picked_more, cx);
+        let more_repo_ids = still_chosen(&self.picked_more, &rows);
+        let more = more_repo_ids.len();
         let request = CreateIntentRequest {
             repo_id: Some(repo),
             kind: Some(kind),
             seed: SeedInput::Text(text.clone()),
-            more_repo_ids: Vec::new(),
+            more_repo_ids,
         };
         let Some(command) = self
             .services
@@ -206,7 +245,7 @@ impl IntentsPane {
             cx.notify();
             return;
         };
-        tracing::debug!(?kind, %repo, "creating an intent");
+        tracing::debug!(?kind, %repo, more, "creating an intent");
         self.creating_kind = Some(kind);
         self.run(
             Busy::Create,
@@ -218,10 +257,10 @@ impl IntentsPane {
     }
 
     /// The create of `sent` in `repo` succeeded. The repository becomes the
-    /// last used. The box (and the repository picked) is cleared only while
-    /// it still holds the text sent: text typed since then is kept for the
-    /// next intent. The detail opens only while the create screen is on
-    /// screen: a user who left it is not pulled away.
+    /// last used. The box (and the repositories picked and ticked) is
+    /// cleared only while it still holds the text sent: text typed since
+    /// then is kept for the next intent. The detail opens only while the
+    /// create screen is on screen: a user who left it is not pulled away.
     fn created(
         &mut self,
         repo: RepoId,
@@ -235,6 +274,7 @@ impl IntentsPane {
             .update(cx, |agents, _| agents.set_last_repo_id(repo));
         if self.text_box.read(cx).value() == sent {
             self.picked_repo = None;
+            self.picked_more.clear();
             // Unlike `set_value`, `clean` leaves the focus where it is.
             self.text_box
                 .update(cx, |text_box, cx| text_box.clean(window, cx));
@@ -309,6 +349,7 @@ impl IntentsPane {
                                     .min_w_0()
                                     .child(self.repo_line_element(repo_line, paint, cx)),
                             )
+                            .children(self.create_also_works_in(paint, cx))
                             .child(
                                 v_flex()
                                     .w_full()

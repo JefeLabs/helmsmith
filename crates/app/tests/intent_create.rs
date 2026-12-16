@@ -19,18 +19,25 @@ use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, ElementId, Entity, Keystroke, Role, TestAppContext, WindowHandle};
 use smithagents_app::intent_vm::KIND_CHOICES;
+use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::shell::{Shell, ShellOptions};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::views::intents::{
-    create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen, CREATE_CLOSE_ID, CREATE_INPUT_ID,
-    CREATE_REPO_ID, CREATE_SCREEN_ID, DETAIL_BACK_ID, INTENTS_NEW_ID, INTENT_ERROR_ID,
-    KIND_DESCRIPTION_ID, KIND_SHORTCUT_ID, KIND_TITLE_ID,
+    also_works_in_item_id, create_repo_item_id, kind_row_id, Busy, IntentsPane, Screen,
+    ALSO_WORKS_IN_ID, CREATE_CLOSE_ID, CREATE_INPUT_ID, CREATE_REPO_ID, CREATE_SCREEN_ID,
+    DETAIL_BACK_ID, INTENTS_NEW_ID, INTENT_ERROR_ID, KIND_DESCRIPTION_ID, KIND_SHORTCUT_ID,
+    KIND_TITLE_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::settings::SETTINGS_TITLE_ID;
-use smithagents_core::agent::{Repo, SourceControl};
+use smithagents_app::working_copies_vm::ALSO_WORKS_IN;
+use smithagents_core::agent::{Isolation, Repo, SourceControl};
+use smithagents_core::feedback::FeedbackSettings;
 use smithagents_core::ids::RepoId;
-use smithagents_core::intent::{CreateIntentRequest, IntentKind, IntentState, Phase, SeedInput};
+use smithagents_core::intent::{
+    AgentDefaults, CreateIntentRequest, IntentKind, IntentState, IsolationSettings, Phase,
+    SeedInput,
+};
 
 /// The text box's accessible name.
 const TEXT_LABEL: &str = "Describe what you want";
@@ -58,11 +65,16 @@ struct Opened {
 /// Opens the shell, connected, with these repositories and no intents, and
 /// shows the Intents list.
 fn open_list(cx: &mut TestAppContext, repos: Vec<Repo>) -> Opened {
+    open_model(cx, model_with(vec![], vec![], repos))
+}
+
+/// Opens the shell, connected, on `model`, and shows the Intents list.
+fn open_model(cx: &mut TestAppContext, model: ShellModel) -> Opened {
     let fake = Rc::new(FakeIntents::default());
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
-            model: model_with(vec![], vec![], repos),
+            model,
             intent_commands: Some(fake.clone()),
             clock: Some(fixed_clock("2026-11-26T10:15:00-08:00")),
             ..Default::default()
@@ -84,6 +96,29 @@ fn open_list(cx: &mut TestAppContext, repos: Vec<Repo>) -> Opened {
 /// [`open_list`], then the New intent button.
 fn open(cx: &mut TestAppContext, repos: Vec<Repo>) -> Opened {
     let opened = open_list(cx, repos);
+    click(cx, opened.window, INTENTS_NEW_ID);
+    assert_eq!(screen(cx, &opened), Screen::Create);
+    opened
+}
+
+/// As [`open`], with the feedback settings naming `meta` when given, and a
+/// worktree default with no sandbox loaded: new agents get working copies,
+/// so META's row is the fixed one.
+fn open_in(cx: &mut TestAppContext, repos: Vec<Repo>, meta: Option<RepoId>) -> Opened {
+    let mut model = model_with(vec![], vec![], repos);
+    if let Some(meta) = meta {
+        model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
+            meta_repo_id: Some(meta),
+        }));
+    }
+    model.apply(Action::AgentDefaultsLoaded(AgentDefaults {
+        isolation: IsolationSettings {
+            default: Isolation::Worktree,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    }));
+    let opened = open_model(cx, model);
     click(cx, opened.window, INTENTS_NEW_ID);
     assert_eq!(screen(cx, &opened), Screen::Create);
     opened
@@ -601,11 +636,9 @@ fn showing_the_pane_again_focuses_the_box(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tab_leaves_the_box_for_the_other_controls(cx: &mut TestAppContext) {
     // The text box would indent on Tab, so keyboard users could not reach
-    // the repository menu and the rows from it.
-    let opened = open(
-        cx,
-        vec![repo("/work/alpha", "20"), repo("/work/beta", "21")],
-    );
+    // the repository menu, the other repository's box and the rows from it.
+    let beta = repo("/work/beta", "21");
+    let opened = open(cx, vec![repo("/work/alpha", "20"), beta.clone()]);
     let window = opened.window;
     type_text(cx, window, "Fix the zoom");
     let focused = |cx: &mut TestAppContext, id: ElementId| {
@@ -620,7 +653,13 @@ fn tab_leaves_the_box_for_the_other_controls(cx: &mut TestAppContext) {
         "Tab goes to the repository"
     );
     press(cx, window, "tab");
+    assert!(
+        focused(cx, also_works_in_item_id(beta.id)),
+        "then to the other repository's box"
+    );
+    press(cx, window, "tab");
     assert!(focused(cx, kind_row_id(IntentKind::NewFeature)));
+    press(cx, window, "shift-tab");
     press(cx, window, "shift-tab");
     press(cx, window, "shift-tab");
     assert!(text_focused(cx, window), "Shift-Tab comes back to the box");
@@ -629,10 +668,9 @@ fn tab_leaves_the_box_for_the_other_controls(cx: &mut TestAppContext) {
     assert_eq!(text(cx, window), "Fix the zoom", "Tab typed nothing");
 
     // Enter on a focused row chooses it.
-    press(cx, window, "tab");
-    press(cx, window, "tab");
-    press(cx, window, "tab");
-    press(cx, window, "tab");
+    for _ in 0..5 {
+        press(cx, window, "tab");
+    }
     assert!(focused(cx, kind_row_id(IntentKind::Enhancement)));
     press(cx, window, "enter");
     assert_eq!(
@@ -733,4 +771,197 @@ fn no_repository_points_to_settings(cx: &mut TestAppContext) {
             "Settings is on screen"
         );
     });
+}
+
+// ---- Also works in -----------------------------------------------------------
+
+/// `shop-web` (the oldest, where the screen starts), `shop-api` and
+/// `shop-meta`, at `/path/to/<name>`.
+fn shop_repos() -> (Repo, Repo, Repo) {
+    (
+        repo("/path/to/shop-web", "20"),
+        repo("/path/to/shop-api", "21"),
+        repo("/path/to/shop-meta", "22"),
+    )
+}
+
+/// The box of each repository of `rows`, in that order: its name, whether it
+/// is ticked, and whether it is disabled; `None` for a box not drawn.
+fn boxes(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    rows: &[RepoId],
+) -> Vec<Option<(Option<String>, bool, bool)>> {
+    with_window(cx, window, |window, _| {
+        rows.iter()
+            .map(|repo| {
+                window.try_find(also_works_in_item_id(*repo)).map(|found| {
+                    (
+                        found.label().map(str::to_owned),
+                        found.checked() == Some(true),
+                        found.disabled() == Some(true),
+                    )
+                })
+            })
+            .collect()
+    })
+}
+
+/// A drawn box of [`boxes`].
+fn drawn(label: &str, ticked: bool, disabled: bool) -> Option<(Option<String>, bool, bool)> {
+    Some((Some(label.to_owned()), ticked, disabled))
+}
+
+/// Picks `repo` in the repository menu, then gives the box the focus back.
+fn pick(cx: &mut TestAppContext, window: WindowHandle<Root>, repo: RepoId) {
+    click(cx, window, CREATE_REPO_ID);
+    with_window(cx, window, |window, cx| {
+        window
+            .within("popup-menu")
+            .click(create_repo_item_id(repo), cx)
+    });
+    frame(cx, window);
+    click(cx, window, CREATE_INPUT_ID);
+}
+
+/// Types `text` in the box, after a click gives it the focus, and chooses
+/// Bug.
+fn create_a_bug(cx: &mut TestAppContext, window: WindowHandle<Root>, text: &str) {
+    click(cx, window, CREATE_INPUT_ID);
+    type_text(cx, window, text);
+    click(cx, window, kind_row_id(IntentKind::Bug));
+}
+
+#[gpui_kit::test]
+fn a_new_intent_is_sent_with_the_repositories_ticked(cx: &mut TestAppContext) {
+    let (web, api, meta) = shop_repos();
+    let opened = open_in(
+        cx,
+        vec![web.clone(), api.clone(), meta.clone()],
+        Some(meta.id),
+    );
+    let window = opened.window;
+    assert_eq!(
+        boxes(cx, window, &[web.id, api.id, meta.id]),
+        [
+            None,
+            drawn("shop-api", false, false),
+            drawn("shop-meta (META, always included)", true, true),
+        ]
+    );
+    assert_eq!(
+        label_of(cx, window, ALSO_WORKS_IN_ID).as_deref(),
+        Some(ALSO_WORKS_IN)
+    );
+    with_window(cx, window, |window, _| {
+        let line = window.find(CREATE_REPO_ID).bounds();
+        let list = window.find(ALSO_WORKS_IN_ID).bounds();
+        let first = window.find(kind_row_id(IntentKind::NewFeature)).bounds();
+        assert!(
+            line.bottom() <= list.top() && list.bottom() <= first.top(),
+            "the list is under the repository line and over the kinds: {line:?} {list:?} {first:?}"
+        );
+    });
+
+    click(cx, window, also_works_in_item_id(api.id));
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, false)]
+    );
+    assert!(
+        opened.fake.calls.borrow().is_empty(),
+        "a tick sends nothing"
+    );
+    create_a_bug(cx, window, "make it faster");
+    assert_eq!(
+        *opened.fake.calls.borrow(),
+        [IntentCall::Create(CreateIntentRequest {
+            repo_id: Some(web.id),
+            kind: Some(IntentKind::Bug),
+            seed: SeedInput::Text("make it faster".into()),
+            more_repo_ids: vec![api.id],
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn a_repository_picked_as_the_intent_s_own_leaves_the_ticked_ones(cx: &mut TestAppContext) {
+    let (web, api, meta) = shop_repos();
+    let opened = open_in(
+        cx,
+        vec![web.clone(), api.clone(), meta.clone()],
+        Some(meta.id),
+    );
+    let window = opened.window;
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)]
+    );
+    click(cx, window, also_works_in_item_id(api.id));
+    pick(cx, window, api.id);
+    assert_eq!(
+        label_of(cx, window, CREATE_REPO_ID).as_deref(),
+        Some("In shop-api")
+    );
+    assert_eq!(
+        boxes(cx, window, &[api.id, web.id]),
+        [None, drawn("shop-web", false, false)]
+    );
+
+    pick(cx, window, web.id);
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)],
+        "picked as the intent's own, it left the ticked ones"
+    );
+    create_a_bug(cx, window, "make it faster");
+    assert_eq!(
+        creates(&opened),
+        [create_request(&web, IntentKind::Bug, "make it faster")]
+    );
+}
+
+#[gpui_kit::test]
+fn the_ticks_are_cleared_with_the_text_after_a_create(cx: &mut TestAppContext) {
+    let (web, api, meta) = shop_repos();
+    let opened = open_in(
+        cx,
+        vec![web.clone(), api.clone(), meta.clone()],
+        Some(meta.id),
+    );
+    let window = opened.window;
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)]
+    );
+    click(cx, window, also_works_in_item_id(api.id));
+    create_a_bug(cx, window, "make it faster");
+    assert_eq!(
+        creates(&opened)
+            .into_iter()
+            .map(|request| request.more_repo_ids)
+            .collect::<Vec<_>>(),
+        [vec![api.id]]
+    );
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, true)],
+        "fixed while the create is sent"
+    );
+
+    let created = intent(
+        "make-it-faster",
+        IntentState::Draft,
+        Phase::Polishing { pass: 1 },
+    );
+    opened.fake.answer(Ok(created.clone()));
+    frame(cx, window);
+    assert_eq!(screen(cx, &opened), Screen::Detail(created.id));
+    click(cx, window, DETAIL_BACK_ID);
+    click(cx, window, INTENTS_NEW_ID);
+    assert_eq!(text(cx, window), "");
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)]
+    );
 }
