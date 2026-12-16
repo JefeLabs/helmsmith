@@ -186,7 +186,8 @@ async fn a_global_excludes_file_never_makes_the_file_ignored() {
 }
 
 /// A pipe in the source's place is not a file, and the call answers at once rather than
-/// waiting for a writer.
+/// waiting for a writer. Were the source opened waiting for one, this test would hang the
+/// binary rather than fail: the thread still in `open` keeps the runtime from ending.
 #[tokio::test]
 async fn a_pipe_as_the_source_is_left_and_never_waited_on() {
     let f = fx();
@@ -273,23 +274,47 @@ async fn a_copy_that_cannot_be_written_is_left() {
     assert!(!f.copy.join(".claude").exists());
 }
 
-/// A file a stopped write left under a name of its own in the copy's `.claude` does not stop
-/// the next copy, which writes under a fresh name and leaves only the target besides it.
+/// A file a stopped write left under a name of its own in the folder that holds the copies
+/// does not stop the next copy, which writes under a fresh name there and leaves only the
+/// target in the copy's `.claude`.
 #[tokio::test]
 async fn a_name_a_stopped_write_left_does_not_stop_the_next_copy() {
     let f = fx();
+    let holder = f.copy.parent().unwrap().to_owned();
     let leftover = "settings.local.json.0b1c2d3e-0000-4000-8000-000000000000.partial";
-    std::fs::create_dir(f.copy.join(".claude")).unwrap();
-    std::fs::write(f.copy.join(".claude").join(leftover), "{\"perm").unwrap();
+    std::fs::write(holder.join(leftover), "{\"perm").unwrap();
+    let before = names_in(&holder);
     assert_eq!(
         copy_local_settings(&f.repo, &f.copy).await,
         LocalCopy::Copied
     );
     assert_eq!(std::fs::read(f.copy.join(LOCAL_SETTINGS)).unwrap(), RULE);
-    let mut left: Vec<String> = std::fs::read_dir(f.copy.join(".claude"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+    assert_eq!(names_in(&f.copy.join(".claude")), ["settings.local.json"]);
+    assert_eq!(names_in(&holder), before);
+}
+
+/// The file is written under its fresh name in the folder that holds the copies, outside
+/// every repository, never in the copy, so a write cut short leaves nothing an agent's
+/// `git add -A` could commit: when that folder cannot be written, nothing is copied.
+#[tokio::test]
+async fn the_file_is_written_outside_the_copy_before_it_is_linked_in() {
+    let f = fx();
+    let read_only = ReadOnly::new(f.copy.parent().unwrap().to_owned());
+    let answer = copy_local_settings(&f.repo, &f.copy).await;
+    drop(read_only);
+    assert_eq!(answer, LocalCopy::Left("write_failed"));
+    assert!(!f.copy.join(".claude").exists());
+}
+
+/// The names in `dir`, sorted.
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("the folder was not read: {e}"))
+        .map(|entry| match entry {
+            Ok(entry) => entry.file_name().to_string_lossy().into_owned(),
+            Err(e) => panic!("an entry was not read: {e}"),
+        })
         .collect();
-    left.sort();
-    assert_eq!(left, ["settings.local.json", leftover]);
+    names.sort();
+    names
 }

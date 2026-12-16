@@ -39,9 +39,10 @@ pub enum LocalCopy {
 ///
 /// Each `.claude` and file is opened from the folder above it, never through a link, and
 /// checked through its own handle; the source is opened without waiting, so a pipe in its
-/// place answers at once. The file is written whole under a fresh name in the copy's
-/// `.claude`, then linked to its name, which fails when anything is there: a write cut short
-/// never leaves a part of the file at the target.
+/// place answers at once. The file is written whole under a fresh name in the folder that
+/// holds `copy`, outside every repository, then linked to its name in the copy's `.claude`,
+/// which fails when anything is there: a write cut short never leaves a part of the file at
+/// the target, nor anything in the copy.
 pub async fn copy_local_settings(repository: &Path, copy: &Path) -> LocalCopy {
     let from = repository.to_owned();
     let text = match off_thread(move || read_source(&from), "source_unreadable").await {
@@ -167,10 +168,16 @@ async fn ignored_in(copy: &Path) -> Result<(), &'static str> {
 
 /// Writes `text` as `copy`'s local settings ([`link_new`]); `.claude` is made first when it
 /// was not there (one level, from the copy's folder, so a link put in its place meanwhile
-/// fails the making rather than being followed), then opened never through a link. When the
-/// file is not written, a `.claude` made for it is removed while it is empty.
+/// fails the making rather than being followed), then opened never through a link. The
+/// fresh name is made in the folder that holds `copy` (outside every repository, on the
+/// same filesystem). When the file is not written, a `.claude` made for it is removed while
+/// it is empty.
 fn write_new(copy: &Path, folder_there: bool, text: &[u8]) -> Result<(), &'static str> {
     let root = open_root(copy).map_err(|_| "write_failed")?;
+    let holder = copy
+        .parent()
+        .ok_or("write_failed")
+        .and_then(|parent| open_root(parent).map_err(|_| "write_failed"))?;
     if !folder_there {
         let mode = Mode::RWXU | Mode::RWXG | Mode::RWXO;
         rustix::fs::mkdirat(&root, CLAUDE_FOLDER, mode).map_err(|_| "write_failed")?;
@@ -183,30 +190,32 @@ fn write_new(copy: &Path, folder_there: bool, text: &[u8]) -> Result<(), &'stati
                 "write_failed"
             }
         })
-        .and_then(|folder| link_new(&folder, text));
+        .and_then(|folder| link_new(&holder, &folder, text));
     if written.is_err() && !folder_there {
         let _ = rustix::fs::unlinkat(&root, CLAUDE_FOLDER, AtFlags::REMOVEDIR);
     }
     written
 }
 
-/// `text` written whole to a new file of mode 0600 under a fresh name in `folder`, then
-/// linked to [`LOCAL_NAME`], which fails when anything is there (`target_there`, left as it
-/// is); the fresh name is removed whatever happens.
-fn link_new(folder: &OwnedFd, text: &[u8]) -> Result<(), &'static str> {
+/// `text` written whole, and synced, to a new file of mode 0600 under a fresh name in
+/// `holder`, then linked to [`LOCAL_NAME`] in `folder`, which fails when anything is there
+/// (`target_there`, left as it is); the fresh name is removed whatever happens. A write cut
+/// short leaves its fresh name in `holder` alone, never in a repository.
+fn link_new(holder: &OwnedFd, folder: &OwnedFd, text: &[u8]) -> Result<(), &'static str> {
     let partial = format!("{LOCAL_NAME}.{}.partial", uuid::Uuid::new_v4());
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let private = Mode::RUSR | Mode::WUSR;
     let fd =
-        rustix::fs::openat(folder, partial.as_str(), flags, private).map_err(|_| "write_failed")?;
+        rustix::fs::openat(holder, partial.as_str(), flags, private).map_err(|_| "write_failed")?;
     let mut file = std::fs::File::from(fd);
     let written = rustix::fs::fchmod(&file, private)
         .map_err(std::io::Error::from)
-        .and_then(|()| file.write_all(text));
+        .and_then(|()| file.write_all(text))
+        .and_then(|()| file.sync_all());
     drop(file);
     let linked = match written {
         Ok(()) => rustix::fs::linkat(
-            folder,
+            holder,
             partial.as_str(),
             folder,
             LOCAL_NAME,
@@ -221,6 +230,6 @@ fn link_new(folder: &OwnedFd, text: &[u8]) -> Result<(), &'static str> {
         }),
         Err(_) => Err("write_failed"),
     };
-    let _ = rustix::fs::unlinkat(folder, partial.as_str(), AtFlags::empty());
+    let _ = rustix::fs::unlinkat(holder, partial.as_str(), AtFlags::empty());
     linked
 }
