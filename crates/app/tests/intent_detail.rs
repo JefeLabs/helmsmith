@@ -1,8 +1,9 @@
 //! Headless checks of the Intents pane's detail screen: the header (state,
 //! slug, kind, title) and its two edits, the Markdown body, the polishing and
 //! polish-failed states, the other repositories the intent works in, and
-//! what happens to a command still in flight when the user leaves its screen. Commands go to `FakeIntents`, so no daemon
-//! runs; the model changes only when the test dispatches the daemon's copy.
+//! what happens to a command still in flight when the user leaves its
+//! screen. Commands go to `FakeIntents`, so no daemon runs; the model
+//! changes only when the test dispatches the daemon's copy.
 //!
 //! The body is a `TextView`, whose text a test cannot read: the view draws
 //! it, but no observed element carries it as a label (checked: neither
@@ -24,7 +25,10 @@ use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
 use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
-use gpui_kit::{point, px, AppContext as _, ElementId, Entity, Role, TestAppContext, WindowHandle};
+use gpui_kit::{
+    point, px, AppContext as _, ElementId, Entity, InputEvent as _, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, Role, TestAppContext, WindowHandle,
+};
 use smithagents_app::intent_vm::{polish_failed_text, SectionKind, KIND_CHOICES};
 use smithagents_app::model::{Action, ShellModel};
 use smithagents_app::secrets_vm::OPEN_SECRETS_LABEL;
@@ -1191,6 +1195,37 @@ fn drawn(label: &str, ticked: bool, disabled: bool) -> Option<(Option<String>, b
     Some((Some(label.to_owned()), ticked, disabled))
 }
 
+/// Presses `id` as raw mouse events on a fresh frame, after `meanwhile` runs and before the next
+/// frame: the press lands on what that frame drew. (The test's own `click` draws a frame first.)
+fn press_on_the_drawn_frame(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+    meanwhile: impl FnOnce(&mut gpui_kit::App),
+) {
+    let id = id.into();
+    with_window(cx, window, |window, cx| {
+        let position = window.find(id).bounds().center();
+        meanwhile(cx);
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        };
+        window.dispatch_event(up.to_platform_input(), cx);
+    });
+    frame(cx, window);
+}
+
 fn more_repos_patch(list: Vec<RepoId>) -> Patch {
     Patch {
         more_repo_ids: Some(list),
@@ -1360,6 +1395,95 @@ fn the_list_cannot_be_changed_while_the_intent_cannot(cx: &mut TestAppContext) {
     );
     click(cx, opened.window, also_works_in_item_id(api.id));
     assert!(calls(&opened).is_empty(), "a disabled box sends nothing");
+}
+
+#[gpui_kit::test]
+fn a_tick_drawn_before_the_intent_stopped_being_editable_sends_nothing(cx: &mut TestAppContext) {
+    let (web, api, docs, meta) = shop_repos();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let opened = open_detail_in(
+        cx,
+        &draft,
+        vec![web, api.clone(), docs, meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    let window = opened.window;
+    // The press reaches the box's handler: on a draft it sends the list.
+    press_on_the_drawn_frame(cx, window, also_works_in_item_id(api.id), |_| {});
+    assert_eq!(
+        calls(&opened),
+        [IntentCall::Update(draft.id, more_repos_patch(vec![api.id]))]
+    );
+    let next = changed(&draft, |i| i.more_repo_ids = vec![api.id]);
+    opened.fake.answer(Ok(next.clone()));
+    upsert(cx, &opened, &next);
+    assert_eq!(busy(cx, &opened), None);
+
+    // The intent is sent after the last frame and before the next: the box drawn then is still
+    // enabled, and the press reaches its handler.
+    let sent = changed(&next, |i| i.state = IntentState::Sent);
+    let state = opened.state.clone();
+    press_on_the_drawn_frame(cx, window, also_works_in_item_id(api.id), move |cx| {
+        state.update(cx, |state, cx| {
+            state.dispatch(Action::IntentUpserted(sent), cx)
+        });
+    });
+    assert_eq!(calls(&opened).len(), 1, "no patch of a sent intent");
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, true)]
+    );
+}
+
+#[gpui_kit::test]
+fn the_boxes_are_disabled_while_another_command_is_in_flight(cx: &mut TestAppContext) {
+    let (web, api, docs, meta) = shop_repos();
+    let draft = Intent {
+        repo_id: web.id,
+        ..intent("fix-login", IntentState::Draft, Phase::Review)
+    };
+    let opened = open_detail_in(
+        cx,
+        &draft,
+        vec![web, api.clone(), docs, meta.clone()],
+        Some(meta.id),
+        Some(worktree()),
+    );
+    let window = opened.window;
+    choose_kind(cx, window, IntentKind::Maintenance);
+    assert_eq!(busy(cx, &opened), Some(Busy::Kind));
+    assert_eq!(
+        boxes(cx, window, &[api.id, meta.id]),
+        [
+            drawn("shop-api", false, true),
+            drawn("shop-meta (META, always included)", true, true),
+        ]
+    );
+    click(cx, window, also_works_in_item_id(api.id));
+    assert_eq!(
+        calls(&opened),
+        [IntentCall::Update(
+            draft.id,
+            kind_patch(IntentKind::Maintenance)
+        )],
+        "a box clicked while the kind is sent sends nothing"
+    );
+    opened.fake.answer(Ok(draft.clone()));
+    frame(cx, window);
+
+    retitle(cx, window, "Fix the login");
+    press(cx, window, "enter");
+    assert_eq!(busy(cx, &opened), Some(Busy::Title));
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, true)]
+    );
+    click(cx, window, also_works_in_item_id(api.id));
+    assert_eq!(calls(&opened).len(), 2, "nor while the title is");
 }
 
 #[gpui_kit::test]

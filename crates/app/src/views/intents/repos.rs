@@ -23,7 +23,7 @@ pub const DETAIL_REPO_ID: &str = "intent-detail-repo";
 /// The list's label.
 pub const ALSO_WORKS_IN_ID: &str = "intent-also-works-in";
 
-/// A row's box: ("intent-also-works-in-item", the repository's id).
+/// A row's box: the one name `intent-also-works-in-item-{id}`, `{id}` the repository's id.
 pub fn also_works_in_item_id(repo: RepoId) -> ElementId {
     ElementId::Name(format!("intent-also-works-in-item-{repo}").into())
 }

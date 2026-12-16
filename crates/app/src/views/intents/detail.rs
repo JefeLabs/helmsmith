@@ -576,7 +576,8 @@ impl IntentsPane {
 
     /// A tick of `repo`'s box: sends the open intent's other repositories with `repo` added at the
     /// end or taken out, less the ids no row holds ([`with_toggled`]). A fixed row's tick sends
-    /// nothing. The box moves when the daemon's copy reaches the model.
+    /// nothing, and so does a tick on a box drawn before the intent stopped being editable. The box
+    /// moves when the daemon's copy reaches the model.
     fn tick_more_repo(&mut self, repo: RepoId, window: &mut Window, cx: &mut Context<Self>) {
         let Screen::Detail(id) = self.screen else {
             return;
@@ -586,6 +587,7 @@ impl IntentsPane {
             .intents
             .read(cx)
             .intent(id)
+            .filter(|intent| header_editable(intent))
             .map(|intent| (intent.repo_id, intent.more_repo_ids.clone()))
         else {
             return;

@@ -1189,23 +1189,30 @@ fn settings_meta_line_wraps_in_the_settings_pane_at_the_largest_text(cx: &mut Te
             );
         }
         let needed = run_width(window, cx, META_HOLDS_A_COPY, TEXT_XS);
-        let lines = ((needed - px(0.5)) / bounds.size.width).ceil().max(1.);
-        assert!(
-            lines >= 2.,
-            "the line needs {lines} lines ({needed:?} in {bounds:?}): it does not test a wrap"
-        );
-        let drawn = (bounds.size.height / line).round();
-        assert!(
-            (bounds.size.height - line * drawn).abs() <= px(0.5),
-            "the line's box is not a whole number of lines of {line:?}: {bounds:?}"
-        );
-        assert!(
-            drawn >= lines,
-            "the line needs {lines} lines of {line:?} ({needed:?} in {bounds:?}) and is drawn on \
-             {drawn}: it is cut, not wrapped"
-        );
+        assert_wraps(needed, bounds, line, "line");
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+/// That a text `needed` wide, drawn in `painted`, needs two lines or more at that width, and is
+/// drawn on as many: `painted` is a whole number of lines of `line` tall (within `px(0.5)`), and
+/// no fewer than the text needs. `what` names it in the messages.
+fn assert_wraps(needed: Pixels, painted: Bounds<Pixels>, line: Pixels, what: &str) {
+    let lines = ((needed - px(0.5)) / painted.size.width).ceil().max(1.);
+    assert!(
+        lines >= 2.,
+        "the {what} needs {lines} lines ({needed:?} in {painted:?}): it does not test a wrap"
+    );
+    let drawn = (painted.size.height / line).round();
+    assert!(
+        (painted.size.height - line * drawn).abs() <= px(0.5),
+        "the {what}'s box is not a whole number of lines of {line:?}: {painted:?}"
+    );
+    assert!(
+        drawn >= lines,
+        "the {what} needs {lines} lines of {line:?} ({needed:?} in {painted:?}) and is drawn on \
+         {drawn}: it is cut, not wrapped"
+    );
 }
 
 /// `text_sm`, in rems: the size of a small checkbox's label.
@@ -1285,21 +1292,7 @@ fn a_long_meta_row_stays_in_the_intents_pane_at_the_largest_text(cx: &mut TestAp
             panic!("META's row paints its label: {texts:?}");
         };
         let needed = run_width(window, cx, &label, TEXT_SM);
-        let lines = ((needed - px(0.5)) / painted.size.width).ceil().max(1.);
-        assert!(
-            lines >= 2.,
-            "the row needs {lines} lines ({needed:?} in {painted:?}): it does not test a wrap"
-        );
-        let drawn = (painted.size.height / line).round();
-        assert!(
-            (painted.size.height - line * drawn).abs() <= px(0.5),
-            "the row's box is not a whole number of lines of {line:?}: {painted:?}"
-        );
-        assert!(
-            drawn >= lines,
-            "the row needs {lines} lines of {line:?} ({needed:?} in {painted:?}) and is drawn on \
-             {drawn}: it is cut, not wrapped"
-        );
+        assert_wraps(needed, *painted, line, "row");
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
 }

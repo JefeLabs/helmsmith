@@ -5,9 +5,9 @@
 //! The pane shows one [`Screen`] at a time: the list ([`list`]), the create
 //! screen ([`create`]) or an intent's detail ([`detail`], with its other
 //! repositories in [`repos`], its review sections in [`sections`] and its
-//! actions in [`actions`]). The filter, the
-//! create screen's text and which detail sections are open live in the pane,
-//! so they reset when the app restarts.
+//! actions in [`actions`]). The filter, the create screen's text and which
+//! detail sections are open live in the pane, so they reset when the app
+//! restarts.
 //!
 //! Every daemon command goes through [`IntentsPane::run`]: one at a time, so
 //! while one is in flight the others do nothing. Nothing changes on screen
