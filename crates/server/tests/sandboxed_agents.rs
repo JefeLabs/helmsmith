@@ -48,7 +48,7 @@ use smithagents_server::harness::fake::FakeHarness;
 use smithagents_server::harness::programs::Programs;
 use smithagents_server::harness::{
     Harness, HarnessError, HarnessEvent, KeySource, Refusal, SignInReading, StructuredRequest,
-    StructuredResult, TurnPlace, TurnRequest,
+    StructuredResult, TurnCopies, TurnPlace, TurnRequest,
 };
 use smithagents_server::intents::{IntentService, IntentServiceConfig};
 use smithagents_server::limits::SystemClock;
@@ -524,6 +524,7 @@ impl Sx {
             env,
             place: TurnPlace::Sandboxed(Arc::new(run)),
             mode: smithagents_core::agent::TurnMode::Agent,
+            copies: TurnCopies::default(),
         }
     }
 

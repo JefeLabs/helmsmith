@@ -14,7 +14,7 @@ use smithagents_core::ids::AgentId;
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
-use smithagents_server::harness::{Harness, HarnessEvent, TurnPlace, TurnRequest};
+use smithagents_server::harness::{Harness, HarnessEvent, TurnCopies, TurnPlace, TurnRequest};
 use smithagents_server::sandbox::fake::{FakeCall, FakeSandbox};
 use smithagents_server::sandbox::routes::RouteTable;
 use smithagents_server::sandbox::{
@@ -63,6 +63,7 @@ impl Seam {
             env: self.run.env.clone(),
             place: TurnPlace::Sandboxed(Arc::clone(&self.run)),
             mode: smithagents_core::agent::TurnMode::Agent,
+            copies: TurnCopies::default(),
         }
     }
 }

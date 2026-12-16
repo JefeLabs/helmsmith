@@ -9,7 +9,8 @@ use smithagents_core::parts::ToolStatus;
 use smithagents_plugin_host::Secret;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::{
-    Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnPlace, TurnRequest,
+    Harness, HarnessError, HarnessEvent, PartEvent, StructuredRequest, TurnCopies, TurnPlace,
+    TurnRequest,
 };
 use smithagents_server::secrets::AgentEnv;
 
@@ -98,6 +99,7 @@ fn req(cwd: &Path, resume: Option<&str>) -> TurnRequest {
         env: AgentEnv::default(),
         place: TurnPlace::Host,
         mode: TurnMode::Agent,
+        copies: TurnCopies::default(),
     }
 }
 

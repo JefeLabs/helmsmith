@@ -34,7 +34,9 @@ use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git::GIT_OWN_ENV;
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::{Harness, HarnessError, HarnessEvent, TurnPlace, TurnRequest};
+use smithagents_server::harness::{
+    Harness, HarnessError, HarnessEvent, TurnCopies, TurnPlace, TurnRequest,
+};
 use smithagents_server::limits::{MachineProbe, ScriptedProbe};
 use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
@@ -3344,6 +3346,7 @@ async fn docker_sandboxes_leaves_a_refused_option_to_the_program() {
         env: AgentEnv::default(),
         place: TurnPlace::Sandboxed(Arc::new(run)),
         mode: TurnMode::Ask,
+        copies: TurnCopies::default(),
     };
     // The kit runs the word `claude` inside: no version of it is read.
     let harness = ClaudeCodeHarness::new(PathBuf::from("claude"));

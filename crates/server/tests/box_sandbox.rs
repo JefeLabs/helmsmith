@@ -29,7 +29,7 @@ use smithagents_plugin_protocol::Manifest;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::harness::claude::ClaudeCodeHarness;
 use smithagents_server::harness::programs::Programs;
-use smithagents_server::harness::{Harness, TurnPlace, TurnRequest};
+use smithagents_server::harness::{Harness, TurnCopies, TurnPlace, TurnRequest};
 use smithagents_server::paths::Paths;
 use smithagents_server::plugins::{
     embedded_plugins, LoadedPlugin, ManagerConfig, Origin, PluginBackend, PluginManager,
@@ -1823,6 +1823,7 @@ fn request_of(run: &Arc<SandboxRun>) -> TurnRequest {
         env: run.env.clone(),
         place: TurnPlace::Sandboxed(Arc::clone(run)),
         mode: smithagents_core::agent::TurnMode::Agent,
+        copies: TurnCopies::default(),
     }
 }
 

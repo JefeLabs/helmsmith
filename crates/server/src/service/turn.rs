@@ -5,7 +5,7 @@ use super::containers::is_container;
 use super::key_source::KeyTurn;
 use super::*;
 use crate::events::DeltaItem;
-use crate::harness::TurnPlace;
+use crate::harness::{TurnCopies, TurnPlace};
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
 use crate::sandbox::SandboxTurnEnd;
 use crate::store::{unit_of, NewMessage};
@@ -738,6 +738,7 @@ impl AgentService {
             env,
             place,
             mode,
+            copies: TurnCopies::default(),
         };
         // Everything that reads the turn's events reads them masked: the loop
         // below, and `wait_for_exit` after the turn's end.

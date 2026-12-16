@@ -30,6 +30,10 @@ pub struct TurnFacts {
     pub config_dir: Option<PathBuf>,
     /// The turn's mode, as the person sent it.
     pub mode: TurnMode,
+    /// Whether links are made relative to the folder above the program's
+    /// working folder (the set's `worktree/`), so a file in any copy of the
+    /// set gets its link.
+    pub links_from_set: bool,
 }
 
 impl fmt::Debug for TurnFacts {
@@ -37,6 +41,7 @@ impl fmt::Debug for TurnFacts {
         f.debug_struct("TurnFacts")
             .field("config_dir_known", &self.config_dir.is_some())
             .field("mode", &self.mode.word())
+            .field("links_from_set", &self.links_from_set)
             .finish()
     }
 }
@@ -172,9 +177,18 @@ impl Cards {
     }
 
     /// The init line: the agent's folder, and whether this is a Plan turn,
-    /// which the turn's facts may have said already.
+    /// which the turn's facts may have said already. The folder is the line's
+    /// `cwd`, or its parent when the turn's links are made from the set's
+    /// folder: the path as the program reported it, so it matches the paths
+    /// its tools give whatever links that path goes through.
     fn init(&mut self, line: &Value) {
-        self.folder = str_at(line, "cwd").map(PathBuf::from);
+        let cwd = str_at(line, "cwd").map(Path::new);
+        self.folder = if self.facts.links_from_set {
+            cwd.and_then(Path::parent)
+        } else {
+            cwd
+        }
+        .map(Path::to_path_buf);
         self.plan_turn =
             self.facts.mode == TurnMode::Plan || str_at(line, "permissionMode") == Some("plan");
     }
@@ -1982,6 +1996,34 @@ mod tests {
                 if call.meta.tool == "Write" && call.status == ToolStatus::Completed)
         });
         assert_eq!(at, ended.map(|ended| ended + 1));
+    }
+
+    #[test]
+    fn a_turn_of_a_set_links_a_new_file_in_another_copy() {
+        // Only a Write that made a file gives a link (`artifact`): one in shop-api's copy, the
+        // program started in shop-web's.
+        let made = |links_from_set| {
+            let mut lines = vec![init_line("/w/shop-web", "bypassPermissions")];
+            lines.extend(write_lines(
+                "toolu_fx_201",
+                "/w/shop-api/README.md",
+                "# api\n",
+                "create",
+            ));
+            artifacts_of(&cards_of_with_lines(
+                &lines,
+                TurnFacts {
+                    links_from_set,
+                    ..TurnFacts::default()
+                },
+            ))
+        };
+        let links = made(true);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].meta.relative_path, "shop-api/README.md");
+        assert_eq!(links[0].uri, "file:///w/shop-api/README.md");
+        // Without the flag the folder is shop-web's copy, and a file outside it makes no link.
+        assert!(made(false).is_empty());
     }
 
     #[test]

@@ -125,6 +125,7 @@ mod tests {
             env: AgentEnv::default(),
             place: crate::harness::TurnPlace::Host,
             mode: smithagents_core::agent::TurnMode::Agent,
+            copies: crate::harness::TurnCopies::default(),
         }
     }
 
