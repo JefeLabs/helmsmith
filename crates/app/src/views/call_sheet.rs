@@ -98,7 +98,9 @@ use crate::shell_state::{ConnectionEvent, ShellDispatcher, ShellServices};
 use crate::table_vm::{LOADING_TEXT, TRY_AGAIN_LABEL};
 use crate::theme_adapter::token_paint;
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
-use crate::view_models::{command_error_text, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT};
+use crate::view_models::{
+    command_error_text, new_set_copies, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
+};
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
 use crate::views::keys::without_enter;
 use crate::views::run_sheet::SHEET_WIDTH;
@@ -609,9 +611,10 @@ impl CallSheet {
                 commands.start_call(id.clone(), self.request.target.clone(), Some(repository))
             });
             let defaults = self.services.intents.read(cx).agent_defaults();
+            let copies = new_set_copies(self.services.agents.read(cx).repos());
             (
                 future,
-                start_wait(outcome, defaults, conn.command_timeout()),
+                start_wait(outcome, copies, defaults, conn.command_timeout()),
             )
         };
         let Some(future) = future else {

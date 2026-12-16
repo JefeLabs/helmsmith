@@ -70,6 +70,7 @@ pub mod tools_vm;
 pub mod update;
 pub mod view_models;
 pub mod views;
+pub mod working_copies_vm;
 pub mod workspace_vm;
 pub mod workspaces;
 

@@ -74,6 +74,7 @@ use smithagents_app::views::record_pane::{
 use smithagents_app::views::settings::SETTINGS_TITLE_ID;
 use smithagents_app::views::tool_table::disclosure_id;
 use smithagents_app::views::tool_view::{ToolView, TOOL_TITLE_ID};
+use smithagents_client::LONG_OP_TOTAL_TIMEOUT;
 use smithagents_core::agent::{Agent, Repo, RepoMatch, SourceControl};
 use smithagents_core::event::{Event, EventKind};
 use smithagents_core::ids::RepoId;
@@ -2925,4 +2926,51 @@ fn a_start_that_makes_working_copies_waits_as_long_as_new_agent_does(cx: &mut Te
     frame(cx, window);
     assert_eq!(notice(cx, window).as_deref(), Some(START_AGENT_SILENT_TEXT));
     assert_eq!(opened.tools.agent_starts().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_start_waits_for_each_working_copy_up_to_the_client_s_bound(cx: &mut TestAppContext) {
+    // Two copies, made one after the other: ten minutes each and a minute more. Thirty-three
+    // repositories make a set of 32, past the client's bound on any create.
+    for (copies, wait) in [(2, Duration::from_secs(1260)), (33, LONG_OP_TOTAL_TIMEOUT)] {
+        let (opened, _repo) = start_offered(
+            cx,
+            "fix-save",
+            ShellOptions {
+                command_timeout: Some(Duration::from_secs(5)),
+                ..Default::default()
+            },
+        );
+        let window = opened.window;
+        dispatch(
+            cx,
+            &opened,
+            Action::AgentDefaultsLoaded(AgentDefaults::default()),
+        );
+        for i in 0..copies {
+            let repo = Repo {
+                path: format!("/path/to/shop-{i}").into(),
+                ..alpha()
+            };
+            dispatch(cx, &opened, Action::RepoAdded(repo));
+        }
+
+        start_agent(cx, window);
+        cx.executor().advance_clock(wait - Duration::from_secs(1));
+        frame(cx, window);
+        assert_eq!(
+            disabled(cx, window, start_button()),
+            Some(true),
+            "{copies}: still waiting a second before the wait is over"
+        );
+        assert_eq!(notice(cx, window), None, "{copies}");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        frame(cx, window);
+        assert_eq!(
+            notice(cx, window).as_deref(),
+            Some(START_AGENT_SILENT_TEXT),
+            "{copies}"
+        );
+        assert_eq!(opened.tools.agent_starts().len(), 1, "{copies}");
+    }
 }

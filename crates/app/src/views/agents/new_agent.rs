@@ -2,7 +2,8 @@
 //! New agent's repository with the runtime's defaults, sending no program,
 //! isolation or sandbox. The menu beside it (its caret) is the chooser of the
 //! program, the repository, and the isolation or sandbox offered; a
-//! repository chosen there is remembered as New agent's. While New agent
+//! repository chosen there is remembered as New agent's. Its last line says
+//! when new agents get a working copy of every repository. While New agent
 //! cannot make an agent (not connected, or no repository), the expanded
 //! pane's button is disabled and the line under the header says why
 //! (without a repository it opens Settings on Source repositories), while the
@@ -30,7 +31,7 @@ use smithagents_core::sandbox::SandboxChoice;
 use super::{
     new_agent_program_item_id, notify, notify_link_error_in_one_line, notify_unreachable,
     program_repo_choice_id, AgentsPane, AwaitedAgent, Paint, NEW_AGENT_ID, NEW_AGENT_LABEL,
-    NEW_AGENT_PROGRAM_ID,
+    NEW_AGENT_PROGRAM_ID, NEW_AGENT_SET_NOTE_ID,
 };
 use crate::model::{Action, Connection};
 use crate::programs_vm::{
@@ -38,12 +39,13 @@ use crate::programs_vm::{
 };
 use crate::sign_ins_vm::where_of;
 use crate::view_models::{
-    create_wait_placed, in_a_set, isolation_offer, new_agent_click, new_set_copies, sandbox_offer,
+    create_wait_placed, isolation_offer, new_agent_click, new_set_copies, sandbox_offer,
     NewAgentClick, NewAgentEntryVm, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT,
     MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::CommandOutcome;
 use crate::views::input_form::menu_entry_with_line;
+use crate::working_copies_vm::{gets_a_set, new_agents_get_a_set, NEW_AGENTS_GET_A_SET};
 
 impl AgentsPane {
     /// What a click on New agent's label does now, from the connection, the
@@ -146,10 +148,10 @@ impl AgentsPane {
 
     /// Sends the create, under `program` (`None`: the runtime's default), and
     /// waits for it as [`create_wait_placed`] says: as long as a container's
-    /// clone may take when the agent will be in a container, and when, with
-    /// the defaults loaded, it will be a worktree agent of a repository with
-    /// source control in no sandbox, whose working copies of every
-    /// repository are made before the answer; as long as Docker Sandboxes'
+    /// clone may take when the agent will be in a container; when, with the
+    /// defaults loaded, it gets a set ([`gets_a_set`]), whose working copies
+    /// of every repository are made one after another before the answer, as
+    /// long as each copy's checkout may take; as long as Docker Sandboxes'
     /// create may take when it will be in Docker Sandboxes; else the shell's
     /// command timeout. Cancelling or giving up drops the wait. It notes
     /// whether the create makes working copies of two or more repositories,
@@ -179,7 +181,7 @@ impl AgentsPane {
         };
         let defaults = self.services.intents.read(cx).agent_defaults();
         let making_copies =
-            in_a_set(isolation, sandbox, has_source_control, defaults) && copies >= 2;
+            gets_a_set(isolation, sandbox, has_source_control, defaults) && copies >= 2;
         let (create, timeout) = {
             let conn = self.services.connection.read(cx);
             (
@@ -189,6 +191,7 @@ impl AgentsPane {
                     isolation,
                     sandbox,
                     has_source_control,
+                    copies,
                     defaults,
                     conn.command_timeout(),
                 ),
@@ -320,6 +323,8 @@ impl AgentsPane {
 
     /// The menu button beside New agent, its chooser ([`program_menu`]);
     /// `picker`: the chooser's repository entries, where there is a choice.
+    /// The chooser ends with [`NEW_AGENTS_GET_A_SET`] while new agents get a
+    /// set by the runtime's defaults and a repository has source control.
     /// Disabled while a create is in flight, while one click cannot make an
     /// agent (`enabled` is false: nothing could be made), and while the
     /// programs status is unknown: no status, no choice.
@@ -330,12 +335,20 @@ impl AgentsPane {
         paint: &Paint,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let (choices, default) = {
+        let (choices, default, set_note) = {
             let intents = self.services.intents.read(cx);
             let place = where_of(self.services.meta.read(cx).shown_runtime());
             (
                 program_choices(intents.programs(), &place),
                 intents.default_program(),
+                new_agents_get_a_set(intents.agent_defaults())
+                    && self
+                        .services
+                        .agents
+                        .read(cx)
+                        .repos()
+                        .iter()
+                        .any(|r| !r.is_plain()),
             )
         };
         // The choices are empty only while the status is unknown.
@@ -356,7 +369,15 @@ impl AgentsPane {
             .disabled(disabled);
         let pane = cx.entity().downgrade();
         crate::views::overlay::dropdown_menu(button, move |menu, _, cx| {
-            program_menu(menu, &choices, default, picker.as_deref(), &pane, cx)
+            program_menu(
+                menu,
+                &choices,
+                default,
+                picker.as_deref(),
+                set_note,
+                &pane,
+                cx,
+            )
         })
         .into_any_element()
     }
@@ -369,12 +390,14 @@ impl AgentsPane {
 /// repository, New agent's first, a second after each repository with source
 /// control when the other isolation is offered, then one for each sandbox
 /// offered), none of them checked. One that cannot is one disabled item, with
-/// its line, and is never sent.
+/// its line, and is never sent. With `set_note`, the last line, after a
+/// separator, says that new agents get a working copy of every repository.
 fn program_menu(
     mut menu: PopupMenu,
     choices: &[ProgramChoiceVm],
     default: AgentProgram,
     picker: Option<&[NewAgentEntryVm]>,
+    set_note: bool,
     pane: &WeakEntity<AgentsPane>,
     cx: &App,
 ) -> PopupMenu {
@@ -424,7 +447,32 @@ fn program_menu(
             }
         };
     }
+    if set_note {
+        menu = menu.separator().item(set_note_line(muted));
+    }
     menu
+}
+
+/// The chooser's last line: what a new agent gets. A disabled item, never
+/// chosen, whose sentence wraps in the menu's muted tone.
+fn set_note_line(muted: Hsla) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .id(NEW_AGENT_SET_NOTE_ID)
+            .role(Role::Label)
+            .test_support()
+            .aria_label(NEW_AGENTS_GET_A_SET)
+            // GPUI wraps a text only at a width it is given, and sizes the
+            // menu by its entries' widths: no width of its own, so the menu
+            // takes the other entries' width, then all of its row's.
+            .w_0()
+            .flex_1()
+            .whitespace_normal()
+            .text_xs()
+            .text_color(muted)
+            .child(NEW_AGENTS_GET_A_SET)
+    })
+    .disabled(true)
 }
 
 /// The muted text of New agent's chooser: a menu is drawn as the theme's

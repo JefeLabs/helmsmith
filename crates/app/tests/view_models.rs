@@ -18,11 +18,11 @@ use smithagents_app::view_models::{
     NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
     StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
     CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT,
-    NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
+    NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
-use smithagents_client::ClientError;
+use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, CONTAINER_CLONE_TIMEOUT,
     MAX_SET_COPIES,
@@ -2688,6 +2688,18 @@ fn a_create_of_a_container_agent_waits_the_container_timeout() {
         short,
         "a repository without source control: its agent works in its folder under any default"
     );
+    assert_eq!(
+        create_wait_placed(
+            Some(Isolation::Container),
+            None,
+            true,
+            2,
+            Some(&worktree),
+            short
+        ),
+        CONTAINER_COMMAND_TIMEOUT,
+        "a container's wait does not follow the count"
+    );
 }
 
 #[test]
@@ -2696,14 +2708,72 @@ fn a_worktree_agent_waits_as_long_as_a_container() {
     let worktree = defaults_with(Isolation::Worktree);
     let t = Duration::from_secs(30);
     assert_eq!(
-        create_wait_placed(None, None, true, Some(&worktree), t),
+        create_wait_placed(None, None, true, 1, Some(&worktree), t),
         CONTAINER_COMMAND_TIMEOUT
     );
-    assert_eq!(create_wait_placed(None, None, false, Some(&worktree), t), t);
     assert_eq!(
-        create_wait_placed(None, None, true, None, t),
+        create_wait_placed(None, None, false, 1, Some(&worktree), t),
+        t
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 1, None, t),
         t,
         "no defaults loaded: today's wait"
+    );
+    // A stored `folder` default reads as a worktree, as the daemon reads it.
+    assert_eq!(
+        create_wait_placed(
+            None,
+            None,
+            true,
+            1,
+            Some(&defaults_with(Isolation::Folder)),
+            t
+        ),
+        CONTAINER_COMMAND_TIMEOUT
+    );
+    assert_eq!(SET_COPY_TIMEOUT, Duration::from_secs(600));
+    assert_eq!(
+        create_wait_placed(None, None, true, 2, Some(&worktree), t),
+        Duration::from_secs(1260),
+        "two copies, one after the other"
+    );
+    let thirty_three: Vec<Repo> = (0..33)
+        .map(|i| repo(&format!("/path/to/shop-{i}"), i))
+        .collect();
+    assert_eq!(
+        create_wait_placed(
+            None,
+            None,
+            true,
+            new_set_copies(&thirty_three),
+            Some(&worktree),
+            t
+        ),
+        LONG_OP_TOTAL_TIMEOUT,
+        "32 copies, and never past the client's bound"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 3, Some(&worktree), t),
+        LONG_OP_TOTAL_TIMEOUT,
+        "the bound already holds at three"
+    );
+    assert_eq!(
+        create_wait_placed(None, None, true, 0, Some(&worktree), t),
+        CONTAINER_COMMAND_TIMEOUT,
+        "at least one copy"
+    );
+    assert_eq!(
+        create_wait_placed(
+            None,
+            None,
+            true,
+            2,
+            Some(&worktree),
+            Duration::from_secs(2000)
+        ),
+        Duration::from_secs(2000),
+        "never less than the command's own timeout"
     );
 }
 
@@ -2841,7 +2911,7 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
     use std::time::Duration;
 
     let wait = |isolation, sandbox, scm, d: &AgentDefaults| {
-        create_wait_placed(isolation, sandbox, scm, Some(d), Duration::from_secs(60))
+        create_wait_placed(isolation, sandbox, scm, 1, Some(d), Duration::from_secs(60))
     };
     let none = sandbox_default(None);
     assert_eq!(
@@ -2870,6 +2940,7 @@ fn a_docker_sandboxes_create_waits_ten_minutes() {
             None,
             Some(SandboxChoice::DockerSandboxes),
             true,
+            1,
             None,
             Duration::from_secs(900)
         ),

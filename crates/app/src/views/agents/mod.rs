@@ -180,6 +180,9 @@ pub const NEW_AGENT_ID: &str = "new-agent";
 /// Element id of New agent's chooser, the menu button that chooses a new
 /// agent's program and repository, beside New agent (under it when compact).
 pub const NEW_AGENT_PROGRAM_ID: &str = "new-agent-program";
+/// Element id of the last line of New agent's chooser, which says that new agents get a working
+/// copy of every repository with source control.
+pub const NEW_AGENT_SET_NOTE_ID: &str = "new-agent-set-note";
 /// Element id of the line under the expanded pane's header: why New agent is disabled, or,
 /// while its create makes working copies of two or more repositories, that it makes them.
 pub const NEW_AGENT_NOTE_ID: &str = "new-agent-note";

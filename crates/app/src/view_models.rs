@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use smithagents_center_host::PixelRect;
-use smithagents_client::ClientError;
+use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
     MAX_SET_COPIES,
@@ -26,6 +26,7 @@ use crate::link::{LinkError, LinkErrorKind, LinkFailure};
 use crate::model::{Connection, ShellModel};
 use crate::tabs::TabError;
 use crate::update::UpdateState;
+use crate::working_copies_vm::gets_a_set;
 use crate::workspaces::RuntimeShape;
 
 /// How the connection banner is drawn.
@@ -1174,7 +1175,7 @@ pub fn new_agent_entries_with(
 }
 
 /// How long New agent waits for a create with no sandbox chosen (the runtime's default
-/// applies): [`create_wait_placed`].
+/// applies), a set of one copy when it gets one: [`create_wait_placed`].
 pub fn create_wait(
     isolation: Option<Isolation>,
     has_source_control: bool,
@@ -1185,24 +1186,27 @@ pub fn create_wait(
         isolation,
         None,
         has_source_control,
+        1,
         defaults,
         command_timeout,
     )
 }
 
-/// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be
-/// in a container (the isolation sent, else the stored default, and only in a repository with
-/// source control: a plain repository's agent works in its folder), and as long when the
-/// defaults are loaded and it will be a worktree agent of a repository with source control in
-/// no sandbox (the isolation and the sandbox sent, else the stored defaults'), whose working
-/// copies of every repository of the runtime are made before the answer; else
-/// `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes (the sandbox sent, else the
-/// stored default); else `command_timeout`. With no defaults loaded, a worktree agent's wait
-/// is `command_timeout`. Never less than `command_timeout`.
+/// How long a create allows each working copy of its set: as long as the daemon allows each
+/// copy's checkout (its `CHECKOUT_TIMEOUT`), since it makes the copies one after another.
+pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be in
+/// a container (as today); when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`]
+/// and a minute more, never past the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create;
+/// `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes (as today); else
+/// `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of the
+/// shown runtime's repositories; below 1 it counts as 1.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
     has_source_control: bool,
+    copies: usize,
     defaults: Option<&AgentDefaults>,
     command_timeout: Duration,
 ) -> Duration {
@@ -1216,37 +1220,19 @@ pub fn create_wait_placed(
         None => defaults
             .is_some_and(|d| d.isolation.sandbox.default == Some(SandboxKind::DockerSandboxes)),
     };
-    if in_container || in_a_set(isolation, sandbox, has_source_control, defaults) {
+    if in_container {
         CONTAINER_COMMAND_TIMEOUT.max(command_timeout)
+    } else if gets_a_set(isolation, sandbox, has_source_control, defaults) {
+        SET_COPY_TIMEOUT
+            .saturating_mul(u32::try_from(copies.max(1)).unwrap_or(u32::MAX))
+            .saturating_add(Duration::from_secs(60))
+            .min(LONG_OP_TOTAL_TIMEOUT)
+            .max(command_timeout)
     } else if in_docker_sandboxes {
         SANDBOX_CREATE_TIMEOUT.max(command_timeout)
     } else {
         command_timeout
     }
-}
-
-/// Whether a new agent will work in working copies of the runtime's repositories, read from
-/// the loaded `defaults` (none loaded: false): a repository with source control, a worktree
-/// (the isolation sent, else the default, which reads a stored `folder` as a worktree as the
-/// daemon does), and no sandbox of either kind (the sandbox sent, else the default).
-pub(crate) fn in_a_set(
-    isolation: Option<Isolation>,
-    sandbox: Option<SandboxChoice>,
-    has_source_control: bool,
-    defaults: Option<&AgentDefaults>,
-) -> bool {
-    let Some(defaults) = defaults else {
-        return false;
-    };
-    let worktree = match isolation {
-        Some(chosen) => chosen == Isolation::Worktree,
-        None => defaults.isolation.default != Isolation::Container,
-    };
-    let no_sandbox = match sandbox {
-        Some(chosen) => chosen == SandboxChoice::None,
-        None => defaults.isolation.sandbox.default.is_none(),
-    };
-    has_source_control && worktree && no_sandbox
 }
 
 /// A repository's short name: the last component of its path, or the whole

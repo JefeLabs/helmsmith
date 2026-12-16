@@ -57,12 +57,13 @@ use smithagents_app::views::agents::{
     AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID,
     CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID,
     CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID,
-    NEW_AGENT_ID, NEW_AGENT_LABEL, NEW_AGENT_NOTE_ID, NEW_AGENT_PROGRAM_ID, NOTICE_ID,
-    NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    NEW_AGENT_ID, NEW_AGENT_LABEL, NEW_AGENT_NOTE_ID, NEW_AGENT_PROGRAM_ID, NEW_AGENT_SET_NOTE_ID,
+    NOTICE_ID, NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::status_dot::dot_look_id;
 use smithagents_app::views::tab_strip::TOGGLE_AGENTS_ID;
+use smithagents_app::working_copies_vm::NEW_AGENTS_GET_A_SET;
 use smithagents_app::workspace_vm::THIS_COMPUTER;
 use smithagents_app::workspaces::{Place, Runtime, RuntimeShape, Workspace, WorkspaceId};
 use smithagents_client::ClientError;
@@ -78,7 +79,9 @@ use smithagents_core::program::{
     EngineState, HoldReason, ProgramState, ProgramStatus, ProgramsStatus,
 };
 use smithagents_core::prompt_operation::{CallStarter, CallState};
-use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind, SandboxState};
+use smithagents_core::sandbox::{
+    AgentSandbox, SandboxChoice, SandboxKind, SandboxSettings, SandboxState,
+};
 use smithagents_theme::native::NativeTheme;
 use smithagents_theme::regions::Part;
 use smithagents_theme::state::{AppearanceSettings, ThemeChoice};
@@ -3656,6 +3659,34 @@ fn a_container_create_is_not_given_up_at_the_command_timeout(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn new_agent_waits_for_each_working_copy(cx: &mut TestAppContext) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, _state) = open_pane(
+        cx,
+        ShellOptions {
+            model: connected_with(
+                vec![repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1)],
+                defaults_with(Isolation::Worktree),
+                None,
+            ),
+            commands: Some(fake.clone()),
+            command_timeout: Some(Duration::from_secs(5)),
+            ..Default::default()
+        },
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(fake.creates.borrow().len(), 1, "the create is held");
+    // Two copies, made one after the other: ten minutes each and a minute more.
+    cx.executor().advance_clock(Duration::from_secs(1259));
+    cx.run_until_parked();
+    assert!(disabled(cx, window, NEW_AGENT_ID), "still waiting");
+    assert_eq!(notice(cx, window), None, "not given up yet");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(notice(cx, window).as_deref(), Some(DAEMON_SILENT_TEXT));
+}
+
+#[gpui_kit::test]
 fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_ten_minutes(cx: &mut TestAppContext) {
     let alpha = repo("/path/to/alpha", 0);
     let fake = Rc::new(FakeCommands::default());
@@ -4276,6 +4307,118 @@ fn the_chooser_ticks_no_entry(cx: &mut TestAppContext) {
                 "{program:?}'s entry {ix} is not ticked"
             );
         }
+    }
+}
+
+#[gpui_kit::test]
+fn the_chooser_s_last_line_says_new_agents_get_a_working_copy_of_every_repository(
+    cx: &mut TestAppContext,
+) {
+    let (web, api) = (repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1));
+    // One repository: program items alone; two: program headings over the entries.
+    for (what, repos) in [
+        ("one repository", vec![web.clone()]),
+        ("two", vec![web.clone(), api.clone()]),
+    ] {
+        let fake = Rc::new(FakeCommands::default());
+        let model = with_programs(connected_with(
+            repos,
+            defaults_with(Isolation::Worktree),
+            None,
+        ));
+        let (window, _state) = open_with_commands(cx, model, &fake, None);
+        click(cx, window, NEW_AGENT_PROGRAM_ID);
+        assert_eq!(
+            menu_entry(cx, window, NEW_AGENT_SET_NOTE_ID),
+            Some((NEW_AGENTS_GET_A_SET.to_owned(), false)),
+            "{what}"
+        );
+        assert_eq!(
+            menu_labels(cx, window).last().map(String::as_str),
+            Some(NEW_AGENTS_GET_A_SET),
+            "{what}: the last line, once"
+        );
+        // Wider than the menu's widest (420 px) in one run of its size (`text_xs`): it wraps
+        // inside the menu, on two lines at least.
+        let (line, menu, text_xs) = with_window(cx, window, |window, _| {
+            (
+                window.find(NEW_AGENT_SET_NOTE_ID).bounds(),
+                window.find("popup-menu").bounds(),
+                window.rem_size() * 0.75,
+            )
+        });
+        assert!(
+            line.left() >= menu.left() && line.right() <= menu.right(),
+            "{what}: {line:?} is not inside {menu:?}"
+        );
+        assert!(
+            line.size.height >= text_xs * 2.,
+            "{what}: {line:?} is one line"
+        );
+        click(cx, window, NEW_AGENT_SET_NOTE_ID);
+        assert!(
+            menu_open(cx, window),
+            "{what}: the sentence is not an entry"
+        );
+        assert!(fake.creates.borrow().is_empty(), "{what}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_chooser_says_nothing_of_working_copies_when_new_agents_get_none(cx: &mut TestAppContext) {
+    let git = || vec![repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1)];
+    let plain = || {
+        git()
+            .into_iter()
+            .map(|r| Repo {
+                source_control: None,
+                ..r
+            })
+            .collect::<Vec<_>>()
+    };
+    let docker = AgentDefaults {
+        isolation: IsolationSettings {
+            sandbox: SandboxSettings {
+                default: Some(SandboxKind::DockerSandboxes),
+                ..Default::default()
+            },
+            ..defaults_with(Isolation::Worktree).isolation
+        },
+        ..Default::default()
+    };
+    for (what, model) in [
+        (
+            "a container default",
+            connected_with(git(), defaults_with(Isolation::Container), None),
+        ),
+        (
+            "a Docker Sandboxes default",
+            connected_with(git(), docker, None),
+        ),
+        ("no defaults loaded", connected(vec![], git())),
+        (
+            "no source control",
+            connected_with(plain(), defaults_with(Isolation::Worktree), None),
+        ),
+    ] {
+        let fake = Rc::new(FakeCommands::default());
+        let (window, _state) = open_with_commands(cx, with_programs(model), &fake, None);
+        click(cx, window, NEW_AGENT_PROGRAM_ID);
+        assert!(menu_open(cx, window), "{what}: the chooser opens");
+        assert_eq!(
+            menu_entry(cx, window, NEW_AGENT_SET_NOTE_ID),
+            None,
+            "{what}"
+        );
+        assert!(
+            menu_entry(
+                cx,
+                window,
+                program_repo_choice_id(AgentProgram::ClaudeCode, 0)
+            )
+            .is_some(),
+            "{what}: the entries as before"
+        );
     }
 }
 
