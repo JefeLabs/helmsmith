@@ -75,7 +75,8 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         }),
         created_at: Utc::now(),
     };
-    let (web, api) = (format!("shop-web-{MARK}"), "shop-api".to_owned());
+    let names =
+        ["shop-web", "shop-api", "shop-meta", "shop-docs"].map(|name| format!("{name}-{MARK}"));
     let copy_of = |name: &String| AgentCopy {
         repo_id: RepoId::new(),
         name: name.clone(),
@@ -86,7 +87,7 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         name: format!("Mercury {MARK}"),
         repo_id: repo.id,
         has_set: true,
-        working_copies: vec![copy_of(&web), copy_of(&api)],
+        working_copies: names.iter().map(copy_of).collect(),
         ..agent("Mercury")
     };
     let tools = Rc::new(FakeAgentTools::default());
@@ -100,7 +101,7 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         truncated: false,
     };
     tools.answer_files(mercury.id, "", Ok(folder));
-    let [first, second] = two_answers(&web, &api);
+    let [first, second] = two_answers(&names);
     tools.answer_changes(mercury.id, Ok(first));
     tools.answer_changes(mercury.id, Ok(second));
     let refused = FakeAgentTools::api_error(400, "invalid_path", MARK);
@@ -137,9 +138,10 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
     );
 }
 
-/// Two answers of the copies `web` and `api` and two copies more, each with its path and
-/// base marked, so that each pair of the counts differs in one of them.
-fn two_answers(web: &str, api: &str) -> [AgentChanges; 2] {
+/// Two answers of the agent's four copies, `names`, in its order, each with its name, path
+/// and base marked, so that each pair of the counts differs in one of them.
+fn two_answers(names: &[String; 4]) -> [AgentChanges; 2] {
+    let [web, api, meta, docs] = names.each_ref().map(String::as_str);
     let change = ChangedFile {
         path: format!("src/{MARK}.rs"),
         status: ChangeStatus::Renamed,
@@ -166,16 +168,16 @@ fn two_answers(web: &str, api: &str) -> [AgentChanges; 2] {
             copies: vec![
                 cut(web),
                 copy(api, vec![], CopyState::Gone),
-                copy("shop-meta", vec![], CopyState::Gone),
-                copy("shop-docs", vec![], CopyState::Unreadable),
+                copy(meta, vec![], CopyState::Gone),
+                copy(docs, vec![], CopyState::Unreadable),
             ],
         },
         AgentChanges {
             copies: vec![
                 cut(web),
                 copy(api, vec![], CopyState::TimedOut),
-                copy("shop-meta", vec![], CopyState::TimedOut),
-                copy("shop-docs", vec![change.clone()], CopyState::Read),
+                copy(meta, vec![], CopyState::TimedOut),
+                copy(docs, vec![change.clone()], CopyState::Read),
             ],
         },
     ]

@@ -566,7 +566,7 @@ fn an_agent_with_a_set_draws_a_section_per_copy_and_one_without_draws_as_before(
 }
 
 #[test]
-fn the_title_counts_the_files_of_every_copy_read() {
+fn the_title_counts_the_files_of_every_copy_drawn() {
     let answer = AgentChanges {
         copies: vec![
             copy(
