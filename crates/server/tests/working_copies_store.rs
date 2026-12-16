@@ -599,7 +599,7 @@ fn a_unit_s_folder_name_writes_its_id_with_hyphens() {
 #[tokio::test]
 async fn a_start_copy_is_stored_with_its_agent_and_none_for_one_made_before() {
     let w = World::stored().await.unwrap();
-    // As plans 1 and 2 saved every agent.
+    // As every agent was saved before the start copy.
     let before = agent_row(&w.web_repo, None);
     w.store
         .insert_agent_with_copies(&before, None, &[], &[])

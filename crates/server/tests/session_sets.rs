@@ -421,6 +421,7 @@ async fn a_new_chat_agent_s_program_starts_in_its_own_copy_and_is_given_the_othe
             agent.worktree_path.join("shop-meta")
         ]
     );
+    assert!(req.copies.links_from_set);
 }
 
 #[tokio::test]
@@ -462,4 +463,18 @@ async fn another_copy_whose_folder_is_gone_is_not_given() {
     assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
     assert_eq!(req.copies.add_dirs, [agent.worktree_path.join("shop-ops")]);
     assert!(req.copies.links_from_set);
+}
+
+#[tokio::test]
+async fn a_start_copy_whose_folder_is_gone_is_still_the_turn_s_folder() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+    std::fs::remove_dir_all(agent.worktree_path.join("shop-web")).unwrap();
+
+    let req = fx.first_turn(agent.id).await;
+
+    // Never `worktree/`, which would change the folder a saved session is keyed to.
+    assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
 }
