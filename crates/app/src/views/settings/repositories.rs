@@ -729,11 +729,10 @@ impl RepositoriesSection {
             )
             .into_any_element()
     }
-}
 
-impl Render for RepositoriesSection {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
+    /// The "Add repository" form: how to add one, its path, a clone's address, the path's error,
+    /// and its buttons.
+    fn add_form(&self, paint: &Paint, cx: &Context<Self>) -> impl IntoElement {
         let adding = self.add_slot.is_busy();
         let (path_label, remote) = {
             let meta = self.meta.read(cx);
@@ -753,6 +752,86 @@ impl Render for RepositoriesSection {
             .collect();
         v_flex()
             .w_full()
+            .gap_1p5()
+            .child(caption("Add repository", paint))
+            .child(radio_group(
+                ADD_CHOICES_ID,
+                ADD_CHOICES_LABEL,
+                choices,
+                &self.add_choice_focus,
+                adding,
+                paint,
+                Self::choose_add_choice,
+                Self::step_add_choice,
+                cx,
+            ))
+            .child(
+                Label::new(path_label.clone())
+                    .id(REPO_PATH_LABEL_ID)
+                    .text_xs()
+                    .text_color(paint.muted_foreground),
+            )
+            .child(
+                Input::new(&self.path_input)
+                    .id(REPO_PATH_INPUT_ID)
+                    .aria_label(path_label)
+                    .small()
+                    .disabled(adding),
+            )
+            .when(self.add_choice == AddSourceControl::Clone, |this| {
+                this.child(self.address_block(adding, paint))
+            })
+            .when_some(self.path_error.clone(), |this, text| {
+                this.child(
+                    div()
+                        .id(REPO_PATH_ERROR_ID)
+                        .role(Role::Status)
+                        .test_support()
+                        .aria_label(text.clone())
+                        .text_xs()
+                        .text_color(paint.destructive)
+                        .child(text),
+                )
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .justify_end()
+                    .when(!remote, |this| {
+                        this.child(
+                            Button::new(BROWSE_REPO_ID)
+                                .label("Browse…")
+                                .outline()
+                                .small()
+                                .accessibility_label("Choose a folder")
+                                .disabled(adding || self.browsing.is_some())
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.browse(window, cx)),
+                                ),
+                        )
+                    })
+                    .child(
+                        Button::new(ADD_REPO_ID)
+                            .label(button_label)
+                            .primary()
+                            .small()
+                            .accessibility_label(button_name)
+                            .loading(adding)
+                            .disabled(adding)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.submit_repo(window, cx)),
+                            ),
+                    ),
+            )
+    }
+}
+
+impl Render for RepositoriesSection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let paint = Paint::new(self.appearance.read(cx).native_theme(), cx);
+        v_flex()
+            .w_full()
             .gap_3()
             .child(self.repo_list(&paint, cx))
             .when_some(self.meta_error.clone(), |this, text| {
@@ -767,82 +846,7 @@ impl Render for RepositoriesSection {
                         .child(text),
                 )
             })
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(caption("Add repository", &paint))
-                    .child(radio_group(
-                        ADD_CHOICES_ID,
-                        ADD_CHOICES_LABEL,
-                        choices,
-                        &self.add_choice_focus,
-                        adding,
-                        &paint,
-                        Self::choose_add_choice,
-                        Self::step_add_choice,
-                        cx,
-                    ))
-                    .child(
-                        Label::new(path_label.clone())
-                            .id(REPO_PATH_LABEL_ID)
-                            .text_xs()
-                            .text_color(paint.muted_foreground),
-                    )
-                    .child(
-                        Input::new(&self.path_input)
-                            .id(REPO_PATH_INPUT_ID)
-                            .aria_label(path_label)
-                            .small()
-                            .disabled(adding),
-                    )
-                    .when(self.add_choice == AddSourceControl::Clone, |this| {
-                        this.child(self.address_block(adding, &paint))
-                    })
-                    .when_some(self.path_error.clone(), |this, text| {
-                        this.child(
-                            div()
-                                .id(REPO_PATH_ERROR_ID)
-                                .role(Role::Status)
-                                .test_support()
-                                .aria_label(text.clone())
-                                .text_xs()
-                                .text_color(paint.destructive)
-                                .child(text),
-                        )
-                    })
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .justify_end()
-                            .when(!remote, |this| {
-                                this.child(
-                                    Button::new(BROWSE_REPO_ID)
-                                        .label("Browse…")
-                                        .outline()
-                                        .small()
-                                        .accessibility_label("Choose a folder")
-                                        .disabled(adding || self.browsing.is_some())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.browse(window, cx)
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new(ADD_REPO_ID)
-                                    .label(button_label)
-                                    .primary()
-                                    .small()
-                                    .accessibility_label(button_name)
-                                    .loading(adding)
-                                    .disabled(adding)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.submit_repo(window, cx)
-                                    })),
-                            ),
-                    ),
-            )
+            .child(self.add_form(&paint, cx))
     }
 }
 

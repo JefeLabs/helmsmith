@@ -1278,8 +1278,8 @@ pub fn command_error_text(error: &LinkError) -> String {
     }
 }
 
-/// What the close question says of an agent with a worktree, a set of one working copy among
-/// them: one working copy is one worktree.
+/// What the close question says of an agent with a worktree, a set of one working copy or none
+/// among them: one working copy is one worktree.
 pub const CLOSE_WORKTREE_TEXT: &str =
     "Its chat tab closes and it leaves the list. Its worktree stays on disk.";
 /// What the close question says of an agent with a set of two or more working copies.
@@ -1304,7 +1304,7 @@ pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 
 /// What closing `agent` does, for the close question's text: a container agent's, else by its
 /// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
-/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one.
+/// [`CLOSE_SET_TEXT`] for two or more working copies, [`CLOSE_WORKTREE_TEXT`] for one or none.
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
         return CLOSE_CONTAINER_TEXT;

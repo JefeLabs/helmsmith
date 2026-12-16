@@ -249,3 +249,32 @@ fn a_tick_adds_at_the_end_or_takes_out_and_drops_only_ids_no_row_holds() {
         [api]
     );
 }
+
+#[test]
+fn a_fixed_repository_with_no_row_fixes_nothing() {
+    let (web, api, docs) = (
+        git_repo("/path/to/shop-web"),
+        git_repo("/path/to/shop-api"),
+        plain_repo("/path/to/shop-docs"),
+    );
+    let repos = [web.clone(), api.clone(), docs.clone()];
+    let plain_api = || AlsoWorksInRow {
+        repo: api.id,
+        label: "shop-api".into(),
+        ticked: false,
+        fixed: false,
+    };
+    // A META added without source control has no row.
+    let rows = also_works_in_rows(web.id, &[], &repos, Some(docs.id));
+    assert_eq!(rows, [plain_api()], "a META with no source control");
+    assert_eq!(with_toggled(&[], &rows, docs.id), [] as [RepoId; 0]);
+    // Nor has a META that is not among the runtime's repositories.
+    let elsewhere = RepoId::new();
+    let rows = also_works_in_rows(web.id, &[], &repos, Some(elsewhere));
+    assert_eq!(rows, [plain_api()], "a META not on this runtime");
+    assert_eq!(
+        with_toggled(&[elsewhere, api.id], &rows, elsewhere),
+        [api.id],
+        "its id is dropped, as any id no row holds"
+    );
+}

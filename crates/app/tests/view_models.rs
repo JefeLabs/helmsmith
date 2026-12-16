@@ -3083,6 +3083,14 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
         "a set of one on no branch of its own"
     );
     assert_eq!(
+        close_description(&Agent {
+            working_copies: Vec::new(),
+            ..set.clone()
+        }),
+        CLOSE_WORKTREE_TEXT,
+        "a set with no live working copy"
+    );
+    assert_eq!(
         CLOSE_SET_TEXT,
         "Its chat tab closes and it leaves the list. Its working copies stay on disk."
     );
