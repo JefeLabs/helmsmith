@@ -1456,6 +1456,39 @@ fn a_working_copy_s_folder_is_described_as_one(cx: &mut TestAppContext) {
     assert_eq!(description(cx, 0), None, "Venus has no set");
 }
 
+/// A pin: only a folder at the root is a working copy's, whatever a folder inside a copy is named.
+#[gpui_kit::test]
+fn a_folder_inside_a_working_copy_named_as_another_copy_is_not_described_as_one(
+    cx: &mut TestAppContext,
+) {
+    use EntryKind::{File, Folder};
+    let (w, earth) = World::open_with_set(cx);
+    let description = |cx: &mut TestAppContext, ix: usize| {
+        w.with_window(cx, |window, _| {
+            window
+                .try_find(row(ix))
+                .and_then(|row| row.description().map(str::to_owned))
+        })
+    };
+    let root = listing(&[("shop-web", Folder), ("shop-api", Folder)], false);
+    w.show_files(cx, &earth, root);
+    w.tools.answer_files(
+        earth.id,
+        "shop-api",
+        Ok(listing(&[("shop-web", Folder), ("lib.rs", File)], false)),
+    );
+    w.click(cx, row(1));
+    assert_eq!(w.tools.calls().last(), Some(&files_of(&earth, "shop-api")));
+    assert_eq!(w.rows(cx), ["shop-web", "shop-api", "shop-web", "lib.rs"]);
+    let copy = Some(COPY_FOLDER.to_owned());
+    assert_eq!(description(cx, 1), copy, "shop-api is a working copy");
+    assert_eq!(
+        description(cx, 2),
+        None,
+        "shop-api/shop-web is a folder of it"
+    );
+}
+
 #[gpui_kit::test]
 fn a_hidden_files_panel_reads_nothing(cx: &mut TestAppContext) {
     let w = World::open(cx);

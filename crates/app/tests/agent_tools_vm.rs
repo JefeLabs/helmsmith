@@ -409,12 +409,13 @@ fn a_working_copy_s_folder_is_a_root_folder_named_as_one_of_the_set() {
     assert_eq!(COPY_FOLDER, "Working copy");
 }
 
-/// Earth's working copy `name`, on its agent branch against `main`.
+/// A working copy `name`, on an agent branch against `main`: a copy of Earth's set, or the
+/// one entry of Venus, which has no set.
 fn agent_copy(name: &str) -> AgentCopy {
     AgentCopy {
         repo_id: RepoId::new(),
         name: name.into(),
-        branch: Some("agent/earth-0a1b2c3d".into()),
+        branch: Some("agent/0a1b2c3d".into()),
         base: Some("main".into()),
     }
 }
