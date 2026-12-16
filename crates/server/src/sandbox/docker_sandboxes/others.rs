@@ -32,12 +32,20 @@ pub fn source_of(name: &str) -> PathBuf {
 /// The extra workspace `create` is given for the other repository `name`
 /// whose folder is `repository`: `PATH:/sources/<name>:ro`; `None` when
 /// `repository` is not text or holds `:`, or `name` holds `:` (sbx reads the
-/// colon as the mount's separator).
+/// colon as the mount's separator), or `name` is not one plain part of a
+/// path (empty, `.`, `..`, or holding `/`), which would put the mount or the
+/// clone somewhere else.
 #[must_use]
 pub fn extra_workspace(repository: &Path, name: &str) -> Option<String> {
     let path = repository.to_str()?;
-    if path.contains(':') || name.contains(':') {
+    if path.contains(':') || !usable_name(name) {
         return None;
     }
     Some(format!("{path}:{SANDBOX_SOURCES}/{name}:ro"))
+}
+
+/// Whether `name` can be a copy's place inside: one plain part of a path,
+/// with no `:`.
+pub(super) fn usable_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', ':'])
 }

@@ -1137,4 +1137,41 @@ mod tests {
         assert!(String::from_utf8_lossy(&in_sources.stderr).contains("Read-only file system"));
         assert!(!fake.forbidden_ran());
     }
+
+    #[test]
+    fn a_create_with_a_word_that_is_no_read_only_source_makes_nothing() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let fake = FakeSbx::new(tmp.path());
+        let name = "sa-000000-000000000001";
+        let folder = tmp.path().to_string_lossy().into_owned();
+        for word in [
+            "--clone",
+            "/path/to/shop-api",
+            "/path/to/shop-api:/sources/shop-api",
+            "/path/to/shop-api:/elsewhere/shop-api:ro",
+            "/path/to/shop-api:/sources/:ro",
+        ] {
+            let made = run(
+                &fake,
+                &[
+                    "--no-input",
+                    "create",
+                    "--name",
+                    name,
+                    "--cpus",
+                    "2",
+                    "--memory",
+                    "4096m",
+                    "--skills=off",
+                    "claude",
+                    &folder,
+                    word,
+                ],
+                None,
+            );
+            assert_eq!(made.status.code(), Some(64), "{word}");
+            assert!(!fake.dir().join("sandboxes").join(name).exists(), "{word}");
+        }
+        assert!(fake.running().is_empty());
+    }
 }

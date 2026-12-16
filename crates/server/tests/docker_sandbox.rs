@@ -709,6 +709,14 @@ fn a_set_s_create_gives_each_other_repository_read_only_at_its_source() {
     );
     assert_eq!(extra_workspace(Path::new("/path/to/a:b"), "a"), None);
     assert_eq!(extra_workspace(Path::new("/path/to/ab"), "a:b"), None);
+    // A name that is not one plain part of a path.
+    for name in ["", ".", "..", "a/b", "/a", "a/"] {
+        assert_eq!(
+            extra_workspace(Path::new("/path/to/ab"), name),
+            None,
+            "{name:?}"
+        );
+    }
     assert_eq!(
         inside_clone("shop-api"),
         Path::new("/home/agent/repos/shop-api")
@@ -748,6 +756,188 @@ async fn a_sandbox_with_other_repositories_clones_each_on_its_branch() {
     // The repository on this computer is untouched: no remote, no new ref.
     assert!(!t.git_in(&api, &["config", "--list"]).contains("remote."));
     assert!(t.sbx.running().is_empty());
+    // The calls, exactly: the create with the extra workspace, the primary's
+    // identity and branch, then the other's clone, identity and branch; the stop.
+    let size = SandboxSize {
+        cpus: 4,
+        memory_mib: 8192,
+    };
+    let main = t.git(&["rev-parse", "main"]);
+    let home = Path::new("/home/agent");
+    let inside = Path::new("/home/agent/repos/shop-api");
+    let extra = format!("{}:/sources/shop-api:ro", api.display());
+    let asked: Vec<Vec<String>> = t.sbx.calls().into_iter().map(|call| call.args).collect();
+    assert_eq!(
+        asked,
+        [
+            create_args(&name, &t.repo, true, size, &[extra]),
+            git_args(&name, &t.repo, &["config", "user.name", "Test User"]),
+            git_args(
+                &name,
+                &t.repo,
+                &["config", "user.email", "test@example.invalid"]
+            ),
+            git_args(&name, &t.repo, &["switch", "-c", BRANCH, &main]),
+            git_args(
+                &name,
+                home,
+                &["clone", "/sources/shop-api", "/home/agent/repos/shop-api"]
+            ),
+            git_args(&name, inside, &["config", "user.name", "Test User"]),
+            git_args(
+                &name,
+                inside,
+                &["config", "user.email", "test@example.invalid"]
+            ),
+            git_args(&name, inside, &["switch", "-C", BRANCH, &api_main]),
+            stop_args(&name),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn another_repository_checked_out_on_the_unit_s_branch_is_cloned_at_its_start() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    // The person's own checkout is on the unit's branch, one commit past main:
+    // the fresh clone already has that branch.
+    t.git_in(&api, &["switch", BRANCH]);
+    t.git_in(&api, &["commit", "--allow-empty", "-m", "ahead"]);
+    let agent = t.set_agent(&[("shop-api", &api)]);
+    make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .unwrap_or_else(|e| panic!("the sandbox was not made: {e:?}"));
+    let name = sandbox_name(&t.paths.home, agent.id);
+    let clone = t.sbx.repos_of(&name).join("shop-api");
+    assert_eq!(
+        t.git_in(&clone, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        BRANCH
+    );
+    assert_eq!(
+        t.git_in(&clone, &["rev-parse", "HEAD"]),
+        t.git_in(&api, &["rev-parse", "main"])
+    );
+}
+
+#[tokio::test]
+async fn a_folder_agent_is_given_no_other_repository() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    let folder = t._dir.path().join("notes");
+    std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("no folder: {e}"));
+    let mut agent = t.folder_agent(&folder);
+    agent.others = t.set_agent(&[("shop-api", &api)]).others;
+    make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .unwrap_or_else(|e| panic!("the sandbox was not made: {e:?}"));
+    let name = sandbox_name(&t.paths.home, agent.id);
+    let size = SandboxSize {
+        cpus: 4,
+        memory_mib: 8192,
+    };
+    let asked: Vec<Vec<String>> = t.sbx.calls().into_iter().map(|call| call.args).collect();
+    assert_eq!(
+        asked,
+        [
+            create_args(&name, &folder, false, size, &[]),
+            stop_args(&name)
+        ]
+    );
+    let file = state::read(&t.paths, agent.id)
+        .await
+        .unwrap_or_else(|| panic!("no file for the agent"));
+    assert!(file.others.is_empty());
+}
+
+#[tokio::test]
+async fn another_repository_is_checked_as_the_agent_s_own_is() {
+    // One that borrows another repository's objects.
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    let info = api.join(".git/objects/info");
+    std::fs::create_dir_all(&info).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(info.join("alternates"), "/path/to/other/objects\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let agent = t.set_agent(&[("shop-api", &api)]);
+    let refused = make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a repository that borrows objects was accepted"));
+    assert_eq!(refused.code, SandboxCode::SetupFailed);
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes could not set up this agent: this repository borrows another repository's objects."
+    );
+    assert!(t.sbx.calls().is_empty());
+    assert!(state::read(&t.paths, agent.id).await.is_none());
+
+    // One that is a linked worktree, whose git folder the mount would not hold.
+    let t = T::with_repo();
+    let docs = t.with_other_repo("shop-docs");
+    let linked = t._dir.path().join("repos/shop-docs-side");
+    t.git_in(
+        &docs,
+        &["worktree", "add", "-b", "side", &linked.to_string_lossy()],
+    );
+    let agent = t.set_agent(&[("shop-docs", &linked)]);
+    let refused = make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a linked worktree was accepted"));
+    assert_eq!(refused.code, SandboxCode::FolderRefused);
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes cannot guard this folder: it is a linked worktree, whose git folder is outside it. Choose the worktree isolation for this repository."
+    );
+    assert!(t.sbx.calls().is_empty());
+    assert!(state::read(&t.paths, agent.id).await.is_none());
+}
+
+#[tokio::test]
+async fn the_sources_inside_a_sandbox_are_never_written() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    let agent = t.set_agent(&[("shop-api", &api)]);
+    make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .unwrap_or_else(|e| panic!("the sandbox was not made: {e:?}"));
+    let name = sandbox_name(&t.paths.home, agent.id);
+    let refs = || t.git_in(&api, &["for-each-ref", "--format=%(refname) %(objectname)"]);
+    let before = refs();
+    let exec = |work: &str, git: &[&str]| {
+        std::process::Command::new(t.sbx.file())
+            .args(["--no-input", "exec", "-w", work, name.as_str(), "--", "git"])
+            .args(git)
+            .output()
+            .unwrap_or_else(|e| panic!("the stand-in did not start: {e}"))
+    };
+    let inside = "/home/agent/repos/shop-api";
+    // The clone's origin is the read-only mount, as git inside records it.
+    let origin = exec(inside, &["config", "remote.origin.url"]);
+    assert_eq!(
+        String::from_utf8_lossy(&origin.stdout).trim(),
+        "/sources/shop-api"
+    );
+    // A fetch from it reads.
+    assert_eq!(exec(inside, &["fetch", "origin"]).status.code(), Some(0));
+    // A push to it, and a commit in it, are refused.
+    let mut commit = IDENTITY.to_vec();
+    commit.extend(["commit", "--allow-empty", "-m", "inside"]);
+    assert_eq!(exec(inside, &commit).status.code(), Some(0));
+    let pushed = exec(inside, &["push", "origin", "HEAD:refs/heads/pushed"]);
+    assert_eq!(pushed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&pushed.stderr).contains("Read-only file system"));
+    let mut written = vec!["-C", "/sources/shop-api"];
+    written.extend(IDENTITY);
+    written.extend(["commit", "--allow-empty", "-m", "written"]);
+    let committed = exec("/home/agent", &written);
+    assert_eq!(committed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&committed.stderr).contains("Read-only file system"));
+    assert_eq!(
+        refs(),
+        before,
+        "the repository on this computer was written"
+    );
 }
 
 #[tokio::test]
@@ -771,7 +961,10 @@ async fn a_clone_that_fails_undoes_the_whole_sandbox() {
     let agent = t.set_agent(&[("shop-api", &api)]);
     t.sbx.set("clone-fail", "shop-api");
     let refused = make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent).await;
-    assert!(refused.is_err());
+    assert_eq!(
+        refused.err().map(|refusal| refusal.sentence).as_deref(),
+        Some("Docker Sandboxes could not set up this agent: shop-api could not be copied into its sandbox.")
+    );
     let name = sandbox_name(&t.paths.home, agent.id);
     assert_eq!(t.sbx.calls_named("rm").last().unwrap().args, rm_args(&name));
     assert!(state::read(&t.paths, agent.id).await.is_none());

@@ -26,7 +26,7 @@ use crate::engine::container::Identity;
 use crate::git::{HostGit, Unguarded};
 use crate::repo_lock::RepoLocks;
 use crate::sandbox::record::home_as_tilde;
-use crate::sandbox::{SandboxCode, SandboxRefusal, SandboxedAgent};
+use crate::sandbox::{OtherRepo, SandboxCode, SandboxRefusal, SandboxedAgent};
 
 /// The most CPUs a sandbox is given.
 pub const SBX_MAX_CPUS: usize = 4;
@@ -198,6 +198,9 @@ pub(super) const BORROWS_OBJECTS: &str = "this repository borrows another reposi
 /// given as an extra workspace.
 const COLON_IN_PATH: &str =
     "a repository's folder has a colon in its path, which Docker Sandboxes cannot be given";
+/// What is said of another repository of the set whose clone or branch could
+/// not be made inside: its copy's name, never a path or what git said.
+const NOT_COPIED: &str = "{name} could not be copied into its sandbox";
 const LINKED_WORKTREE: &str = "Docker Sandboxes cannot guard this folder: it is a linked worktree, whose git folder is outside it. Choose the worktree isolation for this repository.";
 
 /// The refusal of a making: `Docker Sandboxes could not set up this agent:
@@ -246,14 +249,27 @@ pub(super) fn exited_zero(answer: &Result<SbxOutput, SbxCallError>) -> bool {
     matches!(answer, Ok(out) if out.code == Some(0))
 }
 
-/// One agent's making: `extras` are its other repositories' extra
+/// One agent's making: `others` are its other repositories (a worktree
+/// agent's alone; none for a folder agent) and `extras` their extra
 /// workspaces, in the set's order.
 struct Making<'a> {
     file: &'a Path,
     config: &'a SbxConfig,
     agent: &'a SandboxedAgent,
     name: String,
+    others: &'a [OtherRepo],
     extras: Vec<String>,
+}
+
+/// A branch to make in one of the sandbox's copies: the copy's folder inside,
+/// the branch, the commit it is made at, the switch's flag, and the line a
+/// failed step says.
+struct Branching<'a> {
+    folder: &'a Path,
+    branch: &'a str,
+    from: &'a str,
+    switch: &'a str,
+    failed: &'a str,
 }
 
 impl Making<'_> {
@@ -281,7 +297,6 @@ impl Making<'_> {
     async fn write_file(&self, last_fetch: Option<String>) -> Result<(), SandboxRefusal> {
         let worktree = self.agent.branch.is_some();
         let others = self
-            .agent
             .others
             .iter()
             .map(|other| OtherFile {
@@ -332,7 +347,15 @@ impl Making<'_> {
         if let Some((host, from)) = worktree {
             let (name, email) = host.identity().await.unwrap_or((None, None));
             let identity = Identity::or_default(name, email);
-            self.branch_in_clone(&identity, from).await?;
+            let branch = self.agent.branch.as_deref().unwrap_or_default();
+            let own = Branching {
+                folder: &self.agent.repository,
+                branch,
+                from,
+                switch: "-c",
+                failed: BRANCH_NOT_MADE,
+            };
+            self.identity_and_branch(&identity, &own).await?;
             self.clone_others(&identity).await?;
         }
         let stopped = self.call(stop_args(&self.name), SBX_CALL_FOR).await;
@@ -343,60 +366,65 @@ impl Making<'_> {
         }
     }
 
-    /// In the running clone: the person's identity, which sbx gives it none
-    /// of, then the agent's branch at the commit it was made at.
-    async fn branch_in_clone(&self, identity: &Identity, from: &str) -> Result<(), String> {
-        let branch = self.agent.branch.as_deref().unwrap_or_default();
-        self.identity_and_branch(&self.agent.repository, identity, branch, from)
-            .await
-    }
-
     /// For each other repository, in order: its read-only source cloned
     /// inside, then in that clone the person's identity and the unit's branch
-    /// at the commit it is at on this computer. The sources are read-only, so
-    /// no lock is taken.
+    /// at the commit it is at on this computer (`switch -C`: the fresh clone
+    /// already has the branch when the source's checkout is on it). A failed
+    /// step says the copy's name alone. The sources are read-only, so no lock
+    /// is taken.
     async fn clone_others(&self, identity: &Identity) -> Result<(), String> {
-        for other in &self.agent.others {
+        for other in self.others {
+            let failed = NOT_COPIED.replace("{name}", &other.name);
             let (source, inside) = (source_of(&other.name), inside_clone(&other.name));
             let (from, to) = (source.to_string_lossy(), inside.to_string_lossy());
             let git = ["clone", from.as_ref(), to.as_ref()];
-            self.git_step(Path::new(SANDBOX_HOME), &git).await?;
-            self.identity_and_branch(&inside, identity, &other.branch, &other.start)
+            self.git_step(Path::new(SANDBOX_HOME), &git, SBX_CREATE_FOR, &failed)
+                .await?;
+            let theirs = Branching {
+                folder: &inside,
+                branch: &other.branch,
+                from: &other.start,
+                switch: "-C",
+                failed: &failed,
+            };
+            self.identity_and_branch(identity, &theirs).await?;
+        }
+        Ok(())
+    }
+
+    /// In the sandbox's copy at `at.folder`: the person's identity, which sbx
+    /// gives it none of, then `at.branch` made at `at.from` and switched to.
+    async fn identity_and_branch(
+        &self,
+        identity: &Identity,
+        at: &Branching<'_>,
+    ) -> Result<(), String> {
+        let steps: [Vec<&str>; 3] = [
+            vec!["config", "user.name", &identity.name],
+            vec!["config", "user.email", &identity.email],
+            vec!["switch", at.switch, at.branch, at.from],
+        ];
+        for git in &steps {
+            self.git_step(at.folder, git, SBX_CALL_FOR, at.failed)
                 .await?;
         }
         Ok(())
     }
 
-    /// In the sandbox's copy at `folder`: the person's identity, then
-    /// `branch` made at `from` and switched to.
-    async fn identity_and_branch(
+    /// One git command in the sandbox, run in `folder` with its hooks off,
+    /// within `timeout`; a failure is `failed`.
+    async fn git_step(
         &self,
         folder: &Path,
-        identity: &Identity,
-        branch: &str,
-        from: &str,
+        git: &[&str],
+        timeout: Duration,
+        failed: &str,
     ) -> Result<(), String> {
-        let steps: [Vec<&str>; 3] = [
-            vec!["config", "user.name", &identity.name],
-            vec!["config", "user.email", &identity.email],
-            vec!["switch", "-c", branch, from],
-        ];
-        for git in &steps {
-            self.git_step(folder, git).await?;
-        }
-        Ok(())
-    }
-
-    /// One git command in the sandbox, run in `folder` with its hooks off; a
-    /// failure is [`BRANCH_NOT_MADE`].
-    async fn git_step(&self, folder: &Path, git: &[&str]) -> Result<(), String> {
-        let answer = self
-            .call(git_args(&self.name, folder, git), SBX_CALL_FOR)
-            .await;
+        let answer = self.call(git_args(&self.name, folder, git), timeout).await;
         if exited_zero(&answer) {
             Ok(())
         } else {
-            Err(BRANCH_NOT_MADE.to_owned())
+            Err(failed.to_owned())
         }
     }
 
@@ -454,21 +482,35 @@ async fn open_guarded(config: &SbxConfig, repository: &Path) -> Result<HostGit, 
     }
 }
 
-/// The extra workspace of each of the agent's other repositories, in order:
-/// one whose folder is not text, or that sbx cannot be given, refuses the
-/// making before anything is made.
-fn extras_of(agent: &SandboxedAgent) -> Result<Vec<String>, SandboxRefusal> {
-    agent
-        .others
+/// The extra workspace of each of `others`, in order: one whose folder is not
+/// text or holds a colon, or whose copy's name cannot be a place inside,
+/// refuses the making before anything is made.
+fn extras_of(others: &[OtherRepo]) -> Result<Vec<String>, SandboxRefusal> {
+    others
         .iter()
         .map(|other| {
-            if other.repository.to_str().is_none() {
+            let Some(path) = other.repository.to_str() else {
                 return Err(setup_failed(NOT_TEXT));
+            };
+            if path.contains(':') {
+                return Err(setup_failed(COLON_IN_PATH));
             }
-            extra_workspace(&other.repository, &other.name)
-                .ok_or_else(|| setup_failed(COLON_IN_PATH))
+            // A name no making gives: the sentence names nothing.
+            extra_workspace(&other.repository, &other.name).ok_or_else(|| setup_failed(""))
         })
         .collect()
+}
+
+/// Each of `others` is checked as the agent's own repository is, before
+/// anything is made: a linked worktree (whose git folder the mount would not
+/// hold), a git that cannot be guarded, or borrowed objects refuse the making
+/// with the same lines.
+async fn check_others(config: &SbxConfig, others: &[OtherRepo]) -> Result<(), SandboxRefusal> {
+    for other in others {
+        refuse_a_linked_worktree(&other.repository).await?;
+        open_guarded(config, &other.repository).await?;
+    }
+    Ok(())
 }
 
 /// Makes the agent's sandbox and leaves it stopped: a clone of the
@@ -478,17 +520,18 @@ fn extras_of(agent: &SandboxedAgent) -> Result<Vec<String>, SandboxRefusal> {
 /// that removal answered 0 or sbx's list no longer holds the sandbox;
 /// otherwise the file stays for the start sweep.
 ///
-/// Each other repository of the agent's set is given read-only as an extra
-/// workspace and, once the agent's branch is in its clone, cloned inside on
-/// the unit's branch, with the same identity.
+/// Each other repository of a worktree agent's set is checked as its own is,
+/// given read-only as an extra workspace and, once the agent's branch is in
+/// its clone, cloned inside on the unit's branch, with the same identity. A
+/// folder agent is given none.
 ///
 /// A worktree agent's `create`, its steps in the clones and its `stop` are one
 /// hold of its own repository's lock, which the making waits for.
 ///
 /// # Errors
-/// `FolderRefused` for a folder that is a linked worktree; `SetupFailed` for
-/// a folder or repository whose path is not valid text, another repository
-/// whose folder holds a colon, a worktree agent
+/// `FolderRefused` for a folder, or another repository, that is a linked
+/// worktree; `SetupFailed` for a folder or repository whose path is not valid
+/// text, another repository whose folder holds a colon, a worktree agent
 /// whose work could not come back (off macOS, or with no home folder), a
 /// repository whose git cannot be guarded or that borrows another's objects,
 /// a file that cannot be written, or a step of sbx that fails.
@@ -498,12 +541,20 @@ pub async fn make_sandbox(
     locks: &RepoLocks,
     agent: &SandboxedAgent,
 ) -> Result<(), SandboxRefusal> {
+    // Only a worktree agent has other repositories: a folder agent's sandbox
+    // mounts its folder alone.
+    let others: &[OtherRepo] = if agent.branch.is_some() {
+        &agent.others
+    } else {
+        &[]
+    };
     let making = Making {
         file,
         config,
         agent,
         name: sandbox_name(&config.paths.home, agent.id),
-        extras: extras_of(agent)?,
+        others,
+        extras: extras_of(others)?,
     };
     // The folder sbx is given: a path that is not text would be changed in
     // sbx's words, so it is refused before anything is made.
@@ -528,6 +579,7 @@ pub async fn make_sandbox(
         return Err(setup_failed(why_no_words(config.system, home)));
     }
     let host = open_guarded(config, &agent.repository).await?;
+    check_others(config, others).await?;
     let last_fetch = match host.branch_commit(branch).await {
         Ok(Some(commit)) => commit,
         Ok(None) => return Err(setup_failed(BRANCH_NOT_HERE)),

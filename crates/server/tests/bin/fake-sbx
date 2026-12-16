@@ -30,9 +30,9 @@
 #                  (a real `git clone` of it, borrowing its objects, with no
 #                  identity); for a folder sandbox `folder` (the path).
 #                  `extras`: the words `create` was given after the primary
-#                  folder, one a line (an extra workspace each); for each
-#                  `PATH:/sources/<name>:ro` among them, `sources/<name>`
-#                  holding PATH. `repos/<name>`: a clone made inside at
+#                  folder, one a line, each `PATH:/sources/<name>:ro` (any
+#                  other word fails the create with 64, making nothing); for
+#                  each, `sources/<name>` holding PATH. `repos/<name>`: a clone made inside at
 #                  `/home/agent/repos/<name>`; `home`: `/home/agent`
 #   clone-fail     a copy's name: an `exec … git … clone` of `/sources/<name>`
 #                  prints `fatal: refused` and exits 128, cloning nothing
@@ -102,9 +102,15 @@
 #   the clone (W the host repository's path) or in the folder, or, with W
 #   mapped, in `repos/<name>` (W `/home/agent/repos/<name>`) or `home` (W
 #   `/home/agent`); an argument `/sources/<name>` is given git as the PATH
-#   recorded for it, and one `/home/agent/repos/<name>` as its mapped folder.
-#   A W under `/sources`, or a `clone` into it, is a write there: it says
-#   `Read-only file system` and exits 1. An exec starts a stopped sandbox,
+#   recorded for it, and one `/home/agent/repos/<name>` as its mapped folder;
+#   a remote whose address is `/sources/<name>` is read from PATH (git's
+#   `insteadOf`). A clone from `/sources/<name>` keeps that as its origin, as
+#   git inside records it. The mount is read-only: a W, `-C`, `--git-dir` or
+#   `--work-tree` under `/sources`, a `clone` into it, a `push` to a remote
+#   there (by its place or its remote's address), or any subcommand but
+#   `clone` (as its source), `fetch`, `ls-remote`, `rev-parse`, `log`,
+#   `cat-file` and `show` that names a place there, says `Read-only file
+#   system` and exits 1, PATH never written. An exec starts a stopped sandbox,
 #   saying so on stderr. Real git runs on local
 #   folders only, with no system file, no global one and a home of its own.
 #   hang           holds a subcommand word (`--version`, `diagnose`, `policy`,
@@ -194,6 +200,11 @@ case $2 in
   secret|policy) word="$2 $3" ;;
 esac
 holds() { [ -s "$dir/$1" ] && [ "$(cat "$dir/$1")" = "$2" ]; }
+# A write under /sources, which sbx mounts read-only.
+read_only() {
+  echo "fatal: cannot write in $1: Read-only file system" >&2
+  exit 1
+}
 if holds hang "$word" || holds hang "$2"; then
   sleep 600 &
   printf '%s\n' "$!" > "$dir/hang.child.pid"
@@ -296,17 +307,26 @@ create_sandbox() {
     fi
     exit "$code"
   fi
+  # Each word after the primary folder must be a read-only source.
+  for extra in "$@"; do
+    spec=${extra%:ro}
+    source_name=${spec##*:/sources/}
+    case $extra in
+      ?*:/sources/?*:ro) ;;
+      *) echo "fake-sbx: create: unexpected $extra" >&2; exit 64 ;;
+    esac
+    case $source_name in
+      */*|*:*|.|..) echo "fake-sbx: create: unexpected $extra" >&2; exit 64 ;;
+    esac
+  done
   mkdir -p "$sandboxes/$name"
   : > "$sandboxes/$name/extras"
   for extra in "$@"; do
     printf '%s\n' "$extra" >> "$sandboxes/$name/extras"
-    case $extra in
-      *:/sources/*:ro)
-        spec=${extra%:ro}
-        source_name=${spec##*:/sources/}
-        mkdir -p "$sandboxes/$name/sources"
-        printf '%s\n' "${spec%:/sources/*}" > "$sandboxes/$name/sources/$source_name" ;;
-    esac
+    spec=${extra%:ro}
+    source_name=${spec##*:/sources/}
+    mkdir -p "$sandboxes/$name/sources"
+    printf '%s\n' "${spec%:/sources/*}" > "$sandboxes/$name/sources/$source_name"
   done
   if [ "$clone" = true ]; then
     g clone --quiet --no-hardlinks "$path" "$sandboxes/$name/clone" || {
@@ -434,9 +454,7 @@ exec_in_sandbox() {
     echo "✓ sandbox $name — started" >&2
   fi
   case $work_in in
-    /sources|/sources/*)
-      echo "fatal: cannot write in $work_in: Read-only file system" >&2
-      exit 1 ;;
+    /sources|/sources/*) read_only "$work_in" ;;
     /home/agent/repos/?*)
       work=$sandboxes/$name/repos/${work_in#/home/agent/repos/} ;;
     /home/agent)
@@ -464,11 +482,22 @@ exec_in_sandbox() {
   [ "$1" = claude ] && run_claude "$@"
   [ "$1" = git ] || { echo "fake-sbx: this exec is not faked" >&2; exit 64; }
   shift
-  # The git subcommand is the first word that is not a `-c` pair.
-  sub=; skip=false
+  # The git subcommand is the first word that is not an option (a `-c` or
+  # `-C` pair, or a `--name=value`). A git folder or work tree under /sources
+  # is written there, which the mount refuses.
+  sub=; skip=
   for a in "$@"; do
-    if [ "$skip" = true ]; then skip=false; continue; fi
-    case $a in -c) skip=true ;; *) sub=$a; break ;; esac
+    if [ -n "$skip" ]; then
+      [ "$skip" = -C ] && case $a in /sources|/sources/*) read_only "$a" ;; esac
+      skip=; continue
+    fi
+    case $a in
+      -c|-C) skip=$a ;;
+      --git-dir=/sources|--git-dir=/sources/*|--work-tree=/sources|--work-tree=/sources/*)
+        read_only "${a#*=}" ;;
+      -*) ;;
+      *) sub=$a; break ;;
+    esac
   done
   if code=$(number_of exec-git-exit); then
     echo "error: could not run git" >&2
@@ -485,17 +514,45 @@ exec_in_sandbox() {
     cat "$dir/exec-git-out-$sub"
     exit 0
   fi
-  if [ "$sub" = clone ]; then
-    last=
-    for a in "$@"; do last=$a; done
-    case $last in
-      /sources|/sources/*)
-        echo "fatal: could not create work tree dir '$last': Read-only file system" >&2
-        exit 1 ;;
+  # The words after the subcommand: the last one, the first that is no
+  # option, and any under /sources.
+  last=; target=; source_word=; past=false
+  for a in "$@"; do
+    if [ "$past" = true ]; then
+      last=$a
+      case $a in -*) ;; *) [ -n "$target" ] || target=$a ;; esac
+      case $a in /sources|/sources/*) source_word=$a ;; esac
+    elif [ "$a" = "$sub" ]; then
+      past=true
+    fi
+  done
+  # Only a read may name a place under /sources; a clone may only read one.
+  if [ -n "$source_word" ]; then
+    case $sub in
+      clone)
+        case $last in /sources|/sources/*) read_only "$last" ;; esac ;;
+      fetch|ls-remote|rev-parse|log|cat-file|show) ;;
+      *) read_only "$source_word" ;;
     esac
+  fi
+  # A push writes its remote: one under /sources, by its place or its
+  # remote's address, is refused.
+  if [ "$sub" = push ]; then
+    [ -n "$target" ] || target=origin
+    case $target in
+      /sources|/sources/*) read_only "$target" ;;
+      */*) ;;
+      *)
+        url=$(g -C "$work" config --get "remote.$target.url" 2>/dev/null)
+        case $url in /sources|/sources/*) read_only "$url" ;; esac ;;
+    esac
+  fi
+  clone_source=; clone_into=
+  if [ "$sub" = clone ]; then
     for a in "$@"; do
       case $a in
         /sources/?*)
+          clone_source=$a
           if holds clone-fail "${a#/sources/}"; then
             echo "fatal: refused" >&2
             exit 128
@@ -517,11 +574,25 @@ exec_in_sandbox() {
         mkdir -p "$sandboxes/$name/repos"
         a=$sandboxes/$name/repos/${a#/home/agent/repos/} ;;
     esac
+    clone_into=$a
     set -- "$@" "$a"
   done
   shift "$count"
+  # A remote whose address is under /sources is read from the folder that
+  # stands for it.
+  if [ -d "$sandboxes/$name/sources" ]; then
+    for recorded in "$sandboxes/$name/sources"/*; do
+      [ -f "$recorded" ] || continue
+      set -- -c "url.$(cat "$recorded").insteadOf=/sources/$(basename "$recorded")" "$@"
+    done
+  fi
   g -C "$work" "$@"
-  exit $?
+  status=$?
+  # git inside records the mount as the clone's origin.
+  if [ "$status" = 0 ] && [ -n "$clone_source" ]; then
+    g -C "$clone_into" config remote.origin.url "$clone_source"
+  fi
+  exit $status
 }
 
 case $2 in
