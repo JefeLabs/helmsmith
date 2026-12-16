@@ -1109,7 +1109,7 @@ mod tests {
     }
 
     #[test]
-    fn extra_workspaces_are_recorded_and_their_sources_are_never_written() {
+    fn extra_mounts_are_recorded_and_their_sources_are_never_written() {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
         let fake = FakeSbx::new(tmp.path());
         let name = "sa-000000-000000000001";

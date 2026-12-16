@@ -1276,7 +1276,7 @@ The adapter learns to make a sandbox with other repositories when its agent name
   #[must_use] pub fn source_of(name: &str) -> PathBuf;      // /sources/<name>
   /// `PATH:/sources/<name>:ro`; `None` when `repository` is not text or holds `:`, or `name`
   /// holds `:` (sbx reads the colon as the mount's separator).
-  #[must_use] pub fn extra_workspace(repository: &Path, name: &str) -> Option<String>;
+  #[must_use] pub fn extra_mount(repository: &Path, name: &str) -> Option<String>;
   // create.rs
   pub fn create_args(name: &str, folder: &Path, clone: bool, size: SandboxSize, extras: &[String]) -> Vec<String>;
   ```
@@ -1288,7 +1288,7 @@ The adapter learns to make a sandbox with other repositories when its agent name
 #[test]
 fn a_set_s_create_gives_each_other_repository_read_only_at_its_source() {
     let size = SandboxSize { cpus: 4, memory_mib: 8192 };
-    let extras = vec![extra_workspace(Path::new("/path/to/shop-api"), "shop-api").unwrap()];
+    let extras = vec![extra_mount(Path::new("/path/to/shop-api"), "shop-api").unwrap()];
     assert_eq!(
         create_args("sa-0a1b2c-0123456789ab", Path::new("/path/to/shop-web"), true, size, &extras),
         words(&["create", "--name", "sa-0a1b2c-0123456789ab", "--cpus", "4", "--memory", "8192m",
@@ -1298,8 +1298,8 @@ fn a_set_s_create_gives_each_other_repository_read_only_at_its_source() {
     assert_eq!(create_args("sa-0a1b2c-0123456789ab", Path::new("/path/to/shop-web"), true, size, &[]),
         words(&["create", "--name", "sa-0a1b2c-0123456789ab", "--cpus", "4", "--memory", "8192m",
                 "--skills=off", "--clone", "claude", "/path/to/shop-web"]));
-    assert_eq!(extra_workspace(Path::new("/path/to/a:b"), "a"), None);
-    assert_eq!(extra_workspace(Path::new("/path/to/ab"), "a:b"), None);
+    assert_eq!(extra_mount(Path::new("/path/to/a:b"), "a"), None);
+    assert_eq!(extra_mount(Path::new("/path/to/ab"), "a:b"), None);
     assert_eq!(inside_clone("shop-api"), Path::new("/home/agent/repos/shop-api"));
     assert_eq!(source_of("shop-api"), Path::new("/sources/shop-api"));
 }
@@ -1377,7 +1377,7 @@ fn a_file_with_others_prints_their_count_only() {
 
 - [ ] **Step 3: Run them to see them fail.**
 
-- [ ] **Step 4: Implement.** `create_args` appends `extras` after the folder. `make_sandbox`: every other's `extra_workspace` is made first (a `None` refuses with the Texts line, nothing made); `write_file` writes `others` (each `last_fetch: Some(start)`); `Making::run` gives `create` the extras and, after the primary's `branch_in_clone`, for each other in order: `clone` of `source_of(name)` into `inside_clone(name)` (run with `-w /home/agent`, through `git_args`, so hooks stay off), then in the clone the person's identity and `switch -c <branch> <start>`; any failure is that step's line, and `finish` undoes the sandbox as today. The primary's steps and lock do not change; the clones take no lock (the sources are read-only).
+- [ ] **Step 4: Implement.** `create_args` appends `extras` after the folder. `make_sandbox`: every other's `extra_mount` is made first (a `None` refuses with the Texts line, nothing made); `write_file` writes `others` (each `last_fetch: Some(start)`); `Making::run` gives `create` the extras and, after the primary's `branch_in_clone`, for each other in order: `clone` of `source_of(name)` into `inside_clone(name)` (run with `-w /home/agent`, through `git_args`, so hooks stay off), then in the clone the person's identity and `switch -c <branch> <start>`; any failure is that step's line, and `finish` undoes the sandbox as today. The primary's steps and lock do not change; the clones take no lock (the sources are read-only).
 
 - [ ] **Step 5: Run them to see them pass**, then `cargo test -p smithagents-server --test docker_sandbox --test sandboxed_agents`.
 
@@ -2624,7 +2624,7 @@ Each says what, why, and what it costs if wrong.
 - **P16. The Docker Sandboxes adapter is built first and stays dormant** until Task 8 names other repositories, so no task leaves a half-wired agent. COST IF WRONG: none.
 - **P17. The panels' guard is built before the agents it guards.** It triggers for a unit any container or Strands Box agent row (open or closed) belongs to; Task 11 makes the first such units and Task 12 opens the panels on it, so Task 10 pins it with rows a test writes. COST IF WRONG: none.
 - **P18. The inside places are R-M4's:** `/home/agent/repos/<name>` and `/sources/<name>`. COST IF WRONG: two constants.
-- **P19. A repository whose path holds `:` cannot be a Docker Sandboxes extra workspace** (`PATH:TARGET:ro` would read it two ways): the making is refused with its line. A copy's name holding `:` is refused too, earlier: `extra_workspace` gives none for it, and a Docker Sandboxes start whose set holds one is refused by name with `repository_unusable` before anything is made (the coordinator's ruling); the naming rule of copies on this computer does not change. COST IF WRONG: such a repository refused where sbx could have taken it.
+- **P19. A repository whose path holds `:` cannot be a Docker Sandboxes extra workspace** (`PATH:TARGET:ro` would read it two ways): the making is refused with its line. A copy's name holding `:` is refused too, earlier: `extra_mount` gives none for it, and a Docker Sandboxes start whose set holds one is refused by name with `repository_unusable` before anything is made (the coordinator's ruling); the naming rule of copies on this computer does not change. COST IF WRONG: such a repository refused where sbx could have taken it.
 - **P20. A Docker Sandboxes set gets no gathered deny rules.** Its copies' settings are in the sandbox, which the daemon does not read; its program is given each other clone as `--add-dir`. COST IF WRONG: the other repositories' deny rules missing inside a sandbox, which guards this computer anyway.
 - **P21. Docker Sandboxes agents' panels stay unavailable,** as decision 366 keeps them. COST IF WRONG: none.
 - **P22 (accepted). The guard reads no attributes rather than switching drivers off one by one.** `--attr-source` with the empty tree, no attributes file of the person or the system, the repository's `info/attributes` refused when it holds anything, `--no-ext-diff --no-textconv` and no LFS smudge: with no attributes, no filter, diff driver or text conversion is chosen, whatever configuration defines. A git older than 2.40 refuses a guarded read. COST IF WRONG: a guarded unit's panels read as unreadable on an old git; and with no attributes read, a file whose line endings or Git LFS pointer the attributes would convert may show as changed in Changed files of a guarded unit. Task 10's Step 1 checks these git facts in a scratch repository first and reports them; if one fails, the coordinator rules before the commit; the tests pin the outcome either way.

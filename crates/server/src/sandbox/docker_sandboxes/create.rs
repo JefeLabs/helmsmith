@@ -17,7 +17,7 @@ use smithagents_core::limits::MemoryReading;
 use super::back::{upload_pack_command, why_no_words, NOT_TEXT};
 use super::env::SbxConfig;
 use super::name::{is_sandbox_name, sandbox_name};
-use super::others::{extra_workspace, inside_clone, source_of, SANDBOX_HOME};
+use super::others::{extra_mount, inside_clone, source_of, SANDBOX_HOME};
 use super::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, SbxOutput, SBX_CALL_FOR, SBX_CREATE_FOR,
 };
@@ -68,7 +68,7 @@ pub fn sandbox_size(cpus: Option<usize>, memory: Option<MemoryReading>) -> Sandb
 }
 
 /// `create`: a clone of the repository `folder` (`clone`), or the agent's
-/// folder itself, then the extra workspaces `extras` in order.
+/// folder itself, then the extra mounts `extras` in order.
 #[must_use]
 pub fn create_args(
     name: &str,
@@ -195,7 +195,7 @@ const FILE_NOT_WRITTEN: &str = "its file could not be written";
 /// neither a sandbox is made for it nor a way back run over it.
 pub(super) const BORROWS_OBJECTS: &str = "this repository borrows another repository's objects";
 /// What is said of another repository of the set whose folder sbx cannot be
-/// given as an extra workspace.
+/// given as an extra mount.
 const COLON_IN_PATH: &str =
     "a repository's folder has a colon in its path, which Docker Sandboxes cannot be given";
 /// What is said of another repository of the set whose clone or branch could
@@ -251,7 +251,7 @@ pub(super) fn exited_zero(answer: &Result<SbxOutput, SbxCallError>) -> bool {
 
 /// One agent's making: `others` are its other repositories (a worktree
 /// agent's alone; none for a folder agent) and `extras` their extra
-/// workspaces, in the set's order.
+/// mounts, in the set's order.
 struct Making<'a> {
     file: &'a Path,
     config: &'a SbxConfig,
@@ -325,7 +325,7 @@ impl Making<'_> {
     }
 
     /// The sandbox's steps, which leave it stopped: `create`, given the extra
-    /// workspaces; for a worktree agent, the person's identity and its branch
+    /// mounts; for a worktree agent, the person's identity and its branch
     /// in the clone, then each other repository's clone inside; `stop`. A
     /// failed step is the words that end the sentence.
     async fn run(&self, worktree: Option<(&HostGit, &str)>) -> Result<(), String> {
@@ -482,7 +482,7 @@ async fn open_guarded(config: &SbxConfig, repository: &Path) -> Result<HostGit, 
     }
 }
 
-/// The extra workspace of each of `others`, in order: one whose folder is not
+/// The extra mount of each of `others`, in order: one whose folder is not
 /// text or holds a colon, or whose copy's name cannot be a place inside,
 /// refuses the making before anything is made.
 fn extras_of(others: &[OtherRepo]) -> Result<Vec<String>, SandboxRefusal> {
@@ -496,7 +496,7 @@ fn extras_of(others: &[OtherRepo]) -> Result<Vec<String>, SandboxRefusal> {
                 return Err(setup_failed(COLON_IN_PATH));
             }
             // A name no making gives: the sentence names nothing.
-            extra_workspace(&other.repository, &other.name).ok_or_else(|| setup_failed(""))
+            extra_mount(&other.repository, &other.name).ok_or_else(|| setup_failed(""))
         })
         .collect()
 }
@@ -521,7 +521,7 @@ async fn check_others(config: &SbxConfig, others: &[OtherRepo]) -> Result<(), Sa
 /// otherwise the file stays for the start sweep.
 ///
 /// Each other repository of a worktree agent's set is checked as its own is,
-/// given read-only as an extra workspace and, once the agent's branch is in
+/// given read-only as an extra mount and, once the agent's branch is in
 /// its clone, cloned inside on the unit's branch, with the same identity. A
 /// folder agent is given none.
 ///

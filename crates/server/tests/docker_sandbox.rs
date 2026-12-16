@@ -59,9 +59,7 @@ use smithagents_server::sandbox::docker_sandboxes::create::{
 };
 use smithagents_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
 use smithagents_server::sandbox::docker_sandboxes::name::sandbox_name;
-use smithagents_server::sandbox::docker_sandboxes::others::{
-    extra_workspace, inside_clone, source_of,
-};
+use smithagents_server::sandbox::docker_sandboxes::others::{extra_mount, inside_clone, source_of};
 use smithagents_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
 use smithagents_server::sandbox::docker_sandboxes::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
@@ -663,7 +661,7 @@ fn a_set_s_create_gives_each_other_repository_read_only_at_its_source() {
         cpus: 4,
         memory_mib: 8192,
     };
-    let extras = vec![extra_workspace(Path::new("/path/to/shop-api"), "shop-api").unwrap()];
+    let extras = vec![extra_mount(Path::new("/path/to/shop-api"), "shop-api").unwrap()];
     assert_eq!(
         create_args(
             "sa-0a1b2c-0123456789ab",
@@ -709,12 +707,12 @@ fn a_set_s_create_gives_each_other_repository_read_only_at_its_source() {
             "/path/to/shop-web"
         ])
     );
-    assert_eq!(extra_workspace(Path::new("/path/to/a:b"), "a"), None);
-    assert_eq!(extra_workspace(Path::new("/path/to/ab"), "a:b"), None);
+    assert_eq!(extra_mount(Path::new("/path/to/a:b"), "a"), None);
+    assert_eq!(extra_mount(Path::new("/path/to/ab"), "a:b"), None);
     // A name that is not one plain part of a path.
     for name in ["", ".", "..", "a/b", "/a", "a/"] {
         assert_eq!(
-            extra_workspace(Path::new("/path/to/ab"), name),
+            extra_mount(Path::new("/path/to/ab"), name),
             None,
             "{name:?}"
         );
@@ -758,7 +756,7 @@ async fn a_sandbox_with_other_repositories_clones_each_on_its_branch() {
     // The repository on this computer is untouched: no remote, no new ref.
     assert!(!t.git_in(&api, &["config", "--list"]).contains("remote."));
     assert!(t.sbx.running().is_empty());
-    // The calls, exactly: the create with the extra workspace, the primary's
+    // The calls, exactly: the create with the extra mount, the primary's
     // identity and branch, then the other's clone, identity and branch; the stop.
     let size = SandboxSize {
         cpus: 4,

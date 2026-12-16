@@ -292,7 +292,7 @@ create_sandbox() {
       --cpus|--memory) shift 2 ;;
       --skills=off) shift ;;
       --clone) clone=true; shift ;;
-      # What follows the primary folder is the extra workspaces.
+      # What follows the primary folder is the extra mounts.
       claude) path=$2; shift 2; break ;;
       *) echo "fake-sbx: create: unexpected $1" >&2; exit 64 ;;
     esac

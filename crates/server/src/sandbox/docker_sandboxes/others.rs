@@ -2,8 +2,8 @@
 //! sandbox, and how sbx is given each one.
 //!
 //! The agent's own repository is the sandbox's clone, as for any worktree
-//! agent. Each other one is given to `create` as an extra workspace, read-only
-//! at `/sources/<name>`, and cloned inside at `/home/agent/repos/<name>`, so no
+//! agent. Each other one is given to `create` as an extra mount, read-only at
+//! `/sources/<name>`, and cloned inside at `/home/agent/repos/<name>`, so no
 //! folder of this computer is ever writable from the sandbox.
 
 use std::path::{Path, PathBuf};
@@ -29,14 +29,14 @@ pub fn source_of(name: &str) -> PathBuf {
     Path::new(SANDBOX_SOURCES).join(name)
 }
 
-/// The extra workspace `create` is given for the other repository `name`
+/// The extra mount `create` is given for the other repository `name`
 /// whose folder is `repository`: `PATH:/sources/<name>:ro`; `None` when
 /// `repository` is not text or holds `:`, or `name` holds `:` (sbx reads the
 /// colon as the mount's separator), or `name` is not one plain part of a
 /// path (empty, `.`, `..`, or holding `/`), which would put the mount or the
 /// clone somewhere else.
 #[must_use]
-pub fn extra_workspace(repository: &Path, name: &str) -> Option<String> {
+pub fn extra_mount(repository: &Path, name: &str) -> Option<String> {
     let path = repository.to_str()?;
     if path.contains(':') || !usable_name(name) {
         return None;
