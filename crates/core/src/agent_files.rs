@@ -77,9 +77,9 @@ pub struct ChangedFile {
 /// What the agent's branch changes since it left its base: committed, uncommitted and
 /// untracked files, in path order. `git` false (and `base` none): the repository was added
 /// without source control, and nothing was read. `truncated`: there were more than
-/// [`MAX_CHANGED_FILES`], and only the first are here.
+/// [`MAX_CHANGED_FILES`], and only the first are here. The daemon reads one folder into it;
+/// the wire carries each copy's as a [`CopyChanges`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ChangesListing {
     pub git: bool,
     /// The branch the changes are counted against; named also when it no longer resolves,
@@ -114,8 +114,8 @@ pub enum CopyState {
     Unreadable,
 }
 
-/// What one working copy's branch changes since it left its base, as [`ChangesListing`]
-/// gives it, with the copy's folder name, its repository and whether it was read. Paths are
+/// What one working copy's branch changes since it left its base, as one folder's changes
+/// are read, with the copy's folder name, its repository and whether it was read. Paths are
 /// from the copy's folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -123,7 +123,8 @@ pub struct CopyChanges {
     pub name: String,
     pub repo_id: RepoId,
     pub git: bool,
-    /// The branch the changes are counted against, as [`ChangesListing::base`] names it.
+    /// The branch the changes are counted against; named also when it no longer resolves,
+    /// and they are counted from the copy's `HEAD`.
     pub base: Option<String>,
     pub files: Vec<ChangedFile>,
     pub truncated: bool,
