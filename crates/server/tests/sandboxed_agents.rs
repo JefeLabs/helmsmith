@@ -507,6 +507,7 @@ impl Sx {
                 tool: self.tools.path().join("gone"),
                 fixed_env: Vec::new(),
                 made_with: None,
+                others: Vec::new(),
             },
             adapter: self.fake.clone(),
             routes,

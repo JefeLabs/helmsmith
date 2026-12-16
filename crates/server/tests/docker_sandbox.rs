@@ -59,6 +59,9 @@ use smithagents_server::sandbox::docker_sandboxes::create::{
 };
 use smithagents_server::sandbox::docker_sandboxes::env::{SbxConfig, SbxEnv, System};
 use smithagents_server::sandbox::docker_sandboxes::name::sandbox_name;
+use smithagents_server::sandbox::docker_sandboxes::others::{
+    extra_workspace, inside_clone, source_of,
+};
 use smithagents_server::sandbox::docker_sandboxes::record::{policy_log_args, read_totals};
 use smithagents_server::sandbox::docker_sandboxes::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
@@ -74,8 +77,8 @@ use smithagents_server::sandbox::routes::{
 };
 use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
 use smithagents_server::sandbox::{
-    AdapterWords, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRun, SandboxTurnEnd,
-    SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
+    AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRun,
+    SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use smithagents_server::service::{
@@ -304,7 +307,48 @@ impl T {
             tool: self.sbx.file().to_path_buf(),
             fixed_env: Vec::new(),
             made_with: None,
+            others: Vec::new(),
         }
+    }
+
+    /// A repository beside `alpha`, one commit on `main`.
+    fn other_repository(&self, name: &str) -> PathBuf {
+        let folder = self._dir.path().join("repos").join(name);
+        std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
+        for args in [
+            &["init", "-b", "main"][..],
+            &["config", "user.name", "Test User"],
+            &["config", "user.email", "test@example.invalid"],
+            &["commit", "--allow-empty", "-m", "init"],
+        ] {
+            self.git_in(&folder, args);
+        }
+        folder
+    }
+
+    /// A repository beside `alpha` ([`T::other_repository`]) with the agent's
+    /// branch made at its `main`: its folder.
+    fn with_other_repo(&self, name: &str) -> PathBuf {
+        let folder = self.other_repository(name);
+        self.git_in(&folder, &["branch", BRANCH, "main"]);
+        folder
+    }
+
+    /// A worktree agent ([`T::worktree_agent`]) whose set holds each of
+    /// `others` (its copy's name and its repository's folder), on the agent's
+    /// branch from that repository's `main`.
+    fn set_agent(&self, others: &[(&str, &PathBuf)]) -> SandboxedAgent {
+        let mut agent = self.worktree_agent();
+        agent.others = others
+            .iter()
+            .map(|(name, folder)| OtherRepo {
+                name: (*name).to_owned(),
+                repository: (*folder).clone(),
+                branch: BRANCH.to_owned(),
+                start: self.git_in(folder, &["rev-parse", "main"]),
+            })
+            .collect();
+        agent
     }
 
     /// Waits until the process `pid` is gone; one still running is a
@@ -538,7 +582,8 @@ fn the_create_and_exec_lists_are_exact() {
             "sa-0a1b2c-0123456789ab",
             Path::new("/path/to/alpha"),
             true,
-            size
+            size,
+            &[]
         ),
         words(&[
             "create",
@@ -559,7 +604,8 @@ fn the_create_and_exec_lists_are_exact() {
             "sa-0a1b2c-0123456789ab",
             Path::new("/path/to/notes"),
             false,
-            size
+            size,
+            &[]
         ),
         words(&[
             "create",
@@ -607,6 +653,128 @@ fn the_create_and_exec_lists_are_exact() {
         rm_args("sa-0a1b2c-0123456789ab"),
         words(&["rm", "--force", "sa-0a1b2c-0123456789ab"])
     );
+}
+
+#[test]
+fn a_set_s_create_gives_each_other_repository_read_only_at_its_source() {
+    let size = SandboxSize {
+        cpus: 4,
+        memory_mib: 8192,
+    };
+    let extras = vec![extra_workspace(Path::new("/path/to/shop-api"), "shop-api").unwrap()];
+    assert_eq!(
+        create_args(
+            "sa-0a1b2c-0123456789ab",
+            Path::new("/path/to/shop-web"),
+            true,
+            size,
+            &extras
+        ),
+        words(&[
+            "create",
+            "--name",
+            "sa-0a1b2c-0123456789ab",
+            "--cpus",
+            "4",
+            "--memory",
+            "8192m",
+            "--skills=off",
+            "--clone",
+            "claude",
+            "/path/to/shop-web",
+            "/path/to/shop-api:/sources/shop-api:ro"
+        ])
+    );
+    assert_eq!(
+        create_args(
+            "sa-0a1b2c-0123456789ab",
+            Path::new("/path/to/shop-web"),
+            true,
+            size,
+            &[]
+        ),
+        words(&[
+            "create",
+            "--name",
+            "sa-0a1b2c-0123456789ab",
+            "--cpus",
+            "4",
+            "--memory",
+            "8192m",
+            "--skills=off",
+            "--clone",
+            "claude",
+            "/path/to/shop-web"
+        ])
+    );
+    assert_eq!(extra_workspace(Path::new("/path/to/a:b"), "a"), None);
+    assert_eq!(extra_workspace(Path::new("/path/to/ab"), "a:b"), None);
+    assert_eq!(
+        inside_clone("shop-api"),
+        Path::new("/home/agent/repos/shop-api")
+    );
+    assert_eq!(source_of("shop-api"), Path::new("/sources/shop-api"));
+}
+
+#[tokio::test]
+async fn a_sandbox_with_other_repositories_clones_each_on_its_branch() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    let agent = t.set_agent(&[("shop-api", &api)]);
+    make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .unwrap();
+    let name = sandbox_name(&t.paths.home, agent.id);
+    let clone = t.sbx.repos_of(&name).join("shop-api");
+    let api_main = t.git_in(&api, &["rev-parse", "main"]);
+    assert_eq!(
+        t.git_in(&clone, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        BRANCH
+    );
+    assert_eq!(t.git_in(&clone, &["rev-parse", "HEAD"]), api_main);
+    assert_eq!(
+        t.git_in(&clone, &["config", "--local", "user.name"]),
+        "Test User"
+    );
+    let file = state::read(&t.paths, agent.id).await.unwrap();
+    assert_eq!(file.others.len(), 1);
+    assert_eq!(file.others[0].name, "shop-api");
+    assert_eq!(file.others[0].branch, BRANCH);
+    assert_eq!(
+        file.others[0].last_fetch.as_deref(),
+        Some(api_main.as_str())
+    );
+    assert!(!file.others[0].remade);
+    // The repository on this computer is untouched: no remote, no new ref.
+    assert!(!t.git_in(&api, &["config", "--list"]).contains("remote."));
+    assert!(t.sbx.running().is_empty());
+}
+
+#[tokio::test]
+async fn a_repository_with_a_colon_in_its_path_refuses_the_making_and_makes_nothing() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop:api");
+    let agent = t.set_agent(&[("shop-api", &api)]);
+    let refused = make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, SandboxCode::SetupFailed);
+    assert_eq!(refused.sentence, "Docker Sandboxes could not set up this agent: a repository's folder has a colon in its path, which Docker Sandboxes cannot be given.");
+    assert!(t.sbx.calls_named("create").is_empty());
+    assert!(state::read(&t.paths, agent.id).await.is_none());
+}
+
+#[tokio::test]
+async fn a_clone_that_fails_undoes_the_whole_sandbox() {
+    let t = T::with_repo();
+    let api = t.with_other_repo("shop-api");
+    let agent = t.set_agent(&[("shop-api", &api)]);
+    t.sbx.set("clone-fail", "shop-api");
+    let refused = make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent).await;
+    assert!(refused.is_err());
+    let name = sandbox_name(&t.paths.home, agent.id);
+    assert_eq!(t.sbx.calls_named("rm").last().unwrap().args, rm_args(&name));
+    assert!(state::read(&t.paths, agent.id).await.is_none());
 }
 
 #[test]
@@ -738,7 +906,7 @@ async fn a_worktree_agent_s_sandbox_is_a_clone_on_its_branch_with_the_person_s_i
     assert_eq!(
         asked,
         [
-            create_args(&name, &t.repo, true, size),
+            create_args(&name, &t.repo, true, size, &[]),
             git_args(&name, &t.repo, &["config", "user.name", "Test User"]),
             git_args(
                 &name,
@@ -958,7 +1126,10 @@ async fn a_folder_agent_s_sandbox_mounts_its_folder() {
     // The folder is mounted: no clone, no identity, no branch; stopped after.
     assert_eq!(
         asked,
-        [create_args(&name, &folder, false, size), stop_args(&name)]
+        [
+            create_args(&name, &folder, false, size, &[]),
+            stop_args(&name)
+        ]
     );
     assert!(t.sbx.running().is_empty());
     let file = state::read(&t.paths, agent.id)
@@ -2049,21 +2220,6 @@ impl Made {
             numbers.get(2).copied().unwrap_or(0),
         );
         found >= (x, y, z)
-    }
-
-    /// A repository beside `alpha`, one commit on `main`.
-    fn other_repository(&self, name: &str) -> PathBuf {
-        let folder = self.dir().join("repos").join(name);
-        std::fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
-        for args in [
-            &["init", "-b", "main"][..],
-            &["config", "user.name", "Test User"],
-            &["config", "user.email", "test@example.invalid"],
-            &["commit", "--allow-empty", "-m", "init"],
-        ] {
-            self.git_in(&folder, args);
-        }
-        folder
     }
 }
 
@@ -3944,6 +4100,7 @@ async fn a_sweep_forgets_the_file_of_a_sandbox_sbx_never_had() {
         totals: None,
         placeholders: Vec::new(),
         secrets_held: false,
+        others: Vec::new(),
     };
     state::write(&t.paths, id, &never)
         .await
@@ -4015,6 +4172,7 @@ fn sample_file(name: &str) -> AgentFile {
         totals: None,
         placeholders: Vec::new(),
         secrets_held: false,
+        others: Vec::new(),
     }
 }
 

@@ -1465,6 +1465,7 @@ mod tests {
                 tool: PathBuf::from("/path/to/tool"),
                 fixed_env: Vec::new(),
                 made_with: None,
+                others: Vec::new(),
             },
             adapter: Arc::new(FakeSandbox::new()),
             routes: crate::sandbox::routes::RouteTable::default(),

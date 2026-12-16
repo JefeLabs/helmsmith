@@ -1118,6 +1118,7 @@ fn sandboxed_agent(
         tool,
         fixed_env,
         made_with,
+        others: Vec::new(),
     }
 }
 

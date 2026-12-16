@@ -204,6 +204,25 @@ pub struct SandboxedAgent {
     pub fixed_env: Vec<(String, String)>,
     /// What the agent is made with: given to `prepare` only.
     pub made_with: Option<MadeWith>,
+    /// The other repositories of its set, at its making only; empty otherwise.
+    pub others: Vec<OtherRepo>,
+}
+
+/// Another repository of a Docker Sandboxes agent's set, as its making is given it:
+/// its copy's name, its registered folder, the unit's branch, and the commit that branch is
+/// at on this computer. `Debug`: none of them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OtherRepo {
+    pub name: String,
+    pub repository: PathBuf,
+    pub branch: String,
+    pub start: String,
+}
+
+impl fmt::Debug for OtherRepo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OtherRepo").finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for SandboxedAgent {
@@ -549,6 +568,12 @@ mod tests {
                     tools: vec!["git".into()],
                     sign_in: vec!["ANTHROPIC_API_KEY".into()],
                 }),
+                others: vec![OtherRepo {
+                    name: "shop-api".into(),
+                    repository: "/path/to/shop-api".into(),
+                    branch: "agent/one".into(),
+                    start: "1".repeat(40),
+                }],
             },
             adapter: Arc::new(fake::FakeSandbox::new()),
             routes: RouteTable {
@@ -582,6 +607,11 @@ mod tests {
             for never in ["/path/to", "GH_TOKEN", "5ecret-77", "FIXED_NAME", "f1xed"] {
                 assert!(!text.contains(never), "{never} in {text}");
             }
+        }
+        // Another repository of its set: none of its name, folder, branch or commit.
+        let others = format!("{:?}", run.agent.others);
+        for never in ["shop-api", "/path/to", "agent/one", "1111"] {
+            assert!(!others.contains(never), "{never} in {others}");
         }
         // The process to start: the file's name, the argument count, the environment's names.
         let shown = format!("{spawn:?}");

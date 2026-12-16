@@ -355,6 +355,7 @@ fn an_agent(dir: &Path, isolation: Isolation) -> SandboxedAgent {
             tools: vec!["git".to_owned()],
             sign_in: vec!["ANTHROPIC_API_KEY".to_owned()],
         }),
+        others: Vec::new(),
     }
 }
 

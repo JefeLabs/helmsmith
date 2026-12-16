@@ -36,6 +36,27 @@ pub struct AgentFile {
     /// Whether sbx may still hold the agent's key or a placeholder's value.
     #[serde(default)]
     pub secrets_held: bool,
+    /// The other repositories of the sandbox's set, in the set's order; none
+    /// in a file written before there were any.
+    #[serde(default)]
+    pub others: Vec<OtherFile>,
+}
+
+/// One other repository of the sandbox, as the adapter keeps it: its copy's
+/// name, its folder on this computer and the unit's branch; the commit this
+/// computer's branch was at when the daemon last left it, the commit it is
+/// being moved to, and whether its clone inside was made again.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct OtherFile {
+    pub name: String,
+    pub repository: PathBuf,
+    pub branch: String,
+    #[serde(default)]
+    pub last_fetch: Option<String>,
+    #[serde(default)]
+    pub moving_to: Option<String>,
+    #[serde(default)]
+    pub remade: bool,
 }
 
 impl fmt::Debug for AgentFile {
@@ -46,6 +67,7 @@ impl fmt::Debug for AgentFile {
             .field("branch", &self.branch.is_some())
             .field("placeholders", &self.placeholders.len())
             .field("secrets_held", &self.secrets_held)
+            .field("others", &self.others.len())
             .finish_non_exhaustive()
     }
 }
@@ -155,7 +177,37 @@ mod tests {
             totals: Some(serde_json::json!({"hosts": 2})),
             placeholders: vec![("API_TOKEN".to_owned(), "sa-0123456789ab-x1".to_owned())],
             secrets_held: true,
+            others: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_file_written_before_others_reads_with_none() {
+        let old = r#"{"name":"sa-0a1b2c-0123456789ab","repository":"/path/to/shop-web","branch":"agent/x","last_fetch":"abc"}"#;
+        let file: AgentFile = serde_json::from_str(old).unwrap();
+        assert!(file.others.is_empty());
+        assert_eq!(file.last_fetch.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn a_file_with_others_prints_their_count_only() {
+        let file = AgentFile {
+            others: vec![OtherFile {
+                name: "shop-api".into(),
+                repository: "/path/to/shop-api".into(),
+                branch: "agent/x".into(),
+                last_fetch: None,
+                moving_to: None,
+                remade: false,
+            }],
+            ..serde_json::from_str(r#"{"name":"sa-0a1b2c-0123456789ab"}"#).unwrap()
+        };
+        let printed = format!("{file:?}");
+        assert!(
+            !printed.contains("shop-api") && !printed.contains("/path/to"),
+            "{printed}"
+        );
+        assert!(printed.contains("others: 1"), "{printed}");
     }
 
     #[tokio::test]

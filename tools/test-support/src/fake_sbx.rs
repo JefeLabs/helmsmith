@@ -18,8 +18,9 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// `diagnose-exit`, `policy-ls-err`, `hang`, `forbidden`, and, for the
 /// sandboxes it makes, `sandboxes/<name>/`, `running`, `create-exit`,
 /// `create-err`, `rm-exit`, `stop-exit`, `ls-exit`, `exec-exit`, `exec-err`,
-/// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone), as
-/// the script's header lists;
+/// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone),
+/// `clone-fail` (one other repository's clone inside), as the script's header
+/// lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
 #[derive(Debug)]
 pub struct FakeSbx {
@@ -165,6 +166,14 @@ impl FakeSbx {
     #[must_use]
     pub fn clone_of(&self, name: &str) -> PathBuf {
         self.dir.join("sandboxes").join(name).join("clone")
+    }
+
+    /// The folder that stands for `/home/agent/repos` in the sandbox `name`:
+    /// each other repository's clone made inside is `<name of the copy>` in
+    /// it. It is there from the first such clone until `rm`.
+    #[must_use]
+    pub fn repos_of(&self, name: &str) -> PathBuf {
+        self.dir.join("sandboxes").join(name).join("repos")
     }
 
     /// The names of the sandboxes that run now, in the order they started.
@@ -1061,6 +1070,71 @@ mod tests {
             "-f",
         ];
         assert_eq!(run(&fake, &path, None).status.code(), Some(64));
+        assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
+    fn extra_workspaces_are_recorded_and_their_sources_are_never_written() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let fake = FakeSbx::new(tmp.path());
+        let name = "sa-000000-000000000001";
+        let folder = tmp.path().to_string_lossy().into_owned();
+        let made = run(
+            &fake,
+            &[
+                "--no-input",
+                "create",
+                "--name",
+                name,
+                "--cpus",
+                "2",
+                "--memory",
+                "4096m",
+                "--skills=off",
+                "claude",
+                &folder,
+                "/path/to/shop-api:/sources/shop-api:ro",
+                "/path/to/shop-docs:/sources/shop-docs:ro",
+            ],
+            None,
+        );
+        assert_eq!(made.status.code(), Some(0));
+        let held = fake.dir().join("sandboxes").join(name);
+        let read = |path: PathBuf| {
+            fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("could not read {}: {e}", path.display()))
+        };
+        assert_eq!(
+            read(held.join("extras")),
+            "/path/to/shop-api:/sources/shop-api:ro\n/path/to/shop-docs:/sources/shop-docs:ro\n"
+        );
+        assert_eq!(read(held.join("sources/shop-api")), "/path/to/shop-api\n");
+        assert_eq!(read(held.join("sources/shop-docs")), "/path/to/shop-docs\n");
+        assert_eq!(fake.repos_of(name), held.join("repos"));
+        let exec = |work: &str, git: &[&str]| {
+            let mut words = vec!["--no-input", "exec", "-w", work, name, "--", "git"];
+            words.extend_from_slice(git);
+            run(&fake, &words, None)
+        };
+        // A clone of the copy `clone-fail` names is refused, and makes nothing.
+        fake.set("clone-fail", "shop-api");
+        let refused = exec(
+            "/home/agent",
+            &["clone", "/sources/shop-api", "/home/agent/repos/shop-api"],
+        );
+        assert_eq!(refused.status.code(), Some(128));
+        assert_eq!(String::from_utf8_lossy(&refused.stderr), "fatal: refused\n");
+        assert!(!fake.repos_of(name).join("shop-api").exists());
+        // Nothing is written under /sources.
+        let into_sources = exec(
+            "/home/agent",
+            &["clone", "/sources/shop-docs", "/sources/shop-docs/x"],
+        );
+        assert_eq!(into_sources.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&into_sources.stderr).contains("Read-only file system"));
+        let in_sources = exec("/sources/shop-docs", &["commit", "-m", "x"]);
+        assert_eq!(in_sources.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&in_sources.stderr).contains("Read-only file system"));
         assert!(!fake.forbidden_ran());
     }
 }

@@ -28,7 +28,14 @@
 #   sandboxes/N/   a sandbox the daemon made: `created`; for a worktree
 #                  sandbox `repo` (the host repository's path) and `clone`
 #                  (a real `git clone` of it, borrowing its objects, with no
-#                  identity); for a folder sandbox `folder` (the path)
+#                  identity); for a folder sandbox `folder` (the path).
+#                  `extras`: the words `create` was given after the primary
+#                  folder, one a line (an extra workspace each); for each
+#                  `PATH:/sources/<name>:ro` among them, `sources/<name>`
+#                  holding PATH. `repos/<name>`: a clone made inside at
+#                  `/home/agent/repos/<name>`; `home`: `/home/agent`
+#   clone-fail     a copy's name: an `exec … git … clone` of `/sources/<name>`
+#                  prints `fatal: refused` and exits 128, cloning nothing
 #   running        the names of the sandboxes that run, one a line
 #   create-exit    a number: `create` says `create-err` on stderr (else two
 #                  lines ending `error: could not create sandbox`), makes
@@ -92,8 +99,13 @@
 #   remote sbx writes (`remote.sandbox-N.url` = `/sandbox/N` and its two fetch
 #   specs); a stop and `rm` take the remote and its `refs/remotes/sandbox-N/`
 #   away and leave `refs/sandboxes/N/`. `exec -w W N -- git …` runs real git in
-#   the clone (W must be the host repository's path) or in the folder; it
-#   starts a stopped sandbox, saying so on stderr. Real git runs on local
+#   the clone (W the host repository's path) or in the folder, or, with W
+#   mapped, in `repos/<name>` (W `/home/agent/repos/<name>`) or `home` (W
+#   `/home/agent`); an argument `/sources/<name>` is given git as the PATH
+#   recorded for it, and one `/home/agent/repos/<name>` as its mapped folder.
+#   A W under `/sources`, or a `clone` into it, is a write there: it says
+#   `Read-only file system` and exits 1. An exec starts a stopped sandbox,
+#   saying so on stderr. Real git runs on local
 #   folders only, with no system file, no global one and a home of its own.
 #   hang           holds a subcommand word (`--version`, `diagnose`, `policy`,
 #                  `secret`, a pair such as `policy ls`): that call starts
@@ -260,7 +272,7 @@ stop_sandbox() {
   done
 }
 
-# create --name N --cpus C --memory Mm --skills=off [--clone] claude <path>
+# create --name N --cpus C --memory Mm --skills=off [--clone] claude <path> [EXTRA…]
 create_sandbox() {
   shift 2
   name=; clone=false; path=
@@ -270,7 +282,8 @@ create_sandbox() {
       --cpus|--memory) shift 2 ;;
       --skills=off) shift ;;
       --clone) clone=true; shift ;;
-      claude) path=$2; shift 2 ;;
+      # What follows the primary folder is the extra workspaces.
+      claude) path=$2; shift 2; break ;;
       *) echo "fake-sbx: create: unexpected $1" >&2; exit 64 ;;
     esac
   done
@@ -284,6 +297,17 @@ create_sandbox() {
     exit "$code"
   fi
   mkdir -p "$sandboxes/$name"
+  : > "$sandboxes/$name/extras"
+  for extra in "$@"; do
+    printf '%s\n' "$extra" >> "$sandboxes/$name/extras"
+    case $extra in
+      *:/sources/*:ro)
+        spec=${extra%:ro}
+        source_name=${spec##*:/sources/}
+        mkdir -p "$sandboxes/$name/sources"
+        printf '%s\n' "${spec%:/sources/*}" > "$sandboxes/$name/sources/$source_name" ;;
+    esac
+  done
   if [ "$clone" = true ]; then
     g clone --quiet --no-hardlinks "$path" "$sandboxes/$name/clone" || {
       echo "error: could not clone the repository" >&2; exit 1
@@ -409,17 +433,28 @@ exec_in_sandbox() {
     start_sandbox "$name"
     echo "✓ sandbox $name — started" >&2
   fi
-  if [ -d "$sandboxes/$name/clone" ]; then
-    [ "$work_in" = "$(cat "$sandboxes/$name/repo")" ] || {
-      echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
-    }
-    work=$sandboxes/$name/clone
-  else
-    [ "$work_in" = "$(cat "$sandboxes/$name/folder")" ] || {
-      echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
-    }
-    work=$work_in
-  fi
+  case $work_in in
+    /sources|/sources/*)
+      echo "fatal: cannot write in $work_in: Read-only file system" >&2
+      exit 1 ;;
+    /home/agent/repos/?*)
+      work=$sandboxes/$name/repos/${work_in#/home/agent/repos/} ;;
+    /home/agent)
+      work=$sandboxes/$name/home
+      mkdir -p "$work" ;;
+    *)
+      if [ -d "$sandboxes/$name/clone" ]; then
+        [ "$work_in" = "$(cat "$sandboxes/$name/repo")" ] || {
+          echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
+        }
+        work=$sandboxes/$name/clone
+      else
+        [ "$work_in" = "$(cat "$sandboxes/$name/folder")" ] || {
+          echo "fake-sbx: the sandbox has no copy of that folder" >&2; exit 2
+        }
+        work=$work_in
+      fi ;;
+  esac
   # A turn's exec (`-i`) that sbx itself ends: `exec-err` on stderr, no
   # program run, and the exit status `exec-exit` holds.
   if [ "$1" = claude ] && [ "$interactive" = true ] && code=$(number_of exec-exit); then
@@ -450,6 +485,41 @@ exec_in_sandbox() {
     cat "$dir/exec-git-out-$sub"
     exit 0
   fi
+  if [ "$sub" = clone ]; then
+    last=
+    for a in "$@"; do last=$a; done
+    case $last in
+      /sources|/sources/*)
+        echo "fatal: could not create work tree dir '$last': Read-only file system" >&2
+        exit 1 ;;
+    esac
+    for a in "$@"; do
+      case $a in
+        /sources/?*)
+          if holds clone-fail "${a#/sources/}"; then
+            echo "fatal: refused" >&2
+            exit 128
+          fi ;;
+      esac
+    done
+  fi
+  # The places inside are given git as the folders that stand for them.
+  count=$#
+  for a in "$@"; do
+    case $a in
+      /sources/?*)
+        recorded=$sandboxes/$name/sources/${a#/sources/}
+        [ -f "$recorded" ] || {
+          echo "fatal: repository '$a' does not exist" >&2; exit 128
+        }
+        a=$(cat "$recorded") ;;
+      /home/agent/repos/?*)
+        mkdir -p "$sandboxes/$name/repos"
+        a=$sandboxes/$name/repos/${a#/home/agent/repos/} ;;
+    esac
+    set -- "$@" "$a"
+  done
+  shift "$count"
   g -C "$work" "$@"
   exit $?
 }
