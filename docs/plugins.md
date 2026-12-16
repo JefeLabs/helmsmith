@@ -2815,7 +2815,9 @@ file of its copy, and does not read its `.claude/settings.json`; nothing has
 shown that it leaves the branch's `.mcp.json` alone, so its servers may start,
 and they run commands too. agy reads the branch's `AGENTS.md` and `GEMINI.md`
 only because the agent's brief tells it to read a repository's instructions
-before changing it, and reads no settings file of the branch
+before changing it; no settings file tried in a branch changed what it may
+do, and nothing has shown that it leaves the branch's `.agents/` folder (its
+rules, skills and workflows) alone
 ([isolation](isolation.md#working-copies-of-several-repositories)). The agent
 runs on the program a new agent gets.
 
