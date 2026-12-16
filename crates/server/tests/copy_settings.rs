@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use common::scratch_git;
 use common::sets::{daemon_git, ReadOnly};
 use smithagents_server::copy_settings::{
-    copy_local_settings, gather_deny, LocalCopy, OtherCopy, LOCAL_SETTINGS, PROJECT_SETTINGS,
-    SETTINGS_FILE_MAX,
+    copy_local_settings, gather_deny, Gathered, LocalCopy, OtherCopy, LOCAL_SETTINGS,
+    PROJECT_SETTINGS, SETTINGS_FILE_MAX,
 };
 use smithagents_server::working_copies::deny::{DENY_RULES_MAX, DENY_RULE_MAX_CHARS};
 
@@ -456,8 +456,9 @@ async fn a_file_that_cannot_be_read_as_settings_is_counted_and_named() {
         linked.join(PROJECT_SETTINGS),
     )
     .unwrap();
-    // A local file past the bound.
+    // A local file past the bound, its copy holding no settings file.
     let large = copy_with(tmp.path(), "large", &[]);
+    std::fs::remove_file(large.join(PROJECT_SETTINGS)).unwrap();
     let large_repo = copy_with(tmp.path(), "large-repo", &[]);
     let big = usize::try_from(SETTINGS_FILE_MAX).unwrap() + 1;
     std::fs::write(large_repo.join(LOCAL_SETTINGS), vec![b' '; big]).unwrap();
@@ -490,4 +491,75 @@ async fn a_file_that_cannot_be_read_as_settings_is_counted_and_named() {
     std::fs::create_dir(&bare).unwrap();
     let got = gather_deny(&[other("bare", &bare, Some(&bare))]).await;
     assert_eq!((got.files_left, got.unread.len()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_copy_one_of_whose_files_is_read_is_named_partial_not_unread() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // The copy's own file is read; its repository's local file is not JSON.
+    let api = copy_with(tmp.path(), "api", &["Bash(ok)"]);
+    let api_repo = copy_with(tmp.path(), "api-repo", &[]);
+    std::fs::write(api_repo.join(LOCAL_SETTINGS), "not json").unwrap();
+    // The copy's own file is read and holds no rule; its repository's local file is a link.
+    let web = copy_with(tmp.path(), "web", &[]);
+    let web_repo = copy_with(tmp.path(), "web-repo", &[]);
+    std::os::unix::fs::symlink(
+        tmp.path().join("nowhere.json"),
+        web_repo.join(LOCAL_SETTINGS),
+    )
+    .unwrap();
+
+    let got = gather_deny(&[
+        other("api", &api, Some(&api_repo)),
+        other("web", &web, Some(&web_repo)),
+    ])
+    .await;
+
+    assert_eq!(got.deny, ["Bash(ok)"]);
+    assert_eq!((got.files_left, got.rules_left), (2, 0));
+    assert!(got.unread.is_empty(), "{:?}", got.unread);
+    assert_eq!(got.partial, ["api", "web"]);
+}
+
+#[tokio::test]
+async fn a_copy_none_of_whose_files_is_read_is_named_unread() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // The copy holds no settings file; its repository's local file is not JSON.
+    let api = tmp.path().join("api");
+    std::fs::create_dir(&api).unwrap();
+    let api = std::fs::canonicalize(&api).unwrap();
+    let api_repo = copy_with(tmp.path(), "api-repo", &[]);
+    std::fs::write(api_repo.join(LOCAL_SETTINGS), "not json").unwrap();
+
+    let got = gather_deny(&[other("api", &api, Some(&api_repo))]).await;
+
+    assert!(got.deny.is_empty());
+    assert_eq!(got.files_left, 1);
+    assert_eq!(got.unread, ["api"]);
+    assert!(got.partial.is_empty());
+}
+
+#[test]
+fn a_gathering_prints_its_counts_only() {
+    let got = Gathered {
+        deny: vec!["Read(//path/to/shop-api/secret-rule)".to_owned()],
+        files_left: 2,
+        rules_left: 3,
+        unread: vec!["shop-api".to_owned()],
+        partial: vec!["shop-docs".to_owned(), "shop-ops".to_owned()],
+    };
+    let printed = format!("{got:?}");
+    for word in [
+        "secret-rule",
+        "/path/to",
+        "shop-api",
+        "shop-docs",
+        "shop-ops",
+    ] {
+        assert!(!printed.contains(word), "{printed}");
+    }
+    assert_eq!(
+        printed,
+        "Gathered { deny: 1, files_left: 2, rules_left: 3, unread: 1, partial: 2 }"
+    );
 }

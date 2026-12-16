@@ -256,10 +256,11 @@ pub struct OtherCopy {
 }
 
 /// What a gathering gave: the rules in order, each once, well formed and within the bounds;
-/// how many files and rules were left out; the names of the copies one of whose files was
-/// there but could not be read as settings (`unread`); and the names of the other copies any
-/// of whose rules was left out (`partial`: not well formed, not writable for its copy, or past
-/// a bound). Each list in the set's order, each name once, no name in both. `Debug` prints
+/// how many files and rules were left out; the names of the copies a file of which was there
+/// but could not be read as settings while none of their files was read (`unread`); and the
+/// names of the other copies some of whose rules were left out (`partial`: a file not readable
+/// beside one that was read, or a rule not well formed, not writable for its copy, or past a
+/// bound). Each list in the set's order, each name once, no name in both. `Debug` prints
 /// counts only.
 #[derive(Default)]
 pub struct Gathered {
@@ -291,41 +292,59 @@ impl fmt::Debug for Gathered {
 pub async fn gather_deny(others: &[OtherCopy]) -> Gathered {
     let mut gathering = Gathering::default();
     for other in others {
-        let (mut unread, mut partial) = (false, false);
+        let (mut read, mut unread, mut partial) = (false, false, false);
         let local = other.repository.clone().map(|repo| (repo, LOCAL_NAME));
         for (folder, name) in [Some((other.copy.clone(), PROJECT_NAME)), local]
             .into_iter()
             .flatten()
         {
-            let Some(rules) = rules_in(folder, name).await else {
-                gathering.got.files_left += 1;
-                unread = true;
-                continue;
+            let rules = match rules_in(folder, name).await {
+                Source::Absent => continue,
+                Source::Unread => {
+                    gathering.got.files_left += 1;
+                    unread = true;
+                    continue;
+                }
+                Source::Read(rules) => rules,
             };
+            read = true;
             for rule in rules {
                 partial |= !gathering.keep(&rule, &other.copy);
             }
         }
-        if unread {
+        if unread && !read {
             gathering.got.unread.push(other.name.clone());
-        } else if partial {
+        } else if unread || partial {
             gathering.got.partial.push(other.name.clone());
         }
     }
     gathering.got
 }
 
-/// The deny rules of the settings file `name` in `folder`'s `.claude`, read as
-/// [`read_settings`] reads it: none when it is not there; `None` when it is there but cannot
-/// be read as settings.
-async fn rules_in(folder: PathBuf, name: &'static str) -> Option<Vec<String>> {
-    let text = off_thread(move || read_settings(&folder, name), "source_unreadable")
-        .await
-        .ok()?;
-    let Some(text) = text else {
-        return Some(Vec::new());
+/// One settings file of a copy, as a gathering found it.
+enum Source {
+    /// Not there: nothing to say.
+    Absent,
+    /// There, but not readable as settings.
+    Unread,
+    /// Read: its deny rules.
+    Read(Vec<String>),
+}
+
+/// The settings file `name` in `folder`'s `.claude`, read as [`read_settings`] reads it, and
+/// its deny rules.
+async fn rules_in(folder: PathBuf, name: &'static str) -> Source {
+    let Ok(text) = off_thread(move || read_settings(&folder, name), "source_unreadable").await
+    else {
+        return Source::Unread;
     };
-    deny_rules_of(std::str::from_utf8(&text).ok()?).ok()
+    let Some(text) = text else {
+        return Source::Absent;
+    };
+    match std::str::from_utf8(&text).map(deny_rules_of) {
+        Ok(Ok(rules)) => Source::Read(rules),
+        _ => Source::Unread,
+    }
 }
 
 /// A gathering under way: what it gave so far, the rules kept (to drop repeats), and their

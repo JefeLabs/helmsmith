@@ -48,13 +48,14 @@ async fn a_settings_file_that_cannot_be_read_gives_no_rules_and_the_turn_runs() 
 
     assert_eq!(req.copies.deny, ["Bash(rm*)", "Bash(ls)"]);
     assert_eq!(fx.harness.requests().len(), 1);
-    // The person is told, once per repository, in the set's order: shop-api's file could not be
-    // read, one of shop-docs's rules could not, and shop-ops's local file is a link.
+    // The person is told, once per repository, in the set's order: one of shop-api's files could
+    // not be read while its other was, one of shop-docs's rules could not, and shop-ops's only
+    // file is a link, so none of its settings were read.
     let notices = fx.notices_of(agent.id).await;
     assert_eq!(
         notices,
         [
-            "Could not read shop-api's Claude Code settings, so its deny rules do not apply to this turn.",
+            "Some of shop-api's Claude Code deny rules could not be read, so they do not apply to this turn.",
             "Some of shop-docs's Claude Code deny rules could not be read, so they do not apply to this turn.",
             "Could not read shop-ops's Claude Code settings, so its deny rules do not apply to this turn.",
         ]

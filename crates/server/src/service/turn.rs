@@ -722,7 +722,8 @@ impl AgentService {
 
     /// The turn's other folders, its gathered rules and their file, for an agent with a start
     /// copy (`TurnCopies::default()` and no notice for any other); appends the notices of
-    /// `unread` and `partial` before it returns. Kept out of `drive_turn`, which only calls it.
+    /// `unread` and `partial` before it returns. Reached through `turn_folders_of`, which
+    /// `drive_turn` calls.
     ///
     /// Each other copy whose folder is there now is given beside the start copy, and the
     /// turn's links are made from the set's folder. For a Claude Code agent alone, the other
@@ -812,8 +813,8 @@ impl AgentService {
     }
 
     /// Says, on the stream of the turn fenced by `fence`, which of `others`' rules do not
-    /// apply: for each in the set's order, [`DENY_RULES_UNREAD`] when one of its files could
-    /// not be read, [`DENY_RULES_PARTIAL`] when some of its rules could not. The log gets
+    /// apply: for each in the set's order, [`DENY_RULES_UNREAD`] when a file of it could not be
+    /// read and none was, [`DENY_RULES_PARTIAL`] when some of its rules could not. The log gets
     /// codes and counts alone ([`log_deny_rules`]), then the gathering's counts.
     async fn tell_deny_rules(
         &self,
