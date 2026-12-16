@@ -642,7 +642,10 @@ impl Render for IntentsPane {
         let paint = Paint::new(self.services.appearance.read(cx).shared_native_theme(), cx);
         let content = match self.screen {
             Screen::List => self.list_screen(&paint, cx).into_any_element(),
-            Screen::Create => self.create_screen(&paint, cx).into_any_element(),
+            Screen::Create => {
+                self.untick_create_repo(cx);
+                self.create_screen(&paint, cx).into_any_element()
+            }
             Screen::Detail(id) => self.detail_screen(id, &paint, cx),
         };
         v_flex()

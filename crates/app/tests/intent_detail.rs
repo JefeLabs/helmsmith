@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use common::hosts::git_repo;
-use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
+use common::intents::{boxes, drawn, fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -1166,33 +1166,6 @@ fn open_detail_in(
     click(cx, opened.window, intent_card_id(intent.id));
     assert_eq!(screen(cx, &opened), Screen::Detail(intent.id));
     opened
-}
-
-/// The box of each repository of `rows`, in that order: its name, whether it
-/// is ticked, and whether it is disabled; `None` for a box not drawn.
-fn boxes(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    rows: &[RepoId],
-) -> Vec<Option<(Option<String>, bool, bool)>> {
-    with_window(cx, window, |window, _| {
-        rows.iter()
-            .map(|repo| {
-                window.try_find(also_works_in_item_id(*repo)).map(|found| {
-                    (
-                        found.label().map(str::to_owned),
-                        found.checked() == Some(true),
-                        found.disabled() == Some(true),
-                    )
-                })
-            })
-            .collect()
-    })
-}
-
-/// A drawn box of [`boxes`].
-fn drawn(label: &str, ticked: bool, disabled: bool) -> Option<(Option<String>, bool, bool)> {
-    Some((Some(label.to_owned()), ticked, disabled))
 }
 
 /// Presses `id` as raw mouse events on a fresh frame, after `meanwhile` runs and before the next

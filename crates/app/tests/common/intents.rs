@@ -1,6 +1,7 @@
 //! Helpers for the intent tests: [`FakeIntents`], which records each intent
 //! command and answers it when the test says so; builders for intents, items
-//! and questions; a fixed clock; and a connected model holding intents.
+//! and questions; a fixed clock; a connected model holding intents; and the
+//! boxes of `Also works in` as drawn ([`boxes`]).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -10,9 +11,15 @@ use chrono::{DateTime, Utc};
 use futures::channel::oneshot;
 use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{TestAppContext, WindowHandle};
 use smithagents_app::link::{IntentAnswer, IntentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell_state::Clock;
+use smithagents_app::views::intents::also_works_in_item_id;
+
+use super::steps::with_window;
 use smithagents_client::ClientError;
 use smithagents_core::agent::{Agent, AgentProgram, Repo};
 use smithagents_core::ids::{IntentId, ItemId, QuestionId, RepoId};
@@ -234,4 +241,35 @@ pub fn model_with(intents: Vec<Intent>, agents: Vec<Agent>, repos: Vec<Repo>) ->
     model.apply(Action::IntentsLoaded(intents));
     model.apply(Action::ConnectionChanged(Connection::Connected));
     model
+}
+
+/// What a box of `Also works in` reads: its name, whether it is ticked, and
+/// whether it is disabled.
+pub type DrawnBox = (Option<String>, bool, bool);
+
+/// The `Also works in` box of each repository of `rows`, in that order, on a
+/// fresh frame; `None` for a box not drawn.
+pub fn boxes(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    rows: &[RepoId],
+) -> Vec<Option<DrawnBox>> {
+    with_window(cx, window, |window, _| {
+        rows.iter()
+            .map(|repo| {
+                window.try_find(also_works_in_item_id(*repo)).map(|found| {
+                    (
+                        found.label().map(str::to_owned),
+                        found.checked() == Some(true),
+                        found.disabled() == Some(true),
+                    )
+                })
+            })
+            .collect()
+    })
+}
+
+/// A drawn box of [`boxes`].
+pub fn drawn(label: &str, ticked: bool, disabled: bool) -> Option<DrawnBox> {
+    Some((Some(label.to_owned()), ticked, disabled))
 }

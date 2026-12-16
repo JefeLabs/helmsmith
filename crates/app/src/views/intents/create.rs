@@ -19,8 +19,8 @@
 //! Under the repository, `Also works in` lists the shown runtime's other
 //! repositories with source control ([`super::repos`]). Its ticks are the
 //! screen's own until the create, which sends those that still have a row;
-//! a repository picked as the intent's own leaves them, and they are cleared
-//! with the box.
+//! a repository that becomes the intent's own, picked or not, leaves them,
+//! and they are cleared with the box.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -180,12 +180,24 @@ impl IntentsPane {
         }
     }
 
-    /// The intent goes in `repo`, which leaves the other repositories ticked.
+    /// The intent goes in `repo`, which then leaves the other repositories
+    /// ticked ([`Self::untick_create_repo`]).
     fn pick_repo(&mut self, repo: RepoId, cx: &mut Context<Self>) {
         tracing::debug!(%repo, "new intent in");
         self.picked_repo = Some(repo);
-        self.picked_more.retain(|id| *id != repo);
         cx.notify();
+    }
+
+    /// Takes the repository a create goes in out of the other repositories
+    /// ticked, so one that was the intent's own for a while comes back
+    /// unticked. Called as the create screen is drawn, the one place every
+    /// change of the repository passes: it also changes with the last used
+    /// one, which New agent, feedback and a create write with no notice the
+    /// pane hears. A change undone before any draw was never seen.
+    pub(super) fn untick_create_repo(&mut self, cx: &App) {
+        if let Some(repo) = self.create_repo(cx) {
+            self.picked_more.retain(|id| *id != repo);
+        }
     }
 
     /// `Also works in` for the repository a create goes in, with the

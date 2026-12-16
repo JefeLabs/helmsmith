@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
-use common::intents::{fixed_clock, intent, model_with, FakeIntents, IntentCall};
+use common::intents::{boxes, drawn, fixed_clock, intent, model_with, FakeIntents, IntentCall};
 use common::ui::open_shell_options;
 use gpui_kit::base::Root;
 use gpui_kit::component::dock::DockPlacement;
@@ -105,19 +105,39 @@ fn open(cx: &mut TestAppContext, repos: Vec<Repo>) -> Opened {
 /// worktree default with no sandbox loaded: new agents get working copies,
 /// so META's row is the fixed one.
 fn open_in(cx: &mut TestAppContext, repos: Vec<Repo>, meta: Option<RepoId>) -> Opened {
+    let worktree = isolation_default(Isolation::Worktree);
+    open_with(cx, repos, meta, Some(worktree))
+}
+
+/// The agent defaults with `isolation` as the default isolation and no
+/// sandbox.
+fn isolation_default(isolation: Isolation) -> AgentDefaults {
+    AgentDefaults {
+        isolation: IsolationSettings {
+            default: isolation,
+            ..IsolationSettings::default()
+        },
+        ..AgentDefaults::default()
+    }
+}
+
+/// As [`open`], with the feedback settings naming `meta` when given, and
+/// `defaults` loaded when given.
+fn open_with(
+    cx: &mut TestAppContext,
+    repos: Vec<Repo>,
+    meta: Option<RepoId>,
+    defaults: Option<AgentDefaults>,
+) -> Opened {
     let mut model = model_with(vec![], vec![], repos);
     if let Some(meta) = meta {
         model.apply(Action::FeedbackSettingsLoaded(FeedbackSettings {
             meta_repo_id: Some(meta),
         }));
     }
-    model.apply(Action::AgentDefaultsLoaded(AgentDefaults {
-        isolation: IsolationSettings {
-            default: Isolation::Worktree,
-            ..IsolationSettings::default()
-        },
-        ..AgentDefaults::default()
-    }));
+    if let Some(defaults) = defaults {
+        model.apply(Action::AgentDefaultsLoaded(defaults));
+    }
     let opened = open_model(cx, model);
     click(cx, opened.window, INTENTS_NEW_ID);
     assert_eq!(screen(cx, &opened), Screen::Create);
@@ -785,34 +805,8 @@ fn shop_repos() -> (Repo, Repo, Repo) {
     )
 }
 
-/// The box of each repository of `rows`, in that order: its name, whether it
-/// is ticked, and whether it is disabled; `None` for a box not drawn.
-fn boxes(
-    cx: &mut TestAppContext,
-    window: WindowHandle<Root>,
-    rows: &[RepoId],
-) -> Vec<Option<(Option<String>, bool, bool)>> {
-    with_window(cx, window, |window, _| {
-        rows.iter()
-            .map(|repo| {
-                window.try_find(also_works_in_item_id(*repo)).map(|found| {
-                    (
-                        found.label().map(str::to_owned),
-                        found.checked() == Some(true),
-                        found.disabled() == Some(true),
-                    )
-                })
-            })
-            .collect()
-    })
-}
-
-/// A drawn box of [`boxes`].
-fn drawn(label: &str, ticked: bool, disabled: bool) -> Option<(Option<String>, bool, bool)> {
-    Some((Some(label.to_owned()), ticked, disabled))
-}
-
-/// Picks `repo` in the repository menu, then gives the box the focus back.
+/// Picks `repo` in the repository menu, then gives the text box the focus
+/// back.
 fn pick(cx: &mut TestAppContext, window: WindowHandle<Root>, repo: RepoId) {
     click(cx, window, CREATE_REPO_ID);
     with_window(cx, window, |window, cx| {
@@ -855,11 +849,16 @@ fn a_new_intent_is_sent_with_the_repositories_ticked(cx: &mut TestAppContext) {
     );
     with_window(cx, window, |window, _| {
         let line = window.find(CREATE_REPO_ID).bounds();
-        let list = window.find(ALSO_WORKS_IN_ID).bounds();
+        let label = window.find(ALSO_WORKS_IN_ID).bounds();
+        let last = window.find(also_works_in_item_id(meta.id)).bounds();
         let first = window.find(kind_row_id(IntentKind::NewFeature)).bounds();
         assert!(
-            line.bottom() <= list.top() && list.bottom() <= first.top(),
-            "the list is under the repository line and over the kinds: {line:?} {list:?} {first:?}"
+            line.bottom() <= label.top() && label.bottom() <= last.top(),
+            "the list's label is under the repository line and over its boxes: {line:?} {label:?} {last:?}"
+        );
+        assert!(
+            last.bottom() <= first.top(),
+            "the list's last box is over the kinds: {last:?} {first:?}"
         );
     });
 
@@ -922,6 +921,58 @@ fn a_repository_picked_as_the_intent_s_own_leaves_the_ticked_ones(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_repository_that_becomes_the_intent_s_own_another_way_leaves_the_ticked_ones(
+    cx: &mut TestAppContext,
+) {
+    // Nothing is picked in the menu: the screen's repository is the last
+    // used, which New agent, feedback and a create change underneath it.
+    let (web, api, meta) = shop_repos();
+    let opened = open_in(
+        cx,
+        vec![web.clone(), api.clone(), meta.clone()],
+        Some(meta.id),
+    );
+    let window = opened.window;
+    click(cx, window, also_works_in_item_id(api.id));
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, false)]
+    );
+
+    opened
+        .state
+        .update(cx, |state, _| state.set_last_repo_id(api.id));
+    frame(cx, window);
+    assert_eq!(
+        label_of(cx, window, CREATE_REPO_ID).as_deref(),
+        Some("In shop-api")
+    );
+    assert_eq!(
+        boxes(cx, window, &[api.id, web.id]),
+        [None, drawn("shop-web", false, false)]
+    );
+
+    opened
+        .state
+        .update(cx, |state, _| state.set_last_repo_id(web.id));
+    frame(cx, window);
+    assert_eq!(
+        label_of(cx, window, CREATE_REPO_ID).as_deref(),
+        Some("In shop-web")
+    );
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", false, false)],
+        "the intent's own for a while, it left the ticked ones"
+    );
+    create_a_bug(cx, window, "make it faster");
+    assert_eq!(
+        creates(&opened),
+        [create_request(&web, IntentKind::Bug, "make it faster")]
+    );
+}
+
+#[gpui_kit::test]
 fn the_ticks_are_cleared_with_the_text_after_a_create(cx: &mut TestAppContext) {
     let (web, api, meta) = shop_repos();
     let opened = open_in(
@@ -946,7 +997,7 @@ fn the_ticks_are_cleared_with_the_text_after_a_create(cx: &mut TestAppContext) {
     assert_eq!(
         boxes(cx, window, &[api.id]),
         [drawn("shop-api", true, true)],
-        "fixed while the create is sent"
+        "disabled while the create is in flight"
     );
 
     let created = intent(
@@ -964,4 +1015,113 @@ fn the_ticks_are_cleared_with_the_text_after_a_create(cx: &mut TestAppContext) {
         boxes(cx, window, &[api.id]),
         [drawn("shop-api", false, false)]
     );
+}
+
+#[gpui_kit::test]
+fn while_new_agents_get_no_set_meta_is_a_row_as_any_other_on_the_create_screen(
+    cx: &mut TestAppContext,
+) {
+    // A pin: the detail's rule, on the create screen.
+    let (web, api, meta) = shop_repos();
+    let repos = vec![web.clone(), api, meta.clone()];
+    let container = isolation_default(Isolation::Container);
+    let opened = open_with(cx, repos.clone(), Some(meta.id), Some(container));
+    let window = opened.window;
+    assert_eq!(
+        boxes(cx, window, &[meta.id]),
+        [drawn("shop-meta", false, false)]
+    );
+    click(cx, window, also_works_in_item_id(meta.id));
+    assert_eq!(
+        boxes(cx, window, &[meta.id]),
+        [drawn("shop-meta", true, false)]
+    );
+    create_a_bug(cx, window, "make it faster");
+    assert_eq!(
+        creates(&opened),
+        [CreateIntentRequest {
+            more_repo_ids: vec![meta.id],
+            ..create_request(&web, IntentKind::Bug, "make it faster")
+        }],
+        "its tick sends its id"
+    );
+
+    // With no defaults loaded yet, META's row is as any other too.
+    let opened = open_with(cx, repos, Some(meta.id), None);
+    assert_eq!(
+        boxes(cx, opened.window, &[meta.id]),
+        [drawn("shop-meta", false, false)]
+    );
+}
+
+#[gpui_kit::test]
+fn the_ticks_wait_across_closing_and_opening_the_screen_again(cx: &mut TestAppContext) {
+    // A pin: the ticks are the pane's own, as the text is.
+    let (web, api, meta) = shop_repos();
+    let opened = open_in(
+        cx,
+        vec![web.clone(), api.clone(), meta.clone()],
+        Some(meta.id),
+    );
+    let window = opened.window;
+    click(cx, window, also_works_in_item_id(api.id));
+
+    click(cx, window, CREATE_CLOSE_ID);
+    assert_eq!(screen(cx, &opened), Screen::List);
+    click(cx, window, INTENTS_NEW_ID);
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, false)],
+        "kept across Close"
+    );
+    press(cx, window, "escape");
+    assert_eq!(screen(cx, &opened), Screen::List);
+    click(cx, window, INTENTS_NEW_ID);
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, false)],
+        "kept across Escape"
+    );
+
+    create_a_bug(cx, window, "make it faster");
+    assert_eq!(
+        creates(&opened),
+        [CreateIntentRequest {
+            more_repo_ids: vec![api.id],
+            ..create_request(&web, IntentKind::Bug, "make it faster")
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_create_keeps_the_ticks(cx: &mut TestAppContext) {
+    // A pin: only a create that succeeds clears them.
+    let (web, api, meta) = shop_repos();
+    let opened = open_in(
+        cx,
+        vec![web.clone(), api.clone(), meta.clone()],
+        Some(meta.id),
+    );
+    let window = opened.window;
+    click(cx, window, also_works_in_item_id(api.id));
+    opened.fake.queue(Err(FakeIntents::api_error(
+        400,
+        "invalid",
+        "something went wrong",
+    )));
+    create_a_bug(cx, window, "make it faster");
+    assert!(error_line(cx, window).is_some(), "the create was refused");
+    assert_eq!(screen(cx, &opened), Screen::Create);
+    assert_eq!(
+        boxes(cx, window, &[api.id]),
+        [drawn("shop-api", true, false)],
+        "kept, and free to change again"
+    );
+
+    click(cx, window, kind_row_id(IntentKind::Bug));
+    let sent = CreateIntentRequest {
+        more_repo_ids: vec![api.id],
+        ..create_request(&web, IntentKind::Bug, "make it faster")
+    };
+    assert_eq!(creates(&opened), [sent.clone(), sent]);
 }
