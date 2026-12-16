@@ -30,9 +30,9 @@ use gpui_kit::{
     Window, WindowBounds, WindowHandle, WindowOptions,
 };
 use smithagents_app::agent_tools_vm::{
-    AgentTool, ToolLight, CHANGES_CUT, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, FOLDER_CUT,
-    NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED, REFRESH,
-    UNAVAILABLE,
+    AgentTool, ToolLight, CHANGES_CUT, COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE,
+    FOLDER_CUT, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL, OPEN_IN_INTENTS, READ_FAILED,
+    REFRESH, UNAVAILABLE,
 };
 use smithagents_app::app_state::{AppState, AppStateStore};
 use smithagents_app::intent_vm::{intent_state_label, kind_label};
@@ -1408,6 +1408,52 @@ fn the_tree_is_drawn_only_while_files_applies_to_its_agent(cx: &mut TestAppConte
     w.open_tab(cx, w.mercury.id);
     assert_eq!(w.tools.calls().last(), Some(&files_of(&w.mercury, "")));
     assert_eq!(w.rows(cx), ["src", "Cargo.toml"]);
+}
+
+#[gpui_kit::test]
+fn a_working_copy_s_folder_is_described_as_one(cx: &mut TestAppContext) {
+    use EntryKind::{File, Folder};
+    let (w, earth) = World::open_with_set(cx);
+    let description = |cx: &mut TestAppContext, ix: usize| {
+        w.with_window(cx, |window, _| {
+            window
+                .try_find(row(ix))
+                .and_then(|row| row.description().map(str::to_owned))
+        })
+    };
+    let root = listing(
+        &[
+            ("shop-web", Folder),
+            ("shop-api", Folder),
+            ("notes", Folder),
+            ("README.md", File),
+        ],
+        false,
+    );
+    w.show_files(cx, &earth, root);
+    assert_eq!(w.rows(cx), ["shop-web", "shop-api", "notes", "README.md"]);
+    let described: Vec<Option<String>> = (0..4).map(|ix| description(cx, ix)).collect();
+    let copy = Some(COPY_FOLDER.to_owned());
+    assert_eq!(described, [copy.clone(), copy, None, None]);
+
+    // An agent with no set holds one entry built from its row, named as its repository's
+    // folder: a folder of that name in its own folder is an ordinary folder.
+    let venus = Agent {
+        working_copies: vec![AgentCopy {
+            repo_id: w.venus.repo_id,
+            name: "shop-web".into(),
+            branch: w.venus.branch.clone(),
+            base: Some("main".into()),
+        }],
+        ..w.venus.clone()
+    };
+    let told = w.state_event(&venus, venus.state);
+    w.dispatch(cx, told);
+    w.tools
+        .answer_files(venus.id, "", Ok(listing(&[("shop-web", Folder)], false)));
+    w.open_tab(cx, venus.id);
+    assert_eq!(w.rows(cx), ["shop-web"]);
+    assert_eq!(description(cx, 0), None, "Venus has no set");
 }
 
 #[gpui_kit::test]

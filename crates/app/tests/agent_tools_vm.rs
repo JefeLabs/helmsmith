@@ -11,13 +11,13 @@ use common::intents::intent;
 use common::ui::agent;
 use smithagents_app::agent_tools_vm::{
     against_line, change_counts, change_mark, changed_files_title, changes_count, changes_view,
-    child_path, copy_heading, copy_note, tree_lines, turn_ended, AgentTool, ChangesView,
-    FolderRead, ReadCue, ReadWatch, Seen, ToolLight, ToolSubject, TreeLine, COPY_GONE,
-    COPY_TIMED_OUT, COPY_UNREADABLE, NO_AGENT, NO_CHANGES, NO_INTENT, NO_SOURCE_CONTROL,
-    READ_FAILED, UNAVAILABLE,
+    child_path, copy_folder_names, copy_heading, copy_note, is_copy_folder, tree_lines, turn_ended,
+    AgentTool, ChangesView, FolderRead, ReadCue, ReadWatch, Seen, ToolLight, ToolSubject, TreeLine,
+    COPY_FOLDER, COPY_GONE, COPY_TIMED_OUT, COPY_UNREADABLE, NO_AGENT, NO_CHANGES, NO_INTENT,
+    NO_SOURCE_CONTROL, READ_FAILED, UNAVAILABLE,
 };
 use smithagents_app::views::rail::RailEntry;
-use smithagents_core::agent::{Agent, AgentState, Isolation, Repo, SourceControl};
+use smithagents_core::agent::{Agent, AgentCopy, AgentState, Isolation, Repo, SourceControl};
 use smithagents_core::agent_files::{
     AgentChanges, ChangeStatus, ChangedFile, CopyChanges, CopyState, EntryKind, FolderEntry,
     FolderListing,
@@ -384,6 +384,57 @@ fn tree_lines_put_an_open_folder_s_entries_beneath_it_one_level_deeper() {
         [],
         "a first read draws nothing"
     );
+}
+
+#[test]
+fn a_working_copy_s_folder_is_a_root_folder_named_as_one_of_the_set() {
+    let copies = vec!["shop-web".to_owned(), "shop-api".to_owned()];
+    assert!(is_copy_folder(
+        &copies,
+        &entry("shop-web", EntryKind::Folder, 0, false)
+    ));
+    assert!(!is_copy_folder(
+        &copies,
+        &entry("notes", EntryKind::Folder, 0, false)
+    ));
+    assert!(!is_copy_folder(
+        &copies,
+        &entry("shop-web", EntryKind::File, 0, false)
+    ));
+    assert!(
+        !is_copy_folder(&copies, &entry("shop-web", EntryKind::Folder, 1, false)),
+        "below the root"
+    );
+    assert!(!is_copy_folder(&copies, &TreeLine::Cut { depth: 0 }));
+    assert_eq!(COPY_FOLDER, "Working copy");
+}
+
+/// Earth's working copy `name`, on its agent branch against `main`.
+fn agent_copy(name: &str) -> AgentCopy {
+    AgentCopy {
+        repo_id: RepoId::new(),
+        name: name.into(),
+        branch: Some("agent/earth-0a1b2c3d".into()),
+        base: Some("main".into()),
+    }
+}
+
+#[test]
+fn an_agent_without_a_set_has_no_copy_folders() {
+    // The daemon gives an agent with no set one entry built from its row, named as its
+    // repository's folder.
+    let alone = Agent {
+        working_copies: vec![agent_copy("shop-web")],
+        has_set: false,
+        ..agent("Venus")
+    };
+    assert_eq!(copy_folder_names(&alone), Vec::<String>::new());
+    let earth = Agent {
+        working_copies: vec![agent_copy("shop-web"), agent_copy("shop-api")],
+        has_set: true,
+        ..agent("Earth")
+    };
+    assert_eq!(copy_folder_names(&earth), ["shop-web", "shop-api"]);
 }
 
 #[test]

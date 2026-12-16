@@ -260,6 +260,29 @@ fn push_folder(
     }
 }
 
+/// A working copy's folder in Files, for a screen reader.
+pub const COPY_FOLDER: &str = "Working copy";
+
+/// The folder names of `agent`'s working copies, in the set's order; none for an agent with no set.
+pub fn copy_folder_names(agent: &Agent) -> Vec<String> {
+    if !agent.has_set {
+        return Vec::new();
+    }
+    agent
+        .working_copies
+        .iter()
+        .map(|copy| copy.name.clone())
+        .collect()
+}
+
+/// Whether `line` is a folder at the root named as one of `copies`.
+pub fn is_copy_folder(copies: &[String], line: &TreeLine) -> bool {
+    matches!(
+        line,
+        TreeLine::Entry { name, kind: EntryKind::Folder, depth: 0, .. } if copies.contains(name)
+    )
+}
+
 /// The Changed files panel's title: its label, and the count of the files it holds while
 /// there are any (none held, or none changed: the label alone).
 pub fn changed_files_title(count: Option<usize>) -> String {
