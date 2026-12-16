@@ -503,6 +503,7 @@ async fn the_registered_repository_s_local_settings_reach_the_own_copy_only() {
 
 #[tokio::test]
 async fn a_local_settings_file_git_does_not_ignore_is_not_copied() {
+    let logs = logs();
     let fx = SetFx::new().await;
     let web = fx.repo("shop-web").await;
     fx.repo("shop-api").await;
@@ -524,4 +525,13 @@ async fn a_local_settings_file_git_does_not_ignore_is_not_copied() {
         .join("shop-web")
         .join(".claude")
         .exists());
+    // The log says the agent and the class, never the repository or a path.
+    let lines = logs.lines_with(&[&agent.id.to_string(), "not_ignored"]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("WARN"), "{lines:?}");
+    assert!(!lines[0].contains("shop-web"), "{lines:?}");
+    assert!(
+        !lines[0].contains(&*fx.tmp.path().to_string_lossy()),
+        "{lines:?}"
+    );
 }

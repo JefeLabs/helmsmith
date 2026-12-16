@@ -2,10 +2,12 @@
 //! agent's working copies. A settings file is content: it is read only when it is a regular
 //! file reached through no link, never past [`SETTINGS_FILE_MAX`], and never logged.
 
-use std::io::ErrorKind;
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
 use std::path::Path;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::io::Errno;
 
 use crate::git;
 
@@ -18,6 +20,8 @@ pub const LOCAL_SETTINGS: &str = ".claude/settings.local.json";
 
 /// The folder both settings files are in, relative to a repository's folder.
 const CLAUDE_FOLDER: &str = ".claude";
+/// [`LOCAL_SETTINGS`]'s name in [`CLAUDE_FOLDER`].
+const LOCAL_NAME: &str = "settings.local.json";
 
 /// What copying the local settings into a new copy did. `Left` carries a fixed class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,59 +36,97 @@ pub enum LocalCopy {
 /// `SETTINGS_FILE_MAX` bytes; `copy`'s `.claude` is absent or a folder that is not a link;
 /// nothing is at the target; and git, run in `copy`, ignores `LOCAL_SETTINGS` there. Written
 /// new (never over a file), mode 0600.
+///
+/// Each `.claude` and file is opened from the folder above it, never through a link, and
+/// checked through its own handle; the source is opened without waiting, so a pipe in its
+/// place answers at once. The file is written whole under a fresh name in the copy's
+/// `.claude`, then linked to its name, which fails when anything is there: a write cut short
+/// never leaves a part of the file at the target.
 pub async fn copy_local_settings(repository: &Path, copy: &Path) -> LocalCopy {
-    let text = match read_source(repository).await {
+    let from = repository.to_owned();
+    let text = match off_thread(move || read_source(&from), "source_unreadable").await {
         Ok(Some(text)) => text,
         Ok(None) => return LocalCopy::NotThere,
         Err(class) => return LocalCopy::Left(class),
     };
-    let folder_there = match target_place(copy).await {
+    let to = copy.to_owned();
+    let folder_there = match off_thread(move || target_place(&to), "write_failed").await {
         Ok(there) => there,
         Err(class) => return LocalCopy::Left(class),
     };
     if let Err(class) = ignored_in(copy).await {
         return LocalCopy::Left(class);
     }
-    match write_new(copy, folder_there, &text).await {
+    let to = copy.to_owned();
+    match off_thread(move || write_new(&to, folder_there, &text), "write_failed").await {
         Ok(()) => LocalCopy::Copied,
         Err(class) => LocalCopy::Left(class),
     }
 }
 
+/// `work` run on a thread that may block; `lost` when that thread did not finish.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
+    lost: &'static str,
+) -> Result<T, &'static str> {
+    tokio::task::spawn_blocking(work).await.unwrap_or(Err(lost))
+}
+
+/// Flags that open a folder, never through a link and without waiting.
+fn folder_flags() -> OFlags {
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC
+}
+
+/// The folder at `path` itself (a repository's or a copy's, as it was registered).
+fn open_root(path: &Path) -> rustix::io::Result<OwnedFd> {
+    rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+}
+
+/// Whether the error of opening something with `NOFOLLOW` says it is a link or not a folder.
+fn link_or_not_folder(e: Errno) -> bool {
+    e == Errno::LOOP || e == Errno::NOTDIR
+}
+
 /// The local settings file of `repository`, read whole; `None` when it or its `.claude` is
 /// not there. A link (the file or its folder), anything but a regular file, or a file past
-/// [`SETTINGS_FILE_MAX`] is refused by its class, before and after it is opened.
-async fn read_source(repository: &Path) -> Result<Option<Vec<u8>>, &'static str> {
-    for (path, folder) in [
-        (repository.join(CLAUDE_FOLDER), true),
-        (repository.join(LOCAL_SETTINGS), false),
-    ] {
-        match tokio::fs::symlink_metadata(&path).await {
-            Ok(meta) if folder && meta.is_dir() => {}
-            Ok(meta) if !folder && meta.is_file() => {
-                if meta.len() > SETTINGS_FILE_MAX {
-                    return Err("source_too_large");
-                }
-            }
-            Ok(_) => return Err("source_not_a_file"),
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("source_unreadable"),
-        }
-    }
-    let mut file = tokio::fs::File::open(repository.join(LOCAL_SETTINGS))
-        .await
-        .map_err(|_| "source_unreadable")?;
-    let opened = file.metadata().await.map_err(|_| "source_unreadable")?;
-    if !opened.is_file() {
+/// [`SETTINGS_FILE_MAX`] is refused by its class.
+fn read_source(repository: &Path) -> Result<Option<Vec<u8>>, &'static str> {
+    let root = match open_root(repository) {
+        Ok(root) => root,
+        Err(e) if e == Errno::NOENT => return Ok(None),
+        Err(_) => return Err("source_unreadable"),
+    };
+    let folder = match rustix::fs::openat(&root, CLAUDE_FOLDER, folder_flags(), Mode::empty()) {
+        Ok(folder) => folder,
+        Err(e) if e == Errno::NOENT => return Ok(None),
+        Err(e) if link_or_not_folder(e) => return Err("source_not_a_file"),
+        Err(_) => return Err("source_unreadable"),
+    };
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = match rustix::fs::openat(&folder, LOCAL_NAME, flags, Mode::empty()) {
+        Ok(file) => file,
+        Err(e) if e == Errno::NOENT => return Ok(None),
+        Err(e) if e == Errno::LOOP => return Err("source_not_a_file"),
+        Err(_) => return Err("source_unreadable"),
+    };
+    let stat = rustix::fs::fstat(&file).map_err(|_| "source_unreadable")?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
         return Err("source_not_a_file");
     }
+    if u64::try_from(stat.st_size).unwrap_or(u64::MAX) > SETTINGS_FILE_MAX {
+        return Err("source_too_large");
+    }
     let mut text = Vec::new();
-    let mut limited = (&mut file).take(SETTINGS_FILE_MAX + 1);
-    limited
+    std::fs::File::from(file)
+        .take(SETTINGS_FILE_MAX + 1)
         .read_to_end(&mut text)
-        .await
         .map_err(|_| "source_unreadable")?;
-    if text.len() as u64 > SETTINGS_FILE_MAX {
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > SETTINGS_FILE_MAX {
         return Err("source_too_large");
     }
     Ok(Some(text))
@@ -92,21 +134,19 @@ async fn read_source(repository: &Path) -> Result<Option<Vec<u8>>, &'static str>
 
 /// Whether `copy`'s `.claude` is there as a folder (`false`: absent), with nothing at the
 /// target; links are never followed.
-async fn target_place(copy: &Path) -> Result<bool, &'static str> {
-    let folder_there = match tokio::fs::symlink_metadata(copy.join(CLAUDE_FOLDER)).await {
-        Ok(meta) if meta.is_dir() => true,
-        Ok(_) => return Err("claude_folder_not_a_folder"),
-        Err(e) if e.kind() == ErrorKind::NotFound => false,
+fn target_place(copy: &Path) -> Result<bool, &'static str> {
+    let root = open_root(copy).map_err(|_| "write_failed")?;
+    let folder = match rustix::fs::openat(&root, CLAUDE_FOLDER, folder_flags(), Mode::empty()) {
+        Ok(folder) => folder,
+        Err(e) if e == Errno::NOENT => return Ok(false),
+        Err(e) if link_or_not_folder(e) => return Err("claude_folder_not_a_folder"),
         Err(_) => return Err("write_failed"),
     };
-    if folder_there {
-        match tokio::fs::symlink_metadata(copy.join(LOCAL_SETTINGS)).await {
-            Ok(_) => return Err("target_there"),
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(_) => return Err("write_failed"),
-        }
+    match rustix::fs::statat(&folder, LOCAL_NAME, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Err("target_there"),
+        Err(e) if e == Errno::NOENT => Ok(true),
+        Err(_) => Err("write_failed"),
     }
-    Ok(folder_there)
 }
 
 /// `Ok` when git, run in `copy` and never looking above it, ignores [`LOCAL_SETTINGS`] there.
@@ -125,45 +165,62 @@ async fn ignored_in(copy: &Path) -> Result<(), &'static str> {
     }
 }
 
-/// Writes `text` as `copy`'s local settings, a new file of mode 0600; `.claude` is made first
-/// when it was not there (one level, so a link put in its place meanwhile fails the making
-/// rather than being followed). When the file is not written, a `.claude` made for it is
-/// removed while it is empty.
-async fn write_new(copy: &Path, folder_there: bool, text: &[u8]) -> Result<(), &'static str> {
-    let folder = copy.join(CLAUDE_FOLDER);
+/// Writes `text` as `copy`'s local settings ([`link_new`]); `.claude` is made first when it
+/// was not there (one level, from the copy's folder, so a link put in its place meanwhile
+/// fails the making rather than being followed), then opened never through a link. When the
+/// file is not written, a `.claude` made for it is removed while it is empty.
+fn write_new(copy: &Path, folder_there: bool, text: &[u8]) -> Result<(), &'static str> {
+    let root = open_root(copy).map_err(|_| "write_failed")?;
     if !folder_there {
-        tokio::fs::create_dir(&folder)
-            .await
-            .map_err(|_| "write_failed")?;
+        let mode = Mode::RWXU | Mode::RWXG | Mode::RWXO;
+        rustix::fs::mkdirat(&root, CLAUDE_FOLDER, mode).map_err(|_| "write_failed")?;
     }
-    let written = write_file_new(&copy.join(LOCAL_SETTINGS), text).await;
+    let written = rustix::fs::openat(&root, CLAUDE_FOLDER, folder_flags(), Mode::empty())
+        .map_err(|e| {
+            if link_or_not_folder(e) {
+                "claude_folder_not_a_folder"
+            } else {
+                "write_failed"
+            }
+        })
+        .and_then(|folder| link_new(&folder, text));
     if written.is_err() && !folder_there {
-        let _ = tokio::fs::remove_dir(&folder).await;
+        let _ = rustix::fs::unlinkat(&root, CLAUDE_FOLDER, AtFlags::REMOVEDIR);
     }
     written
 }
 
-/// `text` written to `target`, which must not be there: anything there is `target_there`
-/// and left as it is. A file this made and could not write whole is removed.
-async fn write_file_new(target: &Path, text: &[u8]) -> Result<(), &'static str> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(target)
-        .await
-        .map_err(|e| match e.kind() {
-            ErrorKind::AlreadyExists => "target_there",
-            _ => "write_failed",
-        })?;
-    let written = match file.write_all(text).await {
-        Ok(()) => file.flush().await,
-        Err(e) => Err(e),
+/// `text` written whole to a new file of mode 0600 under a fresh name in `folder`, then
+/// linked to [`LOCAL_NAME`], which fails when anything is there (`target_there`, left as it
+/// is); the fresh name is removed whatever happens.
+fn link_new(folder: &OwnedFd, text: &[u8]) -> Result<(), &'static str> {
+    let partial = format!("{LOCAL_NAME}.{}.partial", uuid::Uuid::new_v4());
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let private = Mode::RUSR | Mode::WUSR;
+    let fd =
+        rustix::fs::openat(folder, partial.as_str(), flags, private).map_err(|_| "write_failed")?;
+    let mut file = std::fs::File::from(fd);
+    let written = rustix::fs::fchmod(&file, private)
+        .map_err(std::io::Error::from)
+        .and_then(|()| file.write_all(text));
+    drop(file);
+    let linked = match written {
+        Ok(()) => rustix::fs::linkat(
+            folder,
+            partial.as_str(),
+            folder,
+            LOCAL_NAME,
+            AtFlags::empty(),
+        )
+        .map_err(|e| {
+            if e == Errno::EXIST {
+                "target_there"
+            } else {
+                "write_failed"
+            }
+        }),
+        Err(_) => Err("write_failed"),
     };
-    if written.is_err() {
-        drop(file);
-        let _ = tokio::fs::remove_file(target).await;
-        return Err("write_failed");
-    }
-    Ok(())
+    let _ = rustix::fs::unlinkat(folder, partial.as_str(), AtFlags::empty());
+    linked
 }

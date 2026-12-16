@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use common::scratch_git;
-use common::sets::daemon_git;
+use common::sets::{daemon_git, ReadOnly};
 use smithagents_server::copy_settings::{
     copy_local_settings, LocalCopy, LOCAL_SETTINGS, SETTINGS_FILE_MAX,
 };
@@ -158,7 +158,8 @@ async fn a_file_git_does_not_ignore_is_left() {
 }
 
 /// A global configuration planted in the wrapper's home names an excludes file that ignores
-/// the local settings: the daemon's git never reads it, so the answer stays `not_ignored`.
+/// the local settings: the tests' wrapper of the daemon's git never reads it, so this
+/// computer's configuration never decides a test, and the answer stays `not_ignored`.
 #[tokio::test]
 async fn a_global_excludes_file_never_makes_the_file_ignored() {
     let f = fx();
@@ -182,4 +183,113 @@ async fn a_global_excludes_file_never_makes_the_file_ignored() {
         LocalCopy::Left("not_ignored")
     );
     assert!(!f.copy.join(LOCAL_SETTINGS).exists());
+}
+
+/// A pipe in the source's place is not a file, and the call answers at once rather than
+/// waiting for a writer.
+#[tokio::test]
+async fn a_pipe_as_the_source_is_left_and_never_waited_on() {
+    let f = fx();
+    let source = f.repo.join(LOCAL_SETTINGS);
+    std::fs::remove_file(&source).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        copy_local_settings(&f.repo, &f.copy),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the copy waited on the pipe"));
+    assert_eq!(answer, LocalCopy::Left("source_not_a_file"));
+    assert!(!f.copy.join(LOCAL_SETTINGS).exists());
+}
+
+/// The common case of a repository that commits `.claude/settings.json`: the copy already
+/// has a `.claude` folder, and the local file is written beside what it holds.
+#[tokio::test]
+async fn a_copy_with_a_claude_folder_gets_the_file_beside_its_own() {
+    let f = fx();
+    std::fs::create_dir(f.copy.join(".claude")).unwrap();
+    std::fs::write(f.copy.join(".claude/settings.json"), "{}").unwrap();
+    assert_eq!(
+        copy_local_settings(&f.repo, &f.copy).await,
+        LocalCopy::Copied
+    );
+    assert_eq!(std::fs::read(f.copy.join(LOCAL_SETTINGS)).unwrap(), RULE);
+    assert_eq!(
+        std::fs::read_to_string(f.copy.join(".claude/settings.json")).unwrap(),
+        "{}"
+    );
+}
+
+#[tokio::test]
+async fn a_source_that_cannot_be_read_is_left() {
+    let f = fx();
+    let source = f.repo.join(LOCAL_SETTINGS);
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let answer = copy_local_settings(&f.repo, &f.copy).await;
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(answer, LocalCopy::Left("source_unreadable"));
+    assert!(!f.copy.join(LOCAL_SETTINGS).exists());
+}
+
+#[tokio::test]
+async fn a_source_claude_that_is_a_file_is_left() {
+    let f = fx();
+    std::fs::remove_dir_all(f.repo.join(".claude")).unwrap();
+    std::fs::write(f.repo.join(".claude"), RULE).unwrap();
+    assert_eq!(
+        copy_local_settings(&f.repo, &f.copy).await,
+        LocalCopy::Left("source_not_a_file")
+    );
+    assert!(!f.copy.join(".claude").exists());
+}
+
+#[tokio::test]
+async fn a_copy_claude_that_is_a_file_is_left() {
+    let f = fx();
+    std::fs::write(f.copy.join(".claude"), "mine").unwrap();
+    assert_eq!(
+        copy_local_settings(&f.repo, &f.copy).await,
+        LocalCopy::Left("claude_folder_not_a_folder")
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.copy.join(".claude")).unwrap(),
+        "mine"
+    );
+}
+
+/// The copy's folder may not be written, so its `.claude` cannot be made.
+#[tokio::test]
+async fn a_copy_that_cannot_be_written_is_left() {
+    let f = fx();
+    let read_only = ReadOnly::new(f.copy.clone());
+    let answer = copy_local_settings(&f.repo, &f.copy).await;
+    drop(read_only);
+    assert_eq!(answer, LocalCopy::Left("write_failed"));
+    assert!(!f.copy.join(".claude").exists());
+}
+
+/// A file a stopped write left under a name of its own in the copy's `.claude` does not stop
+/// the next copy, which writes under a fresh name and leaves only the target besides it.
+#[tokio::test]
+async fn a_name_a_stopped_write_left_does_not_stop_the_next_copy() {
+    let f = fx();
+    let leftover = "settings.local.json.0b1c2d3e-0000-4000-8000-000000000000.partial";
+    std::fs::create_dir(f.copy.join(".claude")).unwrap();
+    std::fs::write(f.copy.join(".claude").join(leftover), "{\"perm").unwrap();
+    assert_eq!(
+        copy_local_settings(&f.repo, &f.copy).await,
+        LocalCopy::Copied
+    );
+    assert_eq!(std::fs::read(f.copy.join(LOCAL_SETTINGS)).unwrap(), RULE);
+    let mut left: Vec<String> = std::fs::read_dir(f.copy.join(".claude"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["settings.local.json", leftover]);
 }
