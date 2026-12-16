@@ -48,8 +48,9 @@
 //! a right click), asks first; the confirmation's default (Enter) is Cancel.
 //! A row and a marker of the same agent share one focus handle, so switching
 //! modes keeps the focus. When the focused agent leaves the list, the focus
-//! moves to the row below it (else above), or to the New agent button when
-//! none is left, so the list keys keep working.
+//! moves to the row below it (else above), or, when none is left, to the New
+//! agent button while it is enabled, else to the pane, so the list keys keep
+//! working.
 //!
 //! The list is in the order the person gave it
 //! ([`WorkspaceAgentsState::agents`]); new agents join at the bottom. In
@@ -59,26 +60,42 @@
 //! shows where it will land. Alt-Up and Alt-Down (Option on macOS) move the
 //! focused row's or marker's agent one place, and the focus stays on it.
 //!
-//! The New agent button follows [`new_agent_plan_with`]: with no repository it
-//! shows the Settings view and a hint; with one it creates right away; with
-//! several it opens a menu of them (the preselected one first and checked),
-//! and so does one with source control when the other isolation is offered
-//! (`<name> in a container` or `<name> in a worktree`), and any one when a
-//! sandbox is offered (`<name> in Strands Box`, `<name> in Docker Sandboxes`
-//! or `<name> without a sandbox`, after each repository's own entries).
-//! New agent leaves the program to the runtime's default. Beside it (under it
-//! when compact) a menu button lists the programs, `New agent with agy`, the
-//! default's ending ` (default)`: each one that can run agents creates as New
-//! agent does, under it, and when New agent is a picker it heads its own
-//! entries of the picker; one that cannot is disabled, with its status line.
-//! It is disabled while the programs status is unknown.
+//! New agent makes an agent in one click with the runtime's defaults
+//! ([`new_agent_click`](crate::view_models::new_agent_click)): it sends the
+//! repository alone, the one last chosen in its menu on this runtime, else
+//! the oldest with source control, else the oldest
+//! ([`new_agent_repo`](crate::view_models::new_agent_repo)), so the runtime's
+//! default program, isolation and sandbox apply. Beside it (under it when
+//! compact) its caret, a menu button named `Choose the program and repository
+//! for a new agent`, is the chooser: it lists the programs, `New agent with
+//! agy`, the default's ending ` (default)`. Each one that can run agents makes
+//! its agent under it, and where there is a choice ([`new_agent_plan_with`]:
+//! several repositories, or one with source control when the other isolation
+//! is offered, `<name> in a container` or `<name> in a worktree`, or any one
+//! when a sandbox is offered, `<name> in Strands Box`, `<name> in Docker
+//! Sandboxes` or `<name> without a sandbox`, after each repository's own
+//! entries) it heads those entries, New agent's repository first and none
+//! checked; a repository chosen there becomes New agent's. One that cannot
+//! run agents is disabled, with its status line. The caret is disabled while
+//! the programs status is unknown.
+//!
+//! New agent cannot make an agent while the shell is not connected to the
+//! daemon, or while the runtime has no repository. In the expanded pane it is
+//! disabled then, the reason in its tooltip and on a line under the header
+//! ([`NEW_AGENT_NOTE_ID`]); without a repository that line opens Settings on
+//! Source repositories. In the compact strip it stays enabled, and its click
+//! says why (and, without a repository, opens Settings there). The caret is
+//! disabled in both modes then. While a create makes working copies of two or
+//! more repositories, the line under the header (the compact strip's tooltip)
+//! says so.
+//!
 //! A create in flight disables both buttons. Agents are never inserted here: a
 //! created agent arrives through the daemon's events and is selected when it
 //! appears, unless the user selected another agent meanwhile. A failed
 //! command shows a transient notification with the daemon's message. A
 //! command the daemon does not answer within the shell's command timeout, or
 //! that is still waiting when the connection drops, is given up with "The
-//! daemon did not answer", so the button never stays disabled.
+//! daemon did not answer", so a create never keeps the button disabled.
 //!
 //! Every color comes from the theme: the region's surface and foreground
 //! ([`region_paint`]), the status and selection tokens as the pane reads
@@ -93,11 +110,12 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, WindowExt as _};
+use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     container_query, div, px, rems, AnyElement, AnyView, App, AppContext as _, ClickEvent, Context,
@@ -121,8 +139,9 @@ use crate::theme_adapter::{agent_accent, region_paint, region_token_paint, srgb_
 use crate::tools_vm::{shown_text, MAX_SHOWN_MESSAGE_CHARS};
 use crate::view_models::{
     agent_rows_with, close_description, command_error_text, new_agent_entries_with,
-    new_agent_plan_with, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentEntryVm,
-    NewAgentPlan, StatusMessage,
+    new_agent_plan_with, AgentMark, AgentRowVm, DotStyle, LeftPaneMode, NewAgentClick,
+    NewAgentEntryVm, NewAgentPlan, StatusMessage, MAKING_COPIES_TEXT, NEED_REPO_TEXT,
+    NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::{CommandMap, CommandSlot};
 use crate::views::row_programs::row_programs;
@@ -158,9 +177,12 @@ pub const LEFT_PANE_CONTENT_ID: &str = "agents-pane";
 pub const EXPANDED_TITLE_ID: &str = "agents-title";
 /// Element id of the New agent button, in both modes.
 pub const NEW_AGENT_ID: &str = "new-agent";
-/// Element id of the menu button that chooses a new agent's program, beside
-/// New agent (under it when compact).
+/// Element id of New agent's chooser, the menu button that chooses a new
+/// agent's program and repository, beside New agent (under it when compact).
 pub const NEW_AGENT_PROGRAM_ID: &str = "new-agent-program";
+/// Element id of the line under the expanded pane's header: why New agent is disabled, or,
+/// while its create makes working copies of two or more repositories, that it makes them.
+pub const NEW_AGENT_NOTE_ID: &str = "new-agent-note";
 /// Element id of the list of rows or markers.
 pub const AGENT_LIST_ID: &str = "agent-list";
 /// Element id of the hint shown when there is no agent (expanded only).
@@ -278,19 +300,14 @@ pub fn agent_mark_id(id: AgentId, mark: AgentMark) -> ElementId {
     ElementId::Name(format!("agent-mark-{id}-{}", mark.word()).into())
 }
 
-/// Element id of the repository picker's entry `ix` (in the picker's order).
-pub fn repo_choice_id(ix: usize) -> ElementId {
-    ("repo-choice", ix).into()
-}
-
-/// Element id of `program`'s item in New agent's program menu:
+/// Element id of `program`'s item in New agent's chooser:
 /// "new-agent-program-<adapter>".
 pub fn new_agent_program_item_id(program: AgentProgram) -> ElementId {
     ElementId::Name(format!("new-agent-program-{}", program.adapter()).into())
 }
 
-/// Element id of `program`'s repository entry `ix` in New agent's program
-/// menu (in the picker's order): "new-agent-program-<adapter>-repo-<ix>".
+/// Element id of `program`'s repository entry `ix` in New agent's chooser
+/// (in the chooser's order): "new-agent-program-<adapter>-repo-<ix>".
 pub fn program_repo_choice_id(program: AgentProgram, ix: usize) -> ElementId {
     ElementId::Name(format!("new-agent-program-{}-repo-{ix}", program.adapter()).into())
 }
@@ -349,6 +366,9 @@ pub struct AgentsPane {
     /// The create in flight, if any; the New agent button is disabled while
     /// it runs. Cancelling or giving up drops it.
     create_slot: CommandSlot,
+    /// Whether the create in flight makes working copies of two or more
+    /// repositories.
+    making_copies: bool,
     awaiting: Option<AwaitedAgent>,
     /// Closes in flight, so a second request for the same agent sends
     /// nothing.
@@ -367,6 +387,8 @@ impl AgentsPane {
             // The dots are drawn in the shown runtime's shape, and the
             // labels name it.
             cx.observe(&services.meta, |_, _, cx| cx.notify()),
+            // New agent follows the connection.
+            cx.observe(&services.connection, |_, _, cx| cx.notify()),
             cx.subscribe(
                 &services.connection,
                 |this, _, event: &ConnectionEvent, cx| {
@@ -385,6 +407,7 @@ impl AgentsPane {
             new_agent_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             create_slot: CommandSlot::new(),
+            making_copies: false,
             awaiting: None,
             closing: CommandMap::new(),
             _subscriptions: subscriptions,
@@ -399,7 +422,9 @@ impl AgentsPane {
 
     /// The focused agent left the list: its focus handle is about to go,
     /// which would drop the focus out of the pane. Move it to the agent drawn
-    /// below it (else above), or to the New agent button when none is left.
+    /// below it (else above), or, when none is left, to the New agent button
+    /// while it is enabled, else to the pane (a disabled button takes no
+    /// focus).
     fn keep_focus_in_the_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<AgentId> = self
             .services
@@ -428,7 +453,15 @@ impl AgentsPane {
         tracing::debug!(agent = %gone, ?neighbour, "the focused agent left the list");
         match neighbour.and_then(|id| self.item_focus.get(&id)) {
             Some(focus) => focus.focus(window, cx),
-            None => self.new_agent_focus.focus(window, cx),
+            None => {
+                let compact =
+                    self.services.chrome.read(cx).left_pane_mode() == LeftPaneMode::Compact;
+                if self.new_agent_click(cx).button_disabled(compact) {
+                    self.focus.focus(window, cx);
+                } else {
+                    self.new_agent_focus.focus(window, cx);
+                }
+            }
         }
     }
 
@@ -849,19 +882,21 @@ impl AgentsPane {
             .collect()
     }
 
-    /// New agent and, beside it (under its marker when compact), the menu
-    /// button that chooses the new agent's program.
+    /// New agent and, beside it (under it when compact), the menu button
+    /// that is its chooser: of the program and, where `repos_plan` gives a
+    /// choice, the repository, isolation or sandbox.
     fn new_agent_buttons(
         &self,
         compact: bool,
+        click: NewAgentClick,
         repos_plan: (NewAgentPlan, Vec<NewAgentEntryVm>),
         paint: &Paint,
         cx: &Context<Self>,
     ) -> Div {
-        let picker =
-            matches!(repos_plan.0, NewAgentPlan::Pick { .. }).then(|| repos_plan.1.clone());
-        let program = self.new_agent_program_button(picker, paint, cx);
-        let new_agent = self.new_agent_button(compact, repos_plan, paint, cx);
+        let (plan, entries) = repos_plan;
+        let picker = matches!(plan, NewAgentPlan::Pick { .. }).then_some(entries);
+        let program = self.new_agent_program_button(picker, click.why_not().is_none(), paint, cx);
+        let new_agent = self.new_agent_button(compact, click, paint, cx);
         if compact {
             v_flex().items_center()
         } else {
@@ -872,6 +907,83 @@ impl AgentsPane {
         .child(new_agent)
         .child(program)
     }
+
+    /// The line under the expanded pane's header ([`NEW_AGENT_NOTE_ID`]),
+    /// muted and wrapping: why New agent cannot make an agent (without a
+    /// repository, a button that opens Settings on Source repositories), or,
+    /// while its create makes working copies of two or more repositories,
+    /// that it makes them; else none.
+    fn new_agent_note(
+        &self,
+        click: NewAgentClick,
+        paint: &Paint,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let muted = paint.muted_foreground;
+        // Wraps at the pane's edge, never cut: the kit's button content does
+        // not wrap, so the sentence is a label told to.
+        let sentence = |label: Label| {
+            label
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .text_xs()
+                .text_color(muted)
+        };
+        let line = |text: &'static str| {
+            sentence(Label::new(text))
+                .id(NEW_AGENT_NOTE_ID)
+                .into_any_element()
+        };
+        let note = match click {
+            NewAgentClick::NeedRepo => Button::new(NEW_AGENT_NOTE_ID)
+                .ghost()
+                .xsmall()
+                .w_full()
+                .h_auto()
+                .justify_start()
+                .accessibility_label(NEED_REPO_TEXT)
+                .text_color(muted)
+                .child(sentence(Label::new(NEED_REPO_TEXT)).flex_1())
+                .on_click(cx.listener(|this, _, _, cx| this.open_source_repositories(cx)))
+                .into_any_element(),
+            NewAgentClick::NotConnected => line(NOT_CONNECTED_TEXT),
+            NewAgentClick::Create(_) if self.creating() && self.making_copies => {
+                line(MAKING_COPIES_TEXT)
+            }
+            NewAgentClick::Create(_) => return None,
+        };
+        Some(div().px_3().pb_2().child(note).into_any_element())
+    }
+}
+
+/// The expanded pane's header: the "Agents" title, then New agent and its
+/// chooser.
+fn expanded_header(new_agent: Div) -> impl IntoElement {
+    h_flex()
+        .flex_none()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .pl_3()
+        .pr_1()
+        .py_2()
+        .child(
+            div()
+                .id(EXPANDED_TITLE_ID)
+                // A node needs an id and a role to reach assistive
+                // technology.
+                .role(Role::Heading)
+                .test_support()
+                .aria_label("Agents")
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Agents"),
+        )
+        .child(new_agent)
 }
 
 impl Focusable for AgentsPane {
@@ -886,10 +998,12 @@ impl Render for AgentsPane {
         // shell, drawn again when the intents store notifies.
         let offer = self.isolation_offered(cx);
         let sandboxes = self.sandboxes_offered(cx);
+        let click = self.new_agent_click(cx);
         let (mode, rows, plan) = {
             let agents_state = self.services.agents.read(cx);
             let repos = agents_state.repos();
-            let plan = new_agent_plan_with(repos, agents_state.last_repo_id(), offer, &sandboxes);
+            let last = agents_state.last_agent_repo_id();
+            let plan = new_agent_plan_with(repos, last, offer, &sandboxes);
             let choices = match &plan {
                 NewAgentPlan::Pick {
                     repos: picked,
@@ -906,7 +1020,7 @@ impl Render for AgentsPane {
         self.sync_item_focus(&rows, cx);
         let paint = Paint::new(self.services.appearance.read(cx).shared_native_theme(), cx);
         let compact = mode == LeftPaneMode::Compact;
-        let new_agent = self.new_agent_buttons(compact, plan, &paint, cx);
+        let new_agent = self.new_agent_buttons(compact, click, plan, &paint, cx);
         let list = v_flex()
             .id(AGENT_LIST_ID)
             .role(Role::ListBox)
@@ -936,32 +1050,8 @@ impl Render for AgentsPane {
             .text_color(paint.foreground)
             .map(|this| match mode {
                 LeftPaneMode::Expanded => this
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .pl_3()
-                            .pr_1()
-                            .py_2()
-                            .child(
-                                div()
-                                    .id(EXPANDED_TITLE_ID)
-                                    // A node needs an id and a role to reach
-                                    // assistive technology.
-                                    .role(Role::Heading)
-                                    .test_support()
-                                    .aria_label("Agents")
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Agents"),
-                            )
-                            .child(new_agent),
-                    )
+                    .child(expanded_header(new_agent))
+                    .children(self.new_agent_note(click, &paint, cx))
                     .child(if rows.is_empty() {
                         // A `Label` is in the accessibility tree; plain text
                         // is not.

@@ -11,19 +11,21 @@ use smithagents_app::view_models::{
     agent_dot, agent_initial, agent_marks, agent_rows, agent_rows_from, agent_rows_with,
     banner_text, center_rect, close_description, command_error_text, connection_banner,
     create_wait, create_wait_placed, discard_title, is_undelivered_work, isolation_offer,
-    new_agent_entries, new_agent_entries_with, new_agent_plan, new_agent_plan_offering,
-    new_agent_plan_with, repo_choices, repo_title, sandbox_offer, state_dot, state_kind,
-    state_label, state_token, status_to_show, tab_error_text, tab_title, AgentMark, BannerSeverity,
-    DotFill, DotStyle, LeftPaneMode, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms,
-    StateKind, StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
-    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT,
-    OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
+    new_agent_click, new_agent_entries, new_agent_entries_with, new_agent_plan,
+    new_agent_plan_offering, new_agent_plan_with, new_agent_repo, new_set_copies, repo_choices,
+    repo_title, sandbox_offer, state_dot, state_kind, state_label, state_token, status_to_show,
+    tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle, LeftPaneMode,
+    NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
+    StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
+    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT,
+    NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
     Agent, AgentProgram, AgentState, Isolation, Repo, SourceControl, CONTAINER_CLONE_TIMEOUT,
+    MAX_SET_COPIES,
 };
 use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
@@ -1206,42 +1208,150 @@ fn several_repositories_preselect_the_last_used_one() {
 }
 
 #[test]
-fn without_a_last_used_one_the_newest_repository_is_preselected() {
+fn without_a_last_used_one_new_agent_s_repository_comes_first() {
     let (older, newer) = (repo("/src/old", 0), repo("/src/new", 10));
     // The model's order is not the creation order.
     let repos = [newer.clone(), older.clone()];
     assert_eq!(
         new_agent_plan(&repos, None),
         NewAgentPlan::Pick {
-            repos: vec![newer.id, older.id],
-            preselected: newer.id,
+            repos: vec![older.id, newer.id],
+            preselected: older.id,
         }
     );
 }
 
 #[test]
-fn a_last_used_repository_that_is_gone_falls_back_to_the_newest() {
+fn a_last_used_repository_that_is_gone_falls_back_to_new_agent_s() {
     let (a, b, c) = (repo("/a", 0), repo("/b", 30), repo("/c", 20));
     let repos = [a.clone(), b.clone(), c.clone()];
     assert_eq!(
         new_agent_plan(&repos, Some(RepoId::new())),
         NewAgentPlan::Pick {
-            // The preselected first, then newest first.
-            repos: vec![b.id, c.id, a.id],
-            preselected: b.id,
+            // New agent's repository first (the oldest), then the rest newest first.
+            repos: vec![a.id, b.id, c.id],
+            preselected: a.id,
         }
     );
 }
 
 #[test]
-fn repositories_added_at_the_same_time_prefer_the_later_one() {
+fn repositories_added_at_the_same_time_prefer_the_earlier_one() {
     let (first, second) = (repo("/a", 7), repo("/b", 7));
     let NewAgentPlan::Pick { preselected, .. } =
         new_agent_plan(&[first.clone(), second.clone()], None)
     else {
         panic!("two repositories pick");
     };
-    assert_eq!(preselected, second.id);
+    assert_eq!(preselected, first.id);
+}
+
+#[test]
+fn new_agent_makes_its_agent_in_the_last_chosen_else_the_oldest_with_source_control() {
+    let (web, api) = (repo("/path/to/shop-web", 10), repo("/path/to/shop-api", 0));
+    let notes = Repo {
+        source_control: None,
+        ..repo("/path/to/notes", -10)
+    };
+    let repos = [web.clone(), notes.clone(), api.clone()];
+    assert_eq!(new_agent_repo(&repos, Some(web.id)), Some(web.id));
+    assert_eq!(
+        new_agent_repo(&repos, Some(notes.id)),
+        Some(notes.id),
+        "the last chosen, a plain folder too"
+    );
+    assert_eq!(
+        new_agent_repo(&repos, None),
+        Some(api.id),
+        "the oldest with source control"
+    );
+    assert_eq!(
+        new_agent_repo(&repos, Some(RepoId::new())),
+        Some(api.id),
+        "a last chosen one gone"
+    );
+    assert_eq!(
+        new_agent_repo(std::slice::from_ref(&notes), None),
+        Some(notes.id),
+        "plain folders only"
+    );
+    let (first, second) = (repo("/path/to/shop-a", 7), repo("/path/to/shop-b", 7));
+    assert_eq!(
+        new_agent_repo(&[first.clone(), second], None),
+        Some(first.id),
+        "a tie: the earlier listed"
+    );
+    assert_eq!(new_agent_repo(&[], Some(web.id)), None);
+}
+
+#[test]
+fn new_agent_says_why_it_cannot_make_an_agent_and_is_disabled_only_when_expanded() {
+    let web = repo("/path/to/shop-web", 0);
+    let one = std::slice::from_ref(&web);
+    assert_eq!(
+        new_agent_click(false, one, None),
+        NewAgentClick::NotConnected
+    );
+    assert_eq!(
+        new_agent_click(false, &[], None),
+        NewAgentClick::NotConnected,
+        "the connection first"
+    );
+    assert_eq!(new_agent_click(true, &[], None), NewAgentClick::NeedRepo);
+    assert_eq!(
+        new_agent_click(true, one, None),
+        NewAgentClick::Create(web.id)
+    );
+    assert_eq!(
+        NewAgentClick::NotConnected.why_not(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert_eq!(NewAgentClick::NeedRepo.why_not(), Some(NEED_REPO_TEXT));
+    assert_eq!(NewAgentClick::Create(web.id).why_not(), None);
+    for click in [NewAgentClick::NotConnected, NewAgentClick::NeedRepo] {
+        assert!(
+            click.button_disabled(false),
+            "{click:?}: expanded, disabled"
+        );
+        assert!(
+            !click.button_disabled(true),
+            "{click:?}: compact, its click says why"
+        );
+    }
+    assert!(!NewAgentClick::Create(web.id).button_disabled(false));
+    assert!(!NewAgentClick::Create(web.id).button_disabled(true));
+}
+
+#[test]
+fn a_new_set_counts_the_repositories_with_source_control_from_one_to_thirty_two() {
+    let notes = Repo {
+        source_control: None,
+        ..repo("/path/to/notes", 0)
+    };
+    let (web, api) = (repo("/path/to/shop-web", 1), repo("/path/to/shop-api", 2));
+    assert_eq!(new_set_copies(&[]), 1, "at least one");
+    assert_eq!(
+        new_set_copies(std::slice::from_ref(&notes)),
+        1,
+        "plain folders only"
+    );
+    assert_eq!(
+        new_set_copies(&[web, notes, api]),
+        2,
+        "a plain folder has no copy"
+    );
+    let thirty_three: Vec<Repo> = (0..33)
+        .map(|i| repo(&format!("/path/to/shop-{i}"), i))
+        .collect();
+    assert_eq!(
+        new_set_copies(&thirty_three),
+        MAX_SET_COPIES,
+        "at most a set's"
+    );
+    assert_eq!(
+        MAKING_COPIES_TEXT,
+        "Making a working copy of each repository\u{2026}"
+    );
 }
 
 #[test]

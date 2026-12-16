@@ -64,7 +64,7 @@ use smithagents_app::tabs::SharedHost;
 use smithagents_app::tools_vm::tool_button_id;
 use smithagents_app::view_models::LeftPaneMode;
 use smithagents_app::views::agents::{
-    EXPANDED_TITLE_ID, NEW_AGENT_ID, NOTICE_ID as AGENTS_NOTICE_ID,
+    agent_row_id, CONFIRM_CLOSE_ID, EXPANDED_TITLE_ID, NOTICE_ID as AGENTS_NOTICE_ID,
 };
 use smithagents_app::views::banner::BANNER_ID;
 use smithagents_app::views::bottom_pane::BOTTOM_PANE_ID;
@@ -4808,8 +4808,8 @@ fn notices_drawn(cx: &mut TestAppContext, window: WindowHandle<Root>) -> [bool; 
 }
 
 /// The open shell pushes both notifications: `agent`'s chat does not open
-/// (the shell has no daemon to open it on), and New agent, with no
-/// repository, says to add one.
+/// (the shell has no daemon to open it on), and closing `agent` in the agents
+/// pane says `Not connected to the daemon` (the offline shell has no link).
 fn push_both_notices(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,
@@ -4820,7 +4820,8 @@ fn push_both_notices(
         state.dispatch(Action::OpenTab(agent.id), cx)
     });
     cx.run_until_parked();
-    click(cx, window, NEW_AGENT_ID);
+    common::steps::ask_to_close(cx, window, agent_row_id(agent.id));
+    click(cx, window, CONFIRM_CLOSE_ID);
     assert_eq!(notices_drawn(cx, window), [true, true]);
 }
 

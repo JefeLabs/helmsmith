@@ -135,9 +135,10 @@ impl Drop for FacadeGuard {
 
 /// Authoritative [`AppState`] holder shared by [`ChromeState`],
 /// [`WorkspaceAgentsState`], and the [`ShellState`] facade so mutations to
-/// its keys (`last_repo_id`, `collapsed_settings_sections`, `right_pane`,
-/// `bottom_tool`, `tab_layout` and `agent_order`, as [`AppStateKey`] names
-/// them) never overwrite each other when persisting `app-state.json`.
+/// its keys (`last_repo_id`, `last_agent_repo_id`,
+/// `collapsed_settings_sections`, `right_pane`, `bottom_tool`, `tab_layout`
+/// and `agent_order`, as [`AppStateKey`] names them) never overwrite each
+/// other when persisting `app-state.json`.
 pub(crate) struct AppStateHolder {
     pub(crate) store: Option<AppStateStore>,
     pub(crate) state: AppState,
@@ -1374,6 +1375,21 @@ impl WorkspaceAgentsState {
         }
         holder.state.last_repo_id = Some(id);
         holder.save(AppStateKey::LastRepoId);
+    }
+
+    /// The repository last chosen in New agent's menu on this runtime.
+    pub fn last_agent_repo_id(&self) -> Option<RepoId> {
+        self.app_state.borrow().state.last_agent_repo_id
+    }
+
+    /// Remembers `id` and saves `AppStateKey::LastAgentRepoId` alone, as `set_last_repo_id` does its key.
+    pub fn set_last_agent_repo_id(&mut self, id: RepoId) {
+        let mut holder = self.app_state.borrow_mut();
+        if holder.state.last_agent_repo_id == Some(id) {
+            return;
+        }
+        holder.state.last_agent_repo_id = Some(id);
+        holder.save(AppStateKey::LastAgentRepoId);
     }
 
     /// How this runtime's tabs were arranged when last saved, as the tabs' area saved it.

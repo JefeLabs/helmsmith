@@ -17,7 +17,9 @@ use common::intents::{intent, model_with};
 use common::operations::{call, loaded};
 use common::programs::{held, program_entry, programs_status, status_of};
 use common::sandboxes::{tool_status, with_tools};
-use common::steps::{as_drawn, click, disabled, menu_entry, menu_open, with_window};
+use common::steps::{
+    as_drawn, click, disabled, drawn, frame, label_of, menu_entry, menu_open, name_of, with_window,
+};
 use common::tools::github_status;
 use common::ui::{
     agent, below_centre, dark_native, fake_connection, open_shell, open_shell_options, paint_at,
@@ -35,7 +37,7 @@ use gpui_kit::{
     point, px, AppContext as _, Background, Bounds, ElementId, Entity, Hsla, MouseButton, Pixels,
     Quad, Role, ScrollDelta, TestAppContext, WindowHandle,
 };
-use smithagents_app::app_state::{AppState, AppStateStore};
+use smithagents_app::app_state::{AppState, AppStateKey, AppStateStore};
 use smithagents_app::layout_store::{COMPACT_LEFT_PANE_WIDTH, MIN_LEFT_PANE_WIDTH};
 use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
@@ -46,16 +48,17 @@ use smithagents_app::shell_state::ShellState;
 use smithagents_app::theme_adapter::{agent_accent, part_color, srgb_to_hsla, Region};
 use smithagents_app::view_models::{
     AgentMark, DotFill, LeftPaneMode, StatusKind, CLOSE_CONTAINER_TEXT, CONTAINER_COMMAND_TIMEOUT,
-    DAEMON_SILENT_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, SANDBOX_CREATE_TIMEOUT,
+    DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
+    SANDBOX_CREATE_TIMEOUT,
 };
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id,
-    new_agent_program_item_id, program_repo_choice_id, repo_choice_id, ACCENT_BAR_ID,
-    AGENTS_EMPTY_ID, AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID,
-    CANCEL_CLOSE_ID, CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID,
-    CONFIRM_CLOSE_ID, CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID,
-    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_PROGRAM_ID, NOTICE_ID, NO_AGENTS_TEXT,
-    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    new_agent_program_item_id, program_repo_choice_id, ACCENT_BAR_ID, AGENTS_EMPTY_ID,
+    AGENT_CARD_ID, AGENT_CARD_NOTE_ID, AGENT_CARD_WARNING_ID, AGENT_LIST_ID, CANCEL_CLOSE_ID,
+    CANCEL_DISCARD_ID, CLOSE_AGENT_LABEL, CLOSE_DESCRIPTION_ID, CLOSE_TITLE_ID, CONFIRM_CLOSE_ID,
+    CONFIRM_DISCARD_ID, DISCARD_DESCRIPTION_ID, DISCARD_TITLE_ID, LEFT_PANE_CONTENT_ID,
+    NEW_AGENT_ID, NEW_AGENT_LABEL, NEW_AGENT_NOTE_ID, NEW_AGENT_PROGRAM_ID, NOTICE_ID,
+    NO_AGENTS_TEXT, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::rail::RailEntry;
 use smithagents_app::views::status_dot::dot_look_id;
@@ -308,6 +311,19 @@ fn notice(cx: &mut TestAppContext, window: WindowHandle<Root>) -> Option<String>
     })
     .unwrap();
     text
+}
+
+/// The accessible description of `id`: a button's tooltip, which a managed tooltip gives
+/// whether or not the button is disabled.
+fn description_of(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: impl Into<ElementId>,
+) -> Option<String> {
+    let id = id.into();
+    with_window(cx, window, |window, _| {
+        window.find(id).description().map(str::to_owned)
+    })
 }
 
 #[gpui_kit::test]
@@ -1630,12 +1646,14 @@ fn the_card_draws_its_programs_note_above_its_warning(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn new_agent_without_a_repository_shows_the_settings_dock(cx: &mut TestAppContext) {
+fn without_a_repository_new_agent_is_disabled_and_its_line_opens_source_repositories(
+    cx: &mut TestAppContext,
+) {
     let fake = Rc::new(FakeCommands::default());
     let (window, shell) = open_shell_options(
         cx,
         ShellOptions {
-            model: connected(vec![], vec![]),
+            model: with_programs(connected(vec![], vec![])),
             commands: Some(fake.clone()),
             ..Default::default()
         },
@@ -1646,19 +1664,31 @@ fn new_agent_without_a_repository_shows_the_settings_dock(cx: &mut TestAppContex
         dock.read_with(cx, |dock, _| dock.is_dock_open(DockPlacement::Right))
     };
     // Hide the right dock first.
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(RailEntry::Settings.element_id(), cx);
-    })
-    .unwrap();
+    click(cx, window, RailEntry::Settings.element_id());
     assert!(!open(cx));
 
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(NEW_AGENT_ID, cx)
-    })
-    .unwrap();
+    assert!(disabled(cx, window, NEW_AGENT_ID));
+    assert!(disabled(cx, window, NEW_AGENT_PROGRAM_ID));
+    assert_eq!(
+        name_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(NEW_AGENT_LABEL)
+    );
+    assert_eq!(
+        description_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(NEED_REPO_TEXT)
+    );
+    assert_eq!(
+        label_of(cx, window, NEW_AGENT_NOTE_ID).as_deref(),
+        Some(NEED_REPO_TEXT)
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert!(fake.creates.borrow().is_empty());
+    assert_eq!(notice(cx, window), None, "a disabled button says nothing");
+    assert!(!open(cx), "the dock stays hidden");
+
+    click(cx, window, NEW_AGENT_NOTE_ID);
     assert!(open(cx), "the Settings dock is shown");
-    assert_eq!(notice(cx, window).as_deref(), Some(NEED_REPO_TEXT));
+    assert_eq!(notice(cx, window), None, "the line is the hint");
     assert!(fake.creates.borrow().is_empty());
 }
 
@@ -1880,53 +1910,297 @@ fn an_offline_shell_says_it_is_not_connected(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn several_repositories_open_a_picker_with_the_last_used_first(cx: &mut TestAppContext) {
+fn new_agent_makes_the_agent_at_once_with_the_runtime_s_defaults(cx: &mut TestAppContext) {
+    let (web, api) = (repo("/path/to/shop-web", 10), repo("/path/to/shop-api", 0));
+    let notes = Repo {
+        source_control: None,
+        ..repo("/path/to/notes", -10)
+    };
+    let status = status_of(vec![
+        held(
+            program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
+            HoldReason::Limit,
+            None,
+        ),
+        program_entry(AgentProgram::Agy, ProgramState::Ok),
+    ]);
+    let fake = Rc::new(FakeCommands::default());
+    // A container default: until now New agent opened its picker here.
+    let model = connected_with(
+        vec![web, notes, api.clone()],
+        defaults_with(Isolation::Container),
+        Some(status),
+    );
+    let (window, _) = open_with_commands(cx, model, &fake, None);
+    assert!(
+        !disabled(cx, window, NEW_AGENT_ID),
+        "a held default program does not disable it"
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert!(!menu_open(cx, window), "one click: no menu");
+    assert_eq!(
+        *fake.creates.borrow(),
+        [api.id],
+        "the oldest with source control"
+    );
+    assert_eq!(*fake.isolations.borrow(), [None]);
+    assert_eq!(*fake.sandboxes.borrow(), [None]);
+    assert_eq!(*fake.programs.borrow(), [None]);
+}
+
+#[gpui_kit::test]
+fn new_agent_uses_the_repository_last_chosen_in_its_menu_on_this_runtime(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     let store = AppStateStore::new(home.path());
-    let (older, newer) = (repo("/src/older", 0), repo("/src/newer", 10));
+    let (older, newer) = (repo("/path/to/shop-api", 0), repo("/path/to/shop-web", 10));
+    let chosen = AppState {
+        last_agent_repo_id: Some(older.id),
+        ..Default::default()
+    };
     store
-        .save(&AppState {
-            last_repo_id: Some(older.id),
-            ..Default::default()
-        })
+        .save_key(&chosen, AppStateKey::LastAgentRepoId)
         .unwrap();
+    let fake = Rc::new(FakeCommands::default());
+    let model = with_programs(connected(vec![], vec![newer.clone(), older.clone()]));
+    let (window, state) = open_with_commands(cx, model, &fake, Some(store.clone()));
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    with_window(cx, window, |window, _| {
+        let first = window
+            .within("popup-menu")
+            .find(program_repo_choice_id(AgentProgram::ClaudeCode, 0));
+        assert_eq!(
+            (first.role(), first.label()),
+            (Some(Role::Group), Some("shop-api, /path/to/shop-api")),
+            "the last chosen first, as a named node"
+        );
+    });
+    click(
+        cx,
+        window,
+        program_repo_choice_id(AgentProgram::ClaudeCode, 1),
+    );
+    assert_eq!(*fake.creates.borrow(), [newer.id]);
+    assert_eq!(
+        state.read_with(cx, |state, _| state.last_agent_repo_id()),
+        Some(newer.id)
+    );
+    assert_eq!(
+        state.read_with(cx, |state, _| state.last_repo_id()),
+        Some(newer.id),
+        "the key its other readers read is written as before"
+    );
+    assert_eq!(store.load().last_agent_repo_id, Some(newer.id), "saved");
+    assert!(!menu_open(cx, window), "the chooser closed");
+    fake.answer_create(Ok(agent_with("Mercury", 5, 200.0, AgentState::Idle)));
+    cx.run_until_parked();
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(
+        *fake.creates.borrow(),
+        [newer.id, newer.id],
+        "the label follows the last choice, not the oldest"
+    );
+}
+
+#[gpui_kit::test]
+fn new_agent_does_not_follow_feedback_or_a_new_intent_s_repository(cx: &mut TestAppContext) {
+    let (web, meta, api) = (
+        repo("/path/to/shop-web", 0),
+        repo("/path/to/shop-meta", 5),
+        repo("/path/to/shop-api", 10),
+    );
+    let fake = Rc::new(FakeCommands::default());
+    let model = with_programs(connected(vec![], vec![api, meta.clone(), web.clone()]));
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    // What a feedback's submission does: it remembers the repository the daemon named, META by
+    // default.
+    state.update(cx, |state, _| state.set_last_repo_id(meta.id));
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(
+        *fake.creates.borrow(),
+        [web.id],
+        "the oldest with source control, not META"
+    );
+    assert_eq!(
+        state.read_with(cx, |state, _| state.last_agent_repo_id()),
+        None,
+        "one click writes nothing"
+    );
+}
+
+#[gpui_kit::test]
+fn new_agent_follows_the_connection(cx: &mut TestAppContext) {
+    let web = repo("/path/to/shop-web", 0);
+    let mut model = ShellModel::new();
+    // Still connecting.
+    model.apply(Action::Snapshot {
+        agents: vec![],
+        repos: vec![web],
+        latest_seq: 1,
+    });
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    assert!(disabled(cx, window, NEW_AGENT_ID));
+    assert!(disabled(cx, window, NEW_AGENT_PROGRAM_ID));
+    assert_eq!(
+        description_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    assert_eq!(
+        label_of(cx, window, NEW_AGENT_NOTE_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::ConnectionChanged(Connection::Connected), cx)
+    });
+    frame(cx, window);
+    assert!(
+        !disabled(cx, window, NEW_AGENT_ID),
+        "enabled once connected"
+    );
+    assert!(!drawn(cx, window, NEW_AGENT_NOTE_ID));
+    assert_eq!(description_of(cx, window, NEW_AGENT_ID), None);
+}
+
+#[gpui_kit::test]
+fn in_the_compact_strip_new_agent_stays_enabled_and_its_click_says_why(cx: &mut TestAppContext) {
+    // Connected, with no repository.
+    let fake = Rc::new(FakeCommands::default());
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model: with_programs(connected(vec![], vec![])),
+            commands: Some(fake.clone()),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    let dock = shell.read_with(cx, |shell, _| shell.dock().clone());
+    let open = |cx: &mut TestAppContext| {
+        dock.read_with(cx, |dock, _| dock.is_dock_open(DockPlacement::Right))
+    };
+    click(cx, window, RailEntry::Settings.element_id());
+    assert!(!open(cx), "the right dock hidden first");
+    compact(cx, window, &state);
+    assert!(!disabled(cx, window, NEW_AGENT_ID));
+    assert_eq!(
+        description_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(NEW_AGENT_LABEL),
+        "its tooltip, as while no create runs"
+    );
+    assert!(!drawn(cx, window, NEW_AGENT_NOTE_ID));
+    assert!(disabled(cx, window, NEW_AGENT_PROGRAM_ID));
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(notice(cx, window).as_deref(), Some(NEED_REPO_TEXT));
+    assert!(open(cx), "the Settings dock is shown");
+    assert!(fake.creates.borrow().is_empty());
+
+    // Still connecting, with a repository.
+    let mut model = ShellModel::new();
+    model.apply(Action::Snapshot {
+        agents: vec![],
+        repos: vec![repo("/path/to/shop-web", 0)],
+        latest_seq: 1,
+    });
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) = open_with_commands(cx, model, &fake, None);
+    compact(cx, window, &state);
+    assert!(!disabled(cx, window, NEW_AGENT_ID));
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(notice(cx, window).as_deref(), Some(NOT_CONNECTED_TEXT));
+    assert!(fake.creates.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn one_click_shows_the_daemon_s_sentence_for_a_repository_it_cannot_use(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeCommands::default());
     let (window, state) = open_with_commands(
         cx,
-        connected(vec![], vec![newer.clone(), older.clone()]),
+        connected(vec![], vec![repo("/path/to/shop-web", 0)]),
         &fake,
-        Some(store.clone()),
+        None,
+    );
+    let sentence = "shop-web cannot be used: its folder is gone.";
+    fake.create_results
+        .borrow_mut()
+        .push_back(Err(refusal("repository_unusable", sentence)));
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(notice(cx, window).as_deref(), Some(sentence));
+    assert_eq!(
+        status(cx, &state),
+        Some((
+            StatusKind::Error,
+            format!("Could not create the agent: {sentence}")
+        ))
+    );
+}
+
+/// The shell on a connected model with `repos` and `defaults`, its creates held by the fake
+/// until answered; its left pane compact when `compact_strip`.
+fn open_making(
+    cx: &mut TestAppContext,
+    repos: Vec<Repo>,
+    defaults: AgentDefaults,
+    compact_strip: bool,
+) -> (WindowHandle<Root>, Rc<FakeCommands>) {
+    let fake = Rc::new(FakeCommands::default());
+    let (window, state) =
+        open_with_commands(cx, connected_with(repos, defaults, None), &fake, None);
+    if compact_strip {
+        compact(cx, window, &state);
+    }
+    (window, fake)
+}
+
+#[gpui_kit::test]
+fn while_new_agent_makes_working_copies_its_line_says_so(cx: &mut TestAppContext) {
+    let two = || vec![repo("/path/to/shop-web", 0), repo("/path/to/shop-api", 1)];
+    let worktree = || defaults_with(Isolation::Worktree);
+    let (window, fake) = open_making(cx, two(), worktree(), false);
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(
+        label_of(cx, window, NEW_AGENT_NOTE_ID).as_deref(),
+        Some(MAKING_COPIES_TEXT)
+    );
+    fake.answer_create(Ok(agent_with("Mercury", 5, 200.0, AgentState::Idle)));
+    cx.run_until_parked();
+    assert!(
+        !drawn(cx, window, NEW_AGENT_NOTE_ID),
+        "the answer takes it away"
     );
 
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(NEW_AGENT_ID, cx);
-        window.render_frame(cx);
-        let mut menu = window.within("popup-menu");
-        let first = menu.find(repo_choice_id(0));
-        assert_eq!(
-            (first.role(), first.label()),
-            (Some(Role::Group), Some("older, /src/older")),
-            "the last used first, as a named node"
-        );
-        assert_eq!(
-            menu.find(repo_choice_id(1)).label(),
-            Some("newer, /src/newer")
-        );
-        menu.click(repo_choice_id(1), cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(*fake.creates.borrow(), [newer.id]);
-    assert_eq!(
-        state.read_with(cx, |state, _| state.last_repo_id()),
-        Some(newer.id)
+    // No line while a held create makes no set, or a set of one copy.
+    let (window, fake) = open_making(cx, two(), defaults_with(Isolation::Container), false);
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(fake.creates.borrow().len(), 1);
+    assert!(!drawn(cx, window, NEW_AGENT_NOTE_ID), "a container");
+    let notes = Repo {
+        source_control: None,
+        ..repo("/path/to/notes", 1)
+    };
+    let (window, fake) = open_making(
+        cx,
+        vec![repo("/path/to/shop-web", 0), notes],
+        worktree(),
+        false,
     );
-    assert_eq!(store.load().last_repo_id, Some(newer.id), "saved");
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("popup-menu").is_none(), "the picker closed");
-    })
-    .unwrap();
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(fake.creates.borrow().len(), 1);
+    assert!(!drawn(cx, window, NEW_AGENT_NOTE_ID), "a set of one copy");
+
+    // Compact: its tooltip says it.
+    let (window, fake) = open_making(cx, two(), worktree(), true);
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(
+        description_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(MAKING_COPIES_TEXT)
+    );
+    fake.answer_create(Ok(agent_with("Mercury", 5, 200.0, AgentState::Idle)));
+    cx.run_until_parked();
+    assert_eq!(
+        description_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(NEW_AGENT_LABEL)
+    );
 }
 
 /// Right-clicks the item `id`, chooses "Close agent", and lets the
@@ -2813,7 +3087,7 @@ fn cmd_b_still_toggles_after_clicking_a_row_and_after_arrow_keys(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn new_agent_without_a_repository_keeps_an_open_settings_dock_open(cx: &mut TestAppContext) {
+fn new_agent_s_line_keeps_an_open_settings_dock_open(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeCommands::default());
     let (window, shell) = open_shell_options(
         cx,
@@ -2832,19 +3106,18 @@ fn new_agent_without_a_repository_keeps_an_open_settings_dock_open(cx: &mut Test
     for click in 1..=2 {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
-            window.click(NEW_AGENT_ID, cx);
+            window.click(NEW_AGENT_NOTE_ID, cx);
         })
         .unwrap();
         cx.run_until_parked();
         assert!(open(cx), "click {click}: still open, not toggled closed");
-        let mut count = 0;
+        let mut count = usize::MAX;
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             count = window.notifications(cx).len();
         })
         .unwrap();
-        assert_eq!(count, 1, "click {click}: one hint, not a stack");
-        assert_eq!(notice(cx, window).as_deref(), Some(NEED_REPO_TEXT));
+        assert_eq!(count, 0, "click {click}: the line is the hint");
     }
 }
 
@@ -2952,12 +3225,22 @@ fn a_create_waiting_when_the_connection_drops_is_given_up(cx: &mut TestAppContex
         state.dispatch(Action::ConnectionChanged(Connection::Reconnecting), cx)
     });
     cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert_ne!(window.find(NEW_AGENT_ID).disabled(), Some(true));
-    })
-    .unwrap();
     assert_eq!(notice(cx, window).as_deref(), Some(DAEMON_SILENT_TEXT));
+    // Disabled now for the connection, not for the create.
+    assert_eq!(
+        description_of(cx, window, NEW_AGENT_ID).as_deref(),
+        Some(NOT_CONNECTED_TEXT)
+    );
+    state.update(cx, |state, cx| {
+        state.dispatch(Action::ConnectionChanged(Connection::Connected), cx)
+    });
+    cx.run_until_parked();
+    assert!(
+        !disabled(cx, window, NEW_AGENT_ID),
+        "the create was given up, not left running"
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(fake.creates.borrow().len(), 2);
 }
 
 #[gpui_kit::test]
@@ -3051,9 +3334,13 @@ fn when_the_focused_agent_goes_the_focus_moves_to_a_neighbour_then_to_new_agent(
     let venus = agent_with("Venus", 1, 260.0, AgentState::Idle);
     let earth = agent_with("Earth", 2, 140.0, AgentState::Idle);
     let fake = Rc::new(FakeCommands::default());
+    // A repository, so New agent is enabled.
     let (window, state) = open_with_commands(
         cx,
-        connected(vec![mercury.clone(), venus.clone(), earth.clone()], vec![]),
+        connected(
+            vec![mercury.clone(), venus.clone(), earth.clone()],
+            vec![repo("/path/to/shop-web", 0)],
+        ),
         &fake,
         None,
     );
@@ -3105,6 +3392,33 @@ fn when_the_focused_agent_goes_the_focus_moves_to_a_neighbour_then_to_new_agent(
     assert_eq!(focused(cx, NEW_AGENT_ID.into()), Some(true));
 }
 
+#[gpui_kit::test]
+fn when_new_agent_is_disabled_the_focus_falls_to_the_pane(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    // No repository: New agent is disabled in the expanded pane.
+    let (window, state) =
+        open_with_commands(cx, connected(vec![mercury.clone()], vec![]), &fake, None);
+    click(cx, window, agent_row_id(mercury.id));
+    state.update(cx, |state, cx| {
+        state.dispatch(
+            Action::Event(Event {
+                seq: 2,
+                at: mercury.created_at,
+                kind: EventKind::AgentClosed {
+                    agent_id: mercury.id,
+                },
+            }),
+            cx,
+        )
+    });
+    let focused = |cx: &mut TestAppContext, id: &'static str| {
+        with_window(cx, window, |window, _| window.find(id).focused())
+    };
+    assert_eq!(focused(cx, LEFT_PANE_CONTENT_ID), Some(true));
+    assert_ne!(focused(cx, NEW_AGENT_ID), Some(true));
+}
+
 fn defaults_with(isolation: Isolation) -> AgentDefaults {
     AgentDefaults {
         isolation: IsolationSettings {
@@ -3146,17 +3460,24 @@ fn connected_with_container_agent(
     model
 }
 
-/// Opens New agent's picker, checks the label of `ix`, and chooses it.
+/// Opens New agent's chooser, checks the label of the default program's entry `ix`, and chooses it.
 fn choose_entry(cx: &mut TestAppContext, window: WindowHandle<Root>, ix: usize, label: &str) {
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(NEW_AGENT_ID, cx);
-        window.render_frame(cx);
-        let mut menu = window.within("popup-menu");
-        assert_eq!(menu.find(repo_choice_id(ix)).label(), Some(label));
-        menu.click(repo_choice_id(ix), cx);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
-    cx.run_until_parked();
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    let id = program_repo_choice_id(AgentProgram::ClaudeCode, ix);
+    assert_eq!(
+        menu_entry(cx, window, id.clone()).map(|e| e.0).as_deref(),
+        Some(label)
+    );
+    click(cx, window, id);
+}
+
+/// `status`, with Claude Code able to run agents: the chooser opens only with a programs
+/// status that lists a program that can run.
+fn claude_ok(mut status: ProgramsStatus) -> ProgramsStatus {
+    status
+        .programs
+        .push(program_entry(AgentProgram::ClaudeCode, ProgramState::Ok));
+    status
 }
 
 #[gpui_kit::test]
@@ -3166,25 +3487,23 @@ fn a_container_default_offers_the_worktree_entry_and_sends_it(cx: &mut TestAppCo
     let model = connected_with(
         vec![alpha.clone()],
         defaults_with(Isolation::Container),
-        None,
+        Some(claude_ok(programs_status(EngineState::Unknown))),
     );
     let (window, _state) = open_with_commands(cx, model, &fake, None);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click(NEW_AGENT_ID, cx);
-        window.render_frame(cx);
-        let mut menu = window.within("popup-menu");
-        assert_eq!(
-            menu.find(repo_choice_id(0)).label(),
-            Some("alpha, /path/to/alpha")
-        );
-        assert_eq!(
-            menu.find(repo_choice_id(1)).label(),
-            Some("alpha in a worktree, /path/to/alpha")
-        );
-        menu.click(repo_choice_id(1), cx);
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert_eq!(
+        menu_entry(
+            cx,
+            window,
+            program_repo_choice_id(AgentProgram::ClaudeCode, 0)
+        )
+        .map(|e| e.0)
+        .as_deref(),
+        Some("alpha, /path/to/alpha")
+    );
+    with_window(cx, window, |window, cx| window.press("escape", cx));
     cx.run_until_parked();
+    choose_entry(cx, window, 1, "alpha in a worktree, /path/to/alpha");
     assert_eq!(*fake.creates.borrow(), [alpha.id]);
     assert_eq!(*fake.isolations.borrow(), [Some(Isolation::Worktree)]);
 }
@@ -3257,7 +3576,7 @@ fn a_container_create_is_not_given_up_at_the_command_timeout(cx: &mut TestAppCon
             model: connected_with_container_agent(
                 vec![alpha.clone()],
                 defaults_with(Isolation::Worktree),
-                Some(programs_status(EngineState::Ready)),
+                Some(claude_ok(programs_status(EngineState::Ready))),
             ),
             commands: Some(fake.clone()),
             command_timeout: Some(Duration::from_secs(5)),
@@ -3311,13 +3630,15 @@ fn new_agent_in_docker_sandboxes_sends_its_sandbox_and_waits_ten_minutes(cx: &mu
     model.apply(Action::AgentDefaultsLoaded(defaults_with(
         Isolation::Worktree,
     )));
-    model.apply(Action::ProgramsLoaded(with_tools(vec![tool_status(
-        SandboxKind::DockerSandboxes,
-        SandboxState::Ready,
-        Some("0.55.0"),
-        None,
-        &[],
-    )])));
+    model.apply(Action::ProgramsLoaded(claude_ok(with_tools(vec![
+        tool_status(
+            SandboxKind::DockerSandboxes,
+            SandboxState::Ready,
+            Some("0.55.0"),
+            None,
+            &[],
+        ),
+    ]))));
     let (window, _state) = open_pane(
         cx,
         ShellOptions {
@@ -3477,7 +3798,7 @@ fn a_refused_container_create_shows_the_daemon_s_sentence(cx: &mut TestAppContex
     let model = connected_with_container_agent(
         vec![alpha.clone()],
         defaults_with(Isolation::Worktree),
-        Some(programs_status(EngineState::NotRunning)),
+        Some(claude_ok(programs_status(EngineState::NotRunning))),
     );
     let (window, state) = open_with_commands(cx, model, &fake, None);
     choose_entry(cx, window, 1, "alpha in a container, /path/to/alpha");
@@ -3506,7 +3827,7 @@ fn a_container_clone_refused_with_a_row_s_words_shows_them_on_one_line(cx: &mut 
     let model = connected_with_container_agent(
         vec![alpha.clone()],
         defaults_with(Isolation::Worktree),
-        Some(programs_status(EngineState::NotRunning)),
+        Some(claude_ok(programs_status(EngineState::NotRunning))),
     );
     let (window, state) = open_with_commands(cx, model, &fake, None);
     choose_entry(cx, window, 1, "alpha in a container, /path/to/alpha");
@@ -3528,10 +3849,10 @@ fn a_default_changed_after_the_pane_opened_reaches_new_agent(cx: &mut TestAppCon
     let model = connected_with(
         vec![alpha.clone()],
         defaults_with(Isolation::Worktree),
-        None,
+        Some(claude_ok(programs_status(EngineState::Unknown))),
     );
     let (window, state) = open_with_commands(cx, model, &fake, None);
-    // Drawn under the worktree default (one entry: a click would create at once), then
+    // Drawn under the worktree default (one entry: the chooser lists programs alone), then
     // the default changes, as Settings' save sends it.
     state.update(cx, |state, cx| {
         state.dispatch(
@@ -3540,20 +3861,21 @@ fn a_default_changed_after_the_pane_opened_reaches_new_agent(cx: &mut TestAppCon
         )
     });
     cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(NEW_AGENT_ID, cx);
-        window.render_frame(cx);
-        assert!(
-            window.try_find("popup-menu").is_some(),
-            "the first click opens the picker"
-        );
-    })
-    .unwrap_or_else(|e| panic!("the window: {e}"));
-    cx.run_until_parked();
+    click(cx, window, NEW_AGENT_PROGRAM_ID);
+    assert_eq!(
+        menu_entry(
+            cx,
+            window,
+            program_repo_choice_id(AgentProgram::ClaudeCode, 1)
+        )
+        .map(|e| e.0)
+        .as_deref(),
+        Some("alpha in a worktree, /path/to/alpha"),
+        "the chooser offers the other isolation"
+    );
     assert!(
         fake.creates.borrow().is_empty(),
-        "nothing was created at once"
+        "opening it created nothing"
     );
 }
 
@@ -3866,8 +4188,8 @@ fn new_agents_own_click_leaves_the_program_to_the_daemon(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn with_several_repositories_each_program_lists_them(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeCommands::default());
-    // As `several_repositories_open_a_picker_with_the_last_used_first`: entry 0 is the
-    // preselected one, here the newest, as none was used yet.
+    // Entry 0 is New agent's repository: with nothing chosen yet, the oldest with source
+    // control.
     let (alpha, beta) = (repo("/path/to/alpha", 0), repo("/path/to/beta", 1));
     let (window, _) = open_with_commands(
         cx,
@@ -3882,31 +4204,28 @@ fn with_several_repositories_each_program_lists_them(cx: &mut TestAppContext) {
         program_repo_choice_id(AgentProgram::ClaudeCode, 1)
     )
     .is_some());
-    let (beta_entry, alpha_entry) = ("beta, /path/to/beta", "alpha, /path/to/alpha");
+    let (alpha_entry, beta_entry) = ("alpha, /path/to/alpha", "beta, /path/to/beta");
     assert_eq!(
         menu_labels(cx, window),
         [
             new_agent_item_text(AgentProgram::ClaudeCode, AgentProgram::ClaudeCode).as_str(),
-            beta_entry,
             alpha_entry,
+            beta_entry,
             new_agent_item_text(AgentProgram::Agy, AgentProgram::ClaudeCode).as_str(),
-            beta_entry,
             alpha_entry,
+            beta_entry,
             "New agent with Codex, This daemon cannot run Codex yet.",
         ],
         "each program heads its own entries"
     );
     click(cx, window, program_repo_choice_id(AgentProgram::Agy, 0));
-    assert_eq!(*fake.creates.borrow(), [beta.id]);
+    assert_eq!(*fake.creates.borrow(), [alpha.id]);
     assert_eq!(*fake.programs.borrow(), [Some(AgentProgram::Agy)]);
 }
 
 #[gpui_kit::test]
-fn the_program_menu_ticks_no_entry_and_the_picker_ticks_its_preselected_one(
-    cx: &mut TestAppContext,
-) {
+fn the_chooser_ticks_no_entry(cx: &mut TestAppContext) {
     let fake = Rc::new(FakeCommands::default());
-    // Entry 0 is the preselected one, here the newest, as none was used yet.
     let (alpha, beta) = (repo("/path/to/alpha", 0), repo("/path/to/beta", 1));
     let (window, _) = open_with_commands(
         cx,
@@ -3914,21 +4233,6 @@ fn the_program_menu_ticks_no_entry_and_the_picker_ticks_its_preselected_one(
         &fake,
         None,
     );
-    click(cx, window, NEW_AGENT_ID);
-    assert_eq!(
-        (
-            menu_entry(cx, window, repo_choice_id(0)),
-            menu_entry(cx, window, repo_choice_id(1)),
-        ),
-        (
-            Some(("beta, /path/to/beta".to_owned(), true)),
-            Some(("alpha, /path/to/alpha".to_owned(), false)),
-        ),
-        "the picker ticks its preselected entry alone"
-    );
-    with_window(cx, window, |window, cx| window.press("escape", cx));
-    cx.run_until_parked();
-    assert!(!menu_open(cx, window), "the picker closed");
     click(cx, window, NEW_AGENT_PROGRAM_ID);
     for program in [AgentProgram::ClaudeCode, AgentProgram::Agy] {
         for ix in 0..2 {
@@ -3946,7 +4250,8 @@ fn one_repository_with_a_sandbox_offered_lists_its_entries_under_each_program(
     cx: &mut TestAppContext,
 ) {
     let fake = Rc::new(FakeCommands::default());
-    // Docker Sandboxes' held status is ready: New agent's own click opens its picker too.
+    // Docker Sandboxes' held status is ready: the chooser lists its entries, while New agent's
+    // own click still makes the agent at once.
     let mut status = status_of(vec![
         program_entry(AgentProgram::ClaudeCode, ProgramState::Ok),
         program_entry(AgentProgram::Agy, ProgramState::Ok),

@@ -8,6 +8,7 @@ use smithagents_center_host::PixelRect;
 use smithagents_client::ClientError;
 use smithagents_core::agent::{
     AddSourceControl, Agent, AgentProgram, AgentState, Isolation, Repo, CONTAINER_CLONE_TIMEOUT,
+    MAX_SET_COPIES,
 };
 use smithagents_core::feedback::{effective_meta_repo, FeedbackSettings};
 use smithagents_core::hosts::RepoHost;
@@ -836,30 +837,36 @@ pub fn agent_initial(name: &str) -> String {
         .map_or_else(|| "?".to_owned(), str::to_uppercase)
 }
 
-/// What the New agent button does with the repositories there are.
+/// Whether New agent's chooser (the menu beside it) lists repository entries
+/// under each program, and in what order. New agent's own click makes its
+/// agent at once in [`new_agent_repo`] ([`new_agent_click`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewAgentPlan {
-    /// No repository yet: send the user to Source repositories.
+    /// No repository yet: the chooser lists programs alone.
     NeedRepo,
-    /// Exactly one: create in it right away.
+    /// One repository and nothing else to choose: the chooser lists programs
+    /// alone, each making its agent in it.
     Create(RepoId),
-    /// Several: ask. `repos` is the order to list them in: `preselected`
-    /// first, then the rest newest first.
+    /// A choice of repository, isolation or sandbox: the chooser lists the
+    /// entries under each program. `repos` is the order to list them in:
+    /// `preselected`, New agent's repository, first, then the rest newest
+    /// first.
     Pick {
         repos: Vec<RepoId>,
         preselected: RepoId,
     },
 }
 
-/// Decides the New agent flow. With several repositories the preselected one
-/// is `last_used` while it still exists, else the most recently added (by
-/// `created_at`; on a tie, the later in `repos`).
+/// Decides what New agent's chooser lists. With several repositories the
+/// first is [`new_agent_repo`]'s: `last_used` while it still exists, else the
+/// oldest with source control, else the oldest (by `created_at`; on a tie, the
+/// earlier in `repos`).
 pub fn new_agent_plan(repos: &[Repo], last_used: Option<RepoId>) -> NewAgentPlan {
     new_agent_plan_offering(repos, last_used, None)
 }
 
 /// [`new_agent_plan`], where one repository with source control and an `offer` is
-/// picked from, not created in at once: it has two entries.
+/// listed in the chooser: it has two entries.
 pub fn new_agent_plan_offering(
     repos: &[Repo],
     last_used: Option<RepoId>,
@@ -868,8 +875,10 @@ pub fn new_agent_plan_offering(
     new_agent_plan_with(repos, last_used, offer, &[])
 }
 
-/// [`new_agent_plan_offering`], where one repository is also picked from, not created in at
-/// once, when a sandbox is offered (`sandboxes`): it has an entry for each.
+/// [`new_agent_plan_offering`], where one repository is also listed in the chooser when a
+/// sandbox is offered (`sandboxes`): it has an entry for each. With several repositories the
+/// chooser lists [`new_agent_repo`]'s first, then the rest newest first, so its first entry is
+/// what New agent's own click makes.
 pub fn new_agent_plan_with(
     repos: &[Repo],
     last_used: Option<RepoId>,
@@ -890,9 +899,8 @@ pub fn new_agent_plan_with(
             // Reversed, then a stable sort: a tie keeps the later one first.
             sorted.reverse();
             sorted.sort_by_key(|repo| std::cmp::Reverse(repo.created_at));
-            let preselected = last_used
-                .filter(|id| repos.iter().any(|repo| repo.id == *id))
-                .unwrap_or(sorted[0].id);
+            // Never the newest here: with repositories, `new_agent_repo` has one.
+            let preselected = new_agent_repo(repos, last_used).unwrap_or(sorted[0].id);
             let mut order = vec![preselected];
             order.extend(
                 sorted
@@ -906,6 +914,72 @@ pub fn new_agent_plan_with(
             }
         }
     }
+}
+
+/// The repository New agent makes its agent in: `last_chosen` while it is one of `repos`, else the
+/// oldest with source control (by `created_at`; on a tie, the earlier in `repos`), else the
+/// oldest. `None` without a repository.
+pub fn new_agent_repo(repos: &[Repo], last_chosen: Option<RepoId>) -> Option<RepoId> {
+    if let Some(id) = last_chosen.filter(|id| repos.iter().any(|repo| repo.id == *id)) {
+        return Some(id);
+    }
+    // `min_by_key` keeps the first of a tie.
+    repos
+        .iter()
+        .filter(|repo| !repo.is_plain())
+        .min_by_key(|repo| repo.created_at)
+        .or_else(|| repos.iter().min_by_key(|repo| repo.created_at))
+        .map(|repo| repo.id)
+}
+
+/// What a click on New agent's label does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewAgentClick {
+    /// Makes an agent at once in this repository; the runtime's defaults do the rest.
+    Create(RepoId),
+    /// The runtime's daemon is not connected.
+    NotConnected,
+    /// The runtime has no repository.
+    NeedRepo,
+}
+
+impl NewAgentClick {
+    /// Why one click cannot make an agent: [`NOT_CONNECTED_TEXT`] or [`NEED_REPO_TEXT`]; `None` when it can.
+    pub fn why_not(self) -> Option<&'static str> {
+        match self {
+            Self::Create(_) => None,
+            Self::NotConnected => Some(NOT_CONNECTED_TEXT),
+            Self::NeedRepo => Some(NEED_REPO_TEXT),
+        }
+    }
+
+    /// Whether the button is drawn disabled: in the expanded pane when one click cannot make an
+    /// agent; never in the compact strip, where its click says why.
+    pub fn button_disabled(self, compact: bool) -> bool {
+        !compact && self.why_not().is_some()
+    }
+}
+
+/// Not `connected` first, then no repository; else [`NewAgentClick::Create`] in [`new_agent_repo`].
+pub fn new_agent_click(
+    connected: bool,
+    repos: &[Repo],
+    last_chosen: Option<RepoId>,
+) -> NewAgentClick {
+    if !connected {
+        return NewAgentClick::NotConnected;
+    }
+    new_agent_repo(repos, last_chosen).map_or(NewAgentClick::NeedRepo, NewAgentClick::Create)
+}
+
+/// How many working copies a new agent's set is made of, as far as the app can tell: the
+/// repositories of `repos` with source control, at least 1 and at most [`MAX_SET_COPIES`].
+pub fn new_set_copies(repos: &[Repo]) -> usize {
+    repos
+        .iter()
+        .filter(|repo| !repo.is_plain())
+        .count()
+        .clamp(1, MAX_SET_COPIES)
 }
 
 /// One entry of the repository picker.
@@ -1160,7 +1234,7 @@ pub fn create_wait_placed(
 /// the loaded `defaults` (none loaded: false): a repository with source control, a worktree
 /// (the isolation sent, else the default, which reads a stored `folder` as a worktree as the
 /// daemon does), and no sandbox of either kind (the sandbox sent, else the default).
-fn in_a_set(
+pub(crate) fn in_a_set(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
     has_source_control: bool,
@@ -1196,6 +1270,8 @@ pub const NOT_CONNECTED_TEXT: &str = "Not connected to the daemon";
 pub const DAEMON_SILENT_TEXT: &str = "The daemon did not answer";
 /// What the New agent button says when there is no repository.
 pub const NEED_REPO_TEXT: &str = "Add a source repository first";
+/// What New agent says while its create makes working copies of two or more repositories.
+pub const MAKING_COPIES_TEXT: &str = "Making a working copy of each repository\u{2026}";
 
 /// The title of the notification for a chat tab that did not open, and the
 /// start of its status line ("Cannot open the chat: <error>").

@@ -1,6 +1,6 @@
 # Isolation
 
-**Isolation** is where an agent's files live while it works, and what it can reach from there. Each agent has one isolation for its whole life: its folder, a worktree or a container. A runtime's daemon makes the choice when it starts the agent, from the runtime's default and from what you pick in New agent.
+**Isolation** is where an agent's files live while it works, and what it can reach from there. Each agent has one isolation for its whole life: its folder, a worktree or a container. A runtime's daemon makes the choice when it starts the agent, from the runtime's default and from what you pick in New agent's menu.
 
 Contents: [folder, worktree or container](#folder-worktree-or-container), [working copies of several repositories](#working-copies-of-several-repositories), [choosing](#choosing), [what a container can and cannot touch](#what-a-container-can-and-cannot-touch), [finding Docker](#finding-docker), [the image](#the-image), [the sign-in](#the-sign-in), [delivering](#delivering), [closing](#closing), [limits](#limits), [volumes](#volumes), [going back to an older version](#going-back-to-an-older-version), [sandboxes](#sandboxes), [manual check before release](#manual-check-before-release-for-testers).
 
@@ -23,7 +23,7 @@ An intent's agent and a chat agent in a worktree work in a folder of their own t
 **Which repositories.**
 
 - An intent's agent: the intent's own repository, then the other repositories the intent names (at most 30), then this runtime's META repository, each once. An intent names its other repositories in `more_repo_ids` on `POST /v1/intents` and `PATCH /v1/intents/{id}`; a list that is not other repositories of this runtime with source control, each named once, at most 30, is refused with 400 `invalid_repositories`, `The other repositories of an intent must be repositories of this runtime with source control, other than its own, each named once, at most 30.`
-- A chat agent: the repository chosen in New agent, then every other repository with source control on this runtime whose folder is there, in the order they were added, at most 32 in all. Past 32 the chosen one and META come first, and the agent is told how many have no copy, as `3 other repositories of this runtime have no working copy here: a folder holds at most 32.`
+- A chat agent: the repository New agent makes it in ([New agent](agent-programs.md#new-agent)), then every other repository with source control on this runtime whose folder is there, in the order they were added, at most 32 in all. Past 32 that one and META come first, and the agent is told how many have no copy, as `3 other repositories of this runtime have no working copy here: a folder holds at most 32.`
 - Never a repository of another runtime, and never one without source control.
 
 **Left out, or refused.** A chat agent's set holds every repository that can join it when the agent is made. Another repository is left out, and the agent is made without it, when its folder is gone, when its row in the runtime's database cannot be read, when its default branch names no commit (a repository with no commit yet, or a default branch renamed), or when an open agent in a sandbox works in a folder that holds, or lies inside, a folder its git runs from ([sandboxes](sandboxes.md)). The chosen repository is never left out: its own trouble refuses the agent. When its folder is gone, the refusal is 409 `repository_unusable`, `<name> cannot be used: its folder is gone.` (the table below).
@@ -70,7 +70,7 @@ The first container agent on a runtime starts there:
 2. Press **Check**. The line says whether Docker can be used ([finding Docker](#finding-docker)).
 3. If the image is not built, press **Build image** ([the image](#the-image)).
 
-From then on **New agent** offers the other isolation as a second entry for each repository that has source control: `<name> in a worktree` while the default is Container, and `<name> in a container` while the default is Worktree and a container agent is open. So a runtime set back to Worktree keeps offering containers while one is open, once Docker has been checked (**Check** under Isolation). An intent started from a branch of this computer (a base branch, or feedback) always gets a worktree.
+From then on New agent's menu (the button beside **New agent**) offers the other isolation as a second entry for each repository that has source control: `<name> in a worktree` while the default is Container, and `<name> in a container` while the default is Worktree and a container agent is open; **New agent** itself makes the agent with the default. So a runtime set back to Worktree keeps offering containers while one is open, once Docker has been checked (**Check** under Isolation). An intent started from a branch of this computer (a base branch, or feedback) always gets a worktree.
 
 A choice made in Settings applies to agents made after it; an agent already running keeps its own. The default belongs to the runtime: each runtime's daemon keeps its own, and a runtime set to Container does not change another one.
 
@@ -96,7 +96,7 @@ SmithAgents asks Docker nothing until Container is chosen or an agent runs in a 
 | A file that cannot run | `The Docker program --docker-bin gives (/path/to/docker) is not a file that can be run. Start the daemon with another --docker-bin.` |
 | Looking up is switched off | `Containers do not run here: this daemon was started with SMITHAGENTS_NO_ENGINE_LOOKUP=1 and no --docker-bin (the repository sets that variable for everything cargo runs). Start it with SMITHAGENTS_NO_ENGINE_LOOKUP=0 to use containers.` |
 
-Other lines the group can show: `Docker has not been checked yet. Press Check.` (Docker is wanted and has not been asked), and `Docker's state could not be read from this runtime.` (the daemon did not answer; **Check** tries again). With Docker not ready, the group shows no image row, so there is no **Build image**. **New agent** still offers a container: choosing it while Docker cannot be used ends with the daemon's sentence in the notice "Could not create the agent". The entry `<name> in a worktree` stays usable under a Container default.
+Other lines the group can show: `Docker has not been checked yet. Press Check.` (Docker is wanted and has not been asked), and `Docker's state could not be read from this runtime.` (the daemon did not answer; **Check** tries again). With Docker not ready, the group shows no image row, so there is no **Build image**. New agent's menu still offers a container: choosing it while Docker cannot be used ends with the daemon's sentence in the notice "Could not create the agent". The entry `<name> in a worktree` stays usable under a Container default.
 
 ## The image
 
@@ -184,7 +184,7 @@ A daemon from before containers cannot be given this version's files without car
 
 An agent in a container takes no sandbox: its container keeps it apart.
 
-A sandbox adds to a folder or worktree agent's isolation a limit on what its program can reach, its secrets kept out of its hands and a record of what it did. Choose it in Settings or in New agent. See [sandboxes](sandboxes.md).
+A sandbox adds to a folder or worktree agent's isolation a limit on what its program can reach, its secrets kept out of its hands and a record of what it did. Choose it in Settings or in New agent's menu. See [sandboxes](sandboxes.md).
 
 ## Manual check before release (for testers)
 
@@ -192,7 +192,7 @@ No automated test runs Docker, an agent program or the network. After a build, w
 
 1. Settings, Isolation: choose Container, press Check: `Docker <version> is ready.`, with Docker Desktop's `docker` found through `/usr/local/bin` or `~/.docker/bin` and no setting. Quit Docker and press Check: `Docker is installed but not running. Start it, then press Check.`
 2. Press Build image and confirm: `Building smithagents-agent:1…`, then `smithagents-agent:1 is built.` Then `docker run --rm smithagents-agent:1 claude --version` and `docker run --rm smithagents-agent:1 git --version` print their versions, and `docker run --rm --user 1000:1000 smithagents-agent:1 sh -c 'id -u; stat -c %u /work /home/agent'` prints `1000` three times. Once on an Apple silicon Mac and once on an x86-64 machine.
-3. With `CLAUDE_CODE_OAUTH_TOKEN` in `[agent_env]`, New agent, `<repository>` (Container is the default since check 1), one small message: the reply streams in; a second message continues the same conversation.
+3. With `CLAUDE_CODE_OAUTH_TOKEN` in `[agent_env]`, New agent's menu, `<repository>` (Container is the default since check 1), one small message: the reply streams in; a second message continues the same conversation.
 4. With a scratch repository of your own on github.com and a `[container_git]` token that may push to it: make a commit through the agent, press Deliver changes: `Delivered <7 hex> to origin as agent/<name>-<8 hex>.`; Open compare page opens the compare page; the remote has that branch and nothing else changed. Then, with GitHub's plugin signed in and listing that repository, Open pull request… beside Deliver changes opens the form, whose first line ends `It opens from what was last delivered, <7 hex>, not from commits made since.`; Review plan… shows the request, and Approve opens the pull request. Once more with no `[container_git]` and GitHub's plugin signed in: the agent is made, delivers with that sign-in, and its pull request opens.
 5. Quit the daemon during a turn: at its next start, `docker ps -a --filter label=smithagents.agent` lists nothing. Do the same by stopping a turn from the app.
 6. Give containers 512 MB and ask for a task that needs more: the turn ends with `The agent's container was stopped: it ran out of memory or was removed. Its work and its conversation are kept.`

@@ -275,7 +275,13 @@ fixed at Send: such an edit is not refused. A start then makes the copies the se
 primary (coordinator's call).
 
 **A session's set** [owner: "every repo available to agent"]:
-1. the primary: the repository chosen at New agent (that choice still chooses the runtime, D37);
+1. the primary: the repository New agent makes the agent in. New agent is one click with the runtime's defaults
+   [owner, decision 375: "as simple as one click create agent using defaults"], on the runtime shown in the
+   Runtime selector: the shown runtime decides and the repository follows from it, so here choosing the
+   repository no longer chooses the runtime as D37 has it (coordinator's call). The repository is the one last
+   chosen in New agent's menu on that runtime, else the runtime's oldest repository with source control, else its
+   oldest repository, which the runtime's default isolation places as usual (coordinator's call, decision 375);
+   the menu still chooses another;
 2. then every other repository of that runtime that has source control and whose folder is there, in the order they
    were added, META among them (coordinator's call).
 
@@ -586,9 +592,18 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 
 ### 8.10 The app
 
-- **New agent:** the flow does not change. The person picks the repository, and so the runtime (D37).
-  - The picker says once, under its list: `New agents get a working copy of every repository with source control on
-    this runtime.` It says so only while the runtime's new agents get a set (section 8.7) (coordinator's call).
+- **New agent:** one click makes the agent at once with the runtime's defaults [owner, decision 375: "as simple as
+  one click create agent using defaults"], on the shown runtime and in the repository section 8.2 names. It asks
+  nothing.
+  - Beside it, a menu chooses the program, the repository, and the isolation or sandbox the runtime offers [owner,
+    decision 375: "a nice to have would be allowing user to select runtime/program/model/repos"]: the menu built
+    before, behind a caret, as a split button; the runtime stays the Runtime selector's, and the model is later
+    work (coordinator's call). No entry is checked [owner, decision 372: "the check is confusing"].
+  - The menu's last line says once: `New agents get a working copy of every repository with source control on this
+    runtime.` It says so only while the runtime's new agents get a set (section 8.7) (coordinator's call).
+  - When it cannot make an agent (not connected to the runtime's daemon, or no repository on the runtime), the
+    expanded agents pane draws it disabled with a line saying why, and the compact strip keeps it enabled and says
+    why when it is clicked. A held default program does not block it (coordinator's call, decision 375).
 - **The intent editor:**
   - Under `Repository`, a list `Also works in` shows the intent's runtime's other repositories with source control,
     each with a box.
@@ -610,7 +625,7 @@ The names and codes of this section, and the texts of section 8.10, are the coor
 |---|---|
 | Intent editor, the list's label | `Also works in` |
 | Its META row | `{name} (META, always included)` |
-| New agent picker, under the list | `New agents get a working copy of every repository with source control on this runtime.` |
+| New agent's menu, its last line | `New agents get a working copy of every repository with source control on this runtime.` |
 | Changed files, a copy's heading | `{name} · Against {base}` |
 | A copy read past its time | `Took too long to read. Press ↻ to try again.` |
 | A copy whose folder is gone | `This working copy is no longer on disk.` |

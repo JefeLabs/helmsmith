@@ -1,6 +1,15 @@
-//! The New agent button and its flow: the plan for the repositories there
-//! are, the picker, the program menu beside the button, the create in
-//! flight, and selecting the created agent.
+//! The New agent button and its flow. One click makes an agent at once in
+//! New agent's repository with the runtime's defaults, sending no program,
+//! isolation or sandbox. The menu beside it (its caret) is the chooser of the
+//! program, the repository, and the isolation or sandbox offered; a
+//! repository chosen there is remembered as New agent's. While New agent
+//! cannot make an agent (not connected, or no repository), the expanded
+//! pane's button is disabled and the line under the header says why
+//! (without a repository it opens Settings on Source repositories), while the
+//! compact strip's button stays enabled and its click says why. While a
+//! create makes working copies of two or more repositories, the line (the
+//! compact strip's tooltip) says so. Then the create in flight, and selecting
+//! the created agent.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -20,26 +29,40 @@ use smithagents_core::sandbox::SandboxChoice;
 
 use super::{
     new_agent_program_item_id, notify, notify_link_error_in_one_line, notify_unreachable,
-    program_repo_choice_id, repo_choice_id, AgentsPane, AwaitedAgent, Paint, NEW_AGENT_ID,
-    NEW_AGENT_LABEL, NEW_AGENT_PROGRAM_ID,
+    program_repo_choice_id, AgentsPane, AwaitedAgent, Paint, NEW_AGENT_ID, NEW_AGENT_LABEL,
+    NEW_AGENT_PROGRAM_ID,
 };
-use crate::model::Action;
+use crate::model::{Action, Connection};
 use crate::programs_vm::{
     new_agent_item_text, program_choices, ProgramChoiceVm, NEW_AGENT_PROGRAM_LABEL,
 };
 use crate::sign_ins_vm::where_of;
 use crate::view_models::{
-    create_wait_placed, isolation_offer, new_agent_plan_with, sandbox_offer, NewAgentEntryVm,
-    NewAgentPlan, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT, NEED_REPO_TEXT,
-    NOT_CONNECTED_TEXT,
+    create_wait_placed, in_a_set, isolation_offer, new_agent_click, new_set_copies, sandbox_offer,
+    NewAgentClick, NewAgentEntryVm, SettingsSection, StatusMessage, DAEMON_SILENT_TEXT,
+    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
 };
 use crate::views::command_slot::CommandOutcome;
 use crate::views::input_form::menu_entry_with_line;
 
 impl AgentsPane {
-    /// The New agent button's click when it is not a picker, or an item of
-    /// its program menu: follows the plan for the repositories there are
-    /// now, under `program` (`None`: the runtime's default).
+    /// What a click on New agent's label does now, from the connection, the
+    /// repositories and the one last chosen in its menu on this runtime.
+    pub(super) fn new_agent_click(&self, cx: &App) -> NewAgentClick {
+        let connected = self.services.connection.read(cx).connection() == Connection::Connected;
+        let agents_state = self.services.agents.read(cx);
+        new_agent_click(
+            connected,
+            agents_state.repos(),
+            agents_state.last_agent_repo_id(),
+        )
+    }
+
+    /// New agent's click, or a chooser's item that names a program alone:
+    /// makes an agent at once in New agent's repository, under `program`
+    /// (`None`: the runtime's default). Only the compact strip's click
+    /// reaches the two arms that say why: the expanded pane's button is
+    /// disabled then.
     fn on_new_agent_with(
         &mut self,
         program: Option<AgentProgram>,
@@ -49,32 +72,26 @@ impl AgentsPane {
         if self.creating() {
             return;
         }
-        let offer = self.isolation_offered(cx);
-        let sandboxes = self.sandboxes_offered(cx);
-        let plan = {
-            let agents_state = self.services.agents.read(cx);
-            new_agent_plan_with(
-                agents_state.repos(),
-                agents_state.last_repo_id(),
-                offer,
-                &sandboxes,
-            )
-        };
-        tracing::debug!(?plan, ?program, "new agent");
-        match plan {
-            NewAgentPlan::NeedRepo => {
-                // Settings opens on Source repositories with its path field
-                // focused.
-                self.services.chrome.update(cx, |chrome, cx| {
-                    chrome.request_settings_focus(SettingsSection::Repositories, cx)
-                });
+        let click = self.new_agent_click(cx);
+        tracing::debug!(?click, ?program, "new agent");
+        match click {
+            NewAgentClick::Create(repo) => self.start_create(repo, None, None, program, window, cx),
+            // The notice `start_create` gives without a link.
+            NewAgentClick::NotConnected => {
+                notify_unreachable("Could not create the agent", NOT_CONNECTED_TEXT, window, cx);
+            }
+            NewAgentClick::NeedRepo => {
+                self.open_source_repositories(cx);
                 notify(NotificationType::Info, None, NEED_REPO_TEXT, window, cx);
             }
-            NewAgentPlan::Create(repo) => self.start_create(repo, None, None, program, window, cx),
-            // Repositories arrived since the last frame: the next frame draws
-            // the picker.
-            NewAgentPlan::Pick { .. } => cx.notify(),
         }
+    }
+
+    /// Settings opens on Source repositories with its path field focused.
+    pub(super) fn open_source_repositories(&mut self, cx: &mut Context<Self>) {
+        self.services.chrome.update(cx, |chrome, cx| {
+            chrome.request_settings_focus(SettingsSection::Repositories, cx)
+        });
     }
 
     /// The isolation New agent offers beside the runtime's default, from the
@@ -107,9 +124,10 @@ impl AgentsPane {
         )
     }
 
-    /// A picker entry chosen: its repository remembered, then created in with
-    /// the entry's isolation and sandbox, under `program` (`None`: the
-    /// runtime's default).
+    /// A chooser's entry chosen: its repository remembered as New agent's on
+    /// this runtime (and as the one the New intent screen, feedback and a
+    /// record start from), then created in with the entry's isolation and
+    /// sandbox, under `program` (`None`: the runtime's default).
     fn pick_repo(
         &mut self,
         repo: RepoId,
@@ -119,9 +137,10 @@ impl AgentsPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.services
-            .agents
-            .update(cx, |agents, _| agents.set_last_repo_id(repo));
+        self.services.agents.update(cx, |agents, _| {
+            agents.set_last_agent_repo_id(repo);
+            agents.set_last_repo_id(repo);
+        });
         self.start_create(repo, isolation, sandbox, program, window, cx);
     }
 
@@ -132,7 +151,10 @@ impl AgentsPane {
     /// source control in no sandbox, whose working copies of every
     /// repository are made before the answer; as long as Docker Sandboxes'
     /// create may take when it will be in Docker Sandboxes; else the shell's
-    /// command timeout. Cancelling or giving up drops the wait.
+    /// command timeout. Cancelling or giving up drops the wait. It notes
+    /// whether the create makes working copies of two or more repositories,
+    /// which the line under the header (the compact strip's tooltip) reads
+    /// while the create runs.
     fn start_create(
         &mut self,
         repo: RepoId,
@@ -146,13 +168,18 @@ impl AgentsPane {
             tracing::debug!("a create is already in flight");
             return;
         }
-        let has_source_control = self
-            .services
-            .agents
-            .read(cx)
-            .repos()
-            .iter()
-            .any(|r| r.id == repo && r.source_control.is_some());
+        let (has_source_control, copies) = {
+            let repos = self.services.agents.read(cx).repos();
+            (
+                repos
+                    .iter()
+                    .any(|r| r.id == repo && r.source_control.is_some()),
+                new_set_copies(repos),
+            )
+        };
+        let defaults = self.services.intents.read(cx).agent_defaults();
+        let making_copies =
+            in_a_set(isolation, sandbox, has_source_control, defaults) && copies >= 2;
         let (create, timeout) = {
             let conn = self.services.connection.read(cx);
             (
@@ -162,7 +189,7 @@ impl AgentsPane {
                     isolation,
                     sandbox,
                     has_source_control,
-                    self.services.intents.read(cx).agent_defaults(),
+                    defaults,
                     conn.command_timeout(),
                 ),
             )
@@ -172,7 +199,9 @@ impl AgentsPane {
             notify_unreachable("Could not create the agent", NOT_CONNECTED_TEXT, window, cx);
             return;
         };
-        tracing::debug!(%repo, ?program, "creating an agent");
+        tracing::debug!(%repo, ?program, making_copies, "creating an agent");
+        // Read only while the create runs: a finished or given-up one needs no reset.
+        self.making_copies = making_copies;
         self.create_slot.spawn_in(
             |this| &mut this.create_slot,
             (),
@@ -243,52 +272,61 @@ impl AgentsPane {
         }
     }
 
+    /// New agent: its click makes an agent at once ([`Self::on_new_agent_with`]).
+    /// Disabled while a create runs, and in the expanded pane while one click
+    /// cannot make an agent (`click`), its text and icon then muted and its
+    /// tooltip the reason. Compact, its tooltip is its name, or, while its
+    /// create makes working copies of two or more repositories,
+    /// [`MAKING_COPIES_TEXT`].
     pub(super) fn new_agent_button(
         &self,
         compact: bool,
-        repos_plan: (NewAgentPlan, Vec<NewAgentEntryVm>),
+        click: NewAgentClick,
         paint: &Paint,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let button = Button::new(NEW_AGENT_ID)
-            .icon(Icon::new(IconName::Plus).text_color(paint.foreground))
+        let unable = click.button_disabled(compact);
+        // Muted while one click cannot make an agent; while a create runs it
+        // keeps its look.
+        let tone = if unable {
+            paint.muted_foreground
+        } else {
+            paint.foreground
+        };
+        let tooltip = if compact {
+            Some(if self.creating() && self.making_copies {
+                MAKING_COPIES_TEXT
+            } else {
+                NEW_AGENT_LABEL
+            })
+        } else {
+            // Some only while the expanded button is disabled.
+            click.why_not()
+        };
+        Button::new(NEW_AGENT_ID)
+            .icon(Icon::new(IconName::Plus).text_color(tone))
             .ghost()
             .small()
             .track_focus(&self.new_agent_focus)
-            .text_color(paint.foreground)
+            .text_color(tone)
             .accessibility_label(NEW_AGENT_LABEL)
-            .map(|button| {
-                if compact {
-                    button.tooltip(NEW_AGENT_LABEL)
-                } else {
-                    button.label(NEW_AGENT_LABEL)
-                }
-            })
+            .when(!compact, |button| button.label(NEW_AGENT_LABEL))
+            .when_some(tooltip, |button, tooltip| button.tooltip(tooltip))
             .loading(self.creating())
-            .disabled(self.creating());
-        match repos_plan {
-            (NewAgentPlan::Pick { .. }, choices) if !self.creating() => {
-                let pane = cx.entity().downgrade();
-                crate::views::overlay::dropdown_menu(button, move |menu, _, cx| {
-                    picker_menu(menu, &choices, &pane, cx)
-                })
-                .into_any_element()
-            }
-            _ => button
-                .on_click(
-                    cx.listener(|this, _, window, cx| this.on_new_agent_with(None, window, cx)),
-                )
-                .into_any_element(),
-        }
+            .disabled(self.creating() || unable)
+            .on_click(cx.listener(|this, _, window, cx| this.on_new_agent_with(None, window, cx)))
+            .into_any_element()
     }
 
-    /// The menu button beside New agent whose menu chooses the new agent's
-    /// program ([`program_menu`]); `picker`: New agent's picker entries, when
-    /// it is a picker. Disabled while a create is in flight, and while the
+    /// The menu button beside New agent, its chooser ([`program_menu`]);
+    /// `picker`: the chooser's repository entries, where there is a choice.
+    /// Disabled while a create is in flight, while one click cannot make an
+    /// agent (`enabled` is false: nothing could be made), and while the
     /// programs status is unknown: no status, no choice.
     pub(super) fn new_agent_program_button(
         &self,
         picker: Option<Vec<NewAgentEntryVm>>,
+        enabled: bool,
         paint: &Paint,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -301,7 +339,7 @@ impl AgentsPane {
             )
         };
         // The choices are empty only while the status is unknown.
-        let disabled = self.creating() || choices.is_empty();
+        let disabled = self.creating() || !enabled || choices.is_empty();
         // The kit draws the caller's colours over its disabled style: a
         // disabled caret is muted here.
         let tone = if disabled {
@@ -324,40 +362,14 @@ impl AgentsPane {
     }
 }
 
-/// The picker: one entry per repository, a second after each repository with
-/// source control when the other isolation is offered, then one for each
-/// sandbox offered; the folder's name (and the isolation or sandbox) over its
-/// full path, the preselected one first and checked.
-fn picker_menu(
-    mut menu: PopupMenu,
-    entries: &[NewAgentEntryVm],
-    pane: &WeakEntity<AgentsPane>,
-    cx: &App,
-) -> PopupMenu {
-    let muted = menu_muted(cx);
-    menu = menu.label("New agent in").max_w(px(420.));
-    for (ix, choice) in entries.iter().enumerate() {
-        let (repo, isolation, sandbox) = (choice.repo, choice.isolation, choice.sandbox);
-        let pane = pane.clone();
-        menu = menu.item(
-            repo_entry(repo_choice_id(ix), choice, muted, choice.preselected).on_click(
-                move |_, window, cx| {
-                    let _ = pane.update(cx, |pane, cx| {
-                        pane.pick_repo(repo, isolation, sandbox, None, window, cx)
-                    });
-                },
-            ),
-        );
-    }
-    menu
-}
-
-/// New agent's program menu: an entry per program of `choices`, each
-/// reading [`new_agent_item_text`]. A program that can run agents creates as
-/// New agent does, under it: one item, or, when New agent is a picker
-/// (`picker`), a heading followed by the picker's entries, none of them
-/// checked. One that cannot is one disabled item, with its line, and is never
-/// sent.
+/// New agent's chooser: an entry per program of `choices`, each reading
+/// [`new_agent_item_text`]. A program that can run agents makes its agent
+/// under it: one item, making it in New agent's repository, or, where there
+/// is a choice (`picker`), a heading followed by the entries (one per
+/// repository, New agent's first, a second after each repository with source
+/// control when the other isolation is offered, then one for each sandbox
+/// offered), none of them checked. One that cannot is one disabled item, with
+/// its line, and is never sent.
 fn program_menu(
     mut menu: PopupMenu,
     choices: &[ProgramChoiceVm],
@@ -382,8 +394,8 @@ fn program_menu(
                     let (repo, isolation, sandbox) = (entry.repo, entry.isolation, entry.sandbox);
                     let pane = pane.clone();
                     listed = listed.item(
-                        repo_entry(program_repo_choice_id(program, ix), entry, muted, false)
-                            .on_click(move |_, window, cx| {
+                        repo_entry(program_repo_choice_id(program, ix), entry, muted).on_click(
+                            move |_, window, cx| {
                                 let _ = pane.update(cx, |pane, cx| {
                                     pane.pick_repo(
                                         repo,
@@ -394,7 +406,8 @@ fn program_menu(
                                         cx,
                                     )
                                 });
-                            }),
+                            },
+                        ),
                     );
                 }
                 listed
@@ -414,15 +427,15 @@ fn program_menu(
     menu
 }
 
-/// The muted text of New agent's two menus, the picker and the program menu:
-/// a menu is drawn as the theme's popover, outside the pane's region.
+/// The muted text of New agent's chooser: a menu is drawn as the theme's
+/// popover, outside the pane's region.
 fn menu_muted(cx: &App) -> Hsla {
     cx.theme().muted_foreground
 }
 
-/// A picker entry: the folder's name (and the isolation or sandbox) over its
-/// full path; checked when `ticked` (the plain picker's preselected entry).
-fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla, ticked: bool) -> PopupMenuItem {
+/// A chooser's repository entry: the folder's name (and the isolation or
+/// sandbox) over its full path; never checked.
+fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla) -> PopupMenuItem {
     let (title, path) = (entry.title.clone(), entry.path.clone());
     // gpui-component gives an element item's menu-item node no name
     // (`PopupMenuItem::a11y_label` is `None` for it), so the entry carries
@@ -445,5 +458,4 @@ fn repo_entry(id: ElementId, entry: &NewAgentEntryVm, muted: Hsla, ticked: bool)
                     .child(path.clone()),
             )
     })
-    .checked(ticked)
 }

@@ -40,7 +40,7 @@ use smithagents_app::view_models::{center_rect, AgentMark, DotFill, LeftPaneMode
 use smithagents_app::views::agent_tools::CHANGED_FILES_COPY_ID;
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
-    ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    LEFT_PANE_CONTENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
@@ -962,6 +962,23 @@ fn a_long_copy_heading_stays_in_its_panel_at_the_largest_text(cx: &mut TestAppCo
             heading.size.height < window.rem_size() * 2.,
             "the heading is one line: {heading:?}"
         );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn new_agent_s_line_stays_in_the_agents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    // No repository: the expanded New agent is disabled, and its line says why.
+    let (window, _) = open_at(cx, &[], LARGEST);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let pane = window.find(LEFT_PANE_CONTENT_ID).bounds();
+        let texts = texts_within(window, &ElementId::from(NEW_AGENT_NOTE_ID));
+        assert!(!texts.is_empty(), "the line paints no text");
+        for (text, bounds) in texts {
+            assert!(!text.contains('\u{2026}'), "{text:?} is cut, not wrapped");
+            assert_inside(bounds, pane, &format!("the line's text {text:?}"));
+        }
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
 }
