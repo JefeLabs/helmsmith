@@ -45,6 +45,7 @@ use crate::view_models::{
     ADD_CHOICES, DAEMON_SILENT_TEXT, NOT_CONNECTED_TEXT, NO_REPOS_TEXT,
 };
 use crate::views::command_slot::{CommandOutcome, CommandSlot};
+use crate::working_copies_vm::{new_agents_get_a_set, META_HOLDS_A_COPY};
 use crate::workspace_vm::repo_path_label;
 
 /// Element id of the list of repositories.
@@ -95,6 +96,11 @@ pub fn repo_row_id(id: RepoId) -> ElementId {
 
 pub fn repo_meta_tag_id(id: RepoId) -> ElementId {
     ElementId::Name(format!("repo-meta-{id}").into())
+}
+
+/// Element id of the line under META's tag (`repo-meta-copy-<id>`).
+pub fn repo_meta_copy_id(id: RepoId) -> ElementId {
+    ElementId::Name(format!("repo-meta-copy-{id}").into())
 }
 
 pub fn repo_use_meta_id(id: RepoId) -> ElementId {
@@ -698,6 +704,7 @@ impl Render for RepositoriesSection {
             self.intents.read(cx).feedback_settings(),
             self.hosts.read(cx).repo_hosts(),
         );
+        let sets_on = new_agents_get_a_set(self.intents.read(cx).agent_defaults());
         let adding = self.add_slot.is_busy();
         let (path_label, remote) = {
             let meta = self.meta.read(cx);
@@ -739,7 +746,7 @@ impl Render for RepositoriesSection {
                     .gap_2()
                     .children(
                         rows.into_iter()
-                            .map(|row| repo_row(row, choosing, &switches, &paint, cx)),
+                            .map(|row| repo_row(row, choosing, &switches, &paint, sets_on, cx)),
                     )
                     .into_any_element()
             })
@@ -848,11 +855,36 @@ fn detail_label(text: String, id: ElementId, paint: &Paint) -> impl IntoElement 
         .truncate()
 }
 
+/// META's tag.
+fn meta_tag(id: RepoId, cx: &App) -> impl IntoElement {
+    div().child(
+        Tag::secondary().small().child(
+            Label::new(META_TAG)
+                .id(repo_meta_tag_id(id))
+                .text_color(cx.theme().secondary_foreground),
+        ),
+    )
+}
+
+/// The line under META's tag, muted and wrapped at the row's width.
+fn meta_copy_line(id: RepoId, paint: &Paint) -> impl IntoElement {
+    Label::new(META_HOLDS_A_COPY)
+        .id(repo_meta_copy_id(id))
+        .w_full()
+        .min_w_0()
+        .whitespace_normal()
+        .text_xs()
+        .text_color(paint.muted_foreground)
+}
+
+/// A repository's row; META's draws its tag, and the line under it while new agents get
+/// working copies (`sets_on`).
 fn repo_row(
     row: RepoRowVm,
     choosing: Option<RepoId>,
     switches: &Switches,
     paint: &Paint,
+    sets_on: bool,
     cx: &Context<RepositoriesSection>,
 ) -> impl IntoElement {
     let id = row.id;
@@ -893,15 +925,8 @@ fn repo_row(
             this.child(detail_label(host, repo_host_id(id), paint))
         })
         .when(row.is_meta, |this| {
-            this.child(
-                div().child(
-                    Tag::secondary().small().child(
-                        Label::new(META_TAG)
-                            .id(repo_meta_tag_id(id))
-                            .text_color(cx.theme().secondary_foreground),
-                    ),
-                ),
-            )
+            this.child(meta_tag(id, cx))
+                .when(sets_on, |this| this.child(meta_copy_line(id, paint)))
         })
         .child(
             h_flex()

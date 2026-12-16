@@ -17,9 +17,11 @@ use smithagents_app::view_models::{
     tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle, LeftPaneMode,
     NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
     StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
-    CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT,
-    NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+    CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT,
+    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
+    SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
+use smithagents_app::working_copies_vm::META_HOLDS_A_COPY;
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
 use smithagents_center_host::HostError;
 use smithagents_client::{ClientError, LONG_OP_TOTAL_TIMEOUT};
@@ -3051,6 +3053,46 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
         CLOSE_WORKTREE_TEXT
     );
     assert_eq!(close_description(&folder_agent()), CLOSE_IN_PLACE_TEXT);
+    let set = Agent {
+        has_set: true,
+        ..worktree_agent(AgentState::Idle)
+    };
+    assert_eq!(close_description(&set), CLOSE_SET_TEXT);
+    assert_eq!(
+        close_description(&Agent {
+            branch: None,
+            ..set.clone()
+        }),
+        CLOSE_SET_TEXT,
+        "on no branch of its own too"
+    );
+    assert_eq!(
+        CLOSE_SET_TEXT,
+        "Its chat tab closes and it leaves the list. Its working copies stay on disk."
+    );
+    assert_eq!(
+        META_HOLDS_A_COPY,
+        "Every agent's folder holds a working copy of it."
+    );
+    // A container's text and a sandbox's come first.
+    assert_eq!(
+        close_description(&Agent {
+            has_set: true,
+            ..container_agent(AgentState::Idle)
+        }),
+        CLOSE_CONTAINER_TEXT
+    );
+    for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
+        let sandboxed = in_sandbox("Mars", kind, AgentState::Idle);
+        assert_eq!(
+            close_description(&Agent {
+                has_set: true,
+                ..sandboxed.clone()
+            }),
+            close_description(&sandboxed),
+            "{kind:?}"
+        );
+    }
     assert_eq!(
         CLOSE_CONTAINER_TEXT,
         "Its chat tab closes and it leaves the list. Its container's work is removed after it is \

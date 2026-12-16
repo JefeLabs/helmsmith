@@ -1291,6 +1291,9 @@ pub fn command_error_text(error: &LinkError) -> String {
 /// What the close question says of an agent with a worktree.
 pub const CLOSE_WORKTREE_TEXT: &str =
     "Its chat tab closes and it leaves the list. Its worktree stays on disk.";
+/// What the close question says of an agent with working copies of several repositories.
+pub const CLOSE_SET_TEXT: &str =
+    "Its chat tab closes and it leaves the list. Its working copies stay on disk.";
 /// What it says of an agent that works in place (`Agent::works_in_place`).
 pub const CLOSE_IN_PLACE_TEXT: &str =
     "Its chat tab closes and it leaves the list. The folder is not touched.";
@@ -1309,7 +1312,8 @@ pub const CLOSE_SANDBOX_IN_PLACE_TEXT: &str =
 pub const CLOSE_AND_DISCARD_LABEL: &str = "Close and discard";
 
 /// What closing `agent` does, for the close question's text: a container agent's, else by its
-/// sandbox's tool and whether it works in place.
+/// sandbox's tool and whether it works in place; an agent with no sandbox and a set gets
+/// [`CLOSE_SET_TEXT`].
 pub fn close_description(agent: &Agent) -> &'static str {
     if agent.isolation == Isolation::Container {
         return CLOSE_CONTAINER_TEXT;
@@ -1320,6 +1324,7 @@ pub fn close_description(agent: &Agent) -> &'static str {
         Some(SandboxKind::StrandsBox) => CLOSE_BOX_WORKTREE_TEXT,
         Some(SandboxKind::DockerSandboxes) if in_place => CLOSE_SANDBOX_IN_PLACE_TEXT,
         Some(SandboxKind::DockerSandboxes) => CLOSE_SANDBOX_WORKTREE_TEXT,
+        None if agent.has_set => CLOSE_SET_TEXT,
         None if in_place => CLOSE_IN_PLACE_TEXT,
         None => CLOSE_WORKTREE_TEXT,
     }

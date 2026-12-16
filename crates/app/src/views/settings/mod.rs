@@ -85,10 +85,10 @@ pub use operations::{
     OPERATION_DELETE_TITLE_ID, OPERATION_EDIT_LABEL,
 };
 pub use repositories::{
-    repo_host_id, repo_meta_tag_id, repo_row_id, repo_source_control_id, repo_switch_error_id,
-    repo_switch_id, repo_use_meta_id, ADDRESS_HELP_ID, ADDRESS_INPUT_ID, ADD_CHOICES_ID,
-    ADD_CHOICES_LABEL, ADD_REPO_ID, BROWSE_REPO_ID, META_TAG, REPOS_EMPTY_ID, REPO_LIST_ID,
-    REPO_META_ERROR_ID, REPO_PATH_ERROR_ID, REPO_PATH_INPUT_ID, REPO_PATH_LABEL,
+    repo_host_id, repo_meta_copy_id, repo_meta_tag_id, repo_row_id, repo_source_control_id,
+    repo_switch_error_id, repo_switch_id, repo_use_meta_id, ADDRESS_HELP_ID, ADDRESS_INPUT_ID,
+    ADD_CHOICES_ID, ADD_CHOICES_LABEL, ADD_REPO_ID, BROWSE_REPO_ID, META_TAG, REPOS_EMPTY_ID,
+    REPO_LIST_ID, REPO_META_ERROR_ID, REPO_PATH_ERROR_ID, REPO_PATH_INPUT_ID, REPO_PATH_LABEL,
     REPO_PATH_LABEL_ID, TURN_OFF_CANCEL_ID, TURN_OFF_CONFIRM_ID, TURN_OFF_DESCRIPTION_ID,
     TURN_OFF_TITLE_ID,
 };

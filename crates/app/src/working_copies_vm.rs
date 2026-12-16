@@ -8,6 +8,9 @@ use smithagents_core::sandbox::SandboxChoice;
 pub const NEW_AGENTS_GET_A_SET: &str =
     "New agents get a working copy of every repository with source control on this runtime.";
 
+/// Under META's tag in Settings, Source repositories, while new agents get working copies.
+pub const META_HOLDS_A_COPY: &str = "Every agent's folder holds a working copy of it.";
+
 /// Whether a new agent gets a working copy of each repository: its repository has source control,
 /// the isolation (`isolation`, else the default; a stored default of `folder` read as `worktree`,
 /// a chosen `folder` not) is a worktree, no sandbox (`sandbox`, else the default) is used, and the
