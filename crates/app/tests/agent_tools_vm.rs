@@ -594,3 +594,32 @@ fn the_title_counts_the_files_of_every_copy_read() {
         assert_eq!(changes_count(&one_read), 1, "{state:?} is not counted");
     }
 }
+
+#[test]
+fn the_title_counts_only_the_files_drawn() {
+    let plain = CopyChanges {
+        git: false,
+        base: None,
+        ..copy("notes", CopyState::Read, vec![file("n.md"), file("o.md")])
+    };
+    assert_eq!(copy_note(&plain), Some(NO_SOURCE_CONTROL), "no rows drawn");
+    let answer = AgentChanges {
+        copies: vec![
+            copy("shop-web", CopyState::Read, vec![file("a.rs")]),
+            plain.clone(),
+        ],
+    };
+    assert_eq!(
+        changes_count(&answer),
+        1,
+        "a copy without source control draws none of its files"
+    );
+    let alone = AgentChanges {
+        copies: vec![plain],
+    };
+    assert_eq!(
+        changes_view(&alone, false),
+        ChangesView::Line(NO_SOURCE_CONTROL)
+    );
+    assert_eq!(changes_count(&alone), 0);
+}

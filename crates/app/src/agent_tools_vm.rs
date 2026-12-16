@@ -334,12 +334,13 @@ pub fn changes_view(answer: &AgentChanges, has_set: bool) -> ChangesView<'_> {
     }
 }
 
-/// The title's count: the files of every copy read, summed.
+/// The title's count: the files drawn, summed. Those of a copy whose section draws a line
+/// in place of its rows ([`copy_note`]: not read, or without source control) are not.
 pub fn changes_count(answer: &AgentChanges) -> usize {
     answer
         .copies
         .iter()
-        .filter(|copy| copy.state == CopyState::Read)
+        .filter(|copy| copy_note(copy).is_none())
         .map(|copy| copy.files.len())
         .sum()
 }

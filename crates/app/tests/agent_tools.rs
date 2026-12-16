@@ -1808,6 +1808,63 @@ fn a_path_changed_in_two_copies_is_selected_in_one(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_copy_s_heading_and_its_line_reach_assistive_technology(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    w.show_changed(
+        cx,
+        &earth,
+        one_copy(set_changes("shop-web", CopyState::Gone, vec![])),
+    );
+    let node = |cx: &mut TestAppContext, id: ElementId| {
+        w.with_window(cx, |window, _| {
+            window
+                .try_find(id)
+                .map(|node| (node.role(), node.label().map(str::to_owned)))
+        })
+    };
+    assert_eq!(
+        node(cx, ElementId::from((CHANGED_FILES_COPY_ID, 0_usize))),
+        Some((
+            Some(Role::Heading),
+            Some("shop-web \u{b7} Against main".to_owned())
+        ))
+    );
+    assert_eq!(
+        node(cx, ElementId::from((CHANGED_FILES_COPY_NOTE_ID, 0_usize))),
+        Some((Some(Role::Label), Some(COPY_GONE.to_owned()))),
+        "the line under the heading is a label named by its text"
+    );
+}
+
+/// A copy whose section draws a line in place of its rows may still hold files: the rows
+/// after it are numbered on from the rows before it, so each row of the others is drawn.
+#[gpui_kit::test]
+fn the_rows_after_a_copy_that_draws_a_line_follow_on(cx: &mut TestAppContext) {
+    let (w, earth) = World::open_with_set(cx);
+    let file = |path: &str| changed(path, ChangeStatus::Modified, Some((1, 0)), false);
+    w.show_changed(
+        cx,
+        &earth,
+        AgentChanges {
+            copies: vec![
+                set_changes("shop-web", CopyState::Read, vec![file("a.ts")]),
+                set_changes("shop-api", CopyState::TimedOut, vec![file("b.rs")]),
+                set_changes("shop-meta", CopyState::Read, vec![file("c.rs")]),
+            ],
+        },
+    );
+    assert_eq!(w.copy_note_of(cx, 1).as_deref(), Some(COPY_TIMED_OUT));
+    assert_eq!(
+        w.changed_rows(cx),
+        [["M", "a.ts", "+1 \u{2212}0"], ["M", "c.rs", "+1 \u{2212}0"]]
+    );
+    assert_eq!(
+        w.text_of(cx, CHANGED_FILES_TITLE_ID).as_deref(),
+        Some("Changed files 2")
+    );
+}
+
+#[gpui_kit::test]
 fn an_agent_without_a_set_whose_copy_was_not_read_says_so_as_before(cx: &mut TestAppContext) {
     for state in [CopyState::TimedOut, CopyState::Gone, CopyState::Unreadable] {
         let w = World::open(cx);

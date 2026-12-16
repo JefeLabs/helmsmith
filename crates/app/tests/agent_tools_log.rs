@@ -1,6 +1,6 @@
 //! What the app logs of an agent's folder and changes: counts and codes, never a name, a
 //! path, a branch, the agent's name or a sentence of the daemon's, through a folder read
-//! answered, a changes read answered and a changes read refused. Headless
+//! answered, two changes reads answered and a changes read refused. Headless
 //! (`#[gpui_kit::test]`): no daemon, no real window.
 //!
 //! A test binary of its own, with one test: `tracing` keeps, for each log line, one record of
@@ -100,30 +100,9 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         truncated: false,
     };
     tools.answer_files(mercury.id, "", Ok(folder));
-    let change = ChangedFile {
-        path: format!("src/{MARK}.rs"),
-        status: ChangeStatus::Renamed,
-        from: Some(format!("src/old-{MARK}.rs")),
-        added: Some(12),
-        removed: Some(3),
-        binary: false,
-    };
-    let copy = |name: String, files, state| CopyChanges {
-        name,
-        repo_id: RepoId::new(),
-        git: true,
-        base: Some(format!("{MARK}-base")),
-        files,
-        truncated: false,
-        state,
-    };
-    let answer = AgentChanges {
-        copies: vec![
-            copy(web, vec![change], CopyState::Read),
-            copy(api, vec![], CopyState::Gone),
-        ],
-    };
-    tools.answer_changes(mercury.id, Ok(answer));
+    let [first, second] = two_answers(&web, &api);
+    tools.answer_changes(mercury.id, Ok(first));
+    tools.answer_changes(mercury.id, Ok(second));
     let refused = FakeAgentTools::api_error(400, "invalid_path", MARK);
     tools.answer_changes(mercury.id, Err(refused));
 
@@ -143,15 +122,93 @@ fn the_app_logs_counts_and_codes_of_an_agent_s_files_never_a_path(cx: &mut TestA
         click(cx, window, RailEntry::Agent(tool).element_id());
     }
     click(cx, window, CHANGED_FILES_REFRESH_ID);
+    click(cx, window, CHANGED_FILES_REFRESH_ID);
     let calls = tools.calls().len();
-    assert_eq!(calls, 3, "a folder read and two changes reads");
+    assert_eq!(calls, 4, "a folder read and three changes reads");
 
     let text = captured.text();
-    for said in ["entries=1", "copies=2", "files=1", "gone=1", "invalid_path"] {
+    for said in ["entries=1", "invalid_path"] {
         assert!(text.contains(said), "the log holds no {said}");
     }
+    assert_each_answer_s_counts(&text);
     assert!(
         !text.lines().any(|line| line.contains(MARK)),
         "a line of the log holds a name, a path, a branch or a sentence of the daemon's"
     );
+}
+
+/// Two answers of the copies `web` and `api` and two copies more, each with its path and
+/// base marked, so that each pair of the counts differs in one of them.
+fn two_answers(web: &str, api: &str) -> [AgentChanges; 2] {
+    let change = ChangedFile {
+        path: format!("src/{MARK}.rs"),
+        status: ChangeStatus::Renamed,
+        from: Some(format!("src/old-{MARK}.rs")),
+        added: Some(12),
+        removed: Some(3),
+        binary: false,
+    };
+    let copy = |name: &str, files, state| CopyChanges {
+        name: name.to_owned(),
+        repo_id: RepoId::new(),
+        git: true,
+        base: Some(format!("{MARK}-base")),
+        files,
+        truncated: false,
+        state,
+    };
+    let cut = |name: &str| CopyChanges {
+        truncated: true,
+        ..copy(name, vec![change.clone()], CopyState::Read)
+    };
+    [
+        AgentChanges {
+            copies: vec![
+                cut(web),
+                copy(api, vec![], CopyState::Gone),
+                copy("shop-meta", vec![], CopyState::Gone),
+                copy("shop-docs", vec![], CopyState::Unreadable),
+            ],
+        },
+        AgentChanges {
+            copies: vec![
+                cut(web),
+                copy(api, vec![], CopyState::TimedOut),
+                copy("shop-meta", vec![], CopyState::TimedOut),
+                copy("shop-docs", vec![change.clone()], CopyState::Read),
+            ],
+        },
+    ]
+}
+
+/// The log of `text` has a line for each of [`two_answers`], in order, with its counts.
+fn assert_each_answer_s_counts(text: &str) {
+    let reads: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("agent changes read"))
+        .collect();
+    assert_eq!(reads.len(), 2, "a line for each answer taken");
+    let counts = [
+        [
+            "copies=4",
+            "files=1",
+            "truncated=1",
+            "timed_out=0",
+            "gone=2",
+            "unreadable=1",
+        ],
+        [
+            "copies=4",
+            "files=2",
+            "truncated=1",
+            "timed_out=2",
+            "gone=0",
+            "unreadable=0",
+        ],
+    ];
+    for (line, said) in reads.iter().zip(counts) {
+        for said in said {
+            assert!(line.contains(said), "an answer's line holds no {said}");
+        }
+    }
 }

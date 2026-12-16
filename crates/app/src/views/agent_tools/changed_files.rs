@@ -442,6 +442,7 @@ fn note(text: impl Into<SharedString>, colour: Hsla) -> AnyElement {
 fn copy_line(i: usize, text: &'static str, colour: Hsla) -> AnyElement {
     div()
         .id((CHANGED_FILES_COPY_NOTE_ID, i))
+        .role(Role::Label)
         .test_support()
         .aria_label(text)
         .flex_none()
