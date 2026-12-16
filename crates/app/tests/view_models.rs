@@ -2584,7 +2584,6 @@ fn an_entry_s_debug_never_prints_its_repository_s_path() {
     let entries = new_agent_entries(
         std::slice::from_ref(&git),
         &[git.id],
-        git.id,
         Some(Isolation::Container),
     );
     assert_eq!(entries.len(), 2);
@@ -2604,7 +2603,6 @@ fn a_repository_with_source_control_gets_its_second_entry() {
     let entries = new_agent_entries(
         &[git.clone(), plain.clone()],
         &[git.id, plain.id],
-        git.id,
         Some(Isolation::Container),
     );
     let shown: Vec<(&str, Option<Isolation>)> = entries
@@ -2622,7 +2620,6 @@ fn a_repository_with_source_control_gets_its_second_entry() {
     let under_container = new_agent_entries(
         std::slice::from_ref(&git),
         &[git.id],
-        git.id,
         Some(Isolation::Worktree),
     );
     assert_eq!(under_container[1].title, "alpha in a worktree");
@@ -2860,7 +2857,6 @@ fn the_sandbox_entries_follow_each_repository_s_own() {
     let entries = new_agent_entries_with(
         &[git.clone(), plain.clone()],
         &[git.id, plain.id],
-        git.id,
         Some(Isolation::Container),
         &[SandboxChoice::DockerSandboxes, SandboxChoice::None],
     );

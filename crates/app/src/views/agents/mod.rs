@@ -1009,10 +1009,9 @@ impl Render for AgentsPane {
             let last = agents_state.last_agent_repo_id();
             let plan = new_agent_plan_with(repos, last, offer, &sandboxes);
             let choices = match &plan {
-                NewAgentPlan::Pick {
-                    repos: picked,
-                    preselected,
-                } => new_agent_entries_with(repos, picked, *preselected, offer, &sandboxes),
+                NewAgentPlan::Pick { repos: picked, .. } => {
+                    new_agent_entries_with(repos, picked, offer, &sandboxes)
+                }
                 _ => Vec::new(),
             };
             (

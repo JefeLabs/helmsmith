@@ -1051,15 +1051,40 @@ fn open_held_at(cx: &mut TestAppContext, model: ShellModel, scale: f64) -> Windo
     window
 }
 
+/// One drawn line of a `text_xs` label at the largest text: an agent row's second line, whose
+/// run is narrower than its box, so its box holds one whole line.
+fn one_text_xs_line_at_the_largest(cx: &mut TestAppContext) -> Pixels {
+    let venus = agent("Venus");
+    let (window, _) = open_at(cx, std::slice::from_ref(&venus), LARGEST);
+    let mut line = None;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let detail = window.within(agent_row_id(venus.id)).find(ROW_DETAIL_ID);
+        let text = detail
+            .value()
+            .unwrap_or_else(|| panic!("the row's second line is drawn"))
+            .to_owned();
+        let bounds = detail.bounds();
+        assert!(
+            run_width(window, cx, &text, TEXT_XS) < bounds.size.width,
+            "{text:?} fits one line: {bounds:?}"
+        );
+        line = Some(bounds.size.height);
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    line.unwrap_or_else(|| panic!("the row's second line was measured"))
+}
+
 /// New agent's line in `window` draws `sentence`, inside the agents pane and wrapped, not cut.
 /// The harness records a text's whole string and its box, not the lines it is shaped into (so
 /// no `…` of a cut shows there, and a sentence may end with its own): a text wider than its box
-/// is cut unless the box is as many lines tall as the text needs, each at least the font's size.
+/// is cut unless the box is as many drawn lines tall as the text needs.
 fn assert_new_agent_s_line_inside(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,
     sentence: &str,
 ) {
+    let line = one_text_xs_line_at_the_largest(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         let pane = window.find(LEFT_PANE_CONTENT_ID).bounds();
@@ -1068,10 +1093,11 @@ fn assert_new_agent_s_line_inside(
         for (text, bounds) in &texts {
             assert_inside(*bounds, pane, &format!("the line's text {text:?}"));
             let needed = run_width(window, cx, text, TEXT_XS);
-            let lines = (needed / bounds.size.width).ceil();
+            let lines = ((needed - px(0.5)) / bounds.size.width).ceil().max(1.);
             assert!(
-                bounds.size.height >= window.rem_size() * TEXT_XS * lines,
-                "{text:?} needs {lines} lines ({needed:?} in {bounds:?}): it is cut, not wrapped"
+                bounds.size.height >= line * lines - px(0.5),
+                "{text:?} needs {lines} lines of {line:?} ({needed:?} in {bounds:?}): it is cut, \
+                 not wrapped"
             );
         }
         let words: Vec<&str> = texts

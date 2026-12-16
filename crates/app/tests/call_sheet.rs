@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::hosts::git_repo;
 use common::monitors::{event, monitor};
 use common::operations::{
     automatic, call, caps, container_defaults, operation, preview, repo_at, repo_id,
@@ -64,6 +65,7 @@ use smithagents_app::views::call_sheet::{
 };
 use smithagents_core::event::EventKind;
 use smithagents_core::ids::{AgentId, IntentId};
+use smithagents_core::intent::AgentDefaults;
 use smithagents_core::prompt_operation::{
     CallStarter, CallState, OperationCall, OperationOutcome, OperationScope, PromptOperation,
 };
@@ -684,6 +686,36 @@ fn a_chat_s_start_waits_as_a_create_does(cx: &mut TestAppContext) {
     assert_eq!(said(cx, &opened), None, "Start still waits");
     assert!(!start_on(cx, &opened));
     advance(cx, &opened, CONTAINER_COMMAND_TIMEOUT - TIMEOUT);
+    assert_eq!(
+        said(cx, &opened).as_deref(),
+        Some(start_silent_text(OperationOutcome::Chat))
+    );
+}
+
+/// New agents work in a worktree with no sandbox, and two repositories have source control: a
+/// chat's Start waits for both working copies, ten minutes each and a minute more.
+#[gpui_kit::test]
+fn a_chat_s_start_waits_for_each_working_copy(cx: &mut TestAppContext) {
+    let fake = FakeOperations::default();
+    answer_connect(&fake, vec![triage()]);
+    let opened = open_shell(cx, fake, |model| {
+        model.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+        model.apply(Action::RepoAdded(git_repo(repo_id(1), "/path/to/shop-web")));
+        model.apply(Action::RepoAdded(git_repo(repo_id(2), "/path/to/shop-api")));
+    });
+    opened.fake.answer_preview(Ok(preview(1, 0, false)));
+    open_sheet(cx, &opened, request());
+    assert!(start_on(cx, &opened));
+    opened.fake.hold_answers();
+    click(cx, opened.window, CALL_START_ID);
+    advance(cx, &opened, Duration::from_secs(1259));
+    assert_eq!(
+        said(cx, &opened),
+        None,
+        "Start still waits a second before 1,260 s"
+    );
+    assert!(!start_on(cx, &opened));
+    advance(cx, &opened, Duration::from_secs(2));
     assert_eq!(
         said(cx, &opened).as_deref(),
         Some(start_silent_text(OperationOutcome::Chat))

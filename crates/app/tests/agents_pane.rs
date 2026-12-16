@@ -4348,7 +4348,9 @@ fn the_chooser_s_last_line_says_new_agents_get_a_working_copy_of_every_repositor
             )
         });
         assert!(
-            line.left() >= menu.left() && line.right() <= menu.right(),
+            line.left() >= menu.left()
+                && line.right() <= menu.right()
+                && line.bottom() <= menu.bottom(),
             "{what}: {line:?} is not inside {menu:?}"
         );
         assert!(

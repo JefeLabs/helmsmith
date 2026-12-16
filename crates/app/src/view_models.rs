@@ -1115,10 +1115,9 @@ fn chosen_kind(choice: SandboxChoice) -> Option<SandboxKind> {
 pub fn new_agent_entries(
     repos: &[Repo],
     order: &[RepoId],
-    preselected: RepoId,
     offer: Option<Isolation>,
 ) -> Vec<NewAgentEntryVm> {
-    new_agent_entries_with(repos, order, preselected, offer, &[])
+    new_agent_entries_with(repos, order, offer, &[])
 }
 
 /// [`new_agent_entries`], each repository's own entries followed by one for each of
@@ -1127,20 +1126,21 @@ pub fn new_agent_entries(
 pub fn new_agent_entries_with(
     repos: &[Repo],
     order: &[RepoId],
-    preselected: RepoId,
     offer: Option<Isolation>,
     sandboxes: &[SandboxChoice],
 ) -> Vec<NewAgentEntryVm> {
     let mut entries = Vec::new();
-    for choice in repo_choices(repos, order, preselected) {
-        let has_source_control = repos
-            .iter()
-            .any(|repo| repo.id == choice.id && repo.source_control.is_some());
-        let other = offer.filter(|_| has_source_control);
+    for repo in order
+        .iter()
+        .filter_map(|id| repos.iter().find(|repo| repo.id == *id))
+    {
+        let title = repo_title(&repo.path);
+        let path = repo.path.display().to_string();
+        let other = offer.filter(|_| repo.source_control.is_some());
         entries.push(NewAgentEntryVm {
-            repo: choice.id,
-            title: choice.title.clone(),
-            path: choice.path.clone(),
+            repo: repo.id,
+            title: title.clone(),
+            path: path.clone(),
             isolation: None,
             sandbox: None,
         });
@@ -1150,22 +1150,22 @@ pub fn new_agent_entries_with(
                 _ => "a worktree",
             };
             entries.push(NewAgentEntryVm {
-                repo: choice.id,
-                title: format!("{} in {place}", choice.title),
-                path: choice.path.clone(),
+                repo: repo.id,
+                title: format!("{title} in {place}"),
+                path: path.clone(),
                 isolation: Some(isolation),
                 sandbox: None,
             });
         }
         for &sandbox in sandboxes {
             let title = match chosen_kind(sandbox) {
-                Some(kind) => format!("{} in {}", choice.title, kind.label()),
-                None => format!("{} without a sandbox", choice.title),
+                Some(kind) => format!("{title} in {}", kind.label()),
+                None => format!("{title} without a sandbox"),
             };
             entries.push(NewAgentEntryVm {
-                repo: choice.id,
+                repo: repo.id,
                 title,
-                path: choice.path.clone(),
+                path: path.clone(),
                 isolation: None,
                 sandbox: Some(sandbox),
             });
@@ -1197,11 +1197,11 @@ pub fn create_wait(
 pub const SET_COPY_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// How long New agent waits for a create: `CONTAINER_COMMAND_TIMEOUT` when the agent will be in
-/// a container (as today); when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`]
-/// and a minute more, never past the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create;
-/// `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes (as today); else
-/// `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of the
-/// shown runtime's repositories; below 1 it counts as 1.
+/// a container; when it gets a set ([`gets_a_set`]), `copies` × [`SET_COPY_TIMEOUT`] and a
+/// minute more, capped at the client's `LONG_OP_TOTAL_TIMEOUT`, which cuts every create, unless
+/// `command_timeout` is longer; `SANDBOX_CREATE_TIMEOUT` when it will be in Docker Sandboxes;
+/// else `command_timeout`. Never less than `command_timeout`. `copies` is [`new_set_copies`] of
+/// the shown runtime's repositories; below 1 it counts as 1.
 pub fn create_wait_placed(
     isolation: Option<Isolation>,
     sandbox: Option<SandboxChoice>,
