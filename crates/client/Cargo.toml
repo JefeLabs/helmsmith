@@ -1,0 +1,61 @@
+[package]
+name = "smithagents-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+smithagents-ssh-options = { path = "../ssh-options" }
+smithagents-core = { path = "../core" }
+# A mute's end is a `DateTime<Utc>`, as core's types have it.
+chrono.workspace = true
+reqwest = { workspace = true, features = ["gzip", "zstd"] }
+# Default features only: `connect` + `handshake`, no TLS.
+tokio-tungstenite.workspace = true
+tokio.workspace = true
+futures.workspace = true
+fs2.workspace = true
+hmac.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+# Comparing a remote daemon's version with this app's.
+semver.workspace = true
+tracing.workspace = true
+# The pinned connection to a remote daemon's HTTPS listener (`remote`): the
+# provider, aws-lc-rs, is named where the configuration is built.
+rustls.workspace = true
+tokio-rustls.workspace = true
+# TCP keepalive on a pinned connection, so a remote that vanished is noticed.
+socket2.workspace = true
+# The daemon's bundle, written as a tar stream into `ssh` for another machine.
+tar.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# `fs`: a bundle's files are opened each from the folder before it, never
+# through a link.
+rustix = { workspace = true, features = ["process", "fs"] }
+
+[dev-dependencies]
+smithagents-plugin-host = { path = "../plugin-host" }
+tempfile.workspace = true
+smithagents-plugins-tool = { path = "../../tools/plugins" }
+# The helpers this crate's and the app's integration tests share.
+smithagents-test-support = { path = "../../tools/test-support" }
+# Test certificates, made in memory.
+rcgen.workspace = true
+# A test server that speaks TLS 1.2 only, to see the pinned connection refuse it.
+rustls = { workspace = true, features = ["tls12"] }
+# Capturing the client's logs in a test.
+tracing-subscriber.workspace = true
+# The events stream's silence limit, on a paused clock.
+tokio = { workspace = true, features = ["test-util"] }
+flate2 = "1.1.11"
+zstd = "0.14.5"

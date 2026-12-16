@@ -13,6 +13,11 @@
       "!.plans",
       "!.screenshots",
       "!pnpm-lock.yaml",
+      "!crates",
+      "!plugins",
+      "!web",
+      "!tools",
+      "!design",
       "!platform/skillzkit/skillzkit/catalog.json",
       "!platform/skillzkit/skillzkit/schema/catalog.schema.json"
     ]
