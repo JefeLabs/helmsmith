@@ -103,3 +103,9 @@ catalog.json
 
 # Product design sources (.pen/.png Pencil files) — local-only by decision.
 /product/
+
+# The Rust app (crates/, plugins/, web/, tools/, design/)
+.idea/
+.worktrees/
+.superpowers/
+target/
