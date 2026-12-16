@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::json;
 use smithagents_core::agent::{Agent, Repo};
 use smithagents_core::ids::{WorkSessionId, WorkingCopyId};
+use smithagents_server::copy_settings::{copy_local_settings, LocalCopy};
 use smithagents_server::git::with_git_timeout;
 use smithagents_server::store::NewCopy;
 
@@ -499,4 +500,37 @@ async fn an_agent_without_a_set_answers_its_one_copy_as_before() {
         (Some("shop-docs"), Some("read"))
     );
     assert_eq!(paths_of(&copies[0]), ["c.txt"]);
+}
+
+#[tokio::test]
+async fn a_copied_local_settings_file_is_no_change() {
+    let fx = fx().await;
+    // shop-web's repository ignores the file through its `info/exclude`, which git reads from
+    // the common folder for every worktree, so nothing is committed; its folder holds one.
+    let web_repo = fx.world.folder("shop-web");
+    write(
+        &mkdir(&web_repo, ".git/info"),
+        "exclude",
+        ".claude/settings.local.json\n",
+    );
+    write(
+        &mkdir(&web_repo, ".claude"),
+        "settings.local.json",
+        r#"{"permissions":{"deny":[]}}"#,
+    );
+    assert_eq!(
+        copy_local_settings(&web_repo, &fx.web_copy).await,
+        LocalCopy::Copied
+    );
+    let (world, agent) = (&fx.world, &fx.agent);
+    let (status, body) = world.get(&changes(agent.id)).await;
+    assert_eq!(status, 200);
+    assert!(
+        body["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["files"].as_array().unwrap().is_empty()),
+        "{body}"
+    );
 }

@@ -14,6 +14,7 @@ use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::IntentState;
 use smithagents_core::palette::AgentColor;
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
+use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::events::{DeltaHub, EventBus};
 use smithagents_server::git;
 use smithagents_server::harness::fake::FakeHarness;
@@ -372,6 +373,23 @@ impl SetFx {
             .find(|row| row.repo_id == repo)
             .unwrap_or_else(|| panic!("no live copy of {repo}"))
     }
+}
+
+/// Commits, in the repository at `repo`, a `.gitignore` that names the local settings file
+/// ([`LOCAL_SETTINGS`]), so git ignores it there and in every copy made after.
+pub fn ignore_local_settings(repo: &Path) {
+    std::fs::write(repo.join(".gitignore"), format!("{LOCAL_SETTINGS}\n"))
+        .unwrap_or_else(|e| panic!("no .gitignore: {e}"));
+    scratch_git(repo, &["add", ".gitignore"]);
+    scratch_git(repo, &["commit", "-q", "-m", "ignore the local settings"]);
+}
+
+/// Writes `bytes` to the file `path`, its parent folders made first.
+pub fn write_file(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("no folder: {e}"));
+    }
+    std::fs::write(path, bytes).unwrap_or_else(|e| panic!("no file: {e}"));
 }
 
 /// A folder made read-only (mode 0o555) for a test, its mode put back when it drops.

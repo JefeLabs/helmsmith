@@ -7,13 +7,14 @@ mod common;
 
 use axum::http::StatusCode;
 use smithagents_core::agent::{Agent, AgentCopy};
+use smithagents_server::copy_settings::LOCAL_SETTINGS;
 use smithagents_server::git;
 use smithagents_server::harness::TurnCopies;
 use smithagents_server::store::UnitKey;
 
 use common::logs::logs;
 use common::scratch_git;
-use common::sets::{GitRuns, ReadOnly, SetFx};
+use common::sets::{ignore_local_settings, write_file, GitRuns, ReadOnly, SetFx};
 
 /// The names of `copies`, in order.
 fn names(copies: &[AgentCopy]) -> Vec<&str> {
@@ -477,4 +478,50 @@ async fn a_start_copy_whose_folder_is_gone_is_still_the_turn_s_folder() {
 
     // Never `worktree/`, which would change the folder a saved session is keyed to.
     assert_eq!(req.cwd, agent.worktree_path.join("shop-web"));
+}
+
+#[tokio::test]
+async fn the_registered_repository_s_local_settings_reach_the_own_copy_only() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    let api = fx.repo("shop-api").await;
+    let web_local = br#"{"permissions":{"deny":["Bash(curl*)"]}}"#;
+    for repo in [&web, &api] {
+        ignore_local_settings(&repo.path);
+        write_file(&repo.path.join(LOCAL_SETTINGS), web_local);
+    }
+
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    let wt = &agent.worktree_path;
+    assert_eq!(
+        std::fs::read(wt.join("shop-web").join(LOCAL_SETTINGS)).unwrap(),
+        web_local
+    );
+    assert!(!wt.join("shop-api").join(LOCAL_SETTINGS).exists());
+}
+
+#[tokio::test]
+async fn a_local_settings_file_git_does_not_ignore_is_not_copied() {
+    let fx = SetFx::new().await;
+    let web = fx.repo("shop-web").await;
+    fx.repo("shop-api").await;
+    // The file is there, but nothing tells git to ignore it.
+    write_file(
+        &web.path.join(LOCAL_SETTINGS),
+        br#"{"permissions":{"deny":[]}}"#,
+    );
+
+    let agent = fx.agents.create_agent(web.id).await.unwrap();
+
+    assert!(!agent
+        .worktree_path
+        .join("shop-web")
+        .join(LOCAL_SETTINGS)
+        .exists());
+    assert!(!agent
+        .worktree_path
+        .join("shop-web")
+        .join(".claude")
+        .exists());
 }

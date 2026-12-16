@@ -15,6 +15,7 @@ use super::agents::agent_branch;
 use super::containers::Making;
 use super::*;
 use crate::brief::{session_append, CopyLine, SetBrief};
+use crate::copy_settings::{copy_local_settings, LocalCopy};
 use crate::feedback::{readable_meta_repo, ReadMeta, FEEDBACK_KEY};
 use crate::store::{CopyRow, NewCopy, UnitKey};
 use crate::working_copies::{
@@ -345,11 +346,13 @@ impl AgentService {
         saved: &mut bool,
     ) -> Result<Agent, ServiceError> {
         self.make_unit_folders(plan, held).await?;
+        let sandboxed = opts.sandbox.is_some();
         for (at, member) in plan.members.iter().enumerate() {
             self.unless_stopping(held.id)?;
             match &member.place {
                 CopyPlace::New(cut) | CopyPlace::Remake(_, cut) => {
-                    self.make_copy(member, at, *cut, held, made).await?;
+                    self.make_copy(member, at, *cut, held, made, sandboxed)
+                        .await?;
                 }
                 CopyPlace::Adopt => self.adopt_copy(member, at, held, made).await?,
                 CopyPlace::Reuse(_) => {}
@@ -514,6 +517,11 @@ impl AgentService {
     /// The repository's git lock is held for this copy alone and given back
     /// before the next copy's is taken: a set's making never holds two
     /// repositories' locks at once, so two makings never wait on each other.
+    ///
+    /// The set's first copy, the agent's own, of a start with no sandbox
+    /// (`sandboxed` false), gets its repository's local settings once its
+    /// entry is read ([`copy_local_settings`]); one left out is logged by its
+    /// class alone, and the copy stands.
     async fn make_copy(
         &self,
         member: &Planned,
@@ -521,6 +529,7 @@ impl AgentService {
         cut: Cut,
         held: &Held,
         made: &mut Vec<Made>,
+        sandboxed: bool,
     ) -> Result<(), ServiceError> {
         let place = held.worktree.join(&member.name);
         let repo = member.repo.path.as_path();
@@ -540,6 +549,7 @@ impl AgentService {
             Ok(entry) => (entry, None),
             Err(e) => (None, Some(e)),
         };
+        let own = (at == 0 && !sandboxed).then(|| place.clone());
         made.push(Made {
             at,
             place,
@@ -547,10 +557,15 @@ impl AgentService {
             made_at: made_at.flatten(),
             made_here: true,
         });
-        match unread {
-            Some(e) => Err(copy_refused(member, held, e)),
-            None => Ok(()),
+        if let Some(e) = unread {
+            return Err(copy_refused(member, held, e));
         }
+        if let Some(own) = own {
+            if let LocalCopy::Left(class) = copy_local_settings(repo, &own).await {
+                tracing::warn!(agent_id = %held.id, class, "the local settings were not copied into the agent's own working copy");
+            }
+        }
+        Ok(())
     }
 
     /// `member`'s copy added at `place` on the unit's new branch, made from
