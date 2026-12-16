@@ -424,7 +424,8 @@ impl AgentsPane {
     /// which would drop the focus out of the pane. Move it to the agent drawn
     /// below it (else above), or, when none is left, to the New agent button
     /// while it is enabled, else to the pane (a disabled button takes no
-    /// focus).
+    /// focus): New agent is disabled while a create runs, and in the expanded
+    /// pane while one click cannot make an agent.
     fn keep_focus_in_the_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let ids: Vec<AgentId> = self
             .services
@@ -456,7 +457,7 @@ impl AgentsPane {
             None => {
                 let compact =
                     self.services.chrome.read(cx).left_pane_mode() == LeftPaneMode::Compact;
-                if self.new_agent_click(cx).button_disabled(compact) {
+                if self.creating() || self.new_agent_click(cx).button_disabled(compact) {
                     self.focus.focus(window, cx);
                 } else {
                     self.new_agent_focus.focus(window, cx);

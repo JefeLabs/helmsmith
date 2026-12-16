@@ -32,15 +32,19 @@ use smithagents_app::agent_tools_vm::AgentTool;
 use smithagents_app::layout_store::{
     status_bar_height, title_bar_height, DEFAULT_RIGHT_DOCK_SIZE, MIN_DOCK_SIZE,
 };
+use smithagents_app::link::{AgentCommands, LinkError};
 use smithagents_app::model::{Action, Connection, ShellModel};
 use smithagents_app::shell::{ShellOptions, CHANGED_FILES_PANEL, LEFT_PANE_ID, SETTINGS_PANEL};
 use smithagents_app::shell_state::ShellState;
 use smithagents_app::update::{UpdateState, Updater};
-use smithagents_app::view_models::{center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage};
+use smithagents_app::view_models::{
+    center_rect, AgentMark, DotFill, LeftPaneMode, StatusMessage, MAKING_COPIES_TEXT,
+    NEED_REPO_TEXT, NOT_CONNECTED_TEXT,
+};
 use smithagents_app::views::agent_tools::CHANGED_FILES_COPY_ID;
 use smithagents_app::views::agents::{
     agent_mark_id, agent_marker_id, agent_name_id, agent_program_id, agent_row_id, AGENT_CARD_ID,
-    LEFT_PANE_CONTENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
+    LEFT_PANE_CONTENT_ID, NEW_AGENT_ID, NEW_AGENT_NOTE_ID, ROW_DETAIL_ID, STATUS_DOT_ID, SWATCH_ID,
 };
 use smithagents_app::views::chat_panel::chat_content_id;
 use smithagents_app::views::intents::{intent_card_id, CARD_META_ID, INTENT_LIST_ID};
@@ -54,12 +58,14 @@ use smithagents_app::views::tab_strip::{tab_id, tab_title_id};
 use smithagents_app::views::title_bar::{TITLE_BAR_ID, TITLE_TEXT_ID, UPDATE_CHIP_ID};
 use smithagents_app::workspaces::RuntimeShape;
 use smithagents_center_host::PixelRect;
-use smithagents_core::agent::{Agent, AgentCopy, AgentProgram, Isolation, Repo};
+use smithagents_core::agent::{
+    AddSourceControl, Agent, AgentCopy, AgentProgram, DeliverAnswer, Isolation, Repo,
+};
 use smithagents_core::agent_files::{AgentChanges, CopyChanges, CopyState};
-use smithagents_core::ids::RepoId;
+use smithagents_core::ids::{AgentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, Intent, IntentState, Phase};
 use smithagents_core::program::{HoldReason, ProgramState};
-use smithagents_core::sandbox::{AgentSandbox, SandboxKind};
+use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 use smithagents_theme::tokens::Appearance;
 
 /// The largest text scale the design tokens allow.
@@ -966,19 +972,146 @@ fn a_long_copy_heading_stays_in_its_panel_at_the_largest_text(cx: &mut TestAppCo
     .unwrap_or_else(|e| panic!("the window: {e}"));
 }
 
-#[gpui_kit::test]
-fn new_agent_s_line_stays_in_the_agents_pane_at_the_largest_text(cx: &mut TestAppContext) {
-    // No repository: the expanded New agent is disabled, and its line says why.
-    let (window, _) = open_at(cx, &[], LARGEST);
+/// Agent commands whose create never answers, so New agent's create stays in flight. Nothing
+/// else is sent here, and would wait as long.
+struct HeldCreates;
+
+impl AgentCommands for HeldCreates {
+    fn create_agent(
+        &self,
+        _: RepoId,
+        _: Option<Isolation>,
+        _: Option<SandboxChoice>,
+        _: Option<AgentProgram>,
+    ) -> LocalBoxFuture<'static, Result<Agent, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn close_agent(&self, _: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn close_agent_discarding(&self, _: AgentId) -> LocalBoxFuture<'static, Result<(), LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn deliver_agent(
+        &self,
+        _: AgentId,
+    ) -> LocalBoxFuture<'static, Result<DeliverAnswer, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn add_repo(
+        &self,
+        _: &std::path::Path,
+        _: AddSourceControl,
+    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+
+    fn set_source_control(
+        &self,
+        _: RepoId,
+        _: bool,
+    ) -> LocalBoxFuture<'static, Result<Repo, LinkError>> {
+        futures::future::pending().boxed_local()
+    }
+}
+
+/// Opens the shell on `model`, its agent commands answered by [`HeldCreates`], then sets the
+/// text scale to `scale` through the Settings path.
+fn open_held_at(cx: &mut TestAppContext, model: ShellModel, scale: f64) -> WindowHandle<Root> {
+    let (window, shell) = open_shell_options(
+        cx,
+        ShellOptions {
+            model,
+            commands: Some(Rc::new(HeldCreates)),
+            connection_info: Some(fake_connection()),
+            ..Default::default()
+        },
+        (1200., 800.),
+    );
+    let state = shell.read_with(cx, |shell, _| shell.state().clone());
+    state.update(cx, |state, cx| {
+        let mut settings = state.appearance_settings().clone();
+        settings.text_scale = scale;
+        state.set_appearance(settings, cx);
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.rem_size(),
+            px(16. * scale as f32),
+            "the text scale reached the window"
+        );
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    window
+}
+
+/// New agent's line in `window` draws `sentence`, inside the agents pane and wrapped, not cut.
+/// The harness records a text's whole string and its box, not the lines it is shaped into (so
+/// no `…` of a cut shows there, and a sentence may end with its own): a text wider than its box
+/// is cut unless the box is as many lines tall as the text needs, each at least the font's size.
+fn assert_new_agent_s_line_inside(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    sentence: &str,
+) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         let pane = window.find(LEFT_PANE_CONTENT_ID).bounds();
         let texts = texts_within(window, &ElementId::from(NEW_AGENT_NOTE_ID));
-        assert!(!texts.is_empty(), "the line paints no text");
-        for (text, bounds) in texts {
-            assert!(!text.contains('\u{2026}'), "{text:?} is cut, not wrapped");
-            assert_inside(bounds, pane, &format!("the line's text {text:?}"));
+        assert!(!texts.is_empty(), "{sentence:?}: the line paints no text");
+        for (text, bounds) in &texts {
+            assert_inside(*bounds, pane, &format!("the line's text {text:?}"));
+            let needed = run_width(window, cx, text, TEXT_XS);
+            let lines = (needed / bounds.size.width).ceil();
+            assert!(
+                bounds.size.height >= window.rem_size() * TEXT_XS * lines,
+                "{text:?} needs {lines} lines ({needed:?} in {bounds:?}): it is cut, not wrapped"
+            );
         }
+        let words: Vec<&str> = texts
+            .iter()
+            .flat_map(|(text, _)| text.split_whitespace())
+            .collect();
+        assert_eq!(words.join(" "), sentence, "the whole sentence is drawn");
     })
     .unwrap_or_else(|e| panic!("the window: {e}"));
+}
+
+#[gpui_kit::test]
+fn new_agent_s_line_stays_in_the_agents_pane_at_the_largest_text(cx: &mut TestAppContext) {
+    // No repository: the expanded New agent is disabled, and its line says why.
+    let (window, _) = open_at(cx, &[], LARGEST);
+    assert_new_agent_s_line_inside(cx, window, NEED_REPO_TEXT);
+
+    // Not connected yet: the line says so.
+    let web = git_repo(RepoId::new(), "/path/to/shop-web");
+    let mut connecting = ShellModel::new();
+    connecting.apply(Action::Snapshot {
+        agents: vec![],
+        repos: vec![web.clone()],
+        latest_seq: 1,
+    });
+    let window = open_held_at(cx, connecting, LARGEST);
+    assert_new_agent_s_line_inside(cx, window, NOT_CONNECTED_TEXT);
+
+    // A held create that makes working copies of two repositories, the longest sentence.
+    let mut making = model_with(
+        vec![],
+        vec![],
+        vec![web, git_repo(RepoId::new(), "/path/to/shop-api")],
+    );
+    making.apply(Action::AgentDefaultsLoaded(AgentDefaults::default()));
+    let window = open_held_at(cx, making, LARGEST);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.click(NEW_AGENT_ID, cx)
+    })
+    .unwrap_or_else(|e| panic!("the window: {e}"));
+    cx.run_until_parked();
+    assert_new_agent_s_line_inside(cx, window, MAKING_COPIES_TEXT);
 }

@@ -1042,7 +1042,6 @@ pub struct NewAgentEntryVm {
     pub path: String,
     pub isolation: Option<Isolation>,
     pub sandbox: Option<SandboxChoice>,
-    pub preselected: bool,
 }
 
 /// Prints everything but the repository's folder.
@@ -1053,7 +1052,6 @@ impl std::fmt::Debug for NewAgentEntryVm {
             .field("title", &self.title)
             .field("isolation", &self.isolation)
             .field("sandbox", &self.sandbox)
-            .field("preselected", &self.preselected)
             .finish_non_exhaustive()
     }
 }
@@ -1144,7 +1142,6 @@ pub fn new_agent_entries_with(
             path: choice.path.clone(),
             isolation: None,
             sandbox: None,
-            preselected: choice.preselected,
         });
         if let Some(isolation) = other {
             let place = match isolation {
@@ -1157,7 +1154,6 @@ pub fn new_agent_entries_with(
                 path: choice.path.clone(),
                 isolation: Some(isolation),
                 sandbox: None,
-                preselected: false,
             });
         }
         for &sandbox in sandboxes {
@@ -1171,7 +1167,6 @@ pub fn new_agent_entries_with(
                 path: choice.path.clone(),
                 isolation: None,
                 sandbox: Some(sandbox),
-                preselected: false,
             });
         }
     }

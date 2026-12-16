@@ -2607,16 +2607,16 @@ fn a_repository_with_source_control_gets_its_second_entry() {
         git.id,
         Some(Isolation::Container),
     );
-    let shown: Vec<(&str, Option<Isolation>, bool)> = entries
+    let shown: Vec<(&str, Option<Isolation>)> = entries
         .iter()
-        .map(|e| (e.title.as_str(), e.isolation, e.preselected))
+        .map(|e| (e.title.as_str(), e.isolation))
         .collect();
     assert_eq!(
         shown,
         [
-            ("alpha", None, true),
-            ("alpha in a container", Some(Isolation::Container), false),
-            ("notes", None, false)
+            ("alpha", None),
+            ("alpha in a container", Some(Isolation::Container)),
+            ("notes", None)
         ]
     );
     let under_container = new_agent_entries(

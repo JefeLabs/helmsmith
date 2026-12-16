@@ -3419,6 +3419,40 @@ fn when_new_agent_is_disabled_the_focus_falls_to_the_pane(cx: &mut TestAppContex
     assert_ne!(focused(cx, NEW_AGENT_ID), Some(true));
 }
 
+#[gpui_kit::test]
+fn while_a_create_runs_the_focus_falls_to_the_pane(cx: &mut TestAppContext) {
+    let mercury = agent_with("Mercury", 0, 200.0, AgentState::Idle);
+    let fake = Rc::new(FakeCommands::default());
+    // A repository: only the create in flight disables New agent.
+    let (window, state) = open_with_commands(
+        cx,
+        connected(vec![mercury.clone()], vec![repo("/path/to/shop-web", 0)]),
+        &fake,
+        None,
+    );
+    click(cx, window, NEW_AGENT_ID);
+    assert_eq!(fake.creates.borrow().len(), 1, "the create is held");
+    assert!(disabled(cx, window, NEW_AGENT_ID));
+    click(cx, window, agent_row_id(mercury.id));
+    state.update(cx, |state, cx| {
+        state.dispatch(
+            Action::Event(Event {
+                seq: 2,
+                at: mercury.created_at,
+                kind: EventKind::AgentClosed {
+                    agent_id: mercury.id,
+                },
+            }),
+            cx,
+        )
+    });
+    let focused = |cx: &mut TestAppContext, id: &'static str| {
+        with_window(cx, window, |window, _| window.find(id).focused())
+    };
+    assert_eq!(focused(cx, LEFT_PANE_CONTENT_ID), Some(true));
+    assert_ne!(focused(cx, NEW_AGENT_ID), Some(true));
+}
+
 fn defaults_with(isolation: Isolation) -> AgentDefaults {
     AgentDefaults {
         isolation: IsolationSettings {
