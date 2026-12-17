@@ -1723,6 +1723,25 @@ describe('database reset: --reset-db, seed after a reset, purge at retire', () =
     expect(mark('purge.log')).toBe(false);
   });
 
+  it('a live retire whose start signature changed (a clock step) is not taken over, nor freed until its hold expires', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const ctx = { ...ctxFor(f, markingRunner()), manifest: withLoggingPurge() };
+    const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    await finishEffort(ctx, { area: 'shop/cart' });
+    const stepped = { pid: process.pid, started: 'read before a clock step' };
+    const hold = ctx.registry.holdSlot('demo', ctx.manifest, ctx.owner, 1, r.effort.id, stepped);
+    const retired = await retireArea(ctx, { area: 'shop/cart' });
+    expect(retired.purgeSkipped).toBe('slot 1 is being purged by another retire of shop/cart');
+    expect(mark('purge.log')).toBe(false);
+    expect((await reapLeases(ctx, { now: new Date() })).reaped).toEqual([]);
+    expect(ctx.registry.leases().map((l) => l.id)).toEqual([hold.held?.id]);
+    // once the hold is past its hours, the changed signature counts: the reap frees it
+    const later = new Date(Date.now() + (ctx.manifest.expiry.slotHours + 1) * 3_600_000);
+    const out = await reapLeases(ctx, { now: later });
+    expect(out.reaped.map((l) => l.id)).toEqual([hold.held?.id]);
+  });
+
   it("reap never frees a retire's hold while the retire runs, even when its effort is gone", async () => {
     const f = makeRepo();
     cleanup = f.cleanup;

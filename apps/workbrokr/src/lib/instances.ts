@@ -210,6 +210,18 @@ export function processGone(by: StepBy): boolean {
   return now !== '' && now !== by.started;
 }
 
+/**
+ * The process holding a slot to purge it (retire) is gone, by the rule a dead start is judged by:
+ * its pid is dead, or its start time no longer matches and the hold is past its hours. A start
+ * time that reads differently alone (a clock stepped under a live process) never counts.
+ */
+export function holdGone(lease: Lease, at: Date = new Date()): boolean {
+  const by = lease.heldBy;
+  if (!by) return false;
+  if (!isAlive(by.pid)) return true;
+  return processGone(by) && Date.parse(lease.expires) < at.getTime();
+}
+
 /** `i` still holds the step `was` held: the same sentence, set by the same process. */
 export const sameStep = (i: InstanceInfo, was: InstanceInfo): boolean =>
   i.step === was.step &&

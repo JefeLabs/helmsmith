@@ -39,7 +39,7 @@ import {
   TASK_SLUG,
   WorkkitError,
 } from '../core/index.js';
-import { processGone, purgeSlot, reapInstances, thisProcess } from './instances.js';
+import { holdGone, purgeSlot, reapInstances, thisProcess } from './instances.js';
 import { secretMasker } from './mask.js';
 import { assertPrittyVersion, type PrittyClient, type PrRecord } from './pritty.js';
 import type { StorybrokrClient } from './storybrokr.js';
@@ -1427,7 +1427,7 @@ export async function reapLeases(
   // a slot held to purge it (retire) is never freed while the process holding it runs
   const leases = ctx.registry
     .leases({ project: m.project })
-    .filter((l) => !l.instance && !(l.heldBy && !processGone(l.heldBy)));
+    .filter((l) => !l.instance && !(l.heldBy && !holdGone(l, at)));
   const doomed = new Set<string>();
   for (const l of leases) {
     const effort = efforts.get(l.effort);
@@ -1669,7 +1669,7 @@ async function purgeLastSlot(
     slot,
     last.id,
     thisProcess(),
-    (h) => h.effort === last.id && h.heldBy !== undefined && processGone(h.heldBy),
+    (h) => h.effort === last.id && holdGone(h),
   );
   const efforts = ctx.registry.efforts({ project: m.project });
   if (hold.holder) {
