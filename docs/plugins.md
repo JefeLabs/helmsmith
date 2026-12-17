@@ -2804,7 +2804,8 @@ in them. No message is sent, so the agent program does not run and
 nothing is spent. Once you send the agent a message, the agent program runs
 with its permissions bypassed, as every agent's does, in the agent's folder,
 which holds that checkout (for an agent with working copies or in a sandbox,
-the checkout itself),
+the checkout itself; for a Strands Box agent with working copies, the folder
+that holds them),
 and can read the branch's own instruction and settings files, which the branch's
 author wrote; they can instruct the agent and run commands on the runtime
 shown (this computer, or another machine). An agent in a sandbox runs in the
@@ -2816,7 +2817,9 @@ repository, the branch's own checkout, so Claude Code reads the branch's
 `.mcp.json`, whose servers it starts, as in a sandbox; agy reads the branch's
 `AGENTS.md` and `GEMINI.md`; nothing has shown that agy leaves the branch's
 `.agents/` folder (its rules, skills and workflows) alone
-([isolation](isolation.md#working-copies-of-several-repositories)). The agent
+([isolation](isolation.md#working-copies-of-several-repositories)). A Strands
+Box agent with working copies runs in the folder that holds them instead, so
+Claude Code there does not read the branch's `.claude/settings.json`. The agent
 runs on the program a new agent gets.
 
 **A plugin's actions.** A plugin's [actions](#actions) are offered where
