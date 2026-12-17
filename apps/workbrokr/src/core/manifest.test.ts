@@ -162,16 +162,18 @@ describe('stack section', () => {
     expect(err.code).toBe('MANIFEST_INVALID');
     expect(err.message).toContain(sentence);
   });
-  it('refuses a repo key, folder name or host that is not plain', () => {
-    for (const stack of [
-      { ...stackManifest.stack, repos: { API: 'shop-api' } },
-      { ...stackManifest.stack, repos: { api: '../shop-api' } },
-      { ...stackManifest.stack, repos: { api: '..' } },
-      { ...stackManifest.stack, browser: { open: 'web', allow: ['https://x'] } },
-    ])
-      expect(refusal(() => validateManifest({ ...stackManifest, stack })).code).toBe(
-        'MANIFEST_INVALID',
-      );
+  it.each([
+    [{ repos: { api: 'shop-api', web: 'shop-web', API: 'shop-docs' } }, 'stack.repos'],
+    [{ repos: { api: '../shop-api', web: 'shop-web' } }, 'stack.repos.api'],
+    [{ repos: { api: '..', web: 'shop-web' } }, 'stack.repos.api'],
+    [{ browser: { open: 'web', allow: ['https://x'] } }, 'stack.browser.allow'],
+  ])('refuses %j as not plain, at %s', (over, path) => {
+    // every other part of the stack stays valid, so only the pattern under test can refuse it
+    const err = refusal(() =>
+      validateManifest({ ...stackManifest, stack: { ...stackManifest.stack, ...over } }),
+    );
+    expect(err.code).toBe('MANIFEST_INVALID');
+    expect(err.message).toContain(path);
   });
   it('strips stack.snapshots and stack.measures, which this release does not read', () => {
     const m = validateManifest({

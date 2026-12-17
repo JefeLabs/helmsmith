@@ -294,11 +294,18 @@ describe('startEffort', () => {
         ...manifest.services,
         queue: { repo: 'api', start: 'true', stop: 'true', health: 'true' },
       },
-      refresh: [...manifest.refresh, { repo: 'api', always: true, run: 'touch api.marker' }],
+      refresh: [
+        ...manifest.refresh,
+        { repo: 'api', always: true, run: 'touch api.marker' },
+        { always: true, run: 'touch local.marker' },
+      ],
     });
     const ctx = { ...ctxFor(f), manifest: stacked };
     const r = await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
     expect(ctx.runner.onlyServices).toEqual(['backend', 'frontend']);
+    // the start's own always-entry runs, so the other repository's is skipped, not unreached
+    expect(existsSync(join(r.effort.worktree, 'local.marker'))).toBe(true);
+    expect(r.refreshed).toEqual(['touch local.marker']);
     expect(existsSync(join(r.effort.worktree, 'api.marker'))).toBe(false);
     expect(r.warnings).toContain(
       'service "queue" runs in repository "api" (shop-api): `work stack up` starts it, an effort does not',
