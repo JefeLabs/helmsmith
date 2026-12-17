@@ -14,3 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+smithagents-test-support.workspace = true
+tempfile.workspace = true

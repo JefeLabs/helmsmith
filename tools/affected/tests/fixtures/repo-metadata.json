@@ -174,7 +174,16 @@
       "name": "affected",
       "manifest_path": "/path/to/repo/tools/affected/Cargo.toml",
       "features": {},
-      "dependencies": []
+      "dependencies": [
+        {
+          "name": "smithagents-test-support",
+          "rename": null,
+          "kind": "dev",
+          "features": [],
+          "uses_default_features": true,
+          "path": "/path/to/repo/tools/test-support"
+        }
+      ]
     },
     {
       "name": "contractgen",
