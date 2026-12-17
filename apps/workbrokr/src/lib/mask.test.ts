@@ -74,4 +74,37 @@ describe('secretMasker', () => {
     const thrown = mk.error(`a string with ${SECRET}`);
     expect(JSON.stringify(toErrorBody(thrown)).includes(SECRET)).toBe(false);
   });
+
+  it('a value printed without its leading or trailing whitespace, or a CR, is still masked', () => {
+    const mk = secretMasker(['A', 'B', 'C'], {
+      A: 'abcdefgh-ij  ',
+      B: '\tklmnopqr-st',
+      C: 'uvwxyzab-cd\r',
+    });
+    expect(mk.text('x abcdefgh-ij')).toBe('x [secret]');
+    expect(mk.text('x klmnopqr-st')).toBe('x [secret]');
+    expect(mk.text('x uvwxyzab-cd')).toBe('x [secret]');
+    // a lone CR separates lines too
+    const cr = secretMasker(['A'], { A: 'first-line-of-it\rsecond-line-of-it' });
+    expect(cr.text('saw second-line-of-it')).toBe('saw [secret]');
+  });
+
+  it('each word of 8 bytes or more of a value with spaces is masked on its own', () => {
+    const mk = secretMasker(['A'], { A: 'Bearer sk_test_abcdefgh' });
+    expect(mk.text('last: sk_test_abcdefgh')).toBe('last: [secret]');
+    expect(mk.text('Bearer')).toBe('Bearer');
+  });
+
+  it('two values that overlap in the text, neither holding the other, leave nothing of either', () => {
+    const mk = secretMasker(['A', 'B'], { A: 'abcdefgh', B: 'ghijklmn' });
+    expect(mk.text('x abcdefghijklmn y')).toBe('x [secret] y');
+    expect(mk.text('abcdefgh ghijklmn')).toBe('[secret] [secret]');
+  });
+
+  it('a value with regular-expression characters is matched as plain text', () => {
+    const value = 'a.b*c+d$&(x)';
+    const mk = secretMasker(['A'], { A: value });
+    expect(mk.text(`x ${value} y`)).toBe('x [secret] y');
+    expect(mk.text('x aXb*c+d$&(x) y')).toBe('x aXb*c+d$&(x) y');
+  });
 });

@@ -272,7 +272,6 @@ async function up(
   masker: Masker,
 ): Promise<InstanceView> {
   const m = ctx.manifest;
-  requireSecrets(m, base, 'up');
   const name = o.instance;
   if (!INSTANCE_NAME.test(name))
     throw new WorkkitError(
@@ -300,6 +299,8 @@ async function up(
     o.stateDir === undefined
       ? join(ctx.home, 'instances', m.project, name)
       : checkStateDir(o.stateDir, [root, ...Object.values(folders.repos)]);
+  // after the checks of the call itself, before any lease: a wrong command line is refused for that
+  requireSecrets(m, base, 'up');
   const info: InstanceInfo = {
     name,
     root,

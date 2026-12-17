@@ -785,7 +785,10 @@ describe('stackUp', () => {
         registryFile(ctx.home),
       ].map((p) => readFileSync(p, 'utf8'));
       expect(written.some((t) => t.includes(SECRET))).toBe(false);
-      expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8')).toContain('key is [secret]');
+      // `includes`, so a failure never prints the log, which could hold the value
+      expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8').includes('key is [secret]')).toBe(
+        true,
+      );
       expect([...logged, JSON.stringify(v)].some((t) => t.includes(SECRET))).toBe(false);
     });
 
@@ -799,7 +802,63 @@ describe('stackUp', () => {
         stackUp(ctx, { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: SECRET } }),
       );
       expect(JSON.stringify(toErrorBody(err)).includes(SECRET)).toBe(false);
-      expect(err.message).toContain('(last probe: [secret])');
+      expect(err.message.includes('(last probe: [secret])')).toBe(true);
+    });
+
+    it('a value with surrounding whitespace or a CR, printed trimmed, is masked in refresh.log, the log and a HEALTH_TIMEOUT', async () => {
+      // each made up; the part every one shares is what a trim leaves of it
+      const core = 'abcdefgh-key';
+      for (const value of [`${core} `, `${core}\r`, ` ${core}`, `${core}\t\n`]) {
+        setUp({
+          ...secretStack,
+          refresh: [
+            {
+              repo: 'api',
+              always: true,
+              run: `printf 'out %s' "$PAYMENTS_TEST_KEY"; printf 'err %s' "$PAYMENTS_TEST_KEY" >&2`,
+            },
+          ],
+        });
+        // what the probe keeps of its output: trimmed both ends
+        runner.failWith = new WorkkitError(
+          'HEALTH_TIMEOUT',
+          `service "api" was not healthy within 1 s (last probe: ${value.trim()})`,
+          { service: 'api', last: value.trim() },
+        );
+        const logged: string[] = [];
+        const err = await rejection(
+          stackUp(
+            { ...ctx, log: (l) => logged.push(l) },
+            { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: value } },
+          ),
+        );
+        expect(err.code).toBe('HEALTH_TIMEOUT');
+        expect(runner.env.PAYMENTS_TEST_KEY === value).toBe(true); // positive control: it was passed
+        const refreshLog = readFileSync(join(upA.stateDir, 'logs', 'refresh.log'), 'utf8');
+        expect(['out [secret]', 'err [secret]'].map((t) => refreshLog.includes(t))).toEqual([
+          true,
+          true,
+        ]);
+        // a value with a leading space takes the space before it too: "(last probe:[secret])"
+        expect(err.message.includes('[secret])')).toBe(true);
+        const seen = [refreshLog, ...logged, JSON.stringify(toErrorBody(err))];
+        expect(seen.some((t) => t.includes(core))).toBe(false);
+      }
+    });
+
+    it('a purge command that prints the secret leaves only [secret] in refresh.log', async () => {
+      setUp({
+        ...withPurge({ db: 'echo "purged with $PAYMENTS_TEST_KEY"' }),
+        stack: secretStack.stack,
+      });
+      ctx.registry.recordSlotUse({ project: 'shop', slot: 1, by: 'eff_old', at: 'T' });
+      const v = await stackUp(ctx, {
+        ...upA,
+        env: { ...process.env, PAYMENTS_TEST_KEY: SECRET },
+      });
+      const refreshLog = readFileSync(join(v.logDir, 'refresh.log'), 'utf8');
+      expect(refreshLog.includes('purged with [secret]')).toBe(true);
+      expect(refreshLog.includes(SECRET)).toBe(false);
     });
 
     it('a refresh that fails after printing the secret leaves it out of refresh.log, the log and the error', async () => {
@@ -831,15 +890,24 @@ describe('stackUp', () => {
       expect(seen.some((t) => t.includes(SECRET))).toBe(false);
     });
 
-    it('names every missing secret, in manifest order, and refuses before checking anything else', async () => {
+    it('names every missing secret, in manifest order, after the checks of the call itself', async () => {
       setUp({
         ...secretStack,
         stack: { ...secretStack.stack, secrets: ['B_KEY', 'A_KEY', 'C_KEY'] },
       });
       expect(missingSecrets(m, { A_KEY: 'x', C_KEY: '' })).toEqual(['B_KEY', 'C_KEY']);
       expect(missingSecrets(m, { A_KEY: 'x', B_KEY: 'y', C_KEY: 'z' })).toEqual([]);
-      // a bad instance name too: the missing secrets are what it says
-      const err = await rejection(stackUp(ctx, { ...upA, instance: '../x', env: { A_KEY: 'x' } }));
+      // a wrong command line is refused for that first, before the environment is looked at
+      const env = { A_KEY: 'x' };
+      const usage = [
+        { ...upA, instance: '../x', env },
+        { ...upA, idleHours: 0, env },
+        { ...upA, stateDir: 'rel/state', env },
+        { ...upA, stateDir: join(copies.api, 'state'), env },
+        { ...upA, repos: { ...repos, docs: join(f.dir, 'shop-docs') }, env },
+      ];
+      for (const o of usage) expect((await rejection(stackUp(ctx, o))).code).toBe('USAGE');
+      const err = await rejection(stackUp(ctx, { ...upA, env }));
       expect([err.code, exitCodeFor(err.code)]).toEqual(['SECRET_MISSING', 2]);
       expect(err.message).toBe(
         'the stack needs B_KEY, C_KEY in the environment of `work stack up`; they are missing or empty',
@@ -851,8 +919,10 @@ describe('stackUp', () => {
 
     it('a secret shorter than 8 bytes is passed but not masked', async () => {
       const v = await stackUp(ctx, { ...upA, env: { ...process.env, PAYMENTS_TEST_KEY: 'short' } });
-      expect(runner.env.PAYMENTS_TEST_KEY).toBe('short');
-      expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8')).toContain('key is short');
+      expect(runner.env.PAYMENTS_TEST_KEY === 'short').toBe(true);
+      expect(readFileSync(join(v.logDir, 'refresh.log'), 'utf8').includes('key is short')).toBe(
+        true,
+      );
     });
   });
 });

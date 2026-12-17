@@ -20,16 +20,38 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-/** The values of `names` in `env` of 8 bytes or more (and each such line of a multi-line value), longest first. */
+/**
+ * The values of `names` in `env` of 8 bytes or more (and each such line of a multi-line value),
+ * longest first. Each line also without its surrounding whitespace, and each of its words, as a
+ * command's output is often trimmed or cut at a space before workbrokr sees it.
+ */
 function maskedValues(names: string[], env: NodeJS.ProcessEnv): string[] {
   const values = new Set<string>();
   for (const name of names) {
     const value = Object.hasOwn(env, name) ? env[name] : undefined;
     if (!value) continue;
-    for (const piece of [value, ...value.split(/\r?\n/)])
+    const lines = value.split(/\r\n|\r|\n/);
+    const pieces = [value, value.trim(), ...lines.flatMap((l) => [l, l.trim(), ...l.split(/\s+/)])];
+    for (const piece of pieces)
       if (Buffer.byteLength(piece, 'utf8') >= MIN_MASKED_LENGTH) values.add(piece);
   }
   return [...values].sort((a, b) => b.length - a.length);
+}
+
+/** Every place a value occurs in `s`, overlaps included, merged where they overlap: [start, end). */
+function matchRanges(s: string, values: string[]): [number, number][] {
+  const ranges: [number, number][] = [];
+  for (const value of values)
+    for (let at = s.indexOf(value); at !== -1; at = s.indexOf(value, at + 1))
+      ranges.push([at, at + value.length]);
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [start, end] of ranges) {
+    const last = merged.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
 }
 
 const passThrough: Masker = {
@@ -39,17 +61,22 @@ const passThrough: Masker = {
 };
 
 /**
- * A masker for the declared secrets `names` as `env` holds them. Each value is replaced as literal
- * text, the longest first, so a value holding another is masked whole. With no value to mask,
- * everything passes through unchanged.
+ * A masker for the declared secrets `names` as `env` holds them. Every place any value occurs, as
+ * literal text, is found first and the union of those places is replaced, one MASK per run, so two
+ * values that overlap leave nothing of either. With no value to mask, everything passes through
+ * unchanged.
  */
 export function secretMasker(names: string[], env: NodeJS.ProcessEnv): Masker {
   const values = maskedValues(names, env);
   if (values.length === 0) return passThrough;
   const text = (s: string): string => {
-    let out = s;
-    for (const value of values) out = out.split(value).join(MASK);
-    return out;
+    let out = '';
+    let from = 0;
+    for (const [start, end] of matchRanges(s, values)) {
+      out += s.slice(from, start) + MASK;
+      from = end;
+    }
+    return out + s.slice(from);
   };
   const deep = <T>(value: T): T => {
     if (typeof value === 'string') return text(value) as T;
