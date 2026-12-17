@@ -822,9 +822,9 @@ impl AgentService {
     ///
     /// `boxed`: a Strands Box start, whose members' repositories are also put to
     /// [`Self::check_box_repos`] and whose unit's branch has a folder of its own
-    /// ([`Self::unit_branch_of`]). A start with no sandbox (`!boxed`) on a unit a container
-    /// or Strands Box agent worked in refuses with [`boxed_unit_refused`] before anything
-    /// else is read.
+    /// ([`Self::unit_branch_of`]). A start with no sandbox (`!boxed`) on a unit whose copies
+    /// a Strands Box agent with a set worked in ([`Store::unit_set_worked_in_box`]) refuses
+    /// with [`boxed_unit_refused`] before anything else is read.
     pub(crate) async fn plan_intent_set(
         &self,
         intent: &Intent,
@@ -833,7 +833,7 @@ impl AgentService {
         boxed: bool,
     ) -> Result<SetPlan, ServiceError> {
         let unit = UnitKey::Intent(intent.id);
-        if !boxed && self.inner.store.unit_worked_by_boxed_agent(unit).await? {
+        if !boxed && self.inner.store.unit_set_worked_in_box(unit).await? {
             let refused = ServiceError::Set(boxed_unit_refused());
             tracing::debug!(intent_id = %intent.id, "{}", refused.logged());
             return Err(refused);

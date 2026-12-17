@@ -747,6 +747,34 @@ impl Store {
         Ok(exists != 0)
     }
 
+    /// Whether any agent row of `unit`, open or closed, is a Strands Box agent with a set: one
+    /// that worked in the unit's copies in its box. A start with no sandbox reads this; a
+    /// container agent (which clones in its container) and a Strands Box agent with no set (a
+    /// worktree of its own) never count. The panels read [`Self::unit_worked_by_boxed_agent`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Sqlx`] on failure.
+    pub async fn unit_set_worked_in_box(&self, unit: UnitKey) -> Result<bool, StoreError> {
+        // An agent's unit is its intent's, else its session's (`unit_of`).
+        let sql = match unit {
+            UnitKey::Intent(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE intent_id = ? AND has_set = 1 \
+                 AND json_extract(sandbox_json, '$.provider') = ?)"
+            }
+            UnitKey::Session(_) => {
+                "SELECT EXISTS(SELECT 1 FROM agents WHERE work_session_id = ? AND intent_id IS NULL \
+                 AND has_set = 1 AND json_extract(sandbox_json, '$.provider') = ?)"
+            }
+        };
+        let exists: i64 = sqlx::query_scalar(sql)
+            .bind(unit.id())
+            .bind(SandboxKind::StrandsBox.word())
+            .fetch_one(self.state.reader())
+            .await?;
+        Ok(exists != 0)
+    }
+
     /// The session's `created_at`; `None` when there is no such session.
     ///
     /// # Errors

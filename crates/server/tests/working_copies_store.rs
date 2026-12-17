@@ -635,6 +635,48 @@ async fn a_start_copy_is_stored_with_its_agent_and_none_for_one_made_before() {
 }
 
 #[tokio::test]
+async fn a_unit_s_set_was_worked_in_a_box_only_through_a_strands_box_row_with_a_set() {
+    let w = World::stored().await.unwrap();
+    let unit = UnitKey::Session(w.ws);
+    let in_unit = |agent: Agent| Agent {
+        work_session_id: Some(w.ws),
+        ..agent
+    };
+    let boxed = |has_set: bool| {
+        in_unit(Agent {
+            sandbox: Some(AgentSandbox {
+                provider: SandboxKind::StrandsBox,
+                policy: Some(BoxPolicy::Locked),
+            }),
+            has_set,
+            ..agent_row(&w.web_repo, None)
+        })
+    };
+    // A container agent clones in its container, and a Strands Box agent with no set has
+    // a worktree of its own: neither worked in the unit's copies.
+    let container = in_unit(Agent {
+        isolation: Isolation::Container,
+        ..agent_row(&w.web_repo, None)
+    });
+    w.store.insert_agent(&container).await.unwrap();
+    let alone = boxed(false);
+    w.store.insert_agent(&alone).await.unwrap();
+    assert!(!w.store.unit_set_worked_in_box(unit).await.unwrap());
+    assert!(
+        w.store.unit_worked_by_boxed_agent(unit).await.unwrap(),
+        "the panels' read stays broad"
+    );
+
+    let set = boxed(true);
+    w.store.insert_agent(&set).await.unwrap();
+    w.store.close_agent(set.id, w.at).await.unwrap();
+    assert!(
+        w.store.unit_set_worked_in_box(unit).await.unwrap(),
+        "a closed Strands Box row with a set"
+    );
+}
+
+#[tokio::test]
 async fn a_unit_is_worked_by_a_boxed_agent_through_any_row_open_or_closed() {
     let w = World::stored().await.unwrap();
     let unit = UnitKey::Session(w.ws);

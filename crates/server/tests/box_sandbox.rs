@@ -1749,6 +1749,52 @@ impl Bx {
         intent
     }
 
+    /// A closed agent row of `intent` saved as it is, as an earlier start would have left
+    /// it: its isolation, its sandbox (`None`: none) and whether it had a set.
+    async fn closed_row_of(
+        &self,
+        intent: &Intent,
+        isolation: Isolation,
+        sandbox: Option<SandboxKind>,
+        has_set: bool,
+    ) -> Agent {
+        let id = AgentId::new();
+        let agent = Agent {
+            id,
+            name: "Earlier".into(),
+            color: smithagents_core::palette::palette()[0],
+            repo_id: intent.repo_id,
+            isolation,
+            worktree_path: self.root().join("earlier").join(id.to_string()),
+            branch: None,
+            harness_session_id: None,
+            state: AgentState::Idle,
+            created_at: chrono::Utc::now(),
+            closed_at: None,
+            intent_id: Some(intent.id),
+            program: AgentProgram::ClaudeCode,
+            delivery: None,
+            sandbox: sandbox.map(|provider| AgentSandbox {
+                provider,
+                policy: None,
+            }),
+            model: None,
+            effort: None,
+            work_session_id: None,
+            working_copies: Vec::new(),
+            has_set,
+        };
+        self.store
+            .insert_agent(&agent)
+            .await
+            .unwrap_or_else(|e| panic!("the row was not saved: {e:?}"));
+        self.store
+            .close_agent(id, chrono::Utc::now())
+            .await
+            .unwrap_or_else(|e| panic!("the row was not closed: {e:?}"));
+        agent
+    }
+
     /// Subscribes to the bus for [`Bx::until_idle`].
     fn listen(&self) {
         let live = match self.bus.subscribe(None) {
@@ -2724,6 +2770,35 @@ async fn a_worktree_start_after_a_strands_box_agent_is_refused() {
     bx.no_default().await;
     let refused = bx.intents.start(intent.id).await.unwrap_err();
     assert_eq!(refused.to_string(), "This intent's working copies were worked on in a sandbox, so only a container or sandboxed agent can take them up. Make a new intent to work without one.");
+}
+
+#[tokio::test]
+async fn a_worktree_start_after_a_container_agent_of_the_intent_is_not_refused() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    // A container agent clones in its container: it never worked in the unit's copies.
+    let container = bx
+        .closed_row_of(&intent, Isolation::Container, None, false)
+        .await;
+    let agent = bx.start(intent.id).await;
+    assert!(agent.has_set);
+    assert!(agent.sandbox.is_none());
+    assert_ne!(agent.id, container.id);
+}
+
+#[tokio::test]
+async fn a_worktree_start_after_a_strands_box_agent_with_no_set_is_not_refused() {
+    let bx = Bx::with_repos(&["shop-api"]).await;
+    let intent = bx.intent_of(&bx.repo, &[bx.repo_named("shop-api")]).await;
+    // A Strands Box agent with no set had a worktree of its own, not the unit's copies.
+    let alone = Some(SandboxKind::StrandsBox);
+    let boxed = bx
+        .closed_row_of(&intent, Isolation::Worktree, alone, false)
+        .await;
+    let agent = bx.start(intent.id).await;
+    assert!(agent.has_set);
+    assert!(agent.sandbox.is_none());
+    assert_ne!(agent.id, boxed.id);
 }
 
 #[tokio::test]
