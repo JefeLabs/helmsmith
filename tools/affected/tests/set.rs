@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use affected::{
-    crates_missing_an_edge, read_config, verdict, workspace_from_metadata, Change, Config,
-    CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
+    crates_missing_an_edge, plan_commands, read_config, verdict, workspace_from_metadata, Change,
+    CommandLine, Config, CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -392,6 +392,8 @@ fn this_repository_runs_every_always_test() {
         vec![
             target("smithagents-core", "wire_schema", &[]),
             target("smithagents-test-support", "no_climbs", &[]),
+            // Only its colour scan, which walks the whole repository.
+            target("themegen", "repo", &["repo_has_no_literal_colors"]),
             target("smithagents-server", "vocabulary", &[]),
             // Only its scanner: the rest of the file starts daemons.
             target(
@@ -428,12 +430,53 @@ fn each_always_filter_names_a_test_in_its_file() {
             .unwrap_or_else(|e| panic!("{} --test {test}: {e}", target.package));
         for filter in &target.filters {
             assert!(
-                text.contains(&format!("fn {filter}(")),
+                is_a_test(&text, filter),
                 "{} --test {test} has no test named {filter}",
                 target.package
             );
         }
     }
+}
+
+/// Whether `text` has `fn <name>(` with `#[test]` or `#[tokio::test…]` on
+/// the line right above it: not a helper, nor a test another attribute
+/// (such as a `cfg`) stands between.
+fn is_a_test(text: &str, name: &str) -> bool {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    lines.windows(2).any(|pair| {
+        let declares = pair[1]
+            .strip_prefix("async ")
+            .unwrap_or(pair[1])
+            .starts_with(&format!("fn {name}("));
+        declares && (pair[0] == "#[test]" || pair[0].starts_with("#[tokio::test"))
+    })
+}
+
+#[test]
+fn an_always_filter_must_name_a_test_not_a_helper() {
+    let text = "#[test]\nfn scans() {}\n\nfn helper() {}\n\n#[test]\n#[cfg(unix)]\nfn gated() {}\n\n#[tokio::test(flavor = \"multi_thread\")]\nasync fn waits() {}\n";
+    assert!(is_a_test(text, "scans"));
+    assert!(is_a_test(text, "waits"));
+    assert!(!is_a_test(text, "helper"));
+    assert!(!is_a_test(text, "gated"));
+    assert!(!is_a_test(text, "scan"));
+}
+
+#[test]
+fn a_change_to_an_ignored_file_still_runs_the_colour_scan() {
+    // The scan reads `web/**`, which the config ignores: `always` runs it
+    // whatever changed, even when nothing is selected.
+    let verdict = repo_verdict("web/src/main.ts");
+    assert_eq!(verdict, Verdict::Nothing);
+    let scan = CommandLine {
+        program: "cargo".to_owned(),
+        args: ["test", "-p", "themegen", "--test", "repo", "--"]
+            .into_iter()
+            .chain(["repo_has_no_literal_colors"])
+            .map(String::from)
+            .collect(),
+    };
+    assert!(plan_commands(&verdict, &repo_config()).contains(&scan));
 }
 
 #[test]
@@ -503,52 +546,152 @@ fn resolved(base: &Path, literal: &str) -> Option<PathBuf> {
     Some(parts.iter().collect())
 }
 
-/// The string literal right after each `needle` in `flat`.
-fn literals_after<'a>(flat: &'a str, needle: &str) -> Vec<&'a str> {
-    flat.match_indices(needle)
-        .filter_map(|(at, _)| {
-            let rest = &flat[at + needle.len()..];
-            rest.split_once('"').map(|(literal, _)| literal)
-        })
-        .collect()
+fn is_ident(c: Option<&char>) -> bool {
+    c.is_some_and(|c| c.is_alphanumeric() || *c == '_')
 }
 
-/// The paths a source file reads by a literal, from the repository's root:
-/// `include_str!` and `include_bytes!` from the file's folder,
-/// `env!("CARGO_MANIFEST_DIR")` joined to a literal from its crate's folder,
-/// and `repo_root()` or `repository()` joined to a literal from the root.
-fn literal_reads(text: &str, file_dir: &Path, crate_dir: &Path) -> Vec<PathBuf> {
-    // White space taken out, so a call split over lines reads as one. The
-    // needles are built in pieces so this file does not match itself.
-    let flat: String = text.split_whitespace().collect();
-    let quote = "\"";
-    let manifest = concat!("env!(\"CARGO_MANIFEST", "_DIR\")");
+/// Where the raw string starting at `chars[at]` (an `r` or `br`) ends, with
+/// its text; `None` when `at` starts no raw string.
+fn raw_string(chars: &[char], at: usize) -> Option<(usize, String)> {
+    let r = if chars[at] == 'b' { at + 1 } else { at };
+    if chars.get(r) != Some(&'r') || (at > 0 && is_ident(chars.get(at - 1))) {
+        return None;
+    }
+    let hashes = chars[r + 1..].iter().take_while(|c| **c == '#').count();
+    let open = r + 1 + hashes;
+    if chars.get(open) != Some(&'"') {
+        return None;
+    }
+    let close: Vec<char> = std::iter::once('"')
+        .chain(std::iter::repeat_n('#', hashes))
+        .collect();
+    let end = (open + 1..=chars.len().saturating_sub(close.len()))
+        .find(|at| chars[*at..].starts_with(&close))
+        .unwrap_or(chars.len());
+    Some((end + close.len(), chars[open + 1..end].iter().collect()))
+}
+
+/// Every string literal of Rust source `text`, comments skipped: plain, byte
+/// and raw strings, escapes left as written.
+fn string_literals(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let next_at = |from: usize, needle: &[char]| {
+        (from..chars.len())
+            .find(|at| chars[*at..].starts_with(needle))
+            .unwrap_or(chars.len())
+    };
+    let mut literals = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let next = chars.get(at + 1);
+        match chars[at] {
+            '/' if next == Some(&'/') => at = next_at(at, &['\n']),
+            '/' if next == Some(&'*') => at = next_at(at + 2, &['*', '/']) + 2,
+            // A character literal, or a lifetime.
+            '\'' if next == Some(&'\\') => at = next_at(at + 2, &['\'']) + 1,
+            '\'' if chars.get(at + 2) == Some(&'\'') => at += 3,
+            'r' | 'b' if raw_string(&chars, at).is_some() => {
+                let (end, literal) = raw_string(&chars, at).unwrap_or_default();
+                literals.push(literal);
+                at = end;
+            }
+            '"' => {
+                let mut literal = String::new();
+                at += 1;
+                while at < chars.len() && chars[at] != '"' {
+                    if chars[at] == '\\' {
+                        literal.push('\\');
+                        at += 1;
+                    }
+                    literal.extend(chars.get(at));
+                    at += 1;
+                }
+                literals.push(literal);
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    literals
+}
+
+/// The paths outside `crate_dir` that the string literals of a source file
+/// name, from the repository's root: each literal joined to the root, to
+/// the crate's folder and to the file's folder, kept where something is
+/// there. A folder is checked as itself, so the reader that covers it must
+/// match the folder (`<folder>/**`).
+fn literal_reads(
+    text: &str,
+    root: &Path,
+    file_dir: &Path,
+    crate_dir: &Path,
+) -> Vec<(String, PathBuf)> {
     let mut reads = Vec::new();
-    for macro_name in ["include_str", "include_bytes"] {
-        for literal in literals_after(&flat, &format!("{macro_name}!({quote}")) {
-            reads.extend(resolved(file_dir, literal));
+    for literal in string_literals(text) {
+        if literal.is_empty() || literal.starts_with('/') || literal.contains('\n') {
+            continue;
+        }
+        for base in [Path::new(""), crate_dir, file_dir] {
+            let Some(target) = resolved(base, &literal) else {
+                continue;
+            };
+            let first = target.components().next();
+            let skipped = first.is_none_or(|first| {
+                ["target", ".git", "node_modules"]
+                    .contains(&first.as_os_str().to_str().unwrap_or(""))
+            });
+            if skipped || target.starts_with(crate_dir) || !root.join(&target).exists() {
+                continue;
+            }
+            reads.push((literal.clone(), target));
         }
     }
-    for needle in [
-        format!("{manifest},{quote}"),
-        format!("{manifest}).join({quote}"),
-    ] {
-        for literal in literals_after(&flat, &needle) {
-            reads.extend(resolved(crate_dir, literal));
-        }
-    }
-    for function in ["repo_root", "repository"] {
-        for literal in literals_after(&flat, &format!("{function}().join({quote}")) {
-            reads.extend(resolved(Path::new(""), literal));
-        }
-    }
+    reads.sort();
+    reads.dedup();
     reads
 }
 
-/// Every file a crate's code includes or reads by a literal path outside
-/// its own folder must select that crate when it changes: through Cargo's
-/// dependencies, an extra edge or a reader. A read nothing selects is a
-/// test that the affected check would skip.
+/// String literals that name a path outside their crate but are not reads,
+/// as `(crate, literal, why)`. Each is reviewed.
+const NOT_READS: [(&str, &str, &str); 8] = [
+    (
+        "smithagents-app",
+        "README.md",
+        "a file name in an agent-tools test's sample folder",
+    ),
+    (
+        "smithagents-app",
+        "crates/host-desktop/src",
+        "read by the app's vocabulary test, which every check runs (always)",
+    ),
+    (
+        "smithagents-core",
+        "platform",
+        "a JSON key of a feedback report",
+    ),
+    (
+        "smithagents-server",
+        "README.md",
+        "a file of the feedback tests' scratch repositories",
+    ),
+    (
+        "smithagents-server",
+        "platform",
+        "a JSON key of a feedback report",
+    ),
+    (
+        "smithagents-server",
+        "web",
+        "a repository's name in a copy test's scratch folder",
+    ),
+    ("themegen", "apps", "a folder the colour scan skips"),
+    ("themegen", "platform", "a folder the colour scan skips"),
+];
+
+/// Every path outside its own folder that a crate's code names in a string
+/// literal (an `include_str!`, a join, a constant) must select that crate
+/// when it changes: through Cargo's dependencies, an extra edge or a reader.
+/// A read nothing selects is a test that the affected check would skip.
 #[test]
 fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
     let root = repo_root_on_disk();
@@ -556,7 +699,9 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
     let config = repo_config();
     let mut checked = 0;
     let mut missed = BTreeSet::new();
-    for krate in &ws.crates {
+    let mut allowed_used = BTreeSet::new();
+    // The check's own tests name paths as samples of a change, not reads.
+    for krate in ws.crates.iter().filter(|k| k.name != "affected") {
         let mut files = Vec::new();
         rust_files(&root.join(&krate.dir), &mut files);
         for file in files {
@@ -575,9 +720,12 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
             let text = std::fs::read_to_string(&file)
                 .unwrap_or_else(|e| panic!("{}: {e}", relative.display()));
             let file_dir = relative.parent().unwrap_or(Path::new(""));
-            for target in literal_reads(&text, file_dir, &krate.dir) {
-                // Sample text in a test, not a read: nothing is there.
-                if target.starts_with(&krate.dir) || !root.join(&target).exists() {
+            for (literal, target) in literal_reads(&text, &root, file_dir, &krate.dir) {
+                if let Some(allowed) = NOT_READS
+                    .iter()
+                    .find(|(name, text, _)| *name == krate.name && *text == literal)
+                {
+                    allowed_used.insert(allowed.1);
                     continue;
                 }
                 checked += 1;
@@ -592,7 +740,12 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
                     Verdict::Nothing => false,
                 };
                 if !selected {
-                    missed.insert(format!("{} reads {}", krate.name, target.display()));
+                    missed.insert(format!(
+                        "{} reads {} ({literal:?} in {})",
+                        krate.name,
+                        target.display(),
+                        relative.display()
+                    ));
                 }
             }
         }
@@ -600,6 +753,15 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
     assert!(
         checked > 10,
         "only {checked} reads from outside a crate were found"
+    );
+    let stale: Vec<&str> = NOT_READS
+        .iter()
+        .map(|(_, literal, _)| *literal)
+        .filter(|literal| !allowed_used.contains(literal))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "NOT_READS entries no source holds: {stale:?}"
     );
     assert!(
         missed.is_empty(),
@@ -612,7 +774,7 @@ fn every_read_from_outside_a_crate_selects_the_crate_that_reads_it() {
 fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
     // One file each reader's pattern matches.
     let samples = [
-        ("design/tokens/**", "design/tokens/themes/dark.json"),
+        ("design/tokens/**", "design/tokens/themes/smith-dark.json"),
         ("design/generated/**", "design/generated/theme.css"),
         ("docs/*.md", "docs/workspaces.md"),
         ("docs/plugins.md", "docs/plugins.md"),
@@ -634,7 +796,20 @@ fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
         ),
         ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
         ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
+        ("web/src/generated/wire.ts", "web/src/generated/wire.ts"),
+        ("crates/server/src/api/**", "crates/server/src/api/mod.rs"),
+        ("crates/client/src/api/**", "crates/client/src/api/mod.rs"),
     ];
+    // No plugin ships an icon yet; the pattern waits for the first.
+    let not_yet = ["plugins/github/icons/issues.svg"];
+    let root = repo_root_on_disk();
+    for (pattern, sample) in &samples {
+        assert_eq!(
+            root.join(sample).is_file(),
+            !not_yet.contains(sample),
+            "the sample for {pattern}, {sample}, must exist (or, if it now does, leave not_yet)"
+        );
+    }
     let config = repo_config();
     let patterns: BTreeSet<&str> = config.readers.iter().map(|(p, _)| p.as_str()).collect();
     let sampled: BTreeSet<&str> = samples.iter().map(|(pattern, _)| *pattern).collect();

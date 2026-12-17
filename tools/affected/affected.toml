@@ -36,6 +36,8 @@ extra-edges = [
     ["smithagents-plugin-github-wasm", "smithagents-plugin-host"],
     ["smithagents-plugin-github-wasm", "smithagents-plugins-tool"],
     ["smithagents-plugin-github-wasm", "smithagents-server"],
+    # The pack tool reads its folder.
+    ["smithagents-plugin-workbrokr", "smithagents-plugins-tool"],
     ["themegen", "themegen"],
 
     # daemon track
@@ -56,14 +58,17 @@ extra-edges = [
 "docs/plugins.md" = ["smithagents-plugin-protocol"]
 "plugins/**/*.svg" = ["smithagents-plugin-host"]
 "plugins/*/plugin.toml" = ["smithagents-plugins-tool"]
+"web/src/generated/wire.ts" = ["contractgen"]
 
 # daemon track
 "crates/plugin-host/src/commands.rs" = ["smithagents-client"]
+"crates/server/src/api/**" = ["contractgen"]
 "crates/server/src/plugins/embedded/*.toml" = ["smithagents-app", "smithagents-plugin-protocol", "smithagents-server"]
 "crates/server/tests/bin/**" = ["smithagents-app", "smithagents-client", "smithagents-test-support"]
 "crates/server/tests/fixtures/**" = ["smithagents-client", "smithagents-core", "smithagents-test-support"]
 
 # desktop track
+"crates/client/src/api/**" = ["contractgen"]
 
 [ignore]
 paths = [
@@ -89,6 +94,12 @@ test = "wire_schema"
 [[always]]
 package = "smithagents-test-support"
 test = "no_climbs"
+
+# Only the colour scan: it walks the whole repository, ignored files too.
+[[always]]
+package = "themegen"
+test = "repo"
+filters = ["repo_has_no_literal_colors"]
 
 # daemon track
 [[always]]
