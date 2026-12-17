@@ -2,6 +2,7 @@
 //! through Cargo's own dependencies and a hand-kept table of the ones Cargo
 //! cannot see, and which changes ask for the full check instead.
 
+mod glob;
 mod manifest_diff;
 mod set;
 

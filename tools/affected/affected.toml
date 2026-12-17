@@ -1,13 +1,25 @@
-# The affected check's config for this repository.
+# The affected check's config for this repository. Each list sits in the
+# same three blocks as the root `Cargo.toml`'s `members`, one entry per line,
+# each block sorted.
 #
 # `extra-edges`: dependencies Cargo cannot see, as `[used, user]`: a change
 # that selects `used` also selects `user`, whose tests run `used`'s binary.
 # Every crate nothing depends on is the used side of at least one edge (its
 # own tests say so); a crate whose own tests are all that use it names
-# itself. The edges sit in the same three blocks as the root `Cargo.toml`'s
-# `members`, by the used crate's side, one edge per line, each block sorted.
+# itself. An edge sits in its used crate's block.
 #
-# `always`: tests every check runs, whatever changed.
+# `[readers]`: files a crate's tests or build script read from outside its
+# own folder and its dependencies' folders. A changed file a pattern matches
+# also selects the crates listed. In a pattern, `*` stands for any part of
+# one name and `**` for any number of folders. An entry sits in the block of
+# the file it names.
+#
+# `[ignore]`: files outside every crate that no check reads. Any other file
+# outside every crate, and read by no reader, asks for the full check: the
+# tool cannot tell what reads it.
+#
+# `always`: tests every check runs, whatever changed: the protocol's check
+# and the tests that read the whole repository.
 
 extra-edges = [
     # shared
@@ -15,10 +27,13 @@ extra-edges = [
     ["contractgen", "contractgen"],
     ["fake-ssh", "smithagents-client"],
     ["smithagents-plugin-fixture-wasm", "smithagents-plugin-host"],
+    ["smithagents-plugin-fixture-wasm", "smithagents-plugins-tool"],
     ["smithagents-plugin-fixture-wasm", "smithagents-server"],
     ["smithagents-plugin-fixture-wasm-fs", "smithagents-plugin-host"],
+    ["smithagents-plugin-fixture-wasm-fs", "smithagents-plugins-tool"],
     ["smithagents-plugin-fixture-wasm-fs", "smithagents-server"],
     ["smithagents-plugin-github-wasm", "smithagents-plugin-host"],
+    ["smithagents-plugin-github-wasm", "smithagents-plugins-tool"],
     ["smithagents-plugin-github-wasm", "smithagents-server"],
     ["themegen", "themegen"],
 
@@ -32,17 +47,58 @@ extra-edges = [
     ["host-desktop", "host-desktop"],
 ]
 
+[readers]
+# shared
+"design/generated/**" = ["themegen"]
+"design/tokens/**" = ["smithagents-core", "smithagents-theme"]
+"docs/*.md" = ["smithagents-app"]
+"docs/plugins.md" = ["smithagents-plugin-protocol"]
+"plugins/**/*.svg" = ["smithagents-plugin-host"]
+"plugins/*/plugin.toml" = ["smithagents-plugins-tool"]
+
+# daemon track
+"crates/plugin-host/src/commands.rs" = ["smithagents-client"]
+"crates/server/src/plugins/embedded/*.toml" = ["smithagents-app", "smithagents-plugin-protocol", "smithagents-server"]
+"crates/server/tests/bin/**" = ["smithagents-app", "smithagents-client", "smithagents-test-support"]
+"crates/server/tests/fixtures/**" = ["smithagents-client", "smithagents-test-support"]
+
+# desktop track
+
+[ignore]
+paths = [
+    "**/*.md",
+    ".changeset/**",
+    ".github/**",
+    ".superpowers/**",
+    "apps/**",
+    "platform/**",
+]
+
 # shared
 [[always]]
 package = "smithagents-core"
 test = "wire_schema"
+
+[[always]]
+package = "smithagents-test-support"
+test = "no_climbs"
 
 # daemon track
 [[always]]
 package = "smithagents-server"
 test = "vocabulary"
 
+# Its `every_cleared_environment_keeps_the_four_switches` reads every
+# crate's sources.
+[[always]]
+package = "smithagentsd"
+test = "daemon_process"
+
 # desktop track
+[[always]]
+package = "smithagents-app"
+test = "notifier"
+
 [[always]]
 package = "smithagents-app"
 test = "vocabulary"

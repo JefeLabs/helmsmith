@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::glob;
 use crate::manifest_diff;
 use crate::AffectedError;
 
@@ -24,6 +25,10 @@ pub struct CrateInfo {
     pub dir: PathBuf,
     /// The crates it depends on by path: normal, dev and build.
     pub deps: Vec<String>,
+    /// The path dependencies its manifest turns a feature on for (in
+    /// `[features]` or on the dependency) or turns default features off
+    /// for: a change to its manifest changes how they build.
+    pub feature_deps: Vec<String>,
 }
 
 /// The Cargo workspace's crates, as `cargo metadata --no-deps` lists them.
@@ -42,12 +47,24 @@ struct Package {
     name: String,
     manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
     path: Option<PathBuf>,
+    #[serde(default)]
+    rename: Option<String>,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default = "default_features_on")]
+    uses_default_features: bool,
+}
+
+fn default_features_on() -> bool {
+    true
 }
 
 /// Reads `cargo metadata --no-deps --format-version 1`'s output. `root` is
@@ -78,19 +95,46 @@ fn crate_info(package: Package, root: &Path) -> Result<CrateInfo, AffectedError>
         });
     };
     let dir = dir.to_path_buf();
-    let mut deps: Vec<String> = package
+    let path_deps: Vec<&Dependency> = package
         .dependencies
-        .into_iter()
+        .iter()
         .filter(|dependency| dependency.path.is_some())
-        .map(|dependency| dependency.name)
         .collect();
-    deps.sort();
-    deps.dedup();
+    let deps = sorted(path_deps.iter().map(|dependency| dependency.name.clone()));
+    let feature_deps = sorted(
+        path_deps
+            .iter()
+            .filter(|dependency| {
+                !dependency.features.is_empty()
+                    || !dependency.uses_default_features
+                    || enables_a_feature_on(&package.features, dependency)
+            })
+            .map(|dependency| dependency.name.clone()),
+    );
     Ok(CrateInfo {
         name: package.name,
         dir,
         deps,
+        feature_deps,
     })
+}
+
+/// Whether a `[features]` entry names `dependency/feature` (or
+/// `dependency?/feature`), by the name the manifest gives it.
+fn enables_a_feature_on(features: &BTreeMap<String, Vec<String>>, dependency: &Dependency) -> bool {
+    let named = dependency.rename.as_deref().unwrap_or(&dependency.name);
+    features.values().flatten().any(|value| {
+        value
+            .split_once('/')
+            .is_some_and(|(dep, _)| dep.trim_end_matches('?') == named)
+    })
+}
+
+fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = names.collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The check's hand-kept config (`affected.toml`).
@@ -101,6 +145,13 @@ pub struct Config {
     pub extra_edges: Vec<(String, String)>,
     /// Tests every check runs, whatever changed.
     pub always: Vec<TestTarget>,
+    /// `(pattern, crates)`: files those crates read from outside their own
+    /// folders and their dependencies'. A changed file the pattern matches
+    /// also selects them.
+    pub readers: Vec<(String, Vec<String>)>,
+    /// Patterns of files outside every crate that no check reads. Any other
+    /// such file, read by no reader, asks for the full check.
+    pub ignore: Vec<String>,
 }
 
 /// Tests to run: one `--test` target of a package, or all its tests.
@@ -120,10 +171,23 @@ struct ConfigFile {
     extra_edges: Vec<(String, String)>,
     #[serde(default)]
     always: Vec<TestTarget>,
+    #[serde(default)]
+    readers: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    ignore: IgnoreTable,
 }
 
-/// Reads the check's config: `extra-edges`, a list of `[used, user]` pairs,
-/// and `always`, a list of `{ package, test }` tables.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IgnoreTable {
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+/// Reads the check's config: `extra-edges`, a list of `[used, user]` pairs;
+/// `[readers]`, a table from a path pattern to the crates that read the
+/// files it matches; `[ignore]`, whose `paths` lists patterns no check
+/// reads; and `always`, a list of `{ package, test }` tables.
 ///
 /// # Errors
 ///
@@ -133,6 +197,8 @@ pub fn read_config(toml: &str) -> Result<Config, AffectedError> {
     Ok(Config {
         extra_edges: file.extra_edges,
         always: file.always,
+        readers: file.readers.into_iter().collect(),
+        ignore: file.ignore.paths,
     })
 }
 
@@ -157,6 +223,9 @@ pub enum FullReason {
     Toolchain,
     CargoConfig,
     CheckTool,
+    /// A file outside every crate that no reader names and the config does
+    /// not ignore: the tool cannot tell what reads it.
+    UnknownFile(PathBuf),
 }
 
 /// What a check after a change runs.
@@ -185,14 +254,14 @@ enum Touch {
 
 /// What a check after `changes` runs. When several changes ask for the full
 /// check, the reason given is the most basic one: the tool, the toolchain,
-/// Cargo's config, a build script, then the manifest before the lock it
-/// rewrites.
+/// Cargo's config, a build script, an unknown file, then the manifest
+/// before the lock it rewrites.
 #[must_use]
 pub fn verdict(ws: &Workspace, config: &Config, changes: &[Change], rule: LayoutRule) -> Verdict {
     let mut reasons = Vec::new();
     let mut seeds = BTreeSet::new();
     for change in changes {
-        match touch(ws, change, rule) {
+        match touch(ws, config, change, rule) {
             Touch::Full(reason) => reasons.push(reason),
             Touch::Crates(names) => seeds.extend(names),
         }
@@ -246,12 +315,13 @@ fn rank(reason: &FullReason) -> u8 {
         FullReason::Toolchain => 1,
         FullReason::CargoConfig => 2,
         FullReason::BuildScript(_) => 3,
-        FullReason::WorkspaceManifest => 4,
-        FullReason::Lock => 5,
+        FullReason::UnknownFile(_) => 4,
+        FullReason::WorkspaceManifest => 5,
+        FullReason::Lock => 6,
     }
 }
 
-fn touch(ws: &Workspace, change: &Change, rule: LayoutRule) -> Touch {
+fn touch(ws: &Workspace, config: &Config, change: &Change, rule: LayoutRule) -> Touch {
     let path = change.path.as_path();
     if CHECK_TOOL.iter().any(|tool| path.starts_with(tool)) {
         return Touch::Full(FullReason::CheckTool);
@@ -271,7 +341,35 @@ fn touch(ws: &Workspace, change: &Change, rule: LayoutRule) -> Touch {
     if path == Path::new("Cargo.lock") {
         return lock_touch(ws, change, rule);
     }
-    Touch::Crates(owner(ws, path).into_iter().collect())
+    file_touch(ws, config, path)
+}
+
+/// Any other file: the crate that owns it (and, for its manifest, the crates
+/// it turns a feature on for), plus the crates that read it from outside.
+/// A file nothing owns or reads, and the config does not ignore, asks for
+/// the full check.
+fn file_touch(ws: &Workspace, config: &Config, path: &Path) -> Touch {
+    let mut crates = BTreeSet::new();
+    if let Some(krate) = owner(ws, path) {
+        crates.insert(krate.name.clone());
+        if path == krate.dir.join("Cargo.toml") {
+            crates.extend(krate.feature_deps.iter().cloned());
+        }
+    }
+    for (pattern, readers) in &config.readers {
+        if glob::matches(pattern, path) {
+            crates.extend(readers.iter().cloned());
+        }
+    }
+    if crates.is_empty()
+        && !config
+            .ignore
+            .iter()
+            .any(|pattern| glob::matches(pattern, path))
+    {
+        return Touch::Full(FullReason::UnknownFile(path.to_path_buf()));
+    }
+    Touch::Crates(crates)
 }
 
 /// `.cargo/config.toml` (or the older `.cargo/config`) in any folder: Cargo
@@ -334,12 +432,11 @@ fn lock_touch(ws: &Workspace, change: &Change, rule: LayoutRule) -> Touch {
 
 /// The crate whose folder holds `path`: the longest folder that does, so a
 /// crate inside another crate's folder owns its own files.
-fn owner(ws: &Workspace, path: &Path) -> Option<String> {
+fn owner<'a>(ws: &'a Workspace, path: &Path) -> Option<&'a CrateInfo> {
     ws.crates
         .iter()
         .filter(|krate| path.starts_with(&krate.dir))
         .max_by_key(|krate| krate.dir.components().count())
-        .map(|krate| krate.name.clone())
 }
 
 /// `seeds` and every crate that depends on one of them, transitively.

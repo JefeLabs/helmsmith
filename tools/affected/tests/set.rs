@@ -2,14 +2,15 @@
 //! for the full check instead. The fixture is a made-up Cargo workspace:
 //! `shop-model`; `shop-service` on it; `shop-app` on `shop-service`;
 //! `shop-cli`, which nothing depends on; and `shop-fake`, a binary that
-//! `shop-app`'s tests run, joined to it by an extra edge.
+//! `shop-app`'s tests run, joined to it by an extra edge. The later tests
+//! read this repository's own config and a saved copy of its metadata.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use affected::{
     crates_missing_an_edge, read_config, verdict, workspace_from_metadata, Change, Config,
-    FullReason, LayoutRule, Verdict, Workspace,
+    CrateInfo, FullReason, LayoutRule, TestTarget, Verdict, Workspace,
 };
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -36,6 +37,12 @@ extra-edges = [
     ["shop-cli", "shop-cli"],
     ["shop-fake", "shop-app"],
 ]
+
+[readers]
+"design/**/*.json" = ["shop-model"]
+
+[ignore]
+paths = ["**/*.md"]
 "#,
     )
 }
@@ -62,6 +69,45 @@ fn set<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
 
 fn shop_verdict(changes: &[Change], rule: LayoutRule) -> Verdict {
     verdict(&shop(), &shop_config(), changes, rule)
+}
+
+/// A crate of a Cargo workspace made up in a test.
+fn krate(name: &str, dir: &str, deps: &[&str]) -> CrateInfo {
+    CrateInfo {
+        name: name.to_owned(),
+        dir: PathBuf::from(dir),
+        deps: deps.iter().map(|dep| (*dep).to_owned()).collect(),
+        feature_deps: Vec::new(),
+    }
+}
+
+/// This repository, as `repo-metadata.json` saved it.
+fn repo() -> Workspace {
+    workspace_from_metadata(&fixture("repo-metadata.json"), Path::new("/path/to/repo"))
+        .unwrap_or_else(|e| {
+            panic!(
+                "reading repo-metadata.json (regenerate it as the comment on \
+                 this_repository_s_config_names_every_crate_with_no_dependents says): {e}"
+            )
+        })
+}
+
+fn repo_config() -> Config {
+    let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/affected.toml"))
+        .unwrap_or_else(|e| panic!("reading affected.toml: {e}"));
+    config(&toml)
+}
+
+fn repo_verdict(path: &str) -> Verdict {
+    verdict(&repo(), &repo_config(), &[file(path)], LayoutRule::Full)
+}
+
+/// The crates a change to `path` selects in this repository.
+fn repo_selects(path: &str) -> BTreeSet<String> {
+    match repo_verdict(path) {
+        Verdict::Crates(crates) => crates,
+        other => panic!("{path} selects no crates: {other:?}"),
+    }
 }
 
 #[test]
@@ -124,14 +170,11 @@ fn a_change_to_the_check_tool_itself_is_a_full_check() {
         shop_verdict(&[file("tools/affected/src/set.rs")], LayoutRule::Affected),
         Verdict::Full(FullReason::CheckTool)
     );
-    // Its config is not the tool: a move edits it, and the tool's own tests
-    // read it.
+    // Its config is not the tool: a move edits it. It selects the tool's
+    // crate, whose tests read it.
     assert_eq!(
-        shop_verdict(
-            &[file("tools/affected/affected.toml")],
-            LayoutRule::Affected
-        ),
-        Verdict::Nothing
+        repo_verdict("tools/affected/affected.toml"),
+        Verdict::Crates(set(["affected"]))
     );
 }
 
@@ -198,33 +241,255 @@ extra-edges = [
 }
 
 #[test]
-fn a_file_outside_every_crate_selects_nothing() {
+fn an_ignored_file_outside_every_crate_selects_nothing() {
     assert_eq!(
         shop_verdict(&[file("docs/guide.md")], LayoutRule::Full),
         Verdict::Nothing
     );
 }
 
+#[test]
+fn an_unknown_file_outside_every_crate_is_a_full_check() {
+    // The tool cannot tell what reads it, so it checks everything.
+    for path in ["clippy.toml", "scripts/release.sh", "design/tokens/a.css"] {
+        assert_eq!(
+            shop_verdict(&[file(path)], LayoutRule::Full),
+            Verdict::Full(FullReason::UnknownFile(PathBuf::from(path))),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_file_a_crate_reads_from_outside_its_folder_selects_that_crate() {
+    assert_eq!(
+        shop_verdict(&[file("design/tokens/colors.json")], LayoutRule::Full),
+        Verdict::Crates(set(["shop-model", "shop-service", "shop-app"]))
+    );
+}
+
+#[test]
+fn a_cycle_of_dependencies_selects_each_crate_once_and_ends() {
+    let ws = Workspace {
+        crates: vec![
+            krate("a", "crates/a", &["b"]),
+            krate("b", "crates/b", &["a"]),
+            krate("c", "crates/c", &["a"]),
+        ],
+    };
+    for path in ["crates/a/src/lib.rs", "crates/b/src/lib.rs"] {
+        assert_eq!(
+            verdict(&ws, &config(""), &[file(path)], LayoutRule::Full),
+            Verdict::Crates(set(["a", "b", "c"])),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_crate_that_depends_on_itself_still_selects_the_crates_above_it() {
+    // As the server and the app do, for their own test features.
+    let ws = Workspace {
+        crates: vec![
+            krate("server", "crates/server", &["server"]),
+            krate("daemon", "crates/daemon", &["server"]),
+        ],
+    };
+    assert_eq!(
+        verdict(
+            &ws,
+            &config(""),
+            &[file("crates/server/src/lib.rs")],
+            LayoutRule::Full
+        ),
+        Verdict::Crates(set(["server", "daemon"]))
+    );
+    // And it still counts as having no dependents.
+    assert_eq!(
+        crates_missing_an_edge(&ws, &config("")),
+        vec!["daemon".to_string()]
+    );
+}
+
+#[test]
+fn a_file_belongs_to_the_innermost_crate_whose_folder_holds_it() {
+    let ws = Workspace {
+        crates: vec![
+            krate("outer", "crates/outer", &[]),
+            krate("inner", "crates/outer/inner", &[]),
+            krate("outer2", "crates/outer2", &[]),
+        ],
+    };
+    let cases = [
+        ("crates/outer/inner/src/lib.rs", "inner"),
+        ("crates/outer/src/lib.rs", "outer"),
+        ("crates/outer/innerish/a.rs", "outer"),
+        ("crates/outer2/src/lib.rs", "outer2"),
+    ];
+    for (path, owner) in cases {
+        assert_eq!(
+            verdict(&ws, &config(""), &[file(path)], LayoutRule::Full),
+            Verdict::Crates(set([owner])),
+            "{path}"
+        );
+    }
+}
+
 /// `repo-metadata.json` is this repository's `cargo metadata --no-deps
 /// --format-version 1`, cut to what the check reads, with the repository's
 /// folder written `/path/to/repo` (no one's home folder goes into the
-/// repository). A change to the crates' layout regenerates it, from the
-/// repository's root:
+/// repository). A change to the crates' layout or their features
+/// regenerates it, from the repository's root:
 ///
 /// ```text
-/// cargo metadata --no-deps --format-version 1 | jq --arg root "$PWD" '{workspace_root, packages: [.packages[] | {name, manifest_path, dependencies: [.dependencies[] | select(.path) | {name, kind, path}]}]} | walk(if type == "string" and startswith($root) then "/path/to/repo" + ltrimstr($root) else . end)' > tools/affected/tests/fixtures/repo-metadata.json
+/// cargo metadata --no-deps --format-version 1 | jq --arg root "$PWD" '{workspace_root, packages: [.packages[] | {name, manifest_path, features, dependencies: [.dependencies[] | select(.path) | {name, rename, kind, features, uses_default_features, path}]}]} | walk(if type == "string" and startswith($root) then "/path/to/repo" + ltrimstr($root) else . end)' > tools/affected/tests/fixtures/repo-metadata.json
 /// ```
 #[test]
 fn this_repository_s_config_names_every_crate_with_no_dependents() {
-    let ws = workspace_from_metadata(&fixture("repo-metadata.json"), Path::new("/path/to/repo"))
-        .unwrap_or_else(|e| {
-            panic!("reading repo-metadata.json (regenerate it as this test's comment says): {e}")
-        });
-    let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/affected.toml"))
-        .unwrap_or_else(|e| panic!("reading affected.toml: {e}"));
-    let missing = crates_missing_an_edge(&ws, &config(&toml));
+    let missing = crates_missing_an_edge(&repo(), &repo_config());
     assert!(
         missing.is_empty(),
         "crates nothing depends on, missing from affected.toml's extra edges: {missing:?}"
     );
+}
+
+#[test]
+fn every_name_in_this_repository_s_config_is_a_crate() {
+    let ws = repo();
+    let config = repo_config();
+    let crates: BTreeSet<&str> = ws.crates.iter().map(|k| k.name.as_str()).collect();
+    let mut named: Vec<&str> = Vec::new();
+    for (used, user) in &config.extra_edges {
+        named.extend([used.as_str(), user.as_str()]);
+    }
+    for (_, readers) in &config.readers {
+        named.extend(readers.iter().map(String::as_str));
+    }
+    named.extend(config.always.iter().map(|target| target.package.as_str()));
+    // A path dependency outside the Cargo workspace would own no file.
+    for krate in &ws.crates {
+        named.extend(krate.deps.iter().map(String::as_str));
+    }
+    let unknown: BTreeSet<&str> = named
+        .into_iter()
+        .filter(|name| !crates.contains(name))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "affected.toml or the metadata names no crate of the Cargo workspace: {unknown:?}"
+    );
+}
+
+#[test]
+fn this_repository_runs_every_always_test() {
+    let target = |package: &str, test: &str| TestTarget {
+        package: package.to_owned(),
+        test: Some(test.to_owned()),
+    };
+    assert_eq!(
+        repo_config().always,
+        vec![
+            target("smithagents-core", "wire_schema"),
+            target("smithagents-test-support", "no_climbs"),
+            target("smithagents-server", "vocabulary"),
+            target("smithagentsd", "daemon_process"),
+            target("smithagents-app", "notifier"),
+            target("smithagents-app", "vocabulary"),
+        ]
+    );
+}
+
+#[test]
+fn each_reader_in_this_repository_s_config_is_selected_by_a_file_it_reads() {
+    // One file each reader's pattern matches.
+    let samples = [
+        ("design/tokens/**", "design/tokens/themes/dark.json"),
+        ("design/generated/**", "design/generated/theme.css"),
+        ("docs/*.md", "docs/workspaces.md"),
+        ("docs/plugins.md", "docs/plugins.md"),
+        (
+            "crates/server/src/plugins/embedded/*.toml",
+            "crates/server/src/plugins/embedded/agy.toml",
+        ),
+        (
+            "crates/server/tests/bin/**",
+            "crates/server/tests/bin/fake-claude",
+        ),
+        (
+            "crates/server/tests/fixtures/**",
+            "crates/server/tests/fixtures/ui_stream_golden.sse",
+        ),
+        (
+            "crates/plugin-host/src/commands.rs",
+            "crates/plugin-host/src/commands.rs",
+        ),
+        ("plugins/*/plugin.toml", "plugins/github/plugin.toml"),
+        ("plugins/**/*.svg", "plugins/github/icons/issues.svg"),
+    ];
+    let config = repo_config();
+    let patterns: BTreeSet<&str> = config.readers.iter().map(|(p, _)| p.as_str()).collect();
+    let sampled: BTreeSet<&str> = samples.iter().map(|(pattern, _)| *pattern).collect();
+    assert_eq!(patterns, sampled, "each reader has one sample file here");
+    for (pattern, readers) in &config.readers {
+        let Some((_, sample)) = samples.iter().find(|(p, _)| p == pattern) else {
+            panic!("no sample for {pattern}");
+        };
+        let selected = repo_selects(sample);
+        for reader in readers {
+            assert!(
+                selected.contains(reader),
+                "{sample} does not select {reader}: {selected:?}"
+            );
+        }
+    }
+    // The reads Cargo cannot see, each named.
+    assert!(repo_selects("docs/plugins.md").contains("smithagents-plugin-protocol"));
+    assert!(
+        repo_selects("crates/server/src/plugins/embedded/codex.toml")
+            .contains("smithagents-plugin-protocol")
+    );
+    assert!(repo_selects("plugins/workbrokr/plugin.toml").contains("smithagents-plugins-tool"));
+}
+
+#[test]
+fn this_repository_s_unknown_files_are_a_full_check_and_ignored_ones_select_nothing() {
+    for path in ["clippy.toml", "scripts/x.sh", "package.json"] {
+        assert_eq!(
+            repo_verdict(path),
+            Verdict::Full(FullReason::UnknownFile(PathBuf::from(path))),
+            "{path}"
+        );
+    }
+    for path in [
+        ".github/workflows/ci.yml",
+        ".superpowers/notes.txt",
+        ".changeset/a.md",
+        "apps/web/index.ts",
+        "platform/x/y.ts",
+        "README.md",
+        "docs/superpowers/plans/a-plan.md",
+    ] {
+        assert_eq!(repo_verdict(path), Verdict::Nothing, "{path}");
+    }
+}
+
+#[test]
+fn the_wasm_plugins_select_the_tool_that_packs_them() {
+    for plugin in ["fixture-wasm", "fixture-wasm-fs", "github-wasm"] {
+        let path = format!("plugins/{plugin}/src/lib.rs");
+        assert!(
+            repo_selects(&path).contains("smithagents-plugins-tool"),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_manifest_selects_the_crates_it_turns_a_feature_on_for() {
+    // `wasm-guest = ["smithagents-plugin-sdk/wasm-guest"]`: plugin-protocol's
+    // manifest changes how plugin-sdk builds.
+    assert!(repo_selects("crates/plugin-protocol/Cargo.toml").contains("smithagents-plugin-sdk"));
+    assert!(!repo_selects("crates/plugin-protocol/src/lib.rs").contains("smithagents-plugin-sdk"));
+    // `features = ["schema"]` on a dependency does too.
+    assert!(repo_selects("tools/contractgen/Cargo.toml").contains("smithagents-core"));
 }
