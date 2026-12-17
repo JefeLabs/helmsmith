@@ -6319,6 +6319,29 @@ async fn a_clone_s_place_holding_a_folder_that_is_not_a_repository_refuses_the_t
 }
 
 #[tokio::test]
+async fn a_clone_s_place_holding_one_empty_file_is_not_empty_and_refuses_the_turn() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    t.lose_clone("shop-api");
+    let place = t.other_clone_dir("shop-api");
+    std::fs::create_dir_all(&place).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(place.join("empty.txt"), "").unwrap_or_else(|e| panic!("{e}"));
+    let cloned = t.execs_with("clone"); // the making's
+    let refused = t
+        .before()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a folder holding an empty file was taken as empty"));
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes could not start this agent's sandbox: shop-api's folder inside the sandbox is not a repository."
+    );
+    assert_eq!(t.execs_with("clone"), cloned);
+    assert!(place.join("empty.txt").exists());
+    assert!(t.sbx.running().is_empty());
+    assert!(!t.other_state("shop-api").await.remade);
+}
+
+#[tokio::test]
 async fn an_empty_folder_at_a_clone_s_place_is_a_lost_clone_made_again() {
     let t = T::with_made_set(&["shop-api"]).await;
     let made = t.commit_inside_other("shop-api", "one");
