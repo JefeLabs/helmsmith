@@ -289,7 +289,7 @@ describe('startEffort', () => {
     const stacked = validateManifest({
       ...manifest,
       stack: { repos: { api: 'shop-api' } },
-      ports: { services: { ...manifest.ports.services, queue: { base: 43200 } } },
+      ports: { services: { ...manifest.ports.services, queue: { base: 47400 } } },
       services: {
         ...manifest.services,
         queue: { repo: 'api', start: 'true', stop: 'true', health: 'true' },
@@ -315,6 +315,32 @@ describe('startEffort', () => {
     } finally {
       g.cleanup();
     }
+  });
+
+  it('promote skips a service of another repository, and says so', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const stacked = validateManifest({
+      ...manifest,
+      stack: { repos: { api: 'shop-api' } },
+      ports: { services: { ...manifest.ports.services, queue: { base: 47400 } } },
+      services: {
+        ...manifest.services,
+        queue: { repo: 'api', start: 'true', stop: 'true', health: 'true' },
+      },
+    });
+    const ctx = { ...ctxFor(f), manifest: stacked };
+    // frontend starts no service, so the runner's only start below is promote's
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'frontend' });
+    expect(ctx.runner.calls).toEqual([]);
+
+    const r = await promoteEffort(ctx, { area: 'shop/cart', mode: 'fullstack' });
+    expect(ctx.runner.calls).toEqual(['start']);
+    expect(ctx.runner.onlyServices).toEqual(['backend', 'frontend']);
+    expect(r.startedServices).toEqual(['backend', 'frontend']);
+    expect(r.warnings).toContain(
+      'service "queue" runs in repository "api" (shop-api): `work stack up` starts it, an effort does not',
+    );
   });
 });
 
@@ -1508,6 +1534,36 @@ describe('work reset: a fresh database for an open fullstack effort', () => {
     expect(
       ctx.registry.leases({ effort: started.effort.id }).find((l) => l.kind === 'slot')?.pids,
     ).toEqual({ postgres: process.pid, backend: process.pid });
+    await finishEffort(ctx, { area: 'shop/cart' });
+  });
+
+  it('restarts only the services of its own repository', async () => {
+    const f = makeRepo();
+    cleanup = f.cleanup;
+    const runner = countingRunner();
+    const counting = runner.start;
+    runner.start = async (a) => {
+      runner.onlyServices = a.onlyServices;
+      return counting(a);
+    };
+    const db = withDb();
+    const stacked = validateManifest({
+      ...db,
+      stack: { repos: { api: 'shop-api' } },
+      ports: { services: { ...db.ports.services, queue: { base: 47400 } } },
+      services: {
+        ...db.services,
+        queue: { repo: 'api', start: 'true', stop: 'true', health: 'true' },
+      },
+    });
+    const ctx = { ...ctxFor(f, runner), manifest: stacked };
+    await startEffort(ctx, { area: 'shop/cart', type: 'feature', mode: 'fullstack' });
+    runner.onlyServices = undefined;
+
+    const r = await resetEffort(ctx, { area: 'shop/cart' });
+    expect(runner.calls).toEqual(['start', 'stop', 'start']);
+    expect(runner.onlyServices).toEqual(['postgres', 'backend', 'frontend']);
+    expect(r.seeded).toBe(true);
     await finishEffort(ctx, { area: 'shop/cart' });
   });
 
