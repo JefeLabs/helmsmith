@@ -124,6 +124,45 @@ fn files_and_changed_files_are_muted_in_a_container_or_any_sandbox() {
 }
 
 #[test]
+fn a_strands_box_agent_with_a_set_gets_its_panels() {
+    let set = Agent {
+        has_set: true,
+        ..sandboxed("Mars", Isolation::Worktree, SandboxKind::StrandsBox)
+    };
+    assert!(set.folder_is_readable());
+    let repo = repo_of(&set, true);
+    for tool in [AgentTool::Files, AgentTool::ChangedFiles] {
+        assert_eq!(
+            light(tool, &set, Some(&repo), false),
+            ToolLight::Bright,
+            "{tool:?}"
+        );
+    }
+    // Every other sandboxed agent keeps its panels muted.
+    let alone = Agent {
+        has_set: false,
+        ..set.clone()
+    };
+    let docker = Agent {
+        has_set: true,
+        ..sandboxed("Venus", Isolation::Worktree, SandboxKind::DockerSandboxes)
+    };
+    let in_place = Agent {
+        has_set: true,
+        ..sandboxed("Ceres", Isolation::Folder, SandboxKind::StrandsBox)
+    };
+    for agent in [&alone, &docker, &in_place] {
+        assert!(!agent.folder_is_readable(), "{}", agent.name);
+        assert_eq!(
+            light(AgentTool::Files, agent, Some(&repo), false),
+            ToolLight::Muted(UNAVAILABLE),
+            "{}",
+            agent.name
+        );
+    }
+}
+
+#[test]
 fn changed_files_is_muted_without_source_control() {
     let mercury = Agent {
         isolation: Isolation::Folder,

@@ -157,6 +157,18 @@ A boxed worktree agent's branch sits in a folder of its own (`agent/<hex8>/<name
 
 Closing a Strands Box agent removes its profile, and SmithAgents keeps the records: `Its chat tab closes and it leaves the list. Its worktree stays on disk. Its Strands Box profile is removed; SmithAgents keeps the records.`
 
+### Its box and the other repositories
+
+A worktree agent in Strands Box gets a working copy of every repository of its set on this computer, made as an agent with no sandbox gets them, by the same rules ([working copies of several repositories](isolation.md#working-copies-of-several-repositories)). Its box's project is the folder that holds the copies, one folder per repository, and its program runs there: its brief names each copy at `<name>/` and tells it to commit its work on the branch of each repository it changes. The box lets it commit on its own branch in each copy and change nothing else of the repositories: their other branches, their tags and their configuration stay unwritable.
+
+- Another repository whose git setup a box cannot share (sparse checkout, which turns on `extensions.worktreeConfig`, or branches not kept as files) is left out, and the agent's brief says so: `REPO was left out: its git setup (sparse checkout or reftable refs) cannot be shared into a box.` The agent's own repository refuses the agent instead, with 409 `repository_unusable`: `REPO cannot be worked on by a sandboxed agent: its configuration turns on extensions.worktreeConfig, which would let the agent change the repository's settings.` or `REPO cannot be worked on by a sandboxed agent: its branches are not kept as files, so the agent cannot be limited to its own.`
+- Each turn, the box is given the copies SmithAgents recorded when it made them, never what a copy's `.git` file says. When those records cannot be read, the turn does not start: `This agent's working copies could not be read, so its sandbox could not be limited to them. Close it and start a new agent.`
+- Once a Strands Box agent with copies has worked on an intent, a later start of that intent without a sandbox is refused with 409 `repository_unusable`: `This intent's working copies were worked on in a sandbox, so only a container or sandboxed agent can take them up. Make a new intent to work without one.`
+- A repository's own Claude Code settings (its `.claude/settings.json`, its `.claude/settings.local.json` and their deny rules) do not reach a Strands Box agent with copies of several repositories, whose program runs in the folder that holds them.
+- Files and Changed files browse its whole set, as they do for an agent with no sandbox. The daemon's git trusts nothing in the copies that the agent could have written: it takes each copy's git folders from SmithAgents' records, reads no attributes (so no filter, diff driver or text conversion runs) and fetches nothing. A copy whose `.git` file no longer names the git folder its record holds, or whose git the daemon cannot read that way, shows `This working copy could not be read.`, and Files does not open its folder.
+
+Files and Changed files stay unavailable for a Strands Box agent in a folder and for one made before this version.
+
 ## Secrets and sign-ins
 
 **Settings → Agent defaults → Sandbox** ends with `Secrets for sandboxed agents`: each variable of the agent's environment, with its way in:

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use serde_json::json;
-use smithagents_core::agent::{Agent, Repo};
+use smithagents_core::agent::{Agent, Isolation, Repo};
 use smithagents_core::ids::{AgentId, WorkSessionId, WorkingCopyId};
 use smithagents_core::sandbox::{AgentSandbox, BoxPolicy, SandboxKind};
 use smithagents_server::copy_settings::{copy_local_settings, LocalCopy};
@@ -39,12 +39,25 @@ struct Fx {
 }
 
 async fn fx() -> Fx {
-    fx_with(|_| {}).await
+    fx_made(None).await
 }
 
-/// [`fx`], with `edit` given the two rows before they are stored (shop-web's, then
+/// [`fx`], its agent a Strands Box worktree agent when `boxed` is given: shop-web's row
+/// (first) and shop-api's (second) keep the entry its copy has in its repository's git folder
+/// where `boxed` says `true`, as a Strands Box set agent's rows hold it, and name none where
+/// it says `false`.
+async fn fx_made(boxed: Option<[bool; 2]>) -> Fx {
+    fx_with(boxed, |_| {}).await
+}
+
+/// [`fx_made`] with a Strands Box agent and `entries`.
+async fn fx_boxed(entries: [bool; 2]) -> Fx {
+    fx_made(Some(entries)).await
+}
+
+/// [`fx_made`], with `edit` given the two rows before they are stored (shop-web's, then
 /// shop-api's).
-async fn fx_with(edit: impl FnOnce(&mut [NewCopy])) -> Fx {
+async fn fx_with(boxed: Option<[bool; 2]>, edit: impl FnOnce(&mut [NewCopy])) -> Fx {
     common::sets::daemon_git();
     let world = World::new().await;
     let session = WorkSessionId::new();
@@ -54,12 +67,24 @@ async fn fx_with(edit: impl FnOnce(&mut [NewCopy])) -> Fx {
     let (web, web_row) = copy_of(&world, &worktree, "shop-web", 0).await;
     let (_, api_row) = copy_of(&world, &worktree, "shop-api", 1).await;
     let mut rows = [web_row, api_row];
+    if let Some(entries) = boxed {
+        for (row, kept) in rows.iter_mut().zip(entries) {
+            if !kept {
+                row.git_entry = None;
+            }
+        }
+    }
     edit(&mut rows);
     let (web_copy, api_copy) = (worktree.join("shop-web"), worktree.join("shop-api"));
     let agent = Agent {
         has_set: true,
         work_session_id: Some(session),
         worktree_path: worktree.clone(),
+        isolation: Isolation::Worktree,
+        sandbox: boxed.map(|_| AgentSandbox {
+            provider: SandboxKind::StrandsBox,
+            policy: Some(BoxPolicy::Locked),
+        }),
         ..agent_row(&web, None)
     };
     world
@@ -1046,7 +1071,7 @@ async fn a_file_remote_s_upload_command_is_refused_by_the_empty_allow_list() {
 #[tokio::test]
 async fn a_guarded_copy_whose_row_names_no_entry_is_unreadable() {
     let fx = guarded(
-        fx_with(|rows| {
+        fx_with(None, |rows| {
             rows[1].git_entry = None;
         })
         .await,
@@ -1134,7 +1159,7 @@ async fn a_clean_copy_answers_the_same_guarded_and_trusted() {
 #[tokio::test]
 async fn a_copy_counted_from_its_head_answers_the_same_guarded_and_trusted() {
     // shop-api's base names nothing there: its changes are counted from its `HEAD`.
-    let fx = fx_with(|rows| {
+    let fx = fx_with(None, |rows| {
         rows[1].base = "gone".into();
     })
     .await;
@@ -1142,4 +1167,81 @@ async fn a_copy_counted_from_its_head_answers_the_same_guarded_and_trusted() {
     write(&fx.web_copy, "a.txt", "changed\n");
 
     the_same_guarded_and_trusted(fx, &["shop-api"]).await;
+}
+
+// ----------------------------------------------------------- a Strands Box agent's own panels
+
+#[tokio::test]
+async fn a_strands_box_agent_s_files_and_changes_browse_its_whole_set() {
+    let fx = fx_boxed([true, true]).await;
+    write(&fx.api_copy, "new.txt", "x");
+
+    let (status, body) = fx.world.get(&files(fx.agent.id, "")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(names(&body), ["shop-api", "shop-web"]);
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][1]["name"], "shop-api");
+    assert_eq!(paths_of(&body["copies"][1]), ["new.txt"]);
+}
+
+#[tokio::test]
+async fn a_rewritten_git_file_in_a_boxed_copy_is_never_followed() {
+    let fx = fx_boxed([true, true]).await;
+    // A repository the agent made, holding a file of its own committed, and shop-api's `.git`
+    // file pointed at it: read through it, shop-api would list that file as deleted.
+    let decoy = fx.world.folder("decoy");
+    write(&decoy, "decoy-only.txt", "x");
+    fx.world.commit_all(&decoy);
+    write(
+        &fx.api_copy,
+        ".git",
+        format!("gitdir: {}\n", decoy.join(".git").display()),
+    );
+    write(&fx.api_copy, "new.txt", "x");
+
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.to_string().contains("decoy-only.txt"), "{body}");
+    // Its `.git` names another git folder than its row's entry: what the agent sees is not
+    // what the record holds, so the copy is not read, and shop-web still is.
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+}
+
+#[tokio::test]
+async fn a_boxed_row_with_no_entry_is_unreadable() {
+    // shop-api's row stored with no entry.
+    let fx = fx_boxed([true, false]).await;
+    write(&fx.api_copy, "new.txt", "x");
+
+    let (status, body) = fx.world.get(&changes(fx.agent.id)).await;
+
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["copies"][1]["state"], "unreadable", "{body}");
+    assert_eq!(states(&body), web_read_and_api("unreadable"), "{body}");
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_agent_s_panels_stay_unavailable() {
+    let fx = fx().await;
+    let docker = Agent {
+        id: AgentId::new(),
+        sandbox: Some(AgentSandbox {
+            provider: SandboxKind::DockerSandboxes,
+            policy: None,
+        }),
+        ..fx.agent.clone()
+    };
+    fx.world
+        .store
+        .insert_agent(&docker)
+        .await
+        .unwrap_or_else(|e| panic!("the Docker Sandboxes agent was not stored: {e:?}"));
+    for uri in [files(docker.id, ""), changes(docker.id)] {
+        assert_eq!(
+            refusal(fx.world.get(&uri).await),
+            (409, "agent_files_unavailable".to_owned())
+        );
+    }
 }

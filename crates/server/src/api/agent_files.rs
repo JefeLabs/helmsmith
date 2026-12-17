@@ -207,8 +207,10 @@ async fn own_copy(s: &AppState, agent: &Agent, repo: &Repo) -> Result<CopyToRead
 }
 
 /// Open agent `id`, whose folder the daemon reads, and its repository: an unknown agent is
-/// 404 `agent_not_found`, a closed one 409 `agent_closed`, one in a container or a sandbox
-/// 409 `agent_files_unavailable`.
+/// 404 `agent_not_found`, a closed one 409 `agent_closed`, one whose folder the daemon does
+/// not read ([`Agent::folder_is_readable`]: one in a container, or in a sandbox unless it is
+/// a Strands Box worktree agent with a set) 409 `agent_files_unavailable`. A Strands Box
+/// agent's own row guards its unit ([`guarded_unit`]), so its copies are read `Guarded`.
 async fn readable_agent(s: &AppState, id: &str) -> Result<(Agent, Repo), ApiError> {
     let id = agent_id(id)?;
     let agent = s.service.open_agent(id).await?;

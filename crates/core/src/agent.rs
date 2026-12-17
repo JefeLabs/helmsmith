@@ -225,11 +225,20 @@ impl Agent {
         }
     }
 
-    /// Whether the daemon reads the agent's folder for its tools: false for a `container`
-    /// agent and for an agent in any sandbox, a Strands Box one included (its folder is on
-    /// this computer, [`Agent::works_on_host`]), true for every other.
+    /// Whether the daemon reads the agent's folder for its tools: true for an agent in no
+    /// container and no sandbox, and for a Strands Box `worktree` agent with a set, whose
+    /// copies are on this computer and recorded one by one, so the daemon's git reads them
+    /// from its records and trusts nothing in them; false for every other, a `container`
+    /// agent, any Docker Sandboxes one, and a Strands Box one with no set or in a folder.
     pub fn folder_is_readable(&self) -> bool {
-        self.isolation != Isolation::Container && self.sandbox.is_none()
+        match (self.isolation, self.sandbox) {
+            (Isolation::Container, _) => false,
+            (_, None) => true,
+            (Isolation::Worktree, Some(sandbox)) => {
+                self.has_set && sandbox.provider == SandboxKind::StrandsBox
+            }
+            (Isolation::Folder, Some(_)) => false,
+        }
     }
 
     /// The folders of its copies (`worktree_path` joined with each name) for
@@ -839,7 +848,7 @@ mod tests {
     }
 
     #[test]
-    fn folder_is_readable_is_false_in_a_container_and_in_any_sandbox() {
+    fn folder_is_readable_is_false_in_a_container_and_in_a_sandbox_but_a_strands_box_set() {
         let ds = Some(AgentSandbox {
             provider: SandboxKind::DockerSandboxes,
             policy: None,
@@ -848,24 +857,32 @@ mod tests {
             provider: SandboxKind::StrandsBox,
             policy: Some(BoxPolicy::Scoped),
         });
-        for (isolation, sandbox, readable) in [
-            (Isolation::Folder, None, true),
-            (Isolation::Worktree, None, true),
-            (Isolation::Container, None, false),
-            (Isolation::Worktree, ds, false),
-            (Isolation::Folder, ds, false),
-            (Isolation::Worktree, sb, false),
-            (Isolation::Folder, sb, false),
+        for (isolation, sandbox, has_set, readable) in [
+            (Isolation::Folder, None, false, true),
+            (Isolation::Worktree, None, false, true),
+            (Isolation::Worktree, None, true, true),
+            (Isolation::Container, None, false, false),
+            (Isolation::Container, None, true, false),
+            (Isolation::Worktree, ds, false, false),
+            (Isolation::Worktree, ds, true, false),
+            (Isolation::Folder, ds, false, false),
+            (Isolation::Worktree, sb, false, false),
+            (Isolation::Folder, sb, false, false),
+            (Isolation::Folder, sb, true, false),
+            // A Strands Box worktree agent with a set: its copies are on this computer, and
+            // the daemon reads them guarded.
+            (Isolation::Worktree, sb, true, true),
         ] {
             let agent = Agent {
                 isolation,
                 sandbox,
+                has_set,
                 ..agent(Some("agent/earth"))
             };
             assert_eq!(
                 agent.folder_is_readable(),
                 readable,
-                "{isolation:?} {sandbox:?}"
+                "{isolation:?} {sandbox:?} {has_set}"
             );
         }
     }
