@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::back::{CLEAN_AGAIN_AFTER, CLEAN_AGAIN_FOR, STOPPING_STOP_FOR};
-use super::close::UNDELIVERED_FOR;
+use super::close::{ASKED_CALL_FOR, UNDELIVERED_FOR};
 use super::others::BUNDLE_MAX;
 use super::runner::SBX_CALL_FOR;
 use crate::limits::MachineProbe;
@@ -82,10 +82,14 @@ pub struct SbxConfig {
     /// less where they time it.
     pub undelivered_for: Duration,
     /// The most one call inside the sandbox has in the close's question,
-    /// within what is left of `undelivered_for`: `SBX_CALL_FOR` (30 s) in
-    /// production, so there only the question's deadline cuts it. Tests give
-    /// less.
+    /// within what is left of `undelivered_for`: `close::ASKED_CALL_FOR`
+    /// (10 s) in production. Tests give less.
     pub asked_call_for: Duration,
+    /// The most one git call inside another repository's clone has outside
+    /// the close's own question (the way back's read of its branch, the
+    /// questions about its place): `SBX_CALL_FOR` (30 s) in production.
+    /// Tests give less.
+    pub others_call_for: Duration,
     /// How long after a turn whose clearing up was refused it is tried again:
     /// `back::CLEAN_AGAIN_AFTER` (15 s) in production.
     pub clean_again_after: Duration,
@@ -120,7 +124,8 @@ impl SbxConfig {
             stopping_for: AFTER_TURN_WHEN_STOPPING.saturating_sub(STOPPING_MARGIN),
             stopping_stop_for: STOPPING_STOP_FOR,
             undelivered_for: UNDELIVERED_FOR,
-            asked_call_for: SBX_CALL_FOR,
+            asked_call_for: ASKED_CALL_FOR,
+            others_call_for: SBX_CALL_FOR,
             clean_again_after: CLEAN_AGAIN_AFTER,
             clean_again_for: CLEAN_AGAIN_FOR,
             bundle_max: BUNDLE_MAX,

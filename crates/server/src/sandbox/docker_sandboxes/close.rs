@@ -34,6 +34,10 @@ use crate::sandbox::{Undelivered, CANNOT_ASK};
 /// All the close's question has, the waits for a repository's lock included.
 pub const UNDELIVERED_FOR: Duration = Duration::from_secs(20);
 
+/// The most one call inside the sandbox has in the close's question, within
+/// what is left of [`UNDELIVERED_FOR`].
+pub const ASKED_CALL_FOR: Duration = Duration::from_secs(10);
+
 /// The most of `git status --porcelain` that is kept: only whether it said
 /// anything is read.
 const STATUS_MAX: usize = 1024 * 1024;
@@ -48,7 +52,15 @@ pub const HELD_UNCOMMITTED: &str = "This agent's sandbox holds changes that are 
 /// they are kept here under the sandbox's `name`.
 #[must_use]
 pub fn held_commits(branch: &str, name: &str) -> String {
-    format!("This agent's sandbox holds commits that are not on this computer's {branch}. They are under refs/sandboxes/{name}/{branch} until the agent is closed. Close it and discard them only if you do not need them.")
+    held_commits_at(branch, &format!("refs/sandboxes/{name}/{branch}"))
+}
+
+/// [`held_commits`], the commits being under the ref `reference` (one the
+/// way back kept, `refs/sandboxes/<name>/kept/<n>/<branch>`, or the waiting
+/// ref itself).
+#[must_use]
+pub fn held_commits_at(branch: &str, reference: &str) -> String {
+    format!("This agent's sandbox holds commits that are not on this computer's {branch}. They are under {reference} until the agent is closed. Close it and discard them only if you do not need them.")
 }
 
 /// Said when the sandbox holds commits this computer's `branch` lacks and
@@ -69,7 +81,14 @@ pub fn held_uncommitted_in(repo: &str) -> String {
 /// whose ref is in that repository.
 #[must_use]
 pub fn held_commits_in(branch: &str, repo: &str, name: &str) -> String {
-    format!("This agent's sandbox holds commits in {repo} that are not on this computer's {branch}. They are under refs/sandboxes/{name}/{branch} there until the agent is closed. Close it and discard them only if you do not need them.")
+    held_commits_in_at(branch, repo, &format!("refs/sandboxes/{name}/{branch}"))
+}
+
+/// [`held_commits_in`], the commits being under the ref `reference` of that
+/// repository ([`held_commits_at`]).
+#[must_use]
+pub fn held_commits_in_at(branch: &str, repo: &str, reference: &str) -> String {
+    format!("This agent's sandbox holds commits in {repo} that are not on this computer's {branch}. They are under {reference} there until the agent is closed. Close it and discard them only if you do not need them.")
 }
 
 /// [`held_not_copied`] for the copy `repo` of another repository of the set.
@@ -118,11 +137,11 @@ impl Asked {
         })
     }
 
-    /// Commits the branch lacks, kept under the sandbox `name`'s ref.
-    fn commits(&self, name: &str) -> Undelivered {
+    /// Commits the branch lacks, kept under the ref `reference`.
+    fn commits_at(&self, reference: &str) -> Undelivered {
         Undelivered::Held(match &self.copy {
-            None => held_commits(&self.branch, name),
-            Some(copy) => held_commits_in(&self.branch, copy, name),
+            None => held_commits_at(&self.branch, reference),
+            Some(copy) => held_commits_in_at(&self.branch, copy, reference),
         })
     }
 
@@ -198,26 +217,26 @@ async fn asked_of_every_ref(config: &SbxConfig, name: &str, order: &[Asked]) -> 
 }
 
 /// What only the refs fetched into `asked`'s repository from the sandbox
-/// `name` hold of its branch: commits when `refs/sandboxes/<name>/<branch>`
-/// is neither the branch's commit nor one of its ancestors.
+/// `name` hold of its branch: commits when any ref under
+/// `refs/sandboxes/<name>/` (the waiting ref, and each one a way back kept
+/// rather than rewind it) is neither the branch's commit nor one of its
+/// ancestors. The first such ref, in git's order, is named.
 async fn asked_of_the_refs(config: &SbxConfig, asked: &Asked, name: &str) -> Undelivered {
     let env = config.env.call_env(&[]);
     let Ok(host) = HostGit::open(&asked.repository, Some(env.as_slice())).await else {
         return cannot_ask();
     };
-    let branch = asked.branch.as_str();
-    match host
-        .ref_commit(&format!("refs/sandboxes/{name}/{branch}"))
-        .await
-    {
-        Ok(None) => Undelivered::Nothing,
-        Ok(Some(tip)) => match host.is_on_branch(&tip, branch).await {
-            Ok(true) => Undelivered::Nothing,
-            Ok(false) => asked.commits(name),
-            Err(_) => cannot_ask(),
-        },
-        Err(_) => cannot_ask(),
+    let Ok(refs) = host.refs_of_sandbox(name).await else {
+        return cannot_ask();
+    };
+    for (reference, commit) in &refs {
+        match host.is_on_branch(commit, &asked.branch).await {
+            Ok(true) => {}
+            Ok(false) => return asked.commits_at(reference),
+            Err(_) => return cannot_ask(),
+        }
     }
+    Undelivered::Nothing
 }
 
 /// What is left before `until` for one call inside, at most `most`; `None`
@@ -232,12 +251,16 @@ fn left_for_a_call(until: Instant, most: Duration) -> Option<Duration> {
 /// holds decides:
 /// - changes that are not committed (`git status --porcelain`);
 /// - a head, or a tip of its branch inside, whose commits that repository's
-///   branch here lacks (both read by one `git rev-parse`);
-/// - a way back that failed at this close (`not_copied`);
-/// - its waiting ref ([`asked_of_the_refs`]).
+///   branch here lacks (both read by one `git rev-parse`): commits under the
+///   ref that holds that commit, else commits not copied;
+/// - its refs ([`asked_of_the_refs`]).
 ///
-/// Another repository's clone that is gone answers from its refs. Each call
-/// inside has what is left before `until`, at most
+/// A way back that failed at this close (`not_copied`) holds the copy only
+/// when one of these holds or a read inside failed: when the copy was read
+/// and shows nothing beyond this computer's branch, the branch holds nothing
+/// to copy. Another repository's clone whose place is verifiably absent
+/// ([`clone_is_gone`]) answers from its refs; one there that cannot be read
+/// cannot ask. Each call inside has what is left before `until`, at most
 /// [`SbxConfig::asked_call_for`]; one with nothing left is not made, and one
 /// that is cut cannot ask.
 async fn asked_inside(
@@ -283,15 +306,15 @@ async fn asked_inside(
         return cannot_ask();
     }
     match held_by_the_commits(config, asked, name, &commits).await {
-        Undelivered::Nothing if not_copied => asked.not_copied(),
         Undelivered::Nothing => asked_of_the_refs(config, asked, name).await,
         held => held,
     }
 }
 
 /// Whether any of `commits` (read inside the copy of `asked`) is one that
-/// repository's branch here lacks: its commits, when the sandbox `name`'s
-/// ref is at it, else commits that could not be copied.
+/// repository's branch here lacks: its commits, under the first ref of the
+/// sandbox `name` at it (the waiting ref first), else commits that could not
+/// be copied.
 async fn held_by_the_commits(
     config: &SbxConfig,
     asked: &Asked,
@@ -307,11 +330,18 @@ async fn held_by_the_commits(
         match host.is_on_branch(commit, branch).await {
             Ok(true) => {}
             Ok(false) => {
+                let Ok(refs) = host.refs_of_sandbox(name).await else {
+                    return cannot_ask();
+                };
                 let ours = format!("refs/sandboxes/{name}/{branch}");
-                return match host.ref_commit(&ours).await {
-                    Ok(Some(copied)) if copied == *commit => asked.commits(name),
-                    Ok(_) => asked.not_copied(),
-                    Err(_) => cannot_ask(),
+                let at = |(_, copied): &&(String, String)| copied.as_str() == *commit;
+                let waiting = refs
+                    .iter()
+                    .filter(at)
+                    .find(|(reference, _)| *reference == ours);
+                return match waiting.or_else(|| refs.iter().find(at)) {
+                    Some((reference, _)) => asked.commits_at(reference),
+                    None => asked.not_copied(),
                 };
             }
             Err(_) => return cannot_ask(),
@@ -374,7 +404,8 @@ async fn ask(
         _ => return cannot_ask(),
     }
     // What the ways back say is not said: the answer says what is held. A
-    // way back that failed holds its repository.
+    // way back that failed holds its repository when its copy cannot vouch
+    // for it (`asked_inside`).
     let (own, _) = bring_back(file, config, locks, paths, id, state, false).await;
     let others = bring_back_others_at_close(file, config, locks, paths, id, state).await;
     let brought: Vec<Brought> = std::iter::once(own).chain(others).collect();
@@ -395,29 +426,33 @@ async fn ask(
 /// (`bring_back_others_at_close`: no sentence said, each `remade` kept),
 /// then each copy asked (`asked_inside`), the agent's own first, against
 /// that repository's branch on this computer: its changes that are not
-/// committed, its head and its branch's tip inside, a way back that failed,
-/// and its waiting ref. The first copy that holds work decides the answer;
-/// the agent's own says today's sentences and another names its copy. The
-/// sandbox is always stopped again when the question started it. A sandbox
-/// sbx no longer has is answered from the refs fetched from it, in every
-/// repository in the same order. A file that is missing, does not read or
-/// names another sandbox, a step that fails, and a time-out, all give
-/// [`CANNOT_ASK`]; a folder agent holds nothing, and no call is made for it.
+/// committed, its head and its branch's tip inside, and every ref under
+/// `refs/sandboxes/<name>/` there (no way back rewinds one: it keeps what it
+/// would rewind). A way back that failed holds only a copy that cannot vouch
+/// for it. The first copy that holds work decides the answer; the agent's own
+/// says today's sentences and another names its copy. The sandbox is always
+/// stopped again when the question started it. A sandbox sbx no longer has is
+/// answered from the refs fetched from it, in every repository in the same
+/// order. A file that is missing, does not read or names another sandbox, a
+/// step that fails, and a time-out, all give [`CANNOT_ASK`]; a folder agent
+/// holds nothing, and no call is made for it. Other branches, stashes and
+/// tags inside are not asked about.
 ///
 /// One deadline bounds it all: now plus [`SbxConfig::undelivered_for`] (20 s
 /// in production). Each step is given what is left of it (the repository
 /// lock's wait, the start's call, each call inside, which also has at most
-/// [`SbxConfig::asked_call_for`]), the ways back are cut by it, and a step
-/// with nothing left is not made: the question answers [`CANNOT_ASK`] having
-/// started and stopped nothing it has not made. The one exception is the stop of a sandbox the question
-/// started: it is never skipped for lack of time, and, as nothing is shutting
-/// down, it is an ordinary sbx call: it is given what is left of the deadline
-/// or [`SBX_CALL_FOR`] (30 s), whichever is more, for its wait for the
+/// [`SbxConfig::asked_call_for`]: 10 s in production), the ways back are cut
+/// by it, and a step with nothing left is not made: the question answers
+/// [`CANNOT_ASK`] having started and stopped nothing it has not made. The one
+/// exception is the stop of a sandbox the question started: it is never
+/// skipped for lack of time, and, as nothing is shutting down, it is an
+/// ordinary sbx call: it is given what is left of the deadline or
+/// [`SBX_CALL_FOR`] (30 s), whichever is more, for its wait for the
 /// repository's lock and its call together. So the longest a close waits for
 /// this answer is `undelivered_for` plus `SBX_CALL_FOR`: 50 s in production.
 /// A start the question's own bound cuts counts as a start (only an exit sbx
-/// answered says it did not), so it is stopped too. A stop that is not made is
-/// logged by agent id and left to the sweep.
+/// answered says it did not), so it is stopped too. A stop that is not made
+/// is logged by agent id and left to the sweep.
 pub async fn undelivered(
     file: &Path,
     config: &SbxConfig,

@@ -65,6 +65,7 @@ pub const SAID_CANNOT_TELL_IN: &str = "SmithAgents cannot tell where it last lef
 
 pub(super) const BUSY: &str = "its repository was busy";
 pub(super) const FETCH_FAILED: &str = "the fetch from the sandbox failed";
+const NOT_KEPT: &str = "the commits already waiting on this computer could not be kept first";
 const START_FAILED: &str = "its sandbox could not be started";
 const GIT_FOLDER_UNREAD: &str = "the repository's git folder could not be read";
 const ADDRESS_UNASKED: &str = "git could not ask for the sandbox's address";
@@ -410,6 +411,51 @@ impl Way<'_> {
         }
     }
 
+    /// Before a fetch into this way's waiting ref
+    /// (`refs/sandboxes/<name>/<branch>`): the commit it holds, kept first
+    /// under `refs/sandboxes/<name>/kept/<n>/<branch>` ([`HostGit::keep_ref`])
+    /// so that no fetch rewinds it away, with that ref; `None` when there is
+    /// no waiting ref. The line that says why not.
+    pub(super) async fn keep_waiting(
+        &self,
+        host: &HostGit,
+    ) -> Result<Option<(String, String)>, &'static str> {
+        let ours = format!("refs/sandboxes/{}/{}", self.name, self.branch);
+        match host.ref_commit(&ours).await {
+            Ok(None) => Ok(None),
+            Ok(Some(commit)) => match host.keep_ref(&self.name, &self.branch, &commit).await {
+                Ok(kept) => Ok(Some((kept, commit))),
+                Err(_) => Err(NOT_KEPT),
+            },
+            Err(_) => Err(NOT_KEPT),
+        }
+    }
+
+    /// After the fetch, whatever it did: the ref [`Way::keep_waiting`] made
+    /// is deleted again when the waiting ref still reaches its commit (the
+    /// fetch moved it on, or left it), so only a commit a fetch rewound away
+    /// stays kept. A ref that cannot be deleted stays, which loses nothing.
+    pub(super) async fn drop_kept_if_reached(
+        &self,
+        host: &HostGit,
+        kept: Option<(String, String)>,
+    ) {
+        let Some((reference, commit)) = kept else {
+            return;
+        };
+        let ours = format!("refs/sandboxes/{}/{}", self.name, self.branch);
+        let reached = match host.ref_commit(&ours).await {
+            Ok(Some(now)) => {
+                now == commit || host.is_ancestor(&commit, &now).await.unwrap_or(false)
+            }
+            _ => false,
+        };
+        if reached {
+            // A kept ref left behind holds a commit the waiting ref reaches.
+            let _ = host.delete_kept_at(&reference, &commit).await;
+        }
+    }
+
     /// The commit of the sandbox's branch, fetched; when the first fetch
     /// fails and `start_if_stopped`, after one start of the sandbox. The line
     /// that says why not: the start's, when it failed, else the fetch's.
@@ -544,9 +590,16 @@ pub async fn bring_back(
     };
     let outcome = match way.open(&repository).await {
         Err(line) => way.not_copied(&line),
-        Ok((host, words)) => match way.fetch(&host, &words, start_if_stopped).await {
+        Ok((host, words)) => match way.keep_waiting(&host).await {
             Err(line) => way.not_copied(line),
-            Ok(fetched) => way.move_to(&host, state, Whose::Own, fetched).await,
+            Ok(kept) => {
+                let fetched = way.fetch(&host, &words, start_if_stopped).await;
+                way.drop_kept_if_reached(&host, kept).await;
+                match fetched {
+                    Err(line) => way.not_copied(line),
+                    Ok(fetched) => way.move_to(&host, state, Whose::Own, fetched).await,
+                }
+            }
         },
     };
     drop(held);
@@ -947,6 +1000,10 @@ mod tests {
         assert_eq!(BRANCH_UNREAD, "git could not read this computer's branch");
         assert_eq!(FETCH_FAILED, "the fetch from the sandbox failed");
         assert_eq!(START_FAILED, "its sandbox could not be started");
+        assert_eq!(
+            NOT_KEPT,
+            "the commits already waiting on this computer could not be kept first"
+        );
     }
 
     #[test]

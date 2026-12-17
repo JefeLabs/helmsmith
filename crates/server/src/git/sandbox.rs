@@ -329,6 +329,115 @@ impl HostGit {
         Ok(deleted)
     }
 
+    /// Each ref under `refs/sandboxes/<sandbox>/`, with its commit, in git's
+    /// order: `for-each-ref --format=%(objectname) %(refname) <that prefix>`,
+    /// of which only the refs under it count.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for a `sandbox` that is not a sandbox's
+    /// name (git is not run); git's failure.
+    pub async fn refs_of_sandbox(&self, sandbox: &str) -> Result<Vec<(String, String)>, GitError> {
+        if !is_sandbox_name(sandbox) {
+            return Err(GitError::UnsafeArgument);
+        }
+        let prefix = format!("refs/sandboxes/{sandbox}/");
+        let ran = self
+            .ran(&["for-each-ref", "--format=%(objectname) %(refname)", &prefix])
+            .await?;
+        ran.ok()?;
+        Ok(ran
+            .stdout_text()
+            .lines()
+            .filter_map(|line| {
+                let (commit, reference) = line.split_once(' ')?;
+                (reference.starts_with(&prefix) && is_commit_id(commit))
+                    .then(|| (reference.to_owned(), commit.to_owned()))
+            })
+            .collect())
+    }
+
+    /// Keeps `commit` (a full commit id) under
+    /// `refs/sandboxes/<sandbox>/kept/<n>/<branch>`, `<n>` one more than the
+    /// highest number kept for `branch` (1 for the first): `update-ref -m
+    /// "smithagents: a waiting commit kept" <ref> <commit> <the zero id>`,
+    /// which makes the ref only while there is none. Gives the ref.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] (git is not run) for a `sandbox` that is
+    /// not a sandbox's name, a `commit` that is not a full commit id, or a
+    /// `branch` the rules refuse, that could be part of a refspec, or that is
+    /// `kept` or starts with `kept/` (its waiting ref would sit among the kept
+    /// ones); git's failure, as when the ref was made meanwhile.
+    pub async fn keep_ref(
+        &self,
+        sandbox: &str,
+        branch: &str,
+        commit: &str,
+    ) -> Result<String, GitError> {
+        let in_a_refspec = |c: char| matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~');
+        let among_kept = branch == "kept" || branch.starts_with("kept/");
+        let usable = is_commit_id(commit) && !commit.bytes().all(|b| b == b'0');
+        if !is_sandbox_name(sandbox)
+            || branch_name_refused(branch)
+            || branch.contains(in_a_refspec)
+            || among_kept
+            || !usable
+        {
+            return Err(GitError::UnsafeArgument);
+        }
+        let kept = format!("refs/sandboxes/{sandbox}/kept/");
+        let highest = self
+            .refs_of_sandbox(sandbox)
+            .await?
+            .iter()
+            .filter_map(|(reference, _)| {
+                let (number, rest) = reference.strip_prefix(&kept)?.split_once('/')?;
+                (rest == branch).then(|| number.parse::<u64>().ok())?
+            })
+            .max()
+            .unwrap_or(0);
+        let reference = format!("{kept}{}/{branch}", highest.saturating_add(1));
+        let none = "0".repeat(commit.len());
+        self.ran(&[
+            "update-ref",
+            "-m",
+            "smithagents: a waiting commit kept",
+            &reference,
+            commit,
+            &none,
+        ])
+        .await?
+        .ok()?;
+        Ok(reference)
+    }
+
+    /// Deletes `reference`, a ref [`HostGit::keep_ref`] made (under
+    /// `refs/sandboxes/<a sandbox's name>/kept/`), only while it is at
+    /// `commit`: `update-ref -d <reference> <commit>`.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for any other ref or a `commit` that is
+    /// not a full commit id (git is not run); [`GitError::Failed`] when the
+    /// ref is not at `commit`.
+    pub async fn delete_kept_at(&self, reference: &str, commit: &str) -> Result<(), GitError> {
+        let in_a_refspec = |c: char| matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~');
+        let kept = reference
+            .strip_prefix("refs/sandboxes/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(sandbox, rest)| {
+                is_sandbox_name(sandbox)
+                    && rest.starts_with("kept/")
+                    && !rest.contains(in_a_refspec)
+            });
+        let usable = is_commit_id(commit) && !commit.bytes().all(|b| b == b'0');
+        if !kept || !usable {
+            return Err(GitError::UnsafeArgument);
+        }
+        self.ran(&["update-ref", "-d", reference, commit])
+            .await?
+            .ok()
+    }
+
     /// Whether git takes the address `/sandbox/<sandbox>` as it is: `ls-remote
     /// --upload-pack=<upload_pack> --get-url /sandbox/<sandbox>` prints the
     /// address after the repository's `url.<base>.insteadOf` settings, and
@@ -1533,6 +1642,97 @@ mod tests {
         })
         .await;
         assert!(matches!(again, Ok(0)), "{again:?}");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_commit_is_kept_under_the_next_number_and_dropped_only_at_it() {
+        let tmp = tmp();
+        let repo = repo(&tmp, "alpha");
+        let first = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "--allow-empty", "-m", "two"]);
+        let second = git(&repo, &["rev-parse", "HEAD"]);
+        let mine = "sa-b54ddc-0123456789ab";
+        let other = "sa-b54ddc-000000000001";
+        git(
+            &repo,
+            &[
+                "update-ref",
+                &format!("refs/sandboxes/{other}/kept/7/agent/x"),
+                &first,
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "update-ref",
+                &format!("refs/sandboxes/{mine}/kept/4/agent/y"),
+                &first,
+            ],
+        );
+        let host = HostGit::open(&repo, None)
+            .await
+            .unwrap_or_else(|e| panic!("not opened: {e:?}"));
+        let kept = |n: u32| format!("refs/sandboxes/{mine}/kept/{n}/agent/x");
+        // Numbers count per sandbox and per branch.
+        assert_eq!(
+            host.keep_ref(mine, "agent/x", &first).await.ok(),
+            Some(kept(1))
+        );
+        assert_eq!(
+            host.keep_ref(mine, "agent/x", &second).await.ok(),
+            Some(kept(2))
+        );
+        let listed = host
+            .refs_of_sandbox(mine)
+            .await
+            .unwrap_or_else(|e| panic!("not listed: {e:?}"));
+        assert_eq!(
+            listed,
+            [
+                (kept(1), first.clone()),
+                (kept(2), second.clone()),
+                (
+                    format!("refs/sandboxes/{mine}/kept/4/agent/y"),
+                    first.clone()
+                ),
+            ]
+        );
+        // Deleted only while at the commit given.
+        assert!(host.delete_kept_at(&kept(1), &second).await.is_err());
+        assert!(host.delete_kept_at(&kept(1), &first).await.is_ok());
+        assert_eq!(
+            host.refs_of_sandbox(mine).await.map(|refs| refs.len()).ok(),
+            Some(2)
+        );
+        // Refused before git runs.
+        for (sandbox, branch, commit) in [
+            ("main", "agent/x", first.as_str()),
+            (mine, "kept", first.as_str()),
+            (mine, "kept/1/agent/x", first.as_str()),
+            (mine, "a:b", first.as_str()),
+            (mine, "agent/x", "HEAD"),
+        ] {
+            assert!(
+                matches!(
+                    host.keep_ref(sandbox, branch, commit).await,
+                    Err(GitError::UnsafeArgument)
+                ),
+                "{sandbox} {branch} {commit}"
+            );
+        }
+        for reference in [
+            format!("refs/sandboxes/{mine}/agent/x"),
+            "refs/heads/main".to_owned(),
+            format!("refs/sandboxes/{mine}/kept/2/a:b"),
+        ] {
+            assert!(
+                matches!(
+                    host.delete_kept_at(&reference, &second).await,
+                    Err(GitError::UnsafeArgument)
+                ),
+                "{reference}"
+            );
+        }
     }
 
     #[tokio::test]

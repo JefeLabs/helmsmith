@@ -114,7 +114,7 @@ enum Asked {
 }
 
 /// One git command run in `folder` inside the sandbox `name`, its answer
-/// kept up to [`ANSWER_MAX`].
+/// kept up to [`ANSWER_MAX`], within [`SbxConfig::others_call_for`].
 async fn ask_inside(
     file: &Path,
     config: &SbxConfig,
@@ -130,7 +130,7 @@ async fn ask_inside(
             env: config.env.call_env(&[]),
             stdin: None,
             stdout: SbxOut::Keep { max: ANSWER_MAX },
-            timeout: SBX_CALL_FOR,
+            timeout: config.others_call_for,
         },
     )
     .await;
@@ -191,12 +191,40 @@ async fn seen_at(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> Pla
     }
 }
 
-/// Whether nothing git can change to is at the place of the clone of `copy`
-/// inside the sandbox `name`, which must be running: the clone is lost. Only
-/// asks; a folder there, empty or not, is not called lost, and nothing is
-/// removed.
+/// Whether the place of the clone of `copy` inside the sandbox `name`, which
+/// must be running, is verifiably absent: git cannot change to it, and `test
+/// ! -e <place>` exits 0 (a folder there that git cannot read is there). Only
+/// asks; a folder there, empty, unreadable or not, is not called gone, and
+/// nothing is removed.
 pub(super) async fn clone_is_gone(file: &Path, config: &SbxConfig, name: &str, copy: &str) -> bool {
-    matches!(seen_at(file, config, name, copy).await, Place::Lost)
+    if !matches!(seen_at(file, config, name, copy).await, Place::Lost) {
+        return false;
+    }
+    let place = inside_clone(copy);
+    let place = place.to_string_lossy();
+    let answer = call_sbx(
+        file,
+        SbxCall {
+            args: args(&[
+                "exec",
+                "-w",
+                SANDBOX_HOME,
+                name,
+                "--",
+                "test",
+                "!",
+                "-e",
+                &place,
+            ]),
+            cwd: config.paths.home.clone(),
+            env: config.env.call_env(&[]),
+            stdin: None,
+            stdout: SbxOut::Drop,
+            timeout: config.others_call_for,
+        },
+    )
+    .await;
+    exited_zero(&answer)
 }
 
 /// `rmdir <place>` inside the sandbox `name`, run in `/home/agent`: whether
@@ -596,8 +624,9 @@ async fn carries_filter(bundle: &Path) -> bool {
 }
 
 /// The commit of `other`'s branch in `bundle`, fetched here into
-/// `refs/sandboxes/<sandbox name>/<branch>` once git verifies the bundle.
-/// The line that says why not.
+/// `refs/sandboxes/<sandbox name>/<branch>` once git verifies the bundle;
+/// what that ref held is kept first, and stays kept only when the fetch
+/// rewound it ([`Way::keep_waiting`]). The line that says why not.
 async fn take_bundle(
     way: &Way<'_>,
     host: &HostGit,
@@ -610,7 +639,10 @@ async fn take_bundle(
         Err(_) => return Err(FETCH_FAILED),
     }
     let ours = format!("refs/sandboxes/{}/{}", way.name, other.branch);
-    match host.fetch_bundle(&bundle.0, &other.branch, &ours).await {
+    let kept = way.keep_waiting(host).await?;
+    let fetched = host.fetch_bundle(&bundle.0, &other.branch, &ours).await;
+    way.drop_kept_if_reached(host, kept).await;
+    match fetched {
         Ok(Some(fetched)) => Ok(fetched),
         _ => Err(FETCH_FAILED),
     }

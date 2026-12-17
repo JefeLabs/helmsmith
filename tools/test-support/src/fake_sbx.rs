@@ -1435,6 +1435,27 @@ mod tests {
     }
 
     #[test]
+    fn test_of_a_clone_s_place_says_only_whether_nothing_is_there() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let repos = fake.repos_of(SANDBOX);
+        let test = |words: &[&str]| {
+            let mut call = vec!["--no-input", "exec", "-w", "/home/agent", SANDBOX, "--"];
+            call.extend_from_slice(words);
+            run(&fake, &call, None).status.code()
+        };
+        let absent = |place: &str| test(&["test", "!", "-e", place]);
+        assert_eq!(absent("/home/agent/repos/none"), Some(0));
+        fs::create_dir_all(repos.join("there")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(absent("/home/agent/repos/there"), Some(1));
+        // A place that climbs, or any other test, is refused.
+        assert_eq!(absent("/home/agent/repos/../repos/none"), Some(1));
+        assert_eq!(absent("/home/agent"), Some(64));
+        assert_eq!(test(&["test", "-e", "/home/agent/repos/there"]), Some(64));
+        assert!(!fake.forbidden_ran());
+    }
+
+    #[test]
     fn an_exec_in_the_clone_hang_in_names_sleeps_until_its_group_is_killed() {
         let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
         let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
