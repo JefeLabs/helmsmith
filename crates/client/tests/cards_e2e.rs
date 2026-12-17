@@ -195,8 +195,8 @@ async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
 
 /// The path of the fixture `name`.
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../server/tests/fixtures")
+    smithagents_test_support::repo_root()
+        .join("crates/server/tests/fixtures")
         .join(name)
 }
 

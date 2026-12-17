@@ -136,12 +136,7 @@ fn around(text: &str, at: usize, phrase: &str) -> String {
 
 #[test]
 fn no_sentence_says_a_workspace_runs_somewhere() {
-    // The test's own manifest folder is `crates/app`: the repository is two
-    // folders up, wherever the test is run from.
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("the repository's folder");
+    let root = smithagents_test_support::repo_root();
     let mut files = Vec::new();
     for dir in [
         "crates/app/src",

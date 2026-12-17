@@ -67,13 +67,6 @@ pub async fn ensure_ready(home: &TestHome, bin: &Path, options: &SpawnOptions) -
     }
 }
 
-fn workspace_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("crates/client sits two levels below the workspace root")
-}
-
 /// How many `sign_ins_updated` events every daemon publishes at its start: its
 /// check of Claude Code marks the row `checking` and publishes, then ends in
 /// a state and publishes again.
@@ -202,7 +195,8 @@ pub async fn an_agent_answers(client: &Client, folder: &Path, fake: &FakeRemote)
 
 /// A hand-written transcript of a turn that calls a tool between text blocks.
 pub fn claude_tool_fixture() -> PathBuf {
-    workspace_root().join("crates/server/tests/fixtures/claude_stream_tool_use.jsonl")
+    smithagents_test_support::repo_root()
+        .join("crates/server/tests/fixtures/claude_stream_tool_use.jsonl")
 }
 
 /// The packed wasm fixture's entry file.
@@ -293,7 +287,7 @@ pub fn fake_commands(scratch: &Path) -> (PathBuf, PathBuf) {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    let fakes = workspace_root().join("crates/server/tests/bin");
+    let fakes = smithagents_test_support::repo_root().join("crates/server/tests/bin");
     for (source, name) in [("fake-gh", "gh"), ("fake-agent-browser", "agent-browser")] {
         let to = bin.join(name);
         std::fs::copy(fakes.join(source), &to).unwrap();

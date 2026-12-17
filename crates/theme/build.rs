@@ -13,7 +13,21 @@ mod validate;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The repository's folder: the nearest folder above `start` that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+}
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     println!("cargo:error={msg}");
@@ -25,7 +39,13 @@ fn main() {
         Ok(dir) => PathBuf::from(dir),
         Err(e) => fail(format!("CARGO_MANIFEST_DIR is not set: {e}")),
     };
-    let tokens_dir = manifest.join("../../design/tokens");
+    let Some(root) = repo_root(&manifest) else {
+        fail(format!(
+            "no Cargo workspace root above {}",
+            env!("CARGO_PKG_NAME")
+        ))
+    };
+    let tokens_dir = root.join("design/tokens");
     let themes_dir = tokens_dir.join("themes");
     println!("cargo:rerun-if-changed={}", tokens_dir.display());
     println!("cargo:rerun-if-changed={}", themes_dir.display());

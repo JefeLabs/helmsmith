@@ -3,8 +3,23 @@ use std::path::{Path, PathBuf};
 
 use smithagents_theme::tokens::{Appearance, ThemeSet, TokenError, COLOR_TOKENS};
 
+/// The repository's folder: the nearest folder above this crate that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
+}
+
 fn tokens_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/tokens")
+    repo_root().join("design/tokens")
 }
 
 fn copy_tokens(dst: &Path) {

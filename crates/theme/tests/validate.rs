@@ -2,6 +2,21 @@ use smithagents_theme::color::Oklch;
 use smithagents_theme::tokens::{Appearance, ThemeSet};
 use smithagents_theme::validate::{validate, ValidationError as E};
 
+/// The repository's folder: the nearest folder above this crate that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
+}
+
 fn set() -> ThemeSet {
     ThemeSet::embedded().clone()
 }
@@ -408,8 +423,15 @@ fn build_script_fails_on_out_of_gamut_fixture_token() {
     std::fs::create_dir_all(&manifest_dir).unwrap();
     std::fs::create_dir_all(&themes_dir).unwrap();
     std::fs::create_dir_all(&fake_out).unwrap();
+    // The build script looks for the Cargo workspace's root above its crate.
+    std::fs::write(root.path().join("Cargo.lock"), "").unwrap();
+    std::fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/theme\"]\n",
+    )
+    .unwrap();
 
-    let real_tokens = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/tokens");
+    let real_tokens = repo_root().join("design/tokens");
     std::fs::copy(real_tokens.join("base.json"), tokens_dir.join("base.json")).unwrap();
     std::fs::copy(
         real_tokens.join("agent-palette.json"),

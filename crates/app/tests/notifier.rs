@@ -31,7 +31,7 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
 /// Every `.rs` file under `crates/*/src` and `crates/*/tests`, with its text
 /// and its path from the `crates` folder (`app/src/lib.rs`).
 fn sources() -> Vec<(PathBuf, String)> {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let crates = smithagents_test_support::repo_root().join("crates");
     let crates = crates
         .canonicalize()
         .unwrap_or_else(|e| panic!("could not find the crates folder: {e}"));

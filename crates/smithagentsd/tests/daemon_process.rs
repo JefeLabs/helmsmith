@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{TimeDelta, Utc};
@@ -44,15 +44,29 @@ use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 const DAEMON: &str = env!("CARGO_BIN_EXE_smithagentsd");
-const FAKE_CLAUDE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/bin/fake-claude"
-);
+
+/// `crates/server/tests/<path>` as text, worked out once into `cell`.
+fn server_test_file(cell: &'static OnceLock<String>, path: &str) -> &'static str {
+    cell.get_or_init(|| {
+        smithagents_test_support::repo_root()
+            .join("crates/server/tests")
+            .join(path)
+            .to_str()
+            .unwrap_or_else(|| panic!("the repository's folder is not UTF-8"))
+            .to_owned()
+    })
+}
+
+fn fake_claude() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    server_test_file(&PATH, "bin/fake-claude")
+}
+
 /// A turn that says hello and completes, for `FAKE_CLAUDE_FIXTURE`.
-const HELLO_TURN: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_hello.jsonl"
-);
+fn hello_turn() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    server_test_file(&PATH, "fixtures/claude_stream_hello.jsonl")
+}
 /// Upper bound for anything the daemon should do promptly (start, answer, exit).
 const PATIENCE: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(25);
@@ -89,7 +103,7 @@ impl Daemon {
         let mut cmd = Command::new(DAEMON);
         cmd.arg("--home")
             .arg(home)
-            .args(["--claude-bin", FAKE_CLAUDE])
+            .args(["--claude-bin", fake_claude()])
             .args(extra)
             .stdin(Stdio::null())
             .stdout(out)
@@ -1402,7 +1416,7 @@ async fn a_running_submission_keeps_an_idle_daemon_up() {
             .arg(&home)
             // The events stream below must open before the idle exit: 3 s
             // leave room for a stall.
-            .args(["--claude-bin", FAKE_CLAUDE, "--idle-timeout-secs", "3"])
+            .args(["--claude-bin", fake_claude(), "--idle-timeout-secs", "3"])
             .env("PATH", path)
             .env_remove("SMITHAGENTS_HOME")
             .stdin(Stdio::null())
@@ -2014,7 +2028,7 @@ async fn a_daemon_runs_no_git_until_git_is_asked_for() {
         &home,
         &["--git-bin", git.to_str().unwrap()],
         None,
-        &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(HELLO_TURN)))],
+        &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn())))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
     let client = smithagents_client::Client::new(&info);
@@ -2371,7 +2385,7 @@ async fn a_second_turn_is_waited_for_to_its_end_with_its_reply_in() {
         &["--git-bin", no_git.to_str().unwrap()],
         None,
         &[
-            ("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(HELLO_TURN))),
+            ("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn()))),
             ("FAKE_CLAUDE_CONTROL_DIR", Some(control.as_os_str())),
         ],
     );
@@ -2418,7 +2432,7 @@ async fn a_plain_folder_is_worked_in_without_git() {
         &home,
         &["--git-bin", no_git.to_str().unwrap()],
         None,
-        &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(HELLO_TURN)))],
+        &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn())))],
     );
     let info = daemon.wait_for_lockfile(&home).await;
     let client = smithagents_client::Client::new(&info);
@@ -3511,7 +3525,7 @@ async fn the_daemon_gives_its_agents_the_environment_its_secrets_file_names() {
         &["--git-bin", no_git.to_str().unwrap()],
         None,
         &[
-            ("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(HELLO_TURN))),
+            ("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn()))),
             (
                 "FAKE_CLAUDE_ENV_VALUES",
                 Some(OsStr::new("A1_DAEMON_AGENT_TOKEN")),
@@ -4133,7 +4147,7 @@ fn spawn_idle_after_a_second(tmp: &Path, home: &Path) -> Daemon {
         home,
         &["--idle-timeout-secs", "1"],
         None,
-        &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(HELLO_TURN)))],
+        &[("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(hello_turn())))],
     )
 }
 
@@ -4399,7 +4413,7 @@ impl Daemon {
         let child = Command::new(DAEMON)
             .arg("--home")
             .arg(home)
-            .args(["--claude-bin", FAKE_CLAUDE])
+            .args(["--claude-bin", fake_claude()])
             .args(extra)
             .env_clear()
             .envs(env.iter().map(|(name, value)| (*name, value)))
@@ -4496,7 +4510,7 @@ fn sign_in_env(dir: &Path, name: &str) -> Vec<(&'static str, std::ffi::OsString)
             "SMITHAGENTS_SECRET_A1_WS__TOKEN",
             "fake-plugin-5ecret".into(),
         ),
-        ("FAKE_CLAUDE_FIXTURE", HELLO_TURN.into()),
+        ("FAKE_CLAUDE_FIXTURE", hello_turn().into()),
         (
             "FAKE_CLAUDE_ENV_NAMES_FILE",
             dir.join(format!("{name}-names")).into(),
@@ -5237,7 +5251,7 @@ fn every_cleared_environment_keeps_the_four_switches() {
             }
         }
     }
-    let root = std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
+    let root = std::fs::canonicalize(smithagents_test_support::repo_root()).unwrap();
     let mut files = Vec::new();
     for (group, parts) in [
         ("crates", &["src", "tests"][..]),
@@ -5400,10 +5414,10 @@ async fn under_the_switch_an_install_runs_no_mise_and_installs_none() {
 /// A turn that hits the plan's limit, for `FAKE_CLAUDE_FIXTURE`. Its
 /// `resetsAt` is long past for any reading the tests make, so the program's
 /// hold is the first back-off.
-const RATE_LIMITED_TURN: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_rate_limited.jsonl"
-);
+fn rate_limited_turn() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    server_test_file(&PATH, "fixtures/claude_stream_rate_limited.jsonl")
+}
 
 /// Claude Code's hold, read through `client` until it has one, within
 /// `PATIENCE`.
@@ -5447,7 +5461,7 @@ async fn a_programs_hold_comes_back_after_a_restart_of_a_real_daemon() {
     let flags = ["--git-bin", no_git.to_str().unwrap()];
     // Only `Some` values: a `None` would remove a guard variable the daemon
     // inherits from cargo, and let it look agy and Codex up on this machine.
-    let env = [("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(RATE_LIMITED_TURN)))];
+    let env = [("FAKE_CLAUDE_FIXTURE", Some(OsStr::new(rate_limited_turn())))];
     let mut first = Daemon::spawn_with_env(tmp.path(), "first", &home, &flags, None, &env);
     let info = first.wait_for_lockfile(&home).await;
     let client = smithagents_client::Client::new(&info);
@@ -5738,10 +5752,10 @@ const OWN_FOLDER_SIGNED_IN: &str = r#"{"loggedIn":true,"authMethod":"claude.ai",
 const TOKEN_SIGNED_IN: &str = r#"{"loggedIn":true,"authMethod":"oauth_token"}"#;
 /// A turn Claude Code ends with a refused sign-in (a 401).
 #[cfg(unix)]
-const AUTH_FAILED_TURN: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_auth_failed.jsonl"
-);
+fn auth_failed_turn() -> &'static str {
+    static PATH: OnceLock<String> = OnceLock::new();
+    server_test_file(&PATH, "fixtures/claude_stream_auth_failed.jsonl")
+}
 /// The sentence of a hold for an assignment whose pointer is gone.
 #[cfg(unix)]
 const GONE_SENTENCE: &str = "the sign-in assigned to Claude Code cannot be found in Secrets, so its agents wait. Check that the secrets file can be read, assign one again in Sign-ins, or choose the machine's own sign-in there.";
@@ -6139,7 +6153,7 @@ async fn five_queued_intents_one_refused_turn_the_other_four_wait_and_check_now_
     let dir = tmp.path();
     let (home, ids) = home_with_queued_intents(dir, json!({"queue_limit": 1}), None, 5, true).await;
     let git = real_git();
-    let refused_turn = [("FAKE_CLAUDE_FIXTURE", AUTH_FAILED_TURN.into())];
+    let refused_turn = [("FAKE_CLAUDE_FIXTURE", auth_failed_turn().into())];
     let p = Proof::start(dir, "queue", &home, Some(&git), &refused_turn).await;
     // The first turn is refused: the program is held, whatever else ran.
     p.hold_is(Some(HoldReason::Refused)).await;
@@ -6180,7 +6194,7 @@ async fn five_queued_intents_one_refused_turn_the_other_four_wait_and_check_now_
 
     // The stand-in now plays a good turn; a person's check lifts the hold,
     // and the next intent starts with nothing else done.
-    p.plays(HELLO_TURN);
+    p.plays(hello_turn());
     p.client
         .check_sign_ins(Some(CLAUDE_ROW))
         .await
@@ -7016,7 +7030,7 @@ async fn start_container_daemon_with(
         ("PATH", "/usr/bin:/bin".into()),
         ("HOME", user_home.into()),
         ("TMPDIR", tmpdir.into()),
-        ("FAKE_CLAUDE_FIXTURE", HELLO_TURN.into()),
+        ("FAKE_CLAUDE_FIXTURE", hello_turn().into()),
     ];
     let mut flags = vec!["--docker-bin", engine.as_str()];
     flags.extend_from_slice(extra);
@@ -7100,7 +7114,7 @@ async fn the_hold_survives_a_restart_of_the_real_daemon_and_a_changed_assignment
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let settings = [("FAKE_CLAUDE_FIXTURE", AUTH_FAILED_TURN.into())];
+    let settings = [("FAKE_CLAUDE_FIXTURE", auth_failed_turn().into())];
     // A token is what `auth status` says from the first check on.
     std::fs::write(Proof::file_of(dir, "hold", "status"), TOKEN_SIGNED_IN).unwrap();
     let mut p = Proof::start(dir, "hold", &home, None, &settings).await;
@@ -7578,7 +7592,7 @@ async fn wait_until_group_gone(group: i32, within: Duration) {
 #[tokio::test]
 async fn a_daemon_runs_no_docker_until_a_container_agent_is_wanted() {
     let tmp = tempfile::tempdir().unwrap();
-    let setup = container_setup(tmp.path(), &[("FAKE_CLAUDE_FIXTURE", HELLO_TURN)]);
+    let setup = container_setup(tmp.path(), &[("FAKE_CLAUDE_FIXTURE", hello_turn())]);
     // The default stays worktree.
     let (mut daemon, client) = start_container_daemon(tmp.path(), "daemon", &setup).await;
     let fake = &setup.fake;
@@ -7607,7 +7621,7 @@ async fn a_container_agent_s_secrets_are_in_no_argument_log_or_answer() {
     let setup = container_setup(
         tmp.path(),
         &[
-            ("FAKE_CLAUDE_FIXTURE", HELLO_TURN),
+            ("FAKE_CLAUDE_FIXTURE", hello_turn()),
             ("FAKE_CLAUDE_ENV_VALUES", "CLAUDE_CODE_OAUTH_TOKEN"),
             ("FAKE_CLAUDE_ENV_VALUES_FILE", given.to_str().unwrap()),
         ],
@@ -7787,7 +7801,7 @@ async fn a_restarted_daemon_sweeps_what_a_crash_left() {
 async fn a_build_keeps_the_daemon_up_and_its_stop_ends_it() {
     use smithagents_core::program::ImageState;
     let tmp = tempfile::tempdir().unwrap();
-    let setup = container_setup(tmp.path(), &[("FAKE_CLAUDE_FIXTURE", HELLO_TURN)]);
+    let setup = container_setup(tmp.path(), &[("FAKE_CLAUDE_FIXTURE", hello_turn())]);
     setup.fake.set("images", "");
     setup.fake.set("hang", "build");
     let (mut daemon, client) =

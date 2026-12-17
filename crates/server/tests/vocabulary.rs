@@ -21,10 +21,13 @@ fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn the_daemon_and_the_core_never_name_a_workspace() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = smithagents_test_support::repo_root();
     let mut files = Vec::new();
-    files_under(&manifest.join("src"), &mut files);
-    files_under(&manifest.join("../core/src"), &mut files);
+    files_under(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    files_under(&root.join("crates/core/src"), &mut files);
     assert!(!files.is_empty(), "no source file was found");
 
     let mut found = Vec::new();
@@ -32,7 +35,7 @@ fn the_daemon_and_the_core_never_name_a_workspace() {
         let text = std::fs::read_to_string(file)
             .unwrap_or_else(|e| panic!("{} is not UTF-8 text: {e}", file.display()));
         let shown = file
-            .strip_prefix(manifest)
+            .strip_prefix(root)
             .unwrap_or(file)
             .display()
             .to_string();

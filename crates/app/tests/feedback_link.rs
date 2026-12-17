@@ -33,23 +33,18 @@ use tokio::sync::mpsc::Receiver;
 const WAIT: Duration = Duration::from_secs(60);
 
 /// The transcript fake-claude prints for a chat turn.
-const HELLO_FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_hello.jsonl"
-);
-const FAKE_COMMANDS: [(&str, &str); 2] = [
-    (
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../server/tests/bin/fake-gh"),
-        "gh",
-    ),
-    (
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../server/tests/bin/fake-agent-browser"
-        ),
-        "agent-browser",
-    ),
-];
+fn hello_fixture() -> PathBuf {
+    smithagents_test_support::claude_fixture()
+}
+
+/// The fake `gh` and `agent-browser`, each with the name it is copied to.
+fn fake_command_sources() -> [(PathBuf, &'static str); 2] {
+    let bin = smithagents_test_support::repo_root().join("crates/server/tests/bin");
+    [
+        (bin.join("fake-gh"), "gh"),
+        (bin.join("fake-agent-browser"), "agent-browser"),
+    ]
+}
 
 async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
     tokio::time::timeout(WAIT, fut)
@@ -63,7 +58,7 @@ fn fake_commands(scratch: &Path) -> PathBuf {
     let bin = scratch.join("commands").join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(scratch.join("commands").join("gh")).unwrap();
-    for (source, name) in FAKE_COMMANDS {
+    for (source, name) in fake_command_sources() {
         let to = bin.join(name);
         fs::copy(source, &to).unwrap();
         fs::set_permissions(&to, fs::Permissions::from_mode(0o755)).unwrap();
@@ -91,7 +86,7 @@ fn config(home: &TestHome, commands: &Path) -> LinkConfig {
         ],
         env: vec![
             ("PATH".into(), std::env::join_paths(dirs).unwrap()),
-            ("FAKE_CLAUDE_FIXTURE".into(), HELLO_FIXTURE.into()),
+            ("FAKE_CLAUDE_FIXTURE".into(), hello_fixture().into()),
         ],
     });
     let spawn = config.spawn_mut().unwrap();

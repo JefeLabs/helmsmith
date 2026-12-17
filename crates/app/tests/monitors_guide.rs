@@ -14,7 +14,7 @@
 mod common;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use common::monitors::{alert, monitor};
 use smithagents_app::alert_notice_vm::{notice_of, MAX_OS_NOTICES, MORE_TITLE};
@@ -46,11 +46,7 @@ const OLD_SENTENCES: [&str; 2] = [
 const GUIDES: [&str; 3] = ["plugins.md", "workspaces.md", "hosts.md"];
 
 fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap_or_else(|| panic!("the repository's folder is two folders above crates/app"))
-        .to_path_buf()
+    smithagents_test_support::repo_root().to_path_buf()
 }
 
 fn guide(name: &str) -> String {

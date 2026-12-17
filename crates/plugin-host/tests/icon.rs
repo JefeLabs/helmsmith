@@ -3,6 +3,21 @@
 
 use smithagents_plugin_host::{check_svg, icon_version, IconError, MAX_ICON_BYTES};
 
+/// The repository's folder: the nearest folder above this crate that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
+}
+
 const PLAIN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g><path d="M4 4h16v16H4z"/><circle cx="12" cy="12" r="3"/></g></svg>"#;
 
 fn svg(inner: &str) -> String {
@@ -436,7 +451,7 @@ fn the_catalogs_icons_and_the_shipped_ones_pass() {
         assert_eq!(check_svg(icon.as_bytes()), Ok(()), "catalog icon {i}");
     }
     // Every icon file the repository ships for a plugin.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = repo_root();
     let mut shipped = Vec::new();
     for dir in ["plugins", "tools/plugins/tests/fixtures"] {
         svg_files(&root.join(dir), &mut shipped);

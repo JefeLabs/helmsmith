@@ -11,7 +11,7 @@
 //! check (no two headings share an anchor, every `](#anchor)` link lands); the
 //! words the guides may not use are `vocabulary.rs`'s: both read this part.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use smithagents_app::actions_vm::{
     selection_count_text, CLEAR_LABEL, MAX_SELECTION, SELECTION_FULL_TEXT,
@@ -66,11 +66,7 @@ const NEW_SENTENCES: [&str; 7] = [
 const LIMITS_SENTENCE: &str = "In the app they are in Settings, Agent defaults, under Agents working at once (prompt-based operations in the app).";
 
 fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap_or_else(|| panic!("the repository's folder is two folders above crates/app"))
-        .to_path_buf()
+    smithagents_test_support::repo_root().to_path_buf()
 }
 
 fn guide(name: &str) -> String {

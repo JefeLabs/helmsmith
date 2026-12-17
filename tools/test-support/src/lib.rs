@@ -10,11 +10,11 @@
 //! the daemon, and not published. A unit test inside `crates/client/src`
 //! would see a second copy of the client's types. Each crate's
 //! `tests/common` re-exports what its tests use from here. The server's
-//! integration tests are a third user, of [`daemon_bin`], [`warm`],
+//! integration tests are a third user, of [`daemon_bin`], [`warm`], [`repo_root`],
 //! [`no_program_looked_up`], [`no_mise_installed`], [`FakeDocker`],
 //! [`FakeBox`] and [`FakeSbx`] alone;
 //! the daemon's process tests (`crates/smithagentsd/tests`) use
-//! [`FakeDocker`] too.
+//! [`FakeDocker`] and [`repo_root`] too.
 
 mod daemon;
 mod docker;
@@ -44,17 +44,34 @@ pub use remote::{
     FakeRemote, FakeSsh, Forwards, ScriptedRemote,
 };
 
-fn workspace_root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("tools/test-support sits two levels below the workspace root")
+/// The repository's folder: the nearest folder above this crate that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`, the Cargo
+/// workspace's root. Tests join paths from it, never from their own crate's
+/// folder, so a crate that moves deeper breaks none of them.
+///
+/// # Panics
+///
+/// If no folder above this crate is a Cargo workspace's root.
+pub fn repo_root() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .skip(1)
+            .find(|dir| {
+                dir.join("Cargo.lock").is_file()
+                    && fs::read_to_string(dir.join("Cargo.toml"))
+                        .is_ok_and(|text| text.contains("[workspace]"))
+            })
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
+    })
 }
 
 /// The Cargo workspace's target folder, where the tests' own builds go.
 /// A relative `CARGO_TARGET_DIR` is relative to where cargo ran: the root.
 pub(crate) fn target_dir() -> PathBuf {
-    let root = workspace_root();
+    let root = repo_root();
     std::env::var_os("CARGO_TARGET_DIR")
         .map(|dir| root.join(dir))
         .unwrap_or_else(|| root.join("target"))
@@ -81,7 +98,7 @@ pub fn daemon_bin() -> &'static Path {
     }
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = workspace_root();
+        let root = repo_root();
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
         let out = Command::new(cargo)
             .args([
@@ -164,7 +181,7 @@ fn mise_install_left_on(value: Option<&std::ffi::OsStr>) -> Option<String> {
 pub fn fake_ssh_bin() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = workspace_root();
+        let root = repo_root();
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| env!("CARGO").into());
         let out = Command::new(cargo)
             .args(["build", "--quiet", "-p", "fake-ssh", "--bin", "fake-ssh"])
@@ -186,7 +203,7 @@ pub fn fake_ssh_bin() -> &'static Path {
 
 /// `crates/server/tests/bin/fake-claude`, the test double for the claude CLI.
 pub fn fake_claude() -> PathBuf {
-    workspace_root().join("crates/server/tests/bin/fake-claude")
+    repo_root().join("crates/server/tests/bin/fake-claude")
 }
 
 /// `--agy-bin` and `--codex-bin` at `dir/no-agy` and `dir/no-codex`, which
@@ -203,15 +220,13 @@ pub fn no_agy_or_codex(dir: &Path) -> Vec<OsString> {
 
 /// `crates/server/tests/bin/fake-agy`, the test double for the agy CLI.
 pub fn fake_agy() -> PathBuf {
-    workspace_root().join("crates/server/tests/bin/fake-agy")
+    repo_root().join("crates/server/tests/bin/fake-agy")
 }
 
 /// `crates/server/tests/fixtures/<name>`: an agy stream or `/usage` text that
 /// fake-agy replays.
 pub fn agy_fixture(name: &str) -> PathBuf {
-    workspace_root()
-        .join("crates/server/tests/fixtures")
-        .join(name)
+    repo_root().join("crates/server/tests/fixtures").join(name)
 }
 
 /// `--codex-bin` at `dir/no-codex`, which nothing makes: a daemon a test
@@ -223,7 +238,7 @@ pub fn no_codex(dir: &Path) -> Vec<OsString> {
 
 /// A claude stream-json transcript that fake-claude replays.
 pub fn claude_fixture() -> PathBuf {
-    workspace_root().join("crates/server/tests/fixtures/claude_stream_hello.jsonl")
+    repo_root().join("crates/server/tests/fixtures/claude_stream_hello.jsonl")
 }
 
 /// Writes an executable `sh` script, `body` after the shebang line and a

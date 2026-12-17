@@ -8,7 +8,7 @@
 //! that the part's own anchor exists and is linked. The words the guides may
 //! not use are `vocabulary.rs`'s: it reads every guide, this one included.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use smithagents_app::fields_vm::{
     fields_title, ADD_CAPTION, EDIT_FIELDS_LABEL, GIVE_CATEGORY_LABEL, GIVE_ROLE_LABEL,
@@ -27,11 +27,7 @@ const OLD_SENTENCES: [&str; 2] = [
 ];
 
 fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .unwrap_or_else(|| panic!("the repository's folder is two folders above crates/app"))
-        .to_path_buf()
+    smithagents_test_support::repo_root().to_path_buf()
 }
 
 fn guide(name: &str) -> String {

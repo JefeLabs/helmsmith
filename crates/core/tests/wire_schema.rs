@@ -1,10 +1,25 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 use smithagents_core::agent::{Agent, ChatMessage, Isolation};
 use smithagents_core::daemon::{DaemonVersion, ErrorBody, Health};
 use smithagents_core::event::Event;
+
+/// The repository's folder: the nearest folder above this crate that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
+}
 
 #[test]
 fn wire_schema_hash_matches_checked_in_schema() {
@@ -25,9 +40,9 @@ fn wire_schema_hash_matches_checked_in_schema() {
 
 #[test]
 fn golden_wire_fixtures_deserialize_into_core_types() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let golden_text =
-        fs::read_to_string(manifest.join("../server/tests/fixtures/wire_golden.json")).unwrap();
+        fs::read_to_string(repo_root().join("crates/server/tests/fixtures/wire_golden.json"))
+            .unwrap();
     let doc: serde_json::Value = serde_json::from_str(&golden_text).unwrap();
 
     let agents: Vec<Agent> = serde_json::from_value(doc["agents"].clone()).unwrap();

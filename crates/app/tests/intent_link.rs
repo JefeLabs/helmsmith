@@ -36,10 +36,9 @@ use tokio::sync::mpsc::Receiver;
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The transcript fake-claude prints for a chat turn: the agent's brief.
-const HELLO_FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_hello.jsonl"
-);
+fn hello_fixture() -> PathBuf {
+    smithagents_test_support::claude_fixture()
+}
 
 async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
     tokio::time::timeout(WAIT, fut)
@@ -114,7 +113,7 @@ fn config(home: &TestHome, polish: &Polish) -> LinkConfig {
             "120".into(),
         ],
         env: vec![
-            ("FAKE_CLAUDE_FIXTURE".into(), HELLO_FIXTURE.into()),
+            ("FAKE_CLAUDE_FIXTURE".into(), hello_fixture().into()),
             (
                 "FAKE_CLAUDE_STRUCTURED_FILE".into(),
                 polish.pass1.clone().into(),

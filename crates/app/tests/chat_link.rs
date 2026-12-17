@@ -56,12 +56,11 @@ use tokio::sync::mpsc::Receiver;
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The transcript fake-claude prints for a chat turn.
-const HELLO_FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_hello.jsonl"
-);
+fn hello_fixture() -> PathBuf {
+    smithagents_test_support::claude_fixture()
+}
 
-/// The reply [`HELLO_FIXTURE`] streams and stores.
+/// The reply [`hello_fixture`] streams and stores.
 const HELLO_REPLY: &str = "Hi! How can I help you today?";
 
 async fn within<T>(what: &str, fut: impl Future<Output = T>) -> T {
@@ -76,7 +75,7 @@ fn ok<T>(what: &str, answer: Result<T, LinkError>) -> T {
     answer.unwrap_or_else(|e| panic!("{what} failed: {}", e.logged()))
 }
 
-/// The link's configuration, with fake-claude printing [`HELLO_FIXTURE`] and
+/// The link's configuration, with fake-claude printing [`hello_fixture`] and
 /// `extra` added to its environment.
 fn config(home: &TestHome, extra: &[(&str, PathBuf)]) -> LinkConfig {
     let mut config = LinkConfig::new(
@@ -87,7 +86,7 @@ fn config(home: &TestHome, extra: &[(&str, PathBuf)]) -> LinkConfig {
     let Some(spawn) = config.spawn_mut() else {
         panic!("a local link has no spawn options");
     };
-    let mut env = vec![("FAKE_CLAUDE_FIXTURE".into(), HELLO_FIXTURE.into())];
+    let mut env = vec![("FAKE_CLAUDE_FIXTURE".into(), hello_fixture().into())];
     env.extend(extra.iter().map(|(k, v)| ((*k).into(), v.clone().into())));
     *spawn = common::without_shell_keys(&SpawnOptions {
         args: vec![

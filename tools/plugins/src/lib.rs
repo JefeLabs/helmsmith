@@ -227,13 +227,28 @@ const PLUGINS: &[Spec] = &[
     },
 ];
 
+/// The repository's folder: the nearest folder above `start` that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+}
+
 /// The workspace this tool was built in.
+///
+/// # Panics
+///
+/// If no folder above this tool is a Cargo workspace's root.
 pub fn workspace_root() -> PathBuf {
-    let tool = Path::new(env!("CARGO_MANIFEST_DIR"));
-    tool.parent()
-        .and_then(Path::parent)
-        .expect("tools/plugins sits two levels below the workspace root")
-        .to_path_buf()
+    repo_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+        .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
 }
 
 /// Where builds go: apart from the workspace's own target directory.

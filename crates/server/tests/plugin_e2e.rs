@@ -75,11 +75,10 @@ fn chmod(path: &Path, mode: u32) {
 }
 
 fn fixture_file(name: &str) -> Vec<u8> {
-    let path = format!(
-        "{}/../../plugins/github/tests/fixtures/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let path = smithagents_test_support::repo_root()
+        .join("plugins/github/tests/fixtures")
+        .join(name);
+    fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 //! The stand-in Strands Box: a copy of the tree's `fake-box` and its control
 //! folder.
 
-use crate::{chmod, warm, workspace_root};
+use crate::{chmod, repo_root, warm};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -44,7 +44,7 @@ impl FakeBox {
     /// The tree's script.
     #[must_use]
     pub fn source() -> PathBuf {
-        workspace_root().join("crates/server/tests/bin/fake-box")
+        repo_root().join("crates/server/tests/bin/fake-box")
     }
 
     /// Copies the script to `<root>/bin/box` and warms it. `root` must be

@@ -919,8 +919,23 @@ mod tests {
     /// daemon's handlers and the client's calls.
     const ROUTE_CODE: [&str; 2] = ["crates/server/src/api", "crates/client/src/api"];
 
+    /// The repository's folder: the nearest folder above `start` that holds
+    /// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+    fn repo_root(start: &Path) -> Option<PathBuf> {
+        start
+            .ancestors()
+            .skip(1)
+            .find(|dir| {
+                dir.join("Cargo.lock").is_file()
+                    && std::fs::read_to_string(dir.join("Cargo.toml"))
+                        .is_ok_and(|text| text.contains("[workspace]"))
+            })
+            .map(Path::to_path_buf)
+    }
+
     fn workspace_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+        repo_root(Path::new(env!("CARGO_MANIFEST_DIR")))
+            .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
     }
 
     /// Every `.rs` file under `dir`, but the handlers' own `tests.rs`.

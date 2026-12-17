@@ -3,6 +3,21 @@ use smithagents_theme::state::{
 };
 use smithagents_theme::tokens::{Appearance, ThemeSet};
 
+/// The repository's folder: the nearest folder above this crate that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && std::fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| panic!("no Cargo workspace root above {}", env!("CARGO_PKG_NAME")))
+}
+
 fn settings(theme: ThemeChoice, scale: f64, font: &str) -> AppearanceSettings {
     AppearanceSettings {
         theme,
@@ -113,7 +128,7 @@ fn choice_serializes_as_plain_string() {
 #[test]
 fn third_theme_is_honored() {
     let dir = tempfile::tempdir().unwrap();
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/tokens");
+    let src = repo_root().join("design/tokens");
     std::fs::create_dir(dir.path().join("themes")).unwrap();
     for f in ["base.json", "agent-palette.json"] {
         std::fs::copy(src.join(f), dir.path().join(f)).unwrap();

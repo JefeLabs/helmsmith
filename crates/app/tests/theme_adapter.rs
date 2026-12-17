@@ -73,7 +73,7 @@ fn parses_with_gpui_components_own_deserializer() {
 }
 
 fn repo_tokens() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/tokens")
+    smithagents_test_support::repo_root().join("design/tokens")
 }
 
 fn copy_dir(from: &Path, to: &Path) {

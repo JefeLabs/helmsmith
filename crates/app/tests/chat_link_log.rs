@@ -28,10 +28,9 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// The transcript fake-claude prints for a chat turn, whose reply text the
 /// test replaces.
-const HELLO_FIXTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../server/tests/fixtures/claude_stream_hello.jsonl"
-);
+fn hello_fixture() -> std::path::PathBuf {
+    smithagents_test_support::claude_fixture()
+}
 
 const HELLO_REPLY: &str = "Hi! How can I help you today?";
 const SENT_CANARY: &str = "CANARY-SENT-TEXT";
@@ -71,10 +70,10 @@ async fn within<T>(what: &str, fut: impl std::future::Future<Output = T>) -> T {
         .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
 }
 
-/// Writes, at `fixture`, the transcript of [`HELLO_FIXTURE`] with its reply
+/// Writes, at `fixture`, the transcript of [`hello_fixture`] with its reply
 /// text replaced by [`REPLY_CANARY`].
 fn write_canary_fixture(fixture: &std::path::Path) {
-    let original = std::fs::read_to_string(HELLO_FIXTURE)
+    let original = std::fs::read_to_string(hello_fixture())
         .unwrap_or_else(|e| panic!("the fixture is unreadable: {e}"));
     assert!(original.contains(HELLO_REPLY), "the fixture lost its reply");
     // The reply is whole in two lines of the fixture and split in two deltas

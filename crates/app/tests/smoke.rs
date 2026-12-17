@@ -5,13 +5,12 @@
 //! resolves exactly one GPUI core (`gpui-pre`, the snapshot `gpui-kit`
 //! pins) and that the `host-desktop` binary target exists.
 
-use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
 
 fn metadata() -> Value {
-    let workspace_manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+    let workspace_manifest = smithagents_test_support::repo_root().join("Cargo.toml");
     let output = Command::new(env!("CARGO"))
         .args([
             "metadata",

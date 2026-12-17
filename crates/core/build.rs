@@ -5,9 +5,23 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
+
+/// The repository's folder: the nearest folder above `start` that holds
+/// both `Cargo.lock` and a `Cargo.toml` with `[workspace]`.
+fn repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .skip(1)
+        .find(|dir| {
+            dir.join("Cargo.lock").is_file()
+                && fs::read_to_string(dir.join("Cargo.toml"))
+                    .is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
+}
 
 #[derive(Deserialize)]
 struct Tokens {
@@ -41,7 +55,13 @@ fn main() {
         Ok(dir) => PathBuf::from(dir),
         Err(e) => fail(format!("CARGO_MANIFEST_DIR is not set: {e}")),
     };
-    let path = manifest.join("../../design/tokens/agent-palette.json");
+    let Some(root) = repo_root(&manifest) else {
+        fail(format!(
+            "no Cargo workspace root above {}",
+            env!("CARGO_PKG_NAME")
+        ))
+    };
+    let path = root.join("design/tokens/agent-palette.json");
     println!("cargo:rerun-if-changed={}", path.display());
 
     let text = match fs::read_to_string(&path) {

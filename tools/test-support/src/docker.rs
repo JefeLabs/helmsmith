@@ -1,7 +1,7 @@
 //! The stand-in container engine: a copy of the tree's `fake-docker` and
 //! its control folder.
 
-use crate::{chmod, fake_claude, shell_script, warm, workspace_root};
+use crate::{chmod, fake_claude, repo_root, shell_script, warm};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ impl FakeDocker {
     /// The tree's script.
     #[must_use]
     pub fn source() -> PathBuf {
-        workspace_root().join("crates/server/tests/bin/fake-docker")
+        repo_root().join("crates/server/tests/bin/fake-docker")
     }
 
     /// Copies the script to `<root>/bin/docker` and warms it. `root` must be
