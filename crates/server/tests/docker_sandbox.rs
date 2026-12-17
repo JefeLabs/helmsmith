@@ -64,7 +64,7 @@ use smithagents_server::sandbox::docker_sandboxes::record::{policy_log_args, rea
 use smithagents_server::sandbox::docker_sandboxes::runner::{
     args, call_sbx, SbxCall, SbxCallError, SbxOut, Wiped, SBX_CALL_FOR, SBX_CREATE_FOR,
 };
-use smithagents_server::sandbox::docker_sandboxes::state::{self, AgentFile};
+use smithagents_server::sandbox::docker_sandboxes::state::{self, AgentFile, OtherFile};
 use smithagents_server::sandbox::docker_sandboxes::turn::{
     exec_args, give_key, set_custom, start_sandbox, NO_CLAUDE,
 };
@@ -75,8 +75,8 @@ use smithagents_server::sandbox::routes::{
 };
 use smithagents_server::sandbox::service::{SandboxConfig, SandboxService};
 use smithagents_server::sandbox::{
-    AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRun,
-    SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
+    AdapterWords, OtherRepo, SandboxAdapter, SandboxAdapters, SandboxCode, SandboxRefusal,
+    SandboxRun, SandboxTurnEnd, SandboxedAgent, ToolRecord, Undelivered, CANNOT_ASK,
 };
 use smithagents_server::secrets::{AgentEnv, AgentEnvSource, GitCredential};
 use smithagents_server::service::{
@@ -495,6 +495,43 @@ async fn a_kept_stdout_is_read_up_to_its_limit_and_a_file_that_is_not_there_is_a
         missing.err(),
         Some(SbxCallError::Spawn(std::io::ErrorKind::NotFound))
     );
+}
+
+#[tokio::test]
+async fn a_stdout_to_a_file_is_written_new_private_and_up_to_its_limit() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = T::new();
+    let version = |path: PathBuf, max: u64| SbxCall {
+        args: args(&["--version"]),
+        cwd: t.home(),
+        env: t.config.env.call_env(&[]),
+        stdin: None,
+        stdout: SbxOut::ToFile { path, max },
+        timeout: SBX_CALL_FOR,
+    };
+    let line = "sbx version v0.55.0\n";
+    let max = u64::try_from(line.len()).unwrap_or_else(|e| panic!("{e}"));
+    let whole = t.home().join("whole");
+    let out = call_sbx(t.sbx.file(), version(whole.clone(), max))
+        .await
+        .unwrap_or_else(|e| panic!("the call failed: {e:?}"));
+    assert_eq!(out.code, Some(0));
+    assert!(out.stdout.is_empty());
+    assert_eq!(std::fs::read_to_string(&whole).ok().as_deref(), Some(line));
+    let mode = std::fs::metadata(&whole).map(|meta| meta.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o600));
+    // A file that is there already is never written over, and nothing runs.
+    let before = t.sbx.calls().len();
+    let again = call_sbx(t.sbx.file(), version(whole.clone(), max)).await;
+    assert_eq!(
+        again.err(),
+        Some(SbxCallError::NotWritten(std::io::ErrorKind::AlreadyExists))
+    );
+    assert_eq!(t.sbx.calls().len(), before);
+    assert_eq!(std::fs::read_to_string(&whole).ok().as_deref(), Some(line));
+    // One byte more than the limit is too much.
+    let cut = call_sbx(t.sbx.file(), version(t.home().join("cut"), max - 1)).await;
+    assert_eq!(cut.err(), Some(SbxCallError::TooLarge));
 }
 
 #[tokio::test]
@@ -5996,4 +6033,295 @@ async fn the_plugin_manager_never_runs_sbx() {
         checked.states
     );
     assert!(fake.calls().is_empty(), "the plugin manager ran sbx");
+}
+
+// Each other clone kept and brought back.
+
+/// A world with a made sandbox of `alpha` whose set holds other repositories
+/// beside it, each on the agent's branch, stopped.
+struct MadeSet {
+    made: Made,
+}
+
+impl std::ops::Deref for MadeSet {
+    type Target = Made;
+    fn deref(&self) -> &Made {
+        &self.made
+    }
+}
+
+impl std::ops::DerefMut for MadeSet {
+    fn deref_mut(&mut self) -> &mut Made {
+        &mut self.made
+    }
+}
+
+impl T {
+    /// `alpha`'s worktree sandbox, made with each of `names` as another
+    /// repository of its set ([`T::with_other_repo`]), and stopped.
+    async fn with_made_set(names: &[&str]) -> MadeSet {
+        let t = T::with_repo();
+        let folders: Vec<PathBuf> = names.iter().map(|name| t.with_other_repo(name)).collect();
+        let others: Vec<(&str, &PathBuf)> = names.iter().copied().zip(folders.iter()).collect();
+        let agent = t.set_agent(&others);
+        make_sandbox(t.sbx.file(), &t.config, &t.locks, &agent)
+            .await
+            .unwrap_or_else(|e| panic!("the sandbox was not made: {e:?}"));
+        MadeSet {
+            made: Made { t, agent },
+        }
+    }
+}
+
+impl MadeSet {
+    /// What the real git printed for `args` in the repository `name` on this
+    /// computer.
+    fn git_at(&self, name: &str, args: &[&str]) -> String {
+        self.git_in(&self.dir().join("repos").join(name), args)
+    }
+
+    /// Runs real git in the clone of `name` inside the sandbox through the
+    /// stand-in's `exec` (which starts the sandbox when it is stopped).
+    fn git_inside_other(&self, name: &str, git: &[&str]) -> String {
+        let sandbox = sandbox_name(&self.paths.home, self.agent.id);
+        let out = std::process::Command::new(self.sbx.file())
+            .args(["--no-input", "exec", "-w"])
+            .arg(inside_clone(name))
+            .args([sandbox.as_str(), "--", "git"])
+            .args(git)
+            .output()
+            .unwrap_or_else(|e| panic!("the stand-in did not start: {e}"));
+        assert!(
+            out.status.success(),
+            "git {git:?} inside {name} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// An empty commit in the clone of `name` inside; gives its id.
+    fn commit_inside_other(&self, name: &str, message: &str) -> String {
+        let mut git = IDENTITY.to_vec();
+        git.extend(["commit", "--allow-empty", "-m", message]);
+        self.git_inside_other(name, &git);
+        self.git_inside_other(name, &["rev-parse", "HEAD"])
+    }
+
+    /// The folder that stands for the clone of `name` inside.
+    fn other_clone_dir(&self, name: &str) -> PathBuf {
+        self.sbx
+            .repos_of(&sandbox_name(&self.paths.home, self.agent.id))
+            .join(name)
+    }
+
+    /// The after-steps of a turn that ended by itself.
+    async fn after(&self) -> AfterSteps {
+        after_steps(
+            self.sbx.file(),
+            &self.config,
+            &self.locks,
+            &self.paths,
+            self.agent.id,
+            &[],
+            &self.ended(),
+        )
+        .await
+    }
+
+    /// The adapter's start of a turn, over a configuration like the test's.
+    async fn before(&self) -> Result<(), SandboxRefusal> {
+        let bundle_max = self.config.bundle_max;
+        let (adapter, run) = self.tuned_adapter_and_run(|config| config.bundle_max = bundle_max);
+        adapter.before_turn(&run).await
+    }
+
+    /// What the agent's file keeps of the other repository `name`.
+    async fn other_state(&self, name: &str) -> OtherFile {
+        self.state()
+            .await
+            .others
+            .into_iter()
+            .find(|other| other.name == name)
+            .unwrap_or_else(|| panic!("the file keeps no {name}"))
+    }
+}
+
+#[tokio::test]
+async fn another_repository_s_commit_is_brought_to_this_computer_s_branch() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    let steps = t.after().await;
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), made);
+    let name = t.state().await.name;
+    assert_eq!(
+        t.git_at(
+            "shop-api",
+            &["rev-parse", &format!("refs/sandboxes/{name}/{BRANCH}")]
+        ),
+        made
+    );
+    assert_eq!(
+        t.other_state("shop-api").await.last_fetch.as_deref(),
+        Some(made.as_str())
+    );
+    assert!(!steps.said.unwrap_or_default().contains("shop-api"));
+}
+
+#[tokio::test]
+async fn another_repository_s_branch_checked_out_here_keeps_its_commits_waiting() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    let linked = t.dir().join("repos/linked-api");
+    t.git_at(
+        "shop-api",
+        &["worktree", "add", &linked.to_string_lossy(), BRANCH],
+    );
+    let made = t.commit_inside_other("shop-api", "one");
+    let steps = t.after().await;
+    let name = t.state().await.name;
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    assert_eq!(
+        t.git_at(
+            "shop-api",
+            &["rev-parse", &format!("refs/sandboxes/{name}/{BRANCH}")]
+        ),
+        made
+    );
+    assert!(steps.said.unwrap_or_default().contains(&format!(
+        "This computer's {BRANCH} in shop-api has changed or is checked out, so the sandbox's commits were not put on it. They are under refs/sandboxes/{name}/{BRANCH} there."
+    )));
+}
+
+#[tokio::test]
+async fn one_repository_s_failed_bring_back_does_not_stop_the_others() {
+    let t = T::with_made_set(&["shop-api", "shop-meta"]).await;
+    t.sbx.set("bundle-fail", "shop-api");
+    let api_before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    t.commit_inside_other("shop-api", "api");
+    let meta_made = t.commit_inside_other("shop-meta", "meta");
+    let steps = t.after().await;
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), api_before);
+    assert_eq!(t.git_at("shop-meta", &["rev-parse", BRANCH]), meta_made);
+    let said = steps.said.unwrap_or_default();
+    assert!(
+        said.contains(&format!(
+            "The sandbox's commits on {BRANCH} in shop-api could not be copied to this computer: "
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("shop-meta"), "{said}");
+    // The primary's bring-back ran as it always does.
+    assert!(t.state().await.last_fetch.is_some());
+}
+
+#[tokio::test]
+async fn nothing_new_in_another_clone_makes_no_bundle() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let steps = t.after().await;
+    assert!(!t
+        .sbx
+        .calls_named("exec")
+        .iter()
+        .any(|call| format!("{call:?}").contains("bundle")));
+    assert_eq!(steps.said, None);
+}
+
+#[tokio::test]
+async fn a_lost_clone_is_made_again_from_its_waiting_commits() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let linked = t.dir().join("repos/linked-api");
+    t.git_at(
+        "shop-api",
+        &["worktree", "add", &linked.to_string_lossy(), BRANCH],
+    );
+    let waiting = t.commit_inside_other("shop-api", "one");
+    t.after().await; // leaves it under refs/sandboxes/<sandbox name>/<branch>
+    std::fs::remove_dir_all(t.other_clone_dir("shop-api"))
+        .unwrap_or_else(|e| panic!("the clone was not removed: {e}"));
+
+    t.before()
+        .await
+        .unwrap_or_else(|e| panic!("the turn was refused: {e:?}"));
+
+    assert!(t.other_state("shop-api").await.remade);
+    let head = std::process::Command::new("git")
+        .arg("-C")
+        .arg(t.other_clone_dir("shop-api"))
+        .args(["rev-parse", "HEAD"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap_or_else(|e| panic!("git did not start: {e}"));
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), waiting);
+    let said = t.after().await.said.unwrap_or_default();
+    assert_eq!(
+        said.matches("The sandbox's copy of shop-api was lost and made again from this computer; what it held after the last turn is gone.").count(),
+        1,
+        "{said}"
+    );
+    assert!(!t.other_state("shop-api").await.remade);
+}
+
+#[tokio::test]
+async fn a_lost_clone_with_nothing_waiting_is_made_again_on_its_branch() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    let made = t.commit_inside_other("shop-api", "one");
+    t.after().await; // brought back: the branch here is `made`, nothing waits
+    std::fs::remove_dir_all(t.other_clone_dir("shop-api"))
+        .unwrap_or_else(|e| panic!("the clone was not removed: {e}"));
+    t.before()
+        .await
+        .unwrap_or_else(|e| panic!("the turn was refused: {e:?}"));
+    let head = t.git_inside_other("shop-api", &["rev-parse", "HEAD"]);
+    let branch = t.git_inside_other("shop-api", &["branch", "--show-current"]);
+    assert_eq!((head.as_str(), branch.as_str()), (made.as_str(), BRANCH));
+}
+
+#[tokio::test]
+async fn a_lost_clone_that_cannot_be_made_again_refuses_the_turn_and_stops_the_sandbox() {
+    let t = T::with_made_set(&["shop-api"]).await;
+    std::fs::remove_dir_all(t.other_clone_dir("shop-api"))
+        .unwrap_or_else(|e| panic!("the clone was not removed: {e}"));
+    t.sbx.set("clone-fail", "shop-api");
+    let refused = t
+        .before()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a clone that could not be made again was let through"));
+    assert_eq!(refused.code, SandboxCode::SetupFailed);
+    assert_eq!(
+        refused.sentence,
+        "Docker Sandboxes could not start this agent's sandbox: shop-api could not be copied into its sandbox."
+    );
+    assert!(t.sbx.running().is_empty());
+    assert!(!t.other_state("shop-api").await.remade);
+}
+
+#[tokio::test]
+async fn a_bundle_past_its_bound_is_not_fetched() {
+    let mut t = T::with_made_set(&["shop-api"]).await;
+    t.config.bundle_max = 16; // any bundle is larger
+    let before = t.git_at("shop-api", &["rev-parse", BRANCH]);
+    t.commit_inside_other("shop-api", "one");
+    let said = t.after().await.said.unwrap_or_default();
+    assert!(
+        said.contains(
+            "could not be copied to this computer: the sandbox's commits were too large to bring back."
+        ),
+        "{said}"
+    );
+    assert_eq!(t.git_at("shop-api", &["rev-parse", BRANCH]), before);
+    let name = t.state().await.name;
+    assert!(t
+        .git_at(
+            "shop-api",
+            &["for-each-ref", &format!("refs/sandboxes/{name}/")]
+        )
+        .is_empty());
+    let bundles = std::fs::read_dir(t.paths.sandboxes_dir())
+        .unwrap_or_else(|e| panic!("no folder of sandboxes: {e}"))
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|x| x == "bundle"))
+        .count();
+    assert_eq!(bundles, 0);
 }

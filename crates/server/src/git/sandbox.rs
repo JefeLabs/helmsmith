@@ -17,7 +17,7 @@ use super::worktree::{HOOK_KEYS, HOOK_KEYS_PATTERN};
 use super::{branch_name_refused, is_commit_id, GitError};
 use crate::child_env::set_sandbox_env;
 use crate::sandbox::docker_sandboxes::name::is_sandbox_name;
-use crate::sandbox::docker_sandboxes::runner::SBX_CALL_FOR;
+use crate::sandbox::docker_sandboxes::runner::{SBX_CALL_FOR, SBX_CREATE_FOR};
 
 /// The first git whose guards can all be made: `GIT_NO_LAZY_FETCH` is read
 /// from git 2.45, and an older git ignores it without a word.
@@ -406,6 +406,67 @@ impl HostGit {
         self.ref_commit(&ours).await
     }
 
+    /// `git bundle verify <bundle>` in the repository: whether git takes the
+    /// bundle and the repository holds every commit it starts from. Only the
+    /// exit status is read.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for a path that is not valid text or does
+    /// not start with `/`; git's failure to run.
+    pub async fn verify_bundle(&self, bundle: &Path) -> Result<bool, GitError> {
+        let path = bundle_path(bundle)?;
+        let ran = self.ran(&["bundle", "verify", path]).await?;
+        Ok(ran.status.success())
+    }
+
+    /// Fetches `refs/heads/<branch>` of `bundle` and nothing else into
+    /// `refname`, which must be under `refs/sandboxes/`: `fetch --no-tags
+    /// --no-recurse-submodules --no-prune --no-write-fetch-head
+    /// --no-auto-maintenance <bundle> +refs/heads/<branch>:<refname>`, given a
+    /// path and no remote's name. Gives the commit the ref is at after it,
+    /// `None` when it is not there. The bundle's verification is the
+    /// caller's.
+    ///
+    /// # Errors
+    /// [`GitError::UnsafeArgument`] for a `bundle` that is not valid text or
+    /// does not start with `/`, a `branch` that could be an option, a path or
+    /// part of a refspec, or a `refname` that is not under `refs/sandboxes/`
+    /// or could be part of a refspec; [`GitError::Failed`] when the fetch
+    /// fails; [`GitError::TimedOut`].
+    pub async fn fetch_bundle(
+        &self,
+        bundle: &Path,
+        branch: &str,
+        refname: &str,
+    ) -> Result<Option<String>, GitError> {
+        let path = bundle_path(bundle)?;
+        let in_a_refspec = |c: char| matches!(c, ':' | '*' | '?' | '[' | '\\' | '^' | '~');
+        let usable_ref = refname
+            .strip_prefix("refs/sandboxes/")
+            .is_some_and(|rest| !rest.is_empty() && !rest.contains(in_a_refspec));
+        if branch_name_refused(branch) || branch.contains(in_a_refspec) || !usable_ref {
+            return Err(GitError::UnsafeArgument);
+        }
+        let ran = run(
+            self.command(&[
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-prune",
+                "--no-write-fetch-head",
+                "--no-auto-maintenance",
+                path,
+                &format!("+refs/heads/{branch}:{refname}"),
+            ]),
+            SBX_CREATE_FOR,
+            None,
+            OUTPUT_MAX,
+        )
+        .await?;
+        ran.ok()?;
+        self.ref_commit(refname).await
+    }
+
     /// The commit the ref spelled exactly `refname` points at, `None` when
     /// there is none: one `for-each-ref` of it, of which only that ref, byte
     /// for byte, counts.
@@ -596,6 +657,15 @@ impl HostGit {
         }
         Ok(names)
     }
+}
+
+/// A bundle's path as git is given it: valid text that starts with `/`, so it
+/// is never read as an option or a remote's name.
+fn bundle_path(bundle: &Path) -> Result<&str, GitError> {
+    bundle
+        .to_str()
+        .filter(|path| path.starts_with('/'))
+        .ok_or(GitError::UnsafeArgument)
 }
 
 #[cfg(test)]
@@ -1979,6 +2049,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bundle_is_verified_here_and_only_its_branch_is_fetched_into_the_ref_named() {
+        let tmp = tmp();
+        let alpha = repo(&tmp, "alpha");
+        let start = git(&alpha, &["rev-parse", "HEAD"]);
+        // A clone that went on by one commit, bundled from where `alpha` is.
+        let inside = tmp.path().join("inside");
+        let (from, to) = (alpha.to_string_lossy(), inside.to_string_lossy());
+        git(tmp.path(), &["clone", "-q", from.as_ref(), to.as_ref()]);
+        git(&inside, &["commit", "--allow-empty", "-m", "inside"]);
+        let made = git(&inside, &["rev-parse", "HEAD"]);
+        let bundle = tmp.path().join("one.bundle");
+        let range = format!("{start}..main");
+        git(
+            &inside,
+            &[
+                "bundle",
+                "create",
+                bundle.to_string_lossy().as_ref(),
+                &range,
+            ],
+        );
+        let host = HostGit::open(&alpha, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(host
+            .verify_bundle(&bundle)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}")));
+        let ours = "refs/sandboxes/sa-000000-000000000000/main";
+        assert_eq!(
+            host.fetch_bundle(&bundle, "main", ours)
+                .await
+                .unwrap_or_else(|e| panic!("{e:?}")),
+            Some(made.clone())
+        );
+        assert_eq!(git(&alpha, &["rev-parse", ours]), made);
+        // The branch here is not moved, and nothing else was written.
+        assert_eq!(git(&alpha, &["rev-parse", "main"]), start);
+        assert_eq!(
+            git(&alpha, &["for-each-ref", "--format=%(refname)"]),
+            format!("refs/heads/main\n{ours}")
+        );
+        assert!(!alpha.join(".git/FETCH_HEAD").exists());
+        // A bundle whose first commit this repository lacks does not verify
+        // (an `init` made the same way would be the same commit).
+        let stranger = repo(&tmp, "stranger");
+        git(&stranger, &["commit", "--allow-empty", "-m", "two"]);
+        git(&stranger, &["commit", "--allow-empty", "-m", "three"]);
+        let foreign = tmp.path().join("foreign.bundle");
+        git(
+            &stranger,
+            &[
+                "bundle",
+                "create",
+                foreign.to_string_lossy().as_ref(),
+                "HEAD~1..main",
+            ],
+        );
+        assert!(!host
+            .verify_bundle(&foreign)
+            .await
+            .unwrap_or_else(|e| panic!("{e:?}")));
+        // A branch or a ref that could be an option, part of a refspec, or
+        // another ref than a sandbox's never reaches git.
+        for (branch, refname) in [
+            ("-x", ours),
+            ("ma:in", ours),
+            ("main", "-x"),
+            ("main", "refs/heads/main"),
+            ("main", "refs/sandboxes/a:b"),
+        ] {
+            assert!(
+                matches!(
+                    host.fetch_bundle(&bundle, branch, refname).await,
+                    Err(GitError::UnsafeArgument)
+                ),
+                "{branch} {refname}"
+            );
+        }
+        assert_eq!(git(&alpha, &["rev-parse", ours]), made);
+    }
+
+    #[tokio::test]
     async fn each_way_back_call_carries_the_guards() {
         let tmp = tmp();
         let inside = repo(&tmp, "inside");
@@ -1987,9 +2140,13 @@ mod tests {
         let pack = upload_pack_in(&tmp, &inside);
         let words = pack.to_str().unwrap_or_default().to_owned();
         let head = git(&repo, &["rev-parse", "HEAD"]);
+        let bundle = Path::new("/path/to/one.bundle");
+        let bundled = format!("refs/sandboxes/{name}/bundled");
         let ((), log) = logged(&tmp, &repo, |host| {
-            let (words, head) = (words.clone(), head.clone());
+            let (words, head, bundled) = (words.clone(), head.clone(), bundled.clone());
             async move {
+                let _ = host.verify_bundle(bundle).await;
+                let _ = host.fetch_bundle(bundle, "main", &bundled).await;
                 let _ = host.sandbox_address(&words, name).await;
                 let _ = host.fetch_sandbox_branch(&words, name, "main").await;
                 let _ = host
@@ -2002,7 +2159,18 @@ mod tests {
         })
         .await;
         let up = format!("[--upload-pack={words}]");
+        let into = format!("+refs/heads/main:{bundled}");
         let calls = [
+            (
+                "verify",
+                "[bundle] [verify] [/path/to/one.bundle]".to_owned(),
+            ),
+            (
+                into.as_str(),
+                format!(
+                    "[fetch] [--no-tags] [--no-recurse-submodules] [--no-prune] [--no-write-fetch-head] [--no-auto-maintenance] [/path/to/one.bundle] [{into}]"
+                ),
+            ),
             (
                 "ls-remote",
                 format!("[ls-remote] {up} [--get-url] [/sandbox/{name}]"),

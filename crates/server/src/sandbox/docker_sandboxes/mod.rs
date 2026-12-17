@@ -38,6 +38,7 @@ use self::close::is_the_agents;
 use self::create::{make_sandbox, remove_sandbox, stop_args};
 use self::env::SbxConfig;
 use self::name::sandbox_name;
+use self::others::keep_clones;
 use self::state::AgentFile;
 use self::turn::{
     exec_args, exit_sentence, give_key, refused, set_custom, start_saying_if_run, work_folder,
@@ -243,8 +244,9 @@ impl SandboxAdapter for DockerSandboxes {
         false
     }
 
-    /// Starts the agent's sandbox and gives it the turn's secrets; a refusal
-    /// stops it again and refuses the turn.
+    /// Starts the agent's sandbox, makes again each other repository's clone
+    /// that is lost ([`keep_clones`]) and gives it the turn's secrets; a
+    /// refusal stops it again and refuses the turn.
     async fn before_turn(&self, run: &SandboxRun) -> Result<(), SandboxRefusal> {
         let (file, id) = (run.agent.tool.as_path(), run.agent.id);
         let Some(mut state) = state::read(&self.config.paths, id).await else {
@@ -262,6 +264,10 @@ impl SandboxAdapter for DockerSandboxes {
             if was_run {
                 self.stop_after_refusal(file, &mut state, id).await;
             }
+            return Err(refusal);
+        }
+        if let Err(refusal) = keep_clones(file, &self.config, &mut state, id).await {
+            self.stop_after_refusal(file, &mut state, id).await;
             return Err(refusal);
         }
         match self.give_secrets(run, &mut state).await {

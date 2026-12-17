@@ -19,8 +19,8 @@ const PID_WAIT: Duration = Duration::from_secs(60);
 /// sandboxes it makes, `sandboxes/<name>/`, `running`, `create-exit`,
 /// `create-err`, `rm-exit`, `stop-exit`, `ls-exit`, `exec-exit`, `exec-err`,
 /// `exec-git-exit` and `exec-git-exit-<word>` (one git subcommand alone),
-/// `clone-fail` (one other repository's clone inside), as the script's header
-/// lists;
+/// `clone-fail` (one other repository's clone inside), `bundle-fail` (one
+/// clone's `bundle create`), as the script's header lists;
 /// [`FakeSbx::set`] writes one and [`FakeSbx::calls`] reads the record.
 /// Its drop makes the script's read-only views of `/sources` writable again,
 /// so the folder it was made in must be removed after it.
@@ -1222,53 +1222,6 @@ mod tests {
             crate::git(&clone, &["config", "remote.origin.url"]),
             "/sources/shop-docs"
         );
-        // So does one with an option before its source or after its
-        // destination, an option's value among them: the clone is the second
-        // word after `clone` that is neither an option nor an option's value.
-        for (git, folder) in [
-            (&["clone", "-q", "/sources/shop-docs", "q"][..], "home/q"),
-            (
-                &[
-                    "clone",
-                    "/sources/shop-docs",
-                    "/home/agent/repos/d",
-                    "--quiet",
-                ],
-                "repos/d",
-            ),
-            (
-                &[
-                    "clone",
-                    "/sources/shop-docs",
-                    "/home/agent/repos/e",
-                    "--depth",
-                    "1",
-                ],
-                "repos/e",
-            ),
-            (
-                &[
-                    "clone",
-                    "--origin",
-                    "origin",
-                    "/sources/shop-docs",
-                    "/home/agent/repos/f",
-                ],
-                "repos/f",
-            ),
-        ] {
-            let cloned = exec("/home/agent", git);
-            assert_eq!(cloned.status.code(), Some(0), "{git:?}");
-            assert!(
-                !String::from_utf8_lossy(&cloned.stderr).contains("basename"),
-                "{git:?}: {}",
-                String::from_utf8_lossy(&cloned.stderr)
-            );
-            assert_eq!(
-                crate::git(&held.join(folder), &["config", "remote.origin.url"]),
-                "/sources/shop-docs"
-            );
-        }
         // A view left read-only (git stopped mid-run) is made writable when
         // the stand-in is dropped, so the temporary folder goes whole.
         fake.set("exec-git-exit", "1");
@@ -1324,5 +1277,129 @@ mod tests {
             assert!(!fake.dir().join("sandboxes").join(name).exists(), "{word}");
         }
         assert!(fake.running().is_empty());
+    }
+
+    /// The folder sandbox the tests below make.
+    const SANDBOX: &str = "sa-000000-000000000001";
+
+    /// A stand-in in `tmp` that made the folder sandbox [`SANDBOX`], given
+    /// the repository `<tmp>/shop-docs` (one commit on `main`) as
+    /// `/sources/shop-docs`: the stand-in and that repository.
+    fn a_sandbox_with_shop_docs(tmp: &Path) -> (FakeSbx, PathBuf) {
+        let fake = FakeSbx::new(tmp);
+        let docs = tmp.join("shop-docs");
+        crate::init_repo(&docs);
+        let folder = tmp.to_string_lossy().into_owned();
+        let extra = format!("{}:/sources/shop-docs:ro", docs.display());
+        let words = [
+            "--no-input",
+            "create",
+            "--name",
+            SANDBOX,
+            "--cpus",
+            "2",
+            "--memory",
+            "4096m",
+            "--skills=off",
+            "claude",
+            &folder,
+            &extra,
+        ];
+        assert_eq!(run(&fake, &words, None).status.code(), Some(0));
+        (fake, docs)
+    }
+
+    /// git run inside [`SANDBOX`], in `work`.
+    fn exec_git(fake: &FakeSbx, work: &str, git: &[&str]) -> std::process::Output {
+        let mut words = vec!["--no-input", "exec", "-w", work, SANDBOX, "--", "git"];
+        words.extend_from_slice(git);
+        run(fake, &words, None)
+    }
+
+    #[test]
+    fn a_clone_s_folder_is_found_past_its_options_and_their_values() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, _docs) = a_sandbox_with_shop_docs(tmp.path());
+        let held = fake.dir().join("sandboxes").join(SANDBOX);
+        // A clone given an option before its source or after its destination,
+        // an option's value among them, records the mount as its origin: the
+        // clone is the second word after `clone` that is neither an option
+        // nor an option's value.
+        for (git, folder) in [
+            (&["clone", "-q", "/sources/shop-docs", "q"][..], "home/q"),
+            (
+                &[
+                    "clone",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/d",
+                    "--quiet",
+                ],
+                "repos/d",
+            ),
+            (
+                &[
+                    "clone",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/e",
+                    "--depth",
+                    "1",
+                ],
+                "repos/e",
+            ),
+            (
+                &[
+                    "clone",
+                    "--origin",
+                    "origin",
+                    "/sources/shop-docs",
+                    "/home/agent/repos/f",
+                ],
+                "repos/f",
+            ),
+        ] {
+            let cloned = exec_git(&fake, "/home/agent", git);
+            assert_eq!(cloned.status.code(), Some(0), "{git:?}");
+            assert!(
+                !String::from_utf8_lossy(&cloned.stderr).contains("basename"),
+                "{git:?}: {}",
+                String::from_utf8_lossy(&cloned.stderr)
+            );
+            assert_eq!(
+                crate::git(&held.join(folder), &["config", "remote.origin.url"]),
+                "/sources/shop-docs"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bundle_of_a_clone_inside_comes_out_whole_unless_bundle_fail_names_it() {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("no temporary folder: {e}"));
+        let (fake, docs) = a_sandbox_with_shop_docs(tmp.path());
+        let exec = |work: &str, git: &[&str]| exec_git(&fake, work, git);
+        let inside = "/home/agent/repos/shop-docs";
+        let cloned = exec("/home/agent", &["clone", "/sources/shop-docs", inside]);
+        assert_eq!(cloned.status.code(), Some(0));
+        let start = crate::git(&docs, &["rev-parse", "main"]);
+        let id = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
+        let mut commit = id.to_vec();
+        commit.extend(["commit", "--allow-empty", "-m", "inside"]);
+        assert_eq!(exec(inside, &commit).status.code(), Some(0));
+        let range = format!("{start}..main");
+        // The bundle comes out on stdout byte for byte: this computer's
+        // repository, which holds its prerequisite, reads it.
+        let bundled = exec(inside, &["bundle", "create", "-", &range]);
+        assert_eq!(bundled.status.code(), Some(0));
+        let file = tmp.path().join("out.bundle");
+        fs::write(&file, &bundled.stdout).unwrap_or_else(|e| panic!("no bundle file: {e}"));
+        let path = file.to_string_lossy().into_owned();
+        crate::git(&docs, &["bundle", "verify", &path]);
+        let heads = crate::git(&docs, &["bundle", "list-heads", &path]);
+        assert!(heads.ends_with(" refs/heads/main"), "{heads}");
+        // The copy `bundle-fail` names is refused, and prints nothing.
+        fake.set("bundle-fail", "shop-docs");
+        let refused = exec(inside, &["bundle", "create", "-", &range]);
+        assert_eq!(refused.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&refused.stderr), "fatal: refused\n");
+        assert!(refused.stdout.is_empty());
     }
 }

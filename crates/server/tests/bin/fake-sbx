@@ -43,6 +43,10 @@
 #                  `sources-view/<k>/`: the read-only views of /sources (below)
 #   clone-fail     a copy's name: an `exec … git … clone` of `/sources/<name>`
 #                  prints `fatal: refused` and exits 128, cloning nothing
+#   bundle-fail    a copy's name: an `exec -w /home/agent/repos/<name> … git …
+#                  bundle …` prints `fatal: refused` and exits 1, git not run.
+#                  Any other `bundle create - <range>` is git's own, its
+#                  bundle written to the stand-in's stdout byte for byte
 #   running        the names of the sandboxes that run, one a line
 #   create-exit    a number: `create` says `create-err` on stderr (else two
 #                  lines ending `error: could not create sandbox`), makes
@@ -530,6 +534,16 @@ exec_in_sandbox() {
           fi ;;
       esac
     done
+  fi
+  # `bundle create` in the clone of the copy `bundle-fail` names is refused.
+  if [ "$sub" = bundle ]; then
+    case $work_in in
+      /home/agent/repos/?*)
+        if holds bundle-fail "${work_in#/home/agent/repos/}"; then
+          echo "fatal: refused" >&2
+          exit 1
+        fi ;;
+    esac
   fi
   # The places inside are given git as the folders that stand for them: a
   # word that is one, or an option's `=value` that is one.

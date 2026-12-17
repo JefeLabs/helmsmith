@@ -200,7 +200,7 @@ const COLON_IN_PATH: &str =
     "a repository's folder has a colon in its path, which Docker Sandboxes cannot be given";
 /// What is said of another repository of the set whose clone or branch could
 /// not be made inside: its copy's name, never a path or what git said.
-const NOT_COPIED: &str = "{name} could not be copied into its sandbox";
+pub(super) const NOT_COPIED: &str = "{name} could not be copied into its sandbox";
 const LINKED_WORKTREE: &str = "Docker Sandboxes cannot guard this folder: it is a linked worktree, whose git folder is outside it. Choose the worktree isolation for this repository.";
 
 /// The refusal of a making: `Docker Sandboxes could not set up this agent:
@@ -366,66 +366,35 @@ impl Making<'_> {
         }
     }
 
-    /// For each other repository, in order: its read-only source cloned
-    /// inside, then in that clone the person's identity and the unit's branch
-    /// at the commit it is at on this computer (`switch -C`: the fresh clone
-    /// already has the branch when the source's checkout is on it). A failed
-    /// step says the copy's name alone. The sources are read-only, so no lock
-    /// is taken.
+    /// The git steps in this sandbox, run in the agent's folder.
+    fn inside(&self) -> InSandbox<'_> {
+        InSandbox {
+            file: self.file,
+            config: self.config,
+            cwd: &self.agent.folder,
+            name: &self.name,
+        }
+    }
+
+    /// For each other repository, in order, [`InSandbox::clone_other`] at the
+    /// commit its branch is at on this computer. The sources are read-only,
+    /// so no lock is taken.
     async fn clone_others(&self, identity: &Identity) -> Result<(), String> {
         for other in self.others {
-            let failed = NOT_COPIED.replace("{name}", &other.name);
-            let (source, inside) = (source_of(&other.name), inside_clone(&other.name));
-            let (from, to) = (source.to_string_lossy(), inside.to_string_lossy());
-            let git = ["clone", from.as_ref(), to.as_ref()];
-            self.git_step(Path::new(SANDBOX_HOME), &git, SBX_CREATE_FOR, &failed)
+            self.inside()
+                .clone_other(identity, &other.name, &other.branch, &other.start)
                 .await?;
-            let theirs = Branching {
-                folder: &inside,
-                branch: &other.branch,
-                from: &other.start,
-                switch: "-C",
-                failed: &failed,
-            };
-            self.identity_and_branch(identity, &theirs).await?;
         }
         Ok(())
     }
 
-    /// In the sandbox's copy at `at.folder`: the person's identity, which sbx
-    /// gives it none of, then `at.branch` made at `at.from` and switched to.
+    /// [`InSandbox::identity_and_branch`] in this sandbox.
     async fn identity_and_branch(
         &self,
         identity: &Identity,
         at: &Branching<'_>,
     ) -> Result<(), String> {
-        let steps: [Vec<&str>; 3] = [
-            vec!["config", "user.name", &identity.name],
-            vec!["config", "user.email", &identity.email],
-            vec!["switch", at.switch, at.branch, at.from],
-        ];
-        for git in &steps {
-            self.git_step(at.folder, git, SBX_CALL_FOR, at.failed)
-                .await?;
-        }
-        Ok(())
-    }
-
-    /// One git command in the sandbox, run in `folder` with its hooks off,
-    /// within `timeout`; a failure is `failed`.
-    async fn git_step(
-        &self,
-        folder: &Path,
-        git: &[&str],
-        timeout: Duration,
-        failed: &str,
-    ) -> Result<(), String> {
-        let answer = self.call(git_args(&self.name, folder, git), timeout).await;
-        if exited_zero(&answer) {
-            Ok(())
-        } else {
-            Err(failed.to_owned())
-        }
+        self.inside().identity_and_branch(identity, at).await
     }
 
     /// What a failed making leaves is removed: `rm --force` once, and, when
@@ -449,6 +418,92 @@ impl Making<'_> {
                 self.undo().await;
                 Err(setup_failed(&line))
             }
+        }
+    }
+}
+
+/// Git in one sandbox: sbx's file, the configuration, the folder each call
+/// runs in on this computer, and the sandbox's name.
+pub(super) struct InSandbox<'a> {
+    pub(super) file: &'a Path,
+    pub(super) config: &'a SbxConfig,
+    pub(super) cwd: &'a Path,
+    pub(super) name: &'a str,
+}
+
+impl InSandbox<'_> {
+    /// The other repository `copy`'s read-only source cloned inside, then in
+    /// that clone the person's identity and `branch` made at `from` and
+    /// switched to (`switch -C`: the fresh clone already has the branch when
+    /// the source's checkout is on it). A failed step says the copy's name
+    /// alone.
+    pub(super) async fn clone_other(
+        &self,
+        identity: &Identity,
+        copy: &str,
+        branch: &str,
+        from: &str,
+    ) -> Result<(), String> {
+        let failed = NOT_COPIED.replace("{name}", copy);
+        let (source, inside) = (source_of(copy), inside_clone(copy));
+        let (source_text, inside_text) = (source.to_string_lossy(), inside.to_string_lossy());
+        let git = ["clone", source_text.as_ref(), inside_text.as_ref()];
+        self.git_step(Path::new(SANDBOX_HOME), &git, SBX_CREATE_FOR, &failed)
+            .await?;
+        let theirs = Branching {
+            folder: &inside,
+            branch,
+            from,
+            switch: "-C",
+            failed: &failed,
+        };
+        self.identity_and_branch(identity, &theirs).await
+    }
+
+    /// In the sandbox's copy at `at.folder`: the person's identity, which sbx
+    /// gives it none of, then `at.branch` made at `at.from` and switched to.
+    async fn identity_and_branch(
+        &self,
+        identity: &Identity,
+        at: &Branching<'_>,
+    ) -> Result<(), String> {
+        let steps: [Vec<&str>; 3] = [
+            vec!["config", "user.name", &identity.name],
+            vec!["config", "user.email", &identity.email],
+            vec!["switch", at.switch, at.branch, at.from],
+        ];
+        for git in &steps {
+            self.git_step(at.folder, git, SBX_CALL_FOR, at.failed)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// One git command in the sandbox, run in `folder` with its hooks off,
+    /// within `timeout`, its standard output dropped; a failure is `failed`.
+    async fn git_step(
+        &self,
+        folder: &Path,
+        git: &[&str],
+        timeout: Duration,
+        failed: &str,
+    ) -> Result<(), String> {
+        let answer = call_sbx(
+            self.file,
+            SbxCall {
+                args: git_args(self.name, folder, git),
+                cwd: self.cwd.to_path_buf(),
+                env: self.config.env.call_env(&[]),
+                stdin: None,
+                stdout: SbxOut::Drop,
+                timeout,
+            },
+        )
+        .await;
+        if exited_zero(&answer) {
+            Ok(())
+        } else {
+            Err(failed.to_owned())
         }
     }
 }
