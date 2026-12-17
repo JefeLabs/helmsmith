@@ -8107,80 +8107,111 @@ fn tips_of(dx: &Dx, branch: &str) -> [String; 2] {
     ]
 }
 
-/// A Docker Sandboxes start of an intent of the first repository and `shop-api`, whose
-/// agent is then closed and whose intent can be started again: the world, the intent,
-/// the first agent and the ids of its rows.
-async fn a_closed_docker_sandboxes_start() -> (Dx, Intent, Agent, Vec<String>) {
-    let dx = Dx::with_repos(&["shop-api"]).await;
-    dx.docker_default().await;
-    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
-    let first = dx.start(intent.id).await;
-    dx.as_startable_again(intent.id, &first).await;
-    dx.close_set_agent(first.id).await;
-    let rows = dx
-        .store
-        .live_copies(UnitKey::Intent(intent.id))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let ids = rows.iter().map(|row| row.id.to_string()).collect();
-    (dx, intent, first, ids)
+/// How sbx answers the removal of the first agent's sandbox at its close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Removal {
+    /// Removed: the close marks its rows removed.
+    Done,
+    /// Refused: the sandbox is left to the sweep, and its rows stay live.
+    Refused,
 }
 
-#[tokio::test]
-async fn a_second_docker_sandboxes_start_works_on_the_unit_s_branch_as_it_is() {
-    let (dx, intent, first, first_rows) = a_closed_docker_sandboxes_start().await;
-    let branch = first.branch.clone().unwrap_or_else(|| panic!("no branch"));
-    let tips = tips_of(&dx, &branch);
-
-    let second = dx.start(intent.id).await;
-
-    assert_eq!(second.branch, first.branch);
-    assert!(second.has_set);
-    assert_eq!(tips_of(&dx, &branch), tips);
-    let rows = dx
-        .store
-        .copies_of_unit(UnitKey::Intent(intent.id))
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let (old, new): (Vec<_>, Vec<_>) = rows
-        .iter()
-        .partition(|row| first_rows.contains(&row.id.to_string()));
-    assert_eq!(old.len(), 2, "{rows:?}");
-    assert!(old.iter().all(|row| row.removed_at.is_some()), "{rows:?}");
-    assert_eq!(new.len(), 2, "{rows:?}");
-    assert!(
-        new.iter()
-            .all(|row| row.removed_at.is_none() && row.path.is_none()),
-        "{rows:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_failed_second_docker_sandboxes_start_leaves_the_unit_s_branches() {
-    let (dx, intent, first, first_rows) = a_closed_docker_sandboxes_start().await;
-    let branch = first.branch.clone().unwrap_or_else(|| panic!("no branch"));
-    let tips = tips_of(&dx, &branch);
-    dx.sbx.set("create-exit", "1");
-
-    let refused = dx.try_start(intent.id).await;
-
-    assert!(refused.is_err());
-    // The branches the making read, never made, are where they were.
-    assert_eq!(tips_of(&dx, &branch), tips);
-    let live: Vec<String> = dx
-        .store
+/// The ids of the unit's live rows of `intent`, in the unit's order.
+async fn live_ids(dx: &Dx, intent: &Intent) -> Vec<String> {
+    dx.store
         .live_copies(UnitKey::Intent(intent.id))
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .iter()
         .map(|row| row.id.to_string())
-        .collect();
-    assert_eq!(live, first_rows);
+        .collect()
+}
+
+/// A Docker Sandboxes start of an intent of the first repository and `shop-api`, whose
+/// agent is then closed with its sandbox's removal answered as `removal` says, and whose
+/// intent can be started again: the world, the intent, the first agent and the ids of its
+/// rows, read before the close.
+async fn a_closed_docker_sandboxes_start(removal: Removal) -> (Dx, Intent, Agent, Vec<String>) {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    dx.docker_default().await;
+    let intent = dx.intent_of(&dx.repo, &[dx.repo_named("shop-api")]).await;
+    let first = dx.start(intent.id).await;
+    let ids = live_ids(&dx, &intent).await;
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    dx.as_startable_again(intent.id, &first).await;
+    if removal == Removal::Refused {
+        dx.sbx.set("rm-exit", "1");
+    }
+    dx.close_set_agent(first.id).await;
+    dx.sbx.set("rm-exit", "");
+    let left = live_ids(&dx, &intent).await;
+    match removal {
+        Removal::Done => assert!(left.is_empty(), "{left:?}"),
+        Removal::Refused => assert_eq!(left, ids),
+    }
+    (dx, intent, first, ids)
+}
+
+#[tokio::test]
+async fn a_second_docker_sandboxes_start_works_on_the_unit_s_branch_as_it_is() {
+    // The first agent's rows were marked removed by its close, or, its sandbox left to the
+    // sweep, are made again by the second start.
+    for removal in [Removal::Done, Removal::Refused] {
+        let (dx, intent, first, first_rows) = a_closed_docker_sandboxes_start(removal).await;
+        let branch = first.branch.clone().unwrap_or_else(|| panic!("no branch"));
+        let tips = tips_of(&dx, &branch);
+
+        let second = dx.start(intent.id).await;
+
+        assert_eq!(second.branch, first.branch, "{removal:?}");
+        assert!(second.has_set, "{removal:?}");
+        assert_eq!(tips_of(&dx, &branch), tips, "{removal:?}");
+        let rows = dx
+            .store
+            .copies_of_unit(UnitKey::Intent(intent.id))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (old, new): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .partition(|row| first_rows.contains(&row.id.to_string()));
+        assert_eq!(old.len(), 2, "{removal:?}: {rows:?}");
+        assert!(
+            old.iter().all(|row| row.removed_at.is_some()),
+            "{removal:?}: {rows:?}"
+        );
+        assert_eq!(new.len(), 2, "{removal:?}: {rows:?}");
+        assert!(
+            new.iter()
+                .all(|row| row.removed_at.is_none() && row.path.is_none()),
+            "{removal:?}: {rows:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_second_docker_sandboxes_start_leaves_the_unit_s_branches() {
+    for removal in [Removal::Done, Removal::Refused] {
+        let (dx, intent, first, _) = a_closed_docker_sandboxes_start(removal).await;
+        let branch = first.branch.clone().unwrap_or_else(|| panic!("no branch"));
+        let tips = tips_of(&dx, &branch);
+        let before = live_ids(&dx, &intent).await;
+        dx.sbx.set("create-exit", "1");
+
+        let refused = dx.try_start(intent.id).await;
+
+        assert!(refused.is_err(), "{removal:?}");
+        // The branches the making read, never made, are where they were.
+        assert_eq!(tips_of(&dx, &branch), tips, "{removal:?}");
+        // The rows are as they were before it: none live after a removed sandbox, the
+        // first agent's after one left to the sweep.
+        assert_eq!(live_ids(&dx, &intent).await, before, "{removal:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_copy_left_in_a_closed_sandbox_is_never_named_as_a_folder_here() {
-    let (dx, intent, _, _) = a_closed_docker_sandboxes_start().await;
+    // The sandbox was left to the sweep: its copies' rows stay live, with no folder here.
+    let (dx, intent, _, _) = a_closed_docker_sandboxes_start(Removal::Refused).await;
     // The intent no longer names shop-api; its row from the sandbox has no folder here.
     let mut intent = dx
         .store
@@ -8206,4 +8237,117 @@ async fn a_copy_left_in_a_closed_sandbox_is_never_named_as_a_folder_here() {
     // The brief names each copy in the folder, each other one at `../<name>`: none of
     // shop-api, whose copy is in no folder here.
     assert!(!append.contains("shop-api"), "{append}");
+}
+
+#[tokio::test]
+async fn a_docker_sandboxes_set_s_turn_names_each_other_clone() {
+    let dx = Dx::with_repos(&["shop-api", "shop-meta"]).await;
+    let agent = dx
+        .create_set_agent()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(agent.has_set);
+    dx.send(agent.id, "go")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    dx.until_idle(agent.id).await;
+    // The program's own words: what follows `--` on the last `exec -i` that ran it (the
+    // questions asked inside after the turn run with no `-i`).
+    let exec = dx
+        .sbx
+        .calls_named("exec")
+        .into_iter()
+        .rfind(|call| call.args.iter().any(|arg| arg == "-i"))
+        .unwrap_or_else(|| panic!("the program did not run"))
+        .args;
+    let program: Vec<String> = exec
+        .iter()
+        .skip_while(|a| *a != "--")
+        .skip(1)
+        .cloned()
+        .collect();
+    let at = program
+        .iter()
+        .position(|a| a == "--add-dir")
+        .unwrap_or_else(|| panic!("no other clone was given: {program:?}"));
+    assert_eq!(
+        &program[at..at + 4],
+        [
+            "--add-dir",
+            "/home/agent/repos/shop-api",
+            "--add-dir",
+            "/home/agent/repos/shop-meta"
+        ]
+    );
+    assert_eq!(
+        program.iter().filter(|a| *a == "--add-dir").count(),
+        2,
+        "{program:?}"
+    );
+    assert!(!program.iter().any(|a| a == "--settings"), "{program:?}");
+    // No word names a folder of this computer, but the brief's, which names the agent's
+    // own repository as the sandbox copies it.
+    let root = dx.root().to_string_lossy().into_owned();
+    let words: Vec<&String> = program
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i == 0 || program[i - 1] != "--append-system-prompt")
+        .map(|(_, a)| a)
+        .collect();
+    assert!(!words.iter().any(|a| a.contains(&root)), "{words:?}");
+}
+
+#[tokio::test]
+async fn closing_a_docker_sandboxes_set_agent_marks_its_copies_removed() {
+    let dx = Dx::with_repos(&["shop-api"]).await;
+    // A removal sbx refuses is left to the sweep (`left_to_the_sweep`): the close still
+    // succeeds, and the rows stay live.
+    let kept = dx
+        .create_set_agent()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let kept_unit = UnitKey::Session(kept.work_session_id.unwrap_or_else(|| panic!("no session")));
+    dx.sbx.set("rm-exit", "1");
+    dx.close_set_agent(kept.id).await;
+    let live = dx
+        .store
+        .live_copies(kept_unit)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(live.len(), 2, "{live:?}");
+    // A removal that succeeds marks them removed.
+    dx.sbx.set("rm-exit", "");
+    let gone = dx
+        .create_set_agent()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let gone_unit = UnitKey::Session(gone.work_session_id.unwrap_or_else(|| panic!("no session")));
+    assert_eq!(
+        dx.store
+            .live_copies(gone_unit)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .len(),
+        2
+    );
+    dx.close_set_agent(gone.id).await;
+    let live = dx
+        .store
+        .live_copies(gone_unit)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(live.is_empty(), "{live:?}");
+    let rows = dx
+        .store
+        .copies_of_unit(gone_unit)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    // The first agent's rows were not touched by the second's close.
+    let still = dx
+        .store
+        .live_copies(kept_unit)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(still.len(), 2, "{still:?}");
 }

@@ -12,7 +12,7 @@ use smithagents_core::agent::{
     next_agent_name, next_color, Agent, AgentProgram, AgentState, Isolation, Repo,
     MAX_BRANCH_BYTES, PLANETS,
 };
-use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId};
+use smithagents_core::ids::{AgentId, MessageId, RepoId, WorkSessionId, WorkingCopyId};
 use smithagents_core::parts::NoticeSeverity;
 use smithagents_core::sandbox::{AgentSandbox, SandboxChoice, SandboxKind};
 
@@ -37,7 +37,7 @@ use crate::sandbox::{
     ToolRecord, Undelivered, CANNOT_ASK,
 };
 use crate::secrets::{AgentEnv, Masker};
-use crate::store::NewSandboxRecord;
+use crate::store::{unit_of, NewSandboxRecord};
 
 /// How long a turn's after-steps may run once the daemon has begun to stop.
 pub const AFTER_TURN_WHEN_STOPPING: Duration = Duration::from_secs(2);
@@ -984,7 +984,9 @@ impl AgentService {
     /// At close: the tool's `remove` of `agent`'s sandbox (`discard`: its
     /// undelivered work may go). A tool that is not provided, is turned off,
     /// has no file or refuses is logged by the agent and the tool and left
-    /// to the sweep; the close stands.
+    /// to the sweep; the close stands, and the unit's rows stay live. Once
+    /// the tool has removed it, the copies it held (the unit's live rows with
+    /// no path) are marked removed ([`Self::mark_sandbox_copies_removed`]).
     pub(super) async fn remove_sandbox(&self, agent: &Agent, discard: bool) {
         let Some(sandbox) = agent.sandbox else {
             return;
@@ -1008,7 +1010,32 @@ impl AgentService {
         let run = sandboxed_agent(agent, sandbox, repository, tool, provider.fixed_env(), None);
         sandboxes.after_sweep().await;
         if adapter.remove(&run, discard).await.is_err() {
-            left_to_the_sweep(agent.id, kind);
+            return left_to_the_sweep(agent.id, kind);
+        }
+        self.mark_sandbox_copies_removed(agent).await;
+    }
+
+    /// Marks removed, at now, the live rows with no path of `agent`'s unit: the copies its
+    /// sandbox held, gone with it. A row with a folder here is never touched. A store error
+    /// is logged by the agent's id and its class; the close stands.
+    async fn mark_sandbox_copies_removed(&self, agent: &Agent) {
+        let Some(unit) = unit_of(agent) else {
+            return;
+        };
+        let store = &self.inner.store;
+        let marked = async {
+            let ids: Vec<WorkingCopyId> = store
+                .live_copies(unit)
+                .await?
+                .into_iter()
+                .filter(|row| row.path.is_none())
+                .map(|row| row.id)
+                .collect();
+            store.mark_copies_removed(&ids, Utc::now()).await
+        };
+        if let Err(e) = marked.await {
+            let logged = ServiceError::Store(e).logged().into_owned();
+            tracing::warn!(agent_id = %agent.id, "the copies of a removed sandbox were not marked removed: {logged}");
         }
     }
 }

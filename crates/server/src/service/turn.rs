@@ -12,6 +12,7 @@ use crate::feedback::{readable_meta_repo, ReadMeta};
 use crate::harness::turn_settings::TurnSettingsFile;
 use crate::harness::{TurnCopies, TurnPlace};
 use crate::programs::{ProgramBinding, ProgramService, Unusable};
+use crate::sandbox::docker_sandboxes::others::inside_clone;
 use crate::sandbox::SandboxTurnEnd;
 use crate::store::{unit_of, NewMessage};
 use crate::working_copies::turn_folders;
@@ -702,14 +703,20 @@ impl AgentService {
     /// set ([`Self::turn_copies`]). On the host, an agent with a set and a
     /// start copy starts in that copy; a start copy whose folder is gone is
     /// still its folder, so the turn fails as any turn whose folder is gone
-    /// does. Any other turn runs in `worktree_path` with nothing beside it.
-    /// The inner error ends the turn before its program starts.
+    /// does. A Docker Sandboxes agent with a set is given its other clones
+    /// inside its sandbox ([`sandbox_set_copies`]). Any other turn runs in
+    /// `worktree_path` with nothing beside it. The inner error ends the turn
+    /// before its program starts.
     async fn turn_folders_of(
         &self,
         agent: &Agent,
         place: &TurnPlace,
         fence: MessageId,
     ) -> Result<Result<(PathBuf, TurnCopies), SettingsUnwritten>, ServiceError> {
+        if let Some(copies) = sandbox_set_copies(agent, place) {
+            let (cwd, _) = turn_folders(agent, None);
+            return Ok(Ok((cwd, copies)));
+        }
         let start = if matches!(place, TurnPlace::Host) && agent.has_set {
             self.inner.store.agent_start_copy(agent.id).await?
         } else {
@@ -1219,6 +1226,30 @@ enum Next {
     WentQuiet,
     /// A part's held change is due ([`AgentService::flush_due`]).
     WriteDue,
+}
+
+/// What a turn of a Docker Sandboxes `agent` with a set at `place` is given beside its own
+/// clone: each other copy's clone inside the sandbox ([`inside_clone`]), in the set's order,
+/// as the program's other folders; no deny rules (each copy's settings are inside the
+/// sandbox, which the daemon does not read) and no links from the set. `None` for any other
+/// agent or place.
+fn sandbox_set_copies(agent: &Agent, place: &TurnPlace) -> Option<TurnCopies> {
+    let TurnPlace::Sandboxed(run) = place else {
+        return None;
+    };
+    if run.agent.kind != SandboxKind::DockerSandboxes || !agent.has_set {
+        return None;
+    }
+    let add_dirs = agent
+        .working_copies
+        .iter()
+        .filter(|copy| copy.repo_id != agent.repo_id)
+        .map(|copy| inside_clone(&copy.name))
+        .collect();
+    Some(TurnCopies {
+        add_dirs,
+        ..TurnCopies::default()
+    })
 }
 
 /// Logs, for agent `id`, that other copies' settings could not be read

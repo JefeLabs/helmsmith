@@ -17,9 +17,9 @@ use smithagents_app::view_models::{
     tab_error_text, tab_title, AgentMark, BannerSeverity, DotFill, DotStyle, LeftPaneMode,
     NewAgentClick, NewAgentPlan, ProgramWarning, RowProgramVm, RowPrograms, StateKind,
     StatusMessage, CLOSE_AND_DISCARD_LABEL, CLOSE_CONTAINER_TEXT, CLOSE_IN_PLACE_TEXT,
-    CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT, CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT,
-    MAKING_COPIES_TEXT, NEED_REPO_TEXT, NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED,
-    SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
+    CLOSE_SANDBOX_SET_TEXT, CLOSE_SANDBOX_WORKTREE_TEXT, CLOSE_SET_TEXT, CLOSE_WORKTREE_TEXT,
+    CONTAINER_COMMAND_TIMEOUT, DAEMON_SILENT_TEXT, MAKING_COPIES_TEXT, NEED_REPO_TEXT,
+    NOT_CONNECTED_TEXT, OPEN_CHAT_FAILED, SANDBOX_CREATE_TIMEOUT, SET_COPY_TIMEOUT,
 };
 use smithagents_app::working_copies_vm::{gets_a_set, new_agents_get_a_set, META_HOLDS_A_COPY};
 use smithagents_app::workspaces::RuntimeShape::{Circle, Triangle};
@@ -33,7 +33,9 @@ use smithagents_core::ids::{AgentId, IntentId, RepoId};
 use smithagents_core::intent::{AgentDefaults, IntentState, IsolationSettings, Phase};
 use smithagents_core::palette::AgentColor;
 use smithagents_core::program::{ContainerEngineStatus, EngineState};
-use smithagents_core::sandbox::{SandboxChoice, SandboxKind, SandboxState, SandboxStatus};
+use smithagents_core::sandbox::{
+    AgentSandbox, SandboxChoice, SandboxKind, SandboxState, SandboxStatus,
+};
 
 fn agent(name: &str) -> Agent {
     let at: DateTime<Utc> = "2026-11-24T09:00:00Z".parse().unwrap();
@@ -3171,7 +3173,39 @@ fn the_close_question_says_what_closing_does_to_each_agent() {
     assert_eq!(CLOSE_AND_DISCARD_LABEL, "Close and discard");
 }
 
-/// A container's close question and a sandbox's come before a set's, of one copy or of two.
+#[test]
+fn a_docker_sandboxes_agent_with_two_copies_closes_with_the_set_sentence() {
+    let docker = Some(AgentSandbox {
+        provider: SandboxKind::DockerSandboxes,
+        policy: None,
+    });
+    let set = Agent {
+        has_set: true,
+        sandbox: docker,
+        working_copies: vec![copy_named("shop-web"), copy_named("shop-api")],
+        ..worktree_agent(AgentState::Idle)
+    };
+    assert_eq!(close_description(&set), CLOSE_SANDBOX_SET_TEXT);
+    let one = Agent {
+        working_copies: vec![copy_named("shop-web")],
+        ..set.clone()
+    };
+    assert_eq!(close_description(&one), CLOSE_SANDBOX_WORKTREE_TEXT);
+    let none = Agent {
+        has_set: false,
+        working_copies: Vec::new(),
+        ..set
+    };
+    assert_eq!(close_description(&none), CLOSE_SANDBOX_WORKTREE_TEXT);
+    assert_eq!(
+        CLOSE_SANDBOX_SET_TEXT,
+        "Its chat tab closes and it leaves the list. Its sandbox is removed, with any change it \
+         did not commit. Its branches stay on this computer."
+    );
+}
+
+/// A container's close question and a sandbox's come before a set's, of one copy or of two,
+/// but for a Docker Sandboxes agent with two or more copies, whose sentence is its own.
 #[test]
 fn a_container_s_or_a_sandbox_s_close_question_comes_before_a_set_s() {
     for copies in [
@@ -3190,13 +3224,18 @@ fn a_container_s_or_a_sandbox_s_close_question_comes_before_a_set_s() {
         );
         for kind in [SandboxKind::StrandsBox, SandboxKind::DockerSandboxes] {
             let sandboxed = in_sandbox("Mars", kind, AgentState::Idle);
+            let expected = if kind == SandboxKind::DockerSandboxes && count >= 2 {
+                CLOSE_SANDBOX_SET_TEXT
+            } else {
+                close_description(&sandboxed)
+            };
             assert_eq!(
                 close_description(&Agent {
                     has_set: true,
                     working_copies: copies.clone(),
                     ..sandboxed.clone()
                 }),
-                close_description(&sandboxed),
+                expected,
                 "{kind:?}, {count} copies"
             );
         }
